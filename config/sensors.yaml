@@ -1,0 +1,113 @@
+# Rail cart inspection portal — sensors
+# 来源标记同 config/portal.yaml：[SPLAT] / [SPEC]（厂商规格）/ [DOC]（架构文档，经 CLAUDE.md 转录）/ [PLACEHOLDER] / [DERIVED] / [CHOICE]
+#
+# 决策（2026-12-11，用户）：新传感器装在实验室门架上旧传感器的位置；RGB 用 C 口直接装在横梁上。
+#   旧设备（用户确认，每根立柱从上到下）：Intel RealSense -> FLIR AX8 -> miniDSP UMA-16。
+#   按模态替换：OS0 LiDAR <- RealSense 位置，A70 热像 <- AX8 位置，64 通道声学阵列 <- UMA-16 位置。
+#   高度从 splat 渲染近景 + 高度刻度读出（读数用的探索脚本和截图已删除），±2–3 cm。
+#   mount_z 可以是标量或 {left, right}（实验室左右不对称）。
+#
+# 安装约定：
+#   - 侧柱传感器贴立柱内侧面（朝轨道），中心 Y = post_inner_y ∓ (standoff + depth/2)
+#   - mount_z = 传感器几何中心离轨面高度
+#   - rpy_deg：ROS body frame（x 前 / y 左 / z 上），Z-Y-X 顺序；left 侧给值，right 侧 yaw 取反
+#   - size_xyz：body frame 尺寸（x = 朝向/深度）
+
+#   - frame_origin：传感器 frame 原点。front_face = 外壳前表面中心（相机/热像的光心、声学阵列面），center = 外壳几何中心（LiDAR）
+#   - 相机（rgb_top、thermal）在 frame 下挂 USD Camera "camera"：看向 body +X，图像上方 = body +Z，图像右方 = body -Y
+
+frames:
+  parent: world
+  prefix: portal            # frame 名 = portal/<sensor_name>；USD 路径 /World/Portal/sensors/<sensor_name>
+
+camera_defaults:            # USD Camera 的通用参数（焦距由 FOV 反算）
+  horizontal_aperture_mm: 20.955
+  clipping_range_m: [0.01, 50.0]   # 近裁剪要小于最近工作距离（A70 最近对焦 0.1 m）
+
+side_mount:
+  standoff: 0.0             # [PLACEHOLDER] 传感器背面到立柱内侧面
+
+rgb_top:
+  frame: portal/rgb_top
+  model: TBD（镜头待选型，要求 HFOV ≥ 88°，16:9）
+  purpose: 车顶俯视 RGB：车顶及部件外观检查（缺失 / 变形）
+  mount: beam_underside     # C 口直接装在横梁底面
+  frame_origin: front_face  # 镜头前端（离轨面 0.935）
+  mount_y: 0.0              # [SPLAT] 旧设备 y 在轨道中心线 +0.014，取轨道中心
+  body_length: 0.149        # [SPLAT] 旧设备 横梁底面(1.401)→设备底(1.252)；新相机+镜头总长待选型后替换
+  # 镜头离轨面 [DERIVED] = portal.beam_underside_z - body_length = 0.935
+  # 工作距离  [DERIVED] = 0.935 - cart.height(0.266) = 0.669 m    doc: 1.0–1.5 m（实验室门架达不到）
+  rpy_deg: [0.0, 90.0, 0.0] # body x 轴朝 -Z（朝下）
+  size_xyz: [0.149, 0.06, 0.06]   # [PLACEHOLDER] 截面；长度 = body_length
+  resolution: [3840, 2160]  # [DOC] ~8 MP，长边横跨轨道
+  fps: 30                   # [DOC]
+  pixel_format: bayer8      # [DOC]
+  hfov_deg: 90.0            # [CHOICE] 车顶处要求 1.10 × 0.73 m；工作距离 0.669 时最小 78.9° × 57.2°，
+                            #   16:9 传感器受垂直方向限制，需 HFOV ≥ 88.3°（VFOV 随之 = 58.7°）。取 90°，镜头待选型
+  distortion: null          # TODO：~90° 广角畸变明显，真机标定后补
+  coverage_requirement:     # [DOC] 车顶平面，已含 20% 余量（若需覆盖车轮，沿轨应为 0.737×1.2 ≈ 0.89 m）
+    across_y: 1.10
+    along_x: 0.73
+  body_length_sweep: [0.149, 0.10, 0.0]   # 覆盖检查扫参：旧设备长度 / 较短机身 / 镜头贴梁底 -> 工作距离 0.669 / 0.718 / 0.818
+
+thermal:                    # FLIR A70 Image Streaming, 95° lens
+  sides: [left, right]
+  model: FLIR A70 Image Streaming, 95° lens
+  purpose: 侧面长波红外热像：轴承 / 车轮温度（过热检测）
+  spectral_band_um: [7.5, 14.0]   # [SPEC]
+  frame_fmt: portal/thermal_{side}
+  frame_origin: front_face
+  mount_z: {left: 0.173, right: 0.193}   # [SPLAT] 旧 FLIR AX8：离地 +Y ~0.49 / -Y ~0.51
+  rpy_deg: [0.0, 0.0, -90.0]
+  size_xyz: [0.12, 0.08, 0.08] # [PLACEHOLDER] 近似外形
+  resolution: [640, 480]    # [SPEC]
+  fov_deg: [95.0, 74.0]     # [SPEC] H × V
+  fps: 30                   # [SPEC]
+  netd_mk: 60               # [SPEC]
+  ifov_mrad: 2.9            # [SPEC]
+  bit_depth: 16             # [SPEC]
+  min_focus_m: 0.1          # [SPEC] 约值
+  distortion: null          # TODO 真机标定后补
+
+lidar:                      # Ouster OS0-64
+  sides: [left, right]
+  model: Ouster OS0-64
+  purpose: 侧面 3D 点云：车体轮廓、部件缺失 / 变形、通过包络
+  frame_fmt: portal/lidar_{side}
+  frame_origin: center
+  mount_z: {left: 0.338, right: 0.298}   # [SPLAT] 旧 RealSense：离地 +Y ~0.655 / -Y ~0.615
+  rpy_deg: [0.0, 0.0, -90.0]
+  size_xyz: [0.087, 0.087, 0.087]  # [PLACEHOLDER] OS0 约 Ø87 mm
+  usd_asset: Ouster/OS0/OS0.usd
+  sim_variant: OS0_REV7_128ch10hz1024res   # Isaac Sim 只有 128 线 OS0；隔行取 ring 降到 64 线并写入 manifest
+  channels: 64              # [SPEC]
+  vertical_fov_deg: 90.0    # [SPEC]
+  horizontal_resolution: 1024  # [PLACEHOLDER]（TODO 10/20 Hz、分辨率）
+  rotation_hz: 10           # [PLACEHOLDER]
+  min_range_m: 0.3          # [SPEC] 约值
+  sim_attribute_overrides:  # 覆盖 Isaac OS0 资产的 RTX 参数（资产原值写进 manifest）
+    "omni:sensor:Core:nearRangeM": 0.3            # 资产 0.5 -> 规格 min_range_m
+    "omni:sensor:Core:minDistBetweenEchosM": 0.3  # 资产 0.4。这个参数实际也在截断近距离（实测最近点被卡在 0.40 m），
+                                                  #   改成 0.3 后左侧最近点降到 0.36 m（用户 2026-12-11 确认改为 0.3）
+  aux_output_level: BASIC
+
+acoustic:                   # 被动麦克风阵列（声学相机），型号待定
+  sides: [left, right]
+  model: TBD（64 通道被动麦克风阵列）
+  purpose: 声学相机（波束成形）：车轮 / 轴承异响定位
+  frame_fmt: portal/acoustic_{side}
+  frame_origin: front_face  # 阵列面中心
+  mount_z: {left: 0.093, right: 0.093}   # [SPLAT] 旧 miniDSP UMA-16：离地 ~0.41 两侧；轮心 0.117
+  bracket_offset_xyz: [0.0, -0.16, 0.0]  # [CHOICE] 外伸支架偏移，left 侧 body frame（right 侧镜像 y）。
+                                        #   body y = -0.16 -> 两侧都往世界 -X（上游、迎着来车）错开 0.16 m，用来避开热像：
+                                        #   热像半宽 0.04 + 阵列半宽 0.10 + 间隙 0.02（用户 2026-12-11：沿 X 错开，用外伸支架）
+  rpy_deg: [0.0, 0.0, -90.0]
+  size_xyz: [0.04, 0.20, 0.20] # [PLACEHOLDER] 阵列面板
+  channels: 64              # [DOC]
+  sample_rate_hz: 200000    # [DOC]
+  bit_depth: 32             # [DOC]
+  array_geometry:           # [PLACEHOLDER] 8 × 8 规则网格
+    type: grid
+    rows: 8
+    cols: 8
+    pitch_m: 0.02

@@ -1,0 +1,79 @@
+# Rail cart inspection portal — geometry (LAB TEST BED = ground truth)
+# 坐标：Z 向上，X 沿轨道（小车行进 +X），Y 横跨轨道，left = +Y；单位米。
+#   原点 = 门架截面 与 轨道中心线 的交点，z = 0 为轨面（两轨平均）。
+#   与实验室房间（NuRec splat）的配准见 config/lab_room.yaml: registration。
+#
+# 决策（2026-12-11，用户）：实验室测试台是真实模型，所有测试都在那里做；
+#   几何以实验室实测为准，架构文档的值只作参考（见各行注释 doc=...）。
+#   docs/ 里目前没有文档原件，doc 值转录自 CLAUDE.md。
+#
+# 来源标记：
+#   [SPLAT]       由 3DGS 重建实测（测量脚本已删除），浅色部位 ±1–2 cm，黑色立柱 ±3 cm
+#   [PROXY]       同事碰撞代理 Projectroom_collision.usdc（splat 无法分辨时使用，非独立证据）
+#   [PLACEHOLDER] 仍未知，需要实物测量
+#   [DERIVED]     由其他参数推出
+
+ground_z: -0.317            # [SPLAT] 地面相对轨面（轨面离地 0.317，两轨 0.324 / 0.309）
+
+rail:
+  gauge: 0.807              # [SPLAT] 两轨中心线间距（代理 0.807）  doc: 未给出
+  head_width: 0.076         # [SPLAT] 轨头 p5–p95 宽（0.079 / 0.073）
+  height: 0.13              # [SPLAT 近似] 轨面到枕木顶（枕木顶离地 ~0.187）
+  x_range: [-1.228, 1.152]  # [SPLAT] 两轨共同段（房间 x -1.22..1.16 减门架 x 0.008），可用长 2.38 m
+  superelevation: 0.015     # [SPLAT] +Y 轨比 -Y 轨高 1.5 cm（可能是重建误差，仿真暂不使用）
+
+cart:                       # 真车是开放式转向架；测试用网格模型的详细几何见 config/cart_model.yaml
+  model: config/cart_model.yaml
+  width_y: 0.914            # [SPLAT] 侧架外侧面之间 0.912，整车（含轮毂盖）实测 0.914   doc: 0.914 ✓
+  length_x: 0.610           # [SPLAT] 侧架长   doc: 0.610 ✓（之前用的 0.587 是代理侧板）
+  length_x_with_wheels: 0.760  # [SPLAT] 轴距 0.532 + 2 × 踏面半径 0.114（实测 p1–p99 为 0.737）
+  height: 0.266             # [SPLAT] 车顶（最高点，含螺栓）离轨面  doc: 待定
+  # 通过包络用 width_y / length_x_with_wheels / height
+  motion:
+    speed: 0.5              # [PLACEHOLDER] m/s
+    start_x: 0.0            # 布局预览时车在门架正中
+
+portal:                     # 拱形门架：两根立柱 + 横梁，内角为圆弧板
+  post_inner_y:             # [SPLAT] 立柱内侧面 y（门架中心比轨道中心偏 -Y 2.5 cm）
+    left: 0.833             #   -> 到最近轨中心线 0.430，到轨外缘 0.392   doc: 0.40–0.50 ✓
+    right: -0.883           #   -> 到最近轨中心线 0.480，到轨外缘 0.442
+  post_size_x: 0.05         # [SPLAT 近似] 立柱沿轨方向尺寸（p5–p95 0.042；代理 0.046）
+  post_size_y: 0.05         # [SPLAT 近似] 立柱横向尺寸（-Y 侧 0.039；代理 0.055）
+  beam_underside_z: 1.084   # [SPLAT] 横梁底面离轨面（离地 1.401；代理 1.056）
+  beam_size_z: 0.049        # [SPLAT] 横梁顶 1.133
+  beam_size_x: 0.05         # [SPLAT 近似]（代理 0.065）
+  arch:                     # [SPLAT] -Y 侧圆弧拟合（rms 1.2 mm），+Y 侧按对称
+    radius: 0.505
+    center_offset_y: 0.399  # 圆心到门架中心（两立柱内侧面中点）的横向距离
+    center_z: 0.600         # 圆心离轨面；圆弧与立柱交于 z 0.811，与横梁底交于 |y - 中心| 0.543
+    thickness_x: 0.01       # [PLACEHOLDER] 弧板厚度
+    segments: 16
+
+envelope:                   # 车辆通过包络 = 车体外轮廓 + 运动容差
+  lateral_tolerance: 0.05   # [PLACEHOLDER]
+  vertical_tolerance: 0.05  # [PLACEHOLDER]
+
+scene:
+  output: assets/portal_scene.usd   # scripts/scene.py 输出（旁边写同名 .json 记录配置哈希和版本）
+  room_splat: true          # 引用挖空小车后的实验室 3DGS（config/lab_room.yaml）
+  # 渲染遍（/World 上的 variant set "render_pass"）：
+  #   display = 房间 splat + splat 小车（出 RGB）；网格门架/轨道/地面/传感器外壳/网格车隐藏（splat 里已有真实门架和旧传感器）
+  #   test    = 网格门架/轨道/地面/传感器外壳 + 网格车；房间 splat 和 splat 车隐藏（LiDAR、semantic、伪热像、声源）
+  #   overlay = 全部可见（只用于在 GUI 里检查配准）
+  default_pass: test
+  time_codes_per_second: 30.0  # 场景 USD 的时间码；采集脚本运行时会按自己的步长重设
+  max_duration_s: 3600.0    # 写进 endTimeCode。没有时间范围时时间轴只在一帧里循环，LiDAR 不出数据
+  ground: true              # 实验室地面（z = ground_z），只在 test 遍可见
+  ground_size_xy: [8.0, 8.0]
+  ground_thickness: 0.02
+  room_box:                 # [SPLAT] test 遍的简化房间（四面墙 + 天花板），让 LiDAR / 热像有和真实实验室一样的背景。
+                            #   取 splat 房间 Gaussian 位置的 1% / 99% 分位（门架坐标；计算脚本已删除）。
+                            #   display 遍隐藏（那里有 splat 房间）。地面按房间范围铺满。
+    x: [-3.39, 3.61]
+    y: [-1.46, 4.58]
+    ceiling_z: 2.45
+    wall_thickness: 0.05
+    light: {position: [0.1, 1.5, 2.15], radius: 0.4, intensity: 60000.0}   # 封闭房间挡住了穹顶光和太阳光，加一盏顶灯（只影响网格场景）
+  dome_light_intensity: 300.0
+  sun_light_intensity: 1200.0
+  sun_light_rpy_deg: [0.0, 50.0, 30.0]

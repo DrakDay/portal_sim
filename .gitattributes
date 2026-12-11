@@ -1,0 +1,7 @@
+* text=auto eol=lf
+*.usd binary
+*.usdc binary
+*.npy binary
+*.npz binary
+*.png binary
+*.docx binary

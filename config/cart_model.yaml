@@ -1,0 +1,58 @@
+# Test cart mesh model (the "test layer"; RGB uses the splat cart = "display layer")
+# 小车局部坐标：x 沿轨（车头 +X），y 横向（+Y = left），z = 0 轨面；原点 = 两轴中点 × 轨道中心线。
+# 来源：splat 小车点云拟合（拟合用的探索脚本已删除；拟合对象为 assets/lab/projectroom_gs_cart_only.usdc），
+#   [SPLAT] 拟合值，约 ±5 mm（车轮、侧架边缘）到 ±1 cm（内部结构）；[PROXY] 同事碰撞代理；[PLACEHOLDER] 看不到，按常见结构给
+# 结构：开放式转向架 = 两块弓形侧架（车轮外侧）+ 中央横梁（顶面就是车顶）+ 2 根轴 + 4 个车轮 + 4 个轴承座 + 一个电子盒
+
+semantic:                    # 语义标签（CLAUDE.md）
+  wheel: wheel
+  axle: axle
+  bearing: bearing
+  frame: body
+  bolster: body
+  electronics_box: body
+
+wheel:
+  tread_radius: 0.114        # [SPLAT] 轮心离轨面 0.114（红色漆面 R 0.097，钢踏面到轨面）；代理 0.117
+  width: 0.070               # [SPLAT] y 0.36..0.43
+  center_y: 0.4035           # = rail.gauge / 2（轮心对准轨道中心线，实测 0.395–0.40）
+  flange_radius: 0.126       # [PLACEHOLDER] 踏面 + 12 mm
+  flange_thickness: 0.012    # [PLACEHOLDER] 轮缘在内侧（朝轨道中心）
+  segments: 48
+
+axle:
+  x: [-0.266, 0.266]         # [SPLAT] 轴距 0.532（代理 0.533）
+  radius: 0.015              # [SPLAT 近似]
+  segments: 16
+  half_length: 0.456         # 穿过车轮，到侧架外侧面
+
+bearing:                     # 轴承座/轮毂盖，在侧架外侧、轴端
+  radius: 0.030              # [SPLAT 近似] 白色轮毂 Ø ~0.06
+  y_range: [0.456, 0.464]    # [SPLAT] 白色轮毂 y 0.44..0.475（扣掉侧架）；整车 y 实测 -0.451..+0.463，盖厚取 8 mm
+  segments: 32
+
+side_frame:                  # 弓形侧架板，车轮外侧；按 4 段建（左臂、右臂、中间上梁、中间下梁），中间留窗口（能看到电子盒）
+  center_y: 0.450            # [SPLAT] y 0.438..0.462
+  thickness: 0.012           # [PLACEHOLDER] 板厚
+  x_range: [-0.305, 0.305]   # [SPLAT] 总长 0.61（doc 0.610 ✓）
+  window_x: [-0.085, 0.085]  # [SPLAT] 中间窗口（横梁两侧板之间）
+  # 上沿轮廓 (x, z)，[SPLAT] +Y 侧架每 2 cm 的 p95 z，左右对称化
+  top_profile: [[-0.305, 0.118], [-0.27, 0.136], [-0.23, 0.150], [-0.19, 0.174], [-0.15, 0.190],
+                [-0.11, 0.222], [-0.085, 0.232], [0.085, 0.232], [0.11, 0.222], [0.15, 0.190],
+                [0.19, 0.174], [0.23, 0.150], [0.27, 0.136], [0.305, 0.118]]
+  # 下沿轮廓 (x, z)，[SPLAT] p5 z
+  bottom_profile: [[-0.305, 0.096], [-0.25, 0.100], [-0.20, 0.086], [-0.15, 0.072], [-0.085, 0.066],
+                   [0.085, 0.066], [0.15, 0.072], [0.20, 0.086], [0.25, 0.100], [0.305, 0.096]]
+  window_z: [0.090, 0.215]   # [SPLAT 近似] 窗口上下沿（中间上梁 0.215–0.232，下梁 0.066–0.090）
+
+bolster:                     # 中央横梁：两块竖板 + 顶板，横跨两侧架之间
+  top_plate: {x: [-0.085, 0.086], z: [0.246, 0.262]}       # [SPLAT] z>0.235 的 x 范围；顶面 0.262（含螺栓最高 0.266）
+  web_x: [-0.080, 0.075]     # [SPLAT] x 直方图两个峰
+  web_thickness: 0.012       # [PLACEHOLDER]
+  web_z: [0.064, 0.246]      # [SPLAT]
+  half_span_y: 0.444         # 到侧架内侧面
+
+electronics_box:             # +Y 侧架内侧的绿色盒子
+  x: [-0.074, 0.073]         # [SPLAT]
+  y: [0.380, 0.427]          # [SPLAT]
+  z: [0.093, 0.201]          # [SPLAT]

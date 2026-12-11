@@ -1,0 +1,61 @@
+{
+  "source": "assets/source/projectroom/gs.usdc",
+  "source_sha256": "224d1b42b6823ac68282914e66fbf6957a7c94d6c06be08d370e9ed88746b8fb",
+  "kind": "cart_only",
+  "hollow_cart": [
+    {
+      "name": "above_rails",
+      "min": [
+        -1.052,
+        -2.024,
+        0.334
+      ],
+      "max": [
+        -0.254,
+        -1.05,
+        0.7
+      ]
+    },
+    {
+      "name": "wheel_contact",
+      "min": [
+        -1.052,
+        -2.024,
+        0.2
+      ],
+      "max": [
+        -0.254,
+        -1.05,
+        0.334
+      ],
+      "only_color": "red"
+    }
+  ],
+  "colors": {
+    "red": {
+      "r_min": 0.4,
+      "g_max": 0.28,
+      "b_max": 0.28
+    }
+  },
+  "cart_origin_in_room": [
+    -0.653,
+    -1.543,
+    0.317
+  ],
+  "output": "assets/lab/projectroom_gs_cart_only.usdc",
+  "count": 12473,
+  "source_count": 1008803,
+  "extent": [
+    [
+      -0.39559999108314514,
+      -0.4797999858856201,
+      -0.11649999767541885
+    ],
+    [
+      0.39570000767707825,
+      0.4921000003814697,
+      0.2809000015258789
+    ]
+  ]
+}

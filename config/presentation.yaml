@@ -1,0 +1,34 @@
+# Presentation (audience) camera for the live dashboard. Independent of the inspection sensors:
+# it is a separate USD camera (/World/Presentation/camera) and never moves a sensor frame.
+# Poses are in the world (= portal) frame: origin = portal section x track centreline, z = 0 rail top, +X travel, +Y left. m.
+# A preset is either fixed (eye, target) or follows the cart (eye/target offsets added to the cart position).
+
+camera_path: /World/Presentation/camera
+resolution: [1280, 720]
+horizontal_aperture_mm: 20.955
+clipping_range_m: [0.02, 60.0]
+jpeg_quality: 80
+default_preset: overview
+
+presets:
+  overview:
+    label: 总览
+    eye: [2.0, 1.8, 1.45]
+    target: [-0.15, -0.05, 0.25]
+    focal_mm: 12.0
+  trackside:
+    label: 轨旁
+    eye: [-0.95, 1.75, 0.5]
+    target: [-0.15, -0.05, 0.25]
+    focal_mm: 12.0
+  portal_closeup:
+    label: 门架近景
+    eye: [1.35, 0.45, 0.85]
+    target: [0.0, -0.05, 0.45]
+    focal_mm: 14.0
+  cart_follow:
+    label: 跟随小车
+    follow_cart: true
+    eye: [-0.55, 1.25, 0.85]      # offsets from the cart origin (mid-axle, rail top)
+    target: [0.15, 0.0, 0.15]
+    focal_mm: 14.0

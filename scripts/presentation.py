@@ -1,0 +1,53 @@
+"""Presentation (audience) camera: presets from config/presentation.yaml, look-at poses for a USD camera.
+Shared by scripts/scene.py (creates the camera) and scripts/live_sim.py (moves it). Needs pxr."""
+from __future__ import annotations
+
+import math
+
+import numpy as np
+from pxr import Gf, UsdGeom
+
+
+def look_at_matrix(eye, target, up=(0.0, 0.0, 1.0)) -> Gf.Matrix4d:
+    """USD camera looks along -Z with +Y up; row-vector matrix (rows = camera axes in world, last row = eye)."""
+    eye, target, up = (np.asarray(v, float) for v in (eye, target, up))
+    f = target - eye
+    f /= np.linalg.norm(f)
+    right = np.cross(f, up)
+    if np.linalg.norm(right) < 1e-9:                    # looking straight up/down
+        right = np.cross(f, (1.0, 0.0, 0.0))
+    right /= np.linalg.norm(right)
+    cam_up = np.cross(right, f)
+    return Gf.Matrix4d(*right, 0, *cam_up, 0, *(-f), 0, *eye, 1)
+
+
+def preset_pose(cfg: dict, name: str, cart_x: float = 0.0):
+    p = cfg["presets"][name]
+    off = np.array([cart_x, 0.0, 0.0]) if p.get("follow_cart") else np.zeros(3)
+    return np.asarray(p["eye"], float) + off, np.asarray(p["target"], float) + off, float(p["focal_mm"])
+
+
+def define_camera(stage, cfg: dict) -> UsdGeom.Camera:
+    path = cfg["camera_path"]
+    UsdGeom.Xform.Define(stage, path.rsplit("/", 1)[0])
+    cam = UsdGeom.Camera.Define(stage, path)
+    w, h = cfg["resolution"]
+    ha = float(cfg["horizontal_aperture_mm"])
+    cam.CreateHorizontalApertureAttr(ha)
+    cam.CreateVerticalApertureAttr(ha * h / w)
+    cam.CreateClippingRangeAttr(Gf.Vec2f(*cfg["clipping_range_m"]))
+    cam.CreateProjectionAttr(UsdGeom.Tokens.perspective)
+    cam.AddTransformOp()
+    set_pose(cam, cfg, cfg["default_preset"], 0.0)
+    return cam
+
+
+def set_pose(cam: UsdGeom.Camera, cfg: dict, preset: str, cart_x: float):
+    eye, target, focal = preset_pose(cfg, preset, cart_x)
+    ops = UsdGeom.Xformable(cam.GetPrim()).GetOrderedXformOps()
+    ops[0].Set(look_at_matrix(eye, target))
+    cam.GetFocalLengthAttr().Set(focal)
+
+
+def hfov_deg(cfg: dict, focal_mm: float) -> float:
+    return math.degrees(2 * math.atan(cfg["horizontal_aperture_mm"] / 2 / focal_mm))

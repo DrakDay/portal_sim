@@ -1,0 +1,57 @@
+# Lab room (NuRec / 3DGS of the real test bed) — measurements, registration and edit parameters
+# 坐标：本文件里的 room_* 数值都在 splat 房间坐标系（Z 上，米，地面 z≈0，轨道沿 X）。
+# 来源标记：
+#   [SPLAT]  从 gs.usdc 的 splat 中心点测量（测量用的探索脚本和中间数据已于 2026-12-11 删除）
+#            精度：浅色、纹理好的部位约 ±1–2 cm；黑色立柱约 ±3 cm
+#   [PROXY]  同事手工碰撞代理 Projectroom_collision.usdc（manifest 未列出，非独立证据）
+#   [CHOICE] 编辑/配准用的人为选择
+
+source:
+  dir: assets/source/projectroom
+  scene: scene.usda
+  gaussians: gs.usdc
+  cameras: cameras.usda
+  collision_proxy: Projectroom_collision.usdc
+  scale_check: "ceiling tile grid 0.6100/0.6103 m vs 2 ft 0.6096 m -> metric, scale error ~0.1%"
+
+measured:                     # [SPLAT]
+  floor_z: 0.0
+  rail_plus_y:  {center_y: -1.139, top_z: 0.324, width: 0.079, x: [-1.24, 1.32]}
+  rail_minus_y: {center_y: -1.946, top_z: 0.309, width: 0.073, x: [-1.22, 1.16]}
+  rail_top_z: 0.317           # 两根轨面平均（两轨相差 1.5 cm，可能是真实超高也可能是重建误差）
+  gauge_center_to_center: 0.807
+  track_center_y: -1.543
+  usable_rail_x: [-1.22, 1.16]   # 两根轨道共同覆盖段，长 2.38 m
+  portal:
+    x: 0.008
+    pillar_inner_y: {plus_y: -0.710, minus_y: -2.426}
+    inner_width: 1.716
+    beam_underside_z: 1.401
+    beam_top_z: 1.450
+    arch_corner: {radius: 0.505, center_minus_y_side: [-1.967, 0.917], meets_pillar_z: 1.128}   # 只拟合了 -Y 侧，+Y 侧按对称
+    pillar_attachments: {inner_y: {plus_y: -0.815, minus_y: -2.311}, z: [0.33, 0.66]}           # 立柱上内伸的盒子（疑似现有传感器支架）
+    center_device: {y: -1.529, bottom_z: 1.252}   # 横梁中央下挂设备（疑似顶部相机）
+  cart:
+    top_z: 0.583
+    x: [-1.022, -0.284]        # 含车轮
+    y: [-1.994, -1.080]
+
+registration:                 # 仿真门架坐标系（原点=门架中心线与轨道中心线交点，z=0 轨面）在房间坐标系中的位置
+  origin_in_room: [0.008, -1.543, 0.317]   # [CHOICE] = (portal.x, track_center_y, rail_top_z)
+  yaw_deg: 0.0                # 房间轨道沿 X；仿真 +X 行进方向暂定与房间 +X 相同（真实行进方向未知）
+  cart_x_in_portal_frame: -0.661           # 房间里小车中心 x(-0.653) 减门架 x
+
+cart_display:                 # splat 小车（只用于显示），由 hollow_cart.boxes 选中的 Gaussian 提取
+  output: assets/lab/projectroom_gs_cart_only.usdc       # 由 scripts/gs_edit.py 生成（scene.py 自动检查是否过期）
+  # 局部坐标原点 = 代理小车 Xform 原点在房间中的位置
+  #   = registration.origin_in_room + [cart_x_in_portal_frame, 0, 0] = (-0.653, -1.543, 0.317)
+
+hollow_cart:                  # [CHOICE] 挖空小车用的包围盒（房间坐标），由 measured.cart 外扩 margin 得到
+  margin: 0.03
+  output: assets/lab/projectroom_gs_cart_removed.usdc    # 由 scripts/gs_edit.py 生成
+  boxes:
+    - {name: above_rails, min: [-1.052, -2.024, 0.334], max: [-0.254, -1.050, 0.700]}   # z_min = 较高轨面 + 1 cm
+    - {name: wheel_contact, min: [-1.052, -2.024, 0.200], max: [-0.254, -1.050, 0.334],
+       only_color: red}     # 轨面附近只取红色（车轮）Gaussian，钢轨/枕木/道砟碎片留在房间（v1 用整块 + 保留轨头带，会把轨面碎片带进小车）
+  colors:                   # DC 颜色 = clip(0.5 + 0.28209479 * SH_0)
+    red: {r_min: 0.40, g_max: 0.28, b_max: 0.28}
