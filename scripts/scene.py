@@ -41,6 +41,8 @@ ap.add_argument("--preview-scale", type=float, default=0.5, help="preview resolu
 ap.add_argument("--rt-subframes", type=int, default=16)
 ap.add_argument("--warmup-updates", type=int, default=60, help="app updates after opening the stage")
 ap.add_argument("--max-render-attempts", type=int, default=8, help="re-render until expected classes appear")
+ap.add_argument("--splat-max-renders", type=int, default=200,
+                help="display pass: cheap renders allowed for the splat to stream in before giving up (observed ~30-40)")
 args, _unknown = ap.parse_known_args()
 
 from isaacsim import SimulationApp  # noqa: E402
@@ -578,8 +580,9 @@ def preview(sensors):
         a_sem.attach(rp)
         for _ in range(10):
             simulation_app.update()
-        for attempt in range(1, args.max_render_attempts + 1):   # splats stream in asynchronously
-            rep.orchestrator.step(rt_subframes=args.rt_subframes)
+
+        def grab(subframes):
+            rep.orchestrator.step(rt_subframes=subframes)
             img = np.asarray(a_rgb.get_data())[..., :3].astype(np.uint8)
             sem = a_sem.get_data()
             ids, lab = np.asarray(sem["data"]), sem["info"]["idToLabels"]
@@ -587,8 +590,17 @@ def preview(sensors):
             for k, v in lab.items():
                 name = v.get("class", str(v)) if isinstance(v, dict) else str(v)
                 frac[name] = round(float((ids == int(k)).mean()), 4)
+            return img, frac
+
+        # splats stream in asynchronously after a pass switch: cheap renders until the expected classes appear,
+        # then one full-quality render for the saved preview
+        budget = args.splat_max_renders if pass_name == "display" else args.max_render_attempts
+        for attempt in range(1, budget + 1):
+            img, frac = grab(1 if pass_name == "display" else args.rt_subframes)
             if all(frac.get(c, 0) > 0 for c in expect[(pass_name, cam)]):
                 break
+        if pass_name == "display":
+            img, frac = grab(args.rt_subframes)
         fn = out_dir / f"{pass_name}_{cam}.png"
         Image.fromarray(img).save(fn)
         anomalies = []
@@ -617,7 +629,7 @@ def preview(sensors):
     # warm-up: after the pass switch the splat streams in over several renders; wait for it with a preset that sees the cart
     warm = min(pc["presets"], key=lambda n: np.linalg.norm(np.subtract(pc["presets"][n]["eye"], pc["presets"][n]["target"])))
     presentation.set_pose(cam, pc, warm, P["cart"]["motion"]["start_x"])
-    for warm_n in range(1, 4 * args.max_render_attempts + 1):
+    for warm_n in range(1, args.splat_max_renders + 1):
         rep.orchestrator.step(rt_subframes=1)
         sem = a_sem.get_data()
         lab = {int(k): (v.get("class") if isinstance(v, dict) else str(v)) for k, v in sem["info"]["idToLabels"].items()}
@@ -628,14 +640,18 @@ def preview(sensors):
         presentation.set_pose(cam, pc, name, P["cart"]["motion"]["start_x"])
         for _ in range(5):
             simulation_app.update()
-        for attempt in range(1, args.max_render_attempts + 1):     # the splat re-streams after the pass switch
-            rep.orchestrator.step(rt_subframes=args.rt_subframes)
+        def grab_p(subframes):
+            rep.orchestrator.step(rt_subframes=subframes)
             img = np.asarray(a_rgb.get_data())[..., :3].astype(np.uint8)
             sem = a_sem.get_data()
             lab = {int(k): (v.get("class") if isinstance(v, dict) else str(v)) for k, v in sem["info"]["idToLabels"].items()}
-            frac = float(np.isin(np.asarray(sem["data"]), [k for k, v in lab.items() if v == "display_cart"]).mean())
-            if frac > 0.01:
+            return img, float(np.isin(np.asarray(sem["data"]), [k for k, v in lab.items() if v == "display_cart"]).mean())
+
+        for attempt in range(1, args.splat_max_renders + 1):     # the splat re-streams after a camera move
+            img, frac = grab_p(1)
+            if frac > 0:                                           # loaded; the < 1 % check below is a framing check
                 break
+        img, frac = grab_p(args.rt_subframes)
         fn = out_dir / f"presentation_{name}.png"
         Image.fromarray(img).save(fn)
         anomalies = ([] if frac > 0.01 else ["cart (display_cart) < 1 % of the frame"]) + (["black frame"] if img.mean() < 3 else [])

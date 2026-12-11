@@ -461,10 +461,196 @@
     "presentation": "config/presentation.yaml"
   },
   "config_sha256": {
-    "portal": "8fca4517f49f415285e0bb3789cd7fd99c70411662e7769511dfcaeaab0963d4",
-    "sensors": "07d1e44e779288a95d47cc0b568fbad237e298a429201171dd6252302ff75ebc",
-    "cart_model": "7cc73fd0e07668b610fadb1da9d06057493c594bb72da60afb512f9bb53d0f29",
-    "lab_room": "71eb98ad79e526396d3a83e750a1c1b4b5ad4fd6e65961238bf50969dff9705e",
+    "portal": "259fd11a17acda71dcb686a6bb5509cf83d84efe8819c96fb3c34edd8163bb92",
+    "sensors": "c3a2df0ca3954bc4dd3dd73500f7c99df65ddd279a9c210b06a015d8eca13858",
+    "cart_model": "a7e8c7423f47dc3a64f17bfb15f7f823bd50f1c37d1cfb9566e0a9a275239ac1",
+    "lab_room": "40141c38de1112972d468e8a715685ff4bb23125792004450ac7f3239d28c1da",
     "presentation": "756db18687207ff2413d3c887d7841b054f16ebb569e607b407c0c40de074368"
-  }
+  },
+  "preview": [
+    {
+      "pass_": "display",
+      "camera": "rgb_top",
+      "frames": 1,
+      "render_attempts": 40,
+      "sim_time": [
+        0.0,
+        0.0
+      ],
+      "resolution": [
+        1920,
+        1080
+      ],
+      "mean": 158.9,
+      "classes": {
+        "BACKGROUND": 0.0772,
+        "UNLABELLED": 0.6318,
+        "display_cart": 0.291
+      },
+      "anomalies": [],
+      "png": "preview\\scene\\display_rgb_top.png"
+    },
+    {
+      "pass_": "test",
+      "camera": "rgb_top",
+      "frames": 1,
+      "render_attempts": 1,
+      "sim_time": [
+        0.0,
+        0.0
+      ],
+      "resolution": [
+        1920,
+        1080
+      ],
+      "mean": 193.7,
+      "classes": {
+        "BACKGROUND": 0.0,
+        "UNLABELLED": 0.6316,
+        "body": 0.1661,
+        "rail": 0.0526,
+        "portal": 0.0103,
+        "wheel": 0.1092,
+        "axle": 0.0302
+      },
+      "anomalies": [],
+      "png": "preview\\scene\\test_rgb_top.png"
+    },
+    {
+      "pass_": "test",
+      "camera": "thermal_left",
+      "frames": 1,
+      "render_attempts": 1,
+      "sim_time": [
+        0.0,
+        0.0
+      ],
+      "resolution": [
+        320,
+        240
+      ],
+      "mean": 195.1,
+      "classes": {
+        "BACKGROUND": 0.0,
+        "UNLABELLED": 0.0285,
+        "body": 0.2783,
+        "rail": 0.172,
+        "room": 0.3577,
+        "portal": 0.0047,
+        "wheel": 0.1392,
+        "bearing": 0.0194,
+        "axle": 0.0001
+      },
+      "anomalies": [],
+      "png": "preview\\scene\\test_thermal_left.png"
+    },
+    {
+      "pass_": "test",
+      "camera": "thermal_right",
+      "frames": 1,
+      "render_attempts": 1,
+      "sim_time": [
+        0.0,
+        0.0
+      ],
+      "resolution": [
+        320,
+        240
+      ],
+      "mean": 155.4,
+      "classes": {
+        "BACKGROUND": 0.0,
+        "UNLABELLED": 0.0242,
+        "body": 0.1831,
+        "rail": 0.1916,
+        "room": 0.4227,
+        "portal": 0.0062,
+        "wheel": 0.1524,
+        "bearing": 0.0197,
+        "axle": 0.0001
+      },
+      "anomalies": [],
+      "png": "preview\\scene\\test_thermal_right.png"
+    },
+    {
+      "pass_": "display",
+      "camera": "presentation:overview",
+      "frames": 1,
+      "sim_time": [
+        0.0,
+        0.0
+      ],
+      "resolution": [
+        640,
+        360
+      ],
+      "mean": 166.7,
+      "classes": {
+        "display_cart": 0.0216
+      },
+      "anomalies": [],
+      "render_attempts": 1,
+      "png": "preview\\scene\\presentation_overview.png"
+    },
+    {
+      "pass_": "display",
+      "camera": "presentation:trackside",
+      "frames": 1,
+      "sim_time": [
+        0.0,
+        0.0
+      ],
+      "resolution": [
+        640,
+        360
+      ],
+      "mean": 158.3,
+      "classes": {
+        "display_cart": 0.0411
+      },
+      "anomalies": [],
+      "render_attempts": 1,
+      "png": "preview\\scene\\presentation_trackside.png"
+    },
+    {
+      "pass_": "display",
+      "camera": "presentation:portal_closeup",
+      "frames": 1,
+      "sim_time": [
+        0.0,
+        0.0
+      ],
+      "resolution": [
+        640,
+        360
+      ],
+      "mean": 153.8,
+      "classes": {
+        "display_cart": 0.1055
+      },
+      "anomalies": [],
+      "render_attempts": 1,
+      "png": "preview\\scene\\presentation_portal_closeup.png"
+    },
+    {
+      "pass_": "display",
+      "camera": "presentation:cart_follow",
+      "frames": 1,
+      "sim_time": [
+        0.0,
+        0.0
+      ],
+      "resolution": [
+        640,
+        360
+      ],
+      "mean": 146.8,
+      "classes": {
+        "display_cart": 0.1273
+      },
+      "anomalies": [],
+      "render_attempts": 1,
+      "png": "preview\\scene\\presentation_cart_follow.png"
+    }
+  ]
 }
