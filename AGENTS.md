@@ -31,3 +31,18 @@ Claude Code and Codex use this file as their common project workflow. Claude Cod
 Update only affected documents. After development, refresh the handoff with changed paths, observed results and a concrete next step. For read-only tasks, report findings without editing. Before writing a handoff, recheck the current file and preserve newer entries. Record unresolved conflicts rather than silently changing measurements or promoting plans to completed work.
 
 Both tools must access the same current files. Separate clones and branches require the relevant code, configuration and documentation changes to be transferred together. Do not rely on private chat memory. Do not commit, push or publish unless requested.
+
+
+## Agent Collaboration and Review Policy
+
+- Do not perform full-repository reviews unless explicitly requested.
+- Review only the Git diff, affected modules, and relevant dependencies.
+- Do not repeat reviews already completed by another agent unless material changes invalidate the previous review.
+- Prefer deterministic automated tests over LLM-based verification.
+- Assign only one independent reviewer per standard implementation task.
+- Require multi-model reviews only for high-risk architectural changes, security issues, or critical algorithms.
+- Limit automated AI review and revision to two rounds. Escalate unresolved issues to the human operator.
+- Report only actionable findings with severity, file location, evidence, and recommended fixes.
+- Share structured task summaries instead of complete conversation histories.
+- Do not introduce unrelated refactoring during code review.
+- Stop when the acceptance criteria are satisfied.
