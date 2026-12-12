@@ -8,7 +8,6 @@ subframes: 8
 # difference = 与空场景渲染差 > mask_threshold（背景是穹顶光颜色，浅色板面与背景同色时会漏，随灯光变化）
 mask_source: depth
 mask_threshold: 8
-seed: 42
 # 参考 3DGS 中的非小车残留（cart-only 选区带进来的钢轨锈色点等），对比时在会话层把其不透明度覆盖为 0；
 # 源文件不改。判据只用 cart_model.yaml 的几何包络，不用"离 mesh 的距离"（否则未建模的真实部件也会被删，IoU 虚高）。
 reference_debris:

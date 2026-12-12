@@ -1,0 +1,95 @@
+{
+  "sensors": {
+    "rgb_top": {
+      "frame_id": "portal/rgb_top",
+      "origin": [
+        0.0,
+        0.0,
+        0.935
+      ],
+      "rpy_deg": [
+        0.0,
+        90.0,
+        0.0
+      ]
+    },
+    "lidar_left": {
+      "frame_id": "portal/lidar_left",
+      "origin": [
+        0.0,
+        0.7895,
+        0.338
+      ],
+      "rpy_deg": [
+        0.0,
+        0.0,
+        -90.0
+      ]
+    },
+    "lidar_right": {
+      "frame_id": "portal/lidar_right",
+      "origin": [
+        0.0,
+        -0.8395,
+        0.298
+      ],
+      "rpy_deg": [
+        0.0,
+        0.0,
+        90.0
+      ]
+    },
+    "thermal_left": {
+      "frame_id": "portal/thermal_left",
+      "origin": [
+        0.0,
+        0.713,
+        0.173
+      ],
+      "rpy_deg": [
+        0.0,
+        0.0,
+        -90.0
+      ]
+    },
+    "thermal_right": {
+      "frame_id": "portal/thermal_right",
+      "origin": [
+        0.0,
+        -0.763,
+        0.193
+      ],
+      "rpy_deg": [
+        0.0,
+        0.0,
+        90.0
+      ]
+    },
+    "acoustic_left": {
+      "frame_id": "portal/acoustic_left",
+      "origin": [
+        -0.16,
+        0.793,
+        0.093
+      ],
+      "rpy_deg": [
+        0.0,
+        0.0,
+        -90.0
+      ]
+    },
+    "acoustic_right": {
+      "frame_id": "portal/acoustic_right",
+      "origin": [
+        -0.16,
+        -0.843,
+        0.093
+      ],
+      "rpy_deg": [
+        0.0,
+        0.0,
+        90.0
+      ]
+    }
+  }
+}

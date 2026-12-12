@@ -29,7 +29,6 @@ import argparse
 import hashlib
 import json
 import math
-import os
 import sys
 from pathlib import Path
 
@@ -46,22 +45,31 @@ ap.add_argument("--rt-subframes", type=int, default=16)
 ap.add_argument("--warmup-updates", type=int, default=60, help="app updates after opening the stage")
 args, _unknown = ap.parse_known_args()
 
+sys.path.insert(0, str(ROOT))
+from portal_core.config import check_scene_calibration, display_path, load_config, load_scene_calibration, relative_asset_path  # noqa: E402
+
+APP_CONFIG = load_config()
+CFG = APP_CONFIG.as_dict()
+RESOURCES = APP_CONFIG.resources
+CFG_NAMES = ('portal', 'sensors', 'cart_model', 'lab_room', 'presentation')
+BASELINE = load_scene_calibration(ROOT)
+P, S, CM, LAB = CFG["portal"], CFG["sensors"], CFG["cart_model"], CFG["lab_room"]
+OUT = RESOURCES.writable(P["scene"]["output"])
+RESOURCES.writable(OUT.with_suffix('.json'))
+if args.rebuild_cart:
+    RESOURCES.writable(P["cart"]["asset"])
+
 from isaacsim import SimulationApp  # noqa: E402
 
 simulation_app = SimulationApp({"headless": True})
 
 import numpy as np  # noqa: E402
-import yaml  # noqa: E402
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdSemantics, UsdShade, Vt  # noqa: E402
 
 sys.path.insert(0, str(ROOT / "sim"))
 import gs_edit  # noqa: E402
 import presentation  # noqa: E402
 
-CFG_FILES = {k: ROOT / "config" / f"{k}.yaml" for k in ("portal", "sensors", "cart_model", "lab_room", "presentation")}
-CFG = {k: yaml.safe_load(p.read_text(encoding="utf-8")) for k, p in CFG_FILES.items()}
-P, S, CM, LAB = CFG["portal"], CFG["sensors"], CFG["cart_model"], CFG["lab_room"]
-OUT = ROOT / P["scene"]["output"]
 SIDES = (("left", 1), ("right", -1))
 
 # cosmetic display colours only (no physical meaning)
@@ -197,7 +205,7 @@ def extrude(stage, path, outline, axis, c0, thickness, color, cls):
 
 
 def rel(target: Path) -> str:
-    return "./" + os.path.relpath(target, OUT.parent).replace("\\", "/")
+    return relative_asset_path(target, OUT.parent)
 
 
 # ============================================================ scene parts
@@ -216,7 +224,7 @@ def build_ground_and_rails(stage):
     xform(stage, "/World/Rails")
     if sc["ground"]:
         xform(stage, "/World/Ground")
-    room = sc.get("room_box")
+    room = sc["room_box"]
     if sc["ground"]:
         t = sc["ground_thickness"]
         if room:                                   # floor covers the room footprint
@@ -236,7 +244,7 @@ def build_ground_and_rails(stage):
                               ("wall_y_max", (cx, y1r + w / 2, gz + h / 2), (x1r - x0r, w, h)),
                               ("ceiling", (cx, cy, zc + w / 2), (x1r - x0r, y1r - y0r, w))):
             cube(stage, f"/World/Room/{name}", c, size, wall_col, "room")
-        lt = room.get("light")
+        lt = room["light"]
         if lt:                                     # the closed room blocks the dome / sun: ceiling light inside
             sl = UsdLux.SphereLight.Define(stage, "/World/Room/ceiling_light")
             sl.CreateRadiusAttr(float(lt["radius"]))
@@ -244,7 +252,7 @@ def build_ground_and_rails(stage):
             sl.AddTranslateOp().Set(Gf.Vec3d(*map(float, lt["position"])))
     x0, x1 = r["x_range"]
     for side, sgn in SIDES:
-        profile=r.get('profile')
+        profile=r['profile']
         if profile:
             head=r['head_width']/2; foot=profile['foot_width']/2; web=profile['web_width']/2
             h=r['height']; ht=profile['head_thickness']; ft=profile['foot_thickness']; yc=sgn*r['gauge']/2
@@ -345,7 +353,7 @@ def build_test_cart(stage, root="/World/Cart/test"):
 
 def cart_source_hashes() -> dict:
     """Inputs that define the generated cart; stored in the frozen asset to detect drift."""
-    files = {"cart_model.yaml": CFG_FILES["cart_model"], "cart_refinement.py": ROOT / "sim/cart_refinement.py"}
+    files = {"cart_model.yaml": APP_CONFIG.files["cart_model"], "cart_refinement.py": ROOT / "sim/cart_refinement.py"}
     # Line endings normalised: git checkouts may switch CRLF/LF without changing content.
     return {k: hashlib.sha256(p.read_bytes().replace(b"\r\n", b"\n")).hexdigest()[:16] for k, p in files.items()}
 
@@ -356,7 +364,7 @@ def build_cart(stage):
     cart.GetPrim().SetCustomDataByKey("portal_sim:note", "kinematic cart; move by setting xformOp:translate x")
     if args.rebuild_cart:
         build_test_cart(stage)
-        if CM.get('reconstruction', {}).get('enabled'):
+        if CM['reconstruction']['enabled']:
             import cart_refinement
             cart_refinement.refine(stage, sys.modules[__name__], CM)
         return "generated"
@@ -390,7 +398,7 @@ def build_environment(stage):
     env.AddRotateZOp().Set(-float(reg["yaw_deg"]))
     env.AddTranslateOp().Set(Gf.Vec3d(*(-np.array(reg["origin_in_room"], float)).tolist()))
     room = stage.DefinePrim("/World/Environment/room", "Xform")
-    room.GetReferences().AddReference(rel(ROOT / LAB.get("background_cleanup", LAB["hollow_cart"])["output"]))
+    room.GetReferences().AddReference(rel(ROOT / LAB["background_cleanup"]["output"]))
     src = ROOT / LAB["source"]["dir"]
     cams = stage.DefinePrim("/World/Environment/ReferenceCameras", "Scope")
     cams.GetReferences().AddReference(rel(src / LAB["source"]["cameras"]))
@@ -452,11 +460,13 @@ def build_sensors(stage):
     for kind in ("lidar", "thermal", "acoustic"):
         cfg = S[kind]
         for side, sgn in SIDES:
+            if side not in cfg["sides"]:
+                continue
             rr, pp, yy = cfg["rpy_deg"]
             rpy = (rr, pp, yy) if side == "left" else (rr, pp, -yy)
             mz = cfg["mount_z"][side] if isinstance(cfg["mount_z"], dict) else cfg["mount_z"]
             center = np.array([0.0, yi[side] - sgn * (standoff + cfg["size_xyz"][0] / 2), mz])
-            off = np.array(cfg.get("bracket_offset_xyz", [0, 0, 0]), float)
+            off = np.array(cfg["bracket_offset_xyz"], float)
             if side == "right":
                 off[1] = -off[1]          # mirror the bracket so both sides move the same way in world X
             center = center + rotmat_rpy_deg(*rpy) @ off
@@ -526,11 +536,11 @@ def clearance_report(stage, sensors):
 # ============================================================ build
 def build():
     print("[gs] derived splat files")
-    gs_summary = gs_edit.ensure_derived(ROOT, LAB, force=args.rebuild_gs) if P["scene"]["room_splat"] else {}
+    gs_summary = gs_edit.ensure_derived(ROOT, LAB, force=args.rebuild_gs, resources=RESOURCES) if P["scene"]["room_splat"] else {}
     room_proxy = None
-    if P["scene"]["room_splat"] and LAB.get("lidar_room_proxy"):
+    if P["scene"]["room_splat"] and LAB["lidar_room_proxy"] is not None:
         import room_proxy as rp
-        room_proxy = rp.build(ROOT, LAB)
+        room_proxy = rp.build(ROOT, LAB, resources=RESOURCES)
     for k in ("hollow_cart", "cart_display"):
         if not (ROOT / LAB[k]["output"]).exists():
             raise FileNotFoundError(ROOT / LAB[k]["output"])
@@ -566,31 +576,26 @@ def build():
         rp_prim = stage.DefinePrim("/World/LidarProxy/room", "Xform")
         rp_prim.GetReferences().AddReference(rel(ROOT / LAB["lidar_room_proxy"]["output"]))
         rp_prim.SetCustomDataByKey("portal_sim:note", "LiDAR-only room proxy from the cleaned 3DGS (sim/room_proxy.py)")
-    hidden = hide_for_camera(stage, P["scene"].get("camera_hidden_paths", []))
+    hidden = hide_for_camera(stage, P["scene"]["camera_hidden_paths"])
     print(f"[scene] camera-hidden (LiDAR/collision only) Gprims: {hidden}")
     # audience camera for the live dashboard; not a sensor, visible in every render pass
     presentation.define_camera(stage, CFG["presentation"])
     print(f"[portal] arch meets posts/beam: {arch}")
     report = clearance_report(stage, sensors)
-    baseline = ROOT / 'preview/baseline/scene_metadata.json'
-    if baseline.exists():
-        prior = json.loads(baseline.read_text(encoding='utf-8'))['sensors']
-        for name, sensor in sensors.items():
-            for key in ('frame_id', 'origin', 'rpy_deg'):
-                assert sensor[key] == prior[name][key], (name, key, 'calibration changed')
-    assert len(sensors) == 7
+    check_scene_calibration(sensors, BASELINE)
     assert [p.GetName() for p in stage.GetPrimAtPath('/World/Cart').GetChildren()] == ['test']
     assert not any('Gaussian' in p.GetTypeName() for p in Usd.PrimRange(stage.GetPrimAtPath('/World/Cart')))
-    report['requested_dimensions'] = P.get('requested_measurements', {})
+    report['requested_dimensions'] = P['requested_measurements']
     bbox = np.asarray(report['cart_bbox'])
     report['dimension_error_m'] = {'width': float(bbox[1,1]-bbox[0,1]-P['cart']['width_y']),
         'top_above_rail': float(bbox[1,2]-P['cart']['height']),
-        'overall_vs_requested': float(bbox[1,0]-bbox[0,0]-P.get('requested_measurements',{}).get('overall_length',P['cart']['length_x_with_wheels']))}
+        'overall_vs_requested': float(bbox[1,0]-bbox[0,0]-P['requested_measurements']['overall_length'])}
 
     cart_out = ROOT / P["cart"]["asset"]
+    if cart_mode == "generated":
+        cart_out = RESOURCES.writable(cart_out)
     layer.customLayerData = {"portal_sim:generator": "sim/scene.py",
-                             "portal_sim:config_sha256": {k: hashlib.sha256(p.read_bytes()).hexdigest()[:16]
-                                                          for k, p in CFG_FILES.items()},
+                             "portal_sim:config_sha256": APP_CONFIG.hashes(*CFG_NAMES, length=16),
                              "portal_sim:cart": cart_mode}
     if cart_mode == "generated":
         # Overwrite the frozen cart asset: same component paths and materials as production.
@@ -609,15 +614,15 @@ def build():
         cart_layer.customLayerData = {"portal_sim:generator": "sim/scene.py --rebuild-cart",
                                       "portal_sim:cart_sources": cart_source_hashes()}
         cart_layer.Export(str(cart_out))
-        print(f"[cart] froze generated cart -> {cart_out.relative_to(ROOT)}")
+        print(f"[cart] froze generated cart -> {display_path(cart_out, ROOT)}")
         # The scene references the frozen asset like a normal build, so both modes compose identically.
         stage.RemovePrim("/World/Cart/test")
         stage.DefinePrim("/World/Cart/test").GetReferences().AddReference(rel(cart_out), "/World/Cart/test")
     layer.customLayerData = dict(layer.customLayerData, **{"portal_sim:cart_asset_sha256":
                                                              hashlib.sha256(cart_out.read_bytes()).hexdigest()[:16]})
     layer.Save()
-    print(f"\n[scene] saved {OUT.relative_to(ROOT)}  (single-pass mesh cart + GS laboratory)")
-    return stage, dict(architecture="single_pass", sensors=sensors, clearance=report, gs=gs_summary, arch=arch,
+    print(f"\n[scene] saved {display_path(OUT, ROOT)}  (single-pass mesh cart + GS laboratory)")
+    return stage, dict(architecture=P["scene"]["architecture"], sensors=sensors, clearance=report, gs=gs_summary, arch=arch,
                        cart=dict(mode=cart_mode, asset=P["cart"]["asset"]))
 
 
@@ -625,7 +630,7 @@ def build():
 def preview(sensors):
     import scene_preview
     return scene_preview.render(simulation_app, ROOT, OUT, sensors, CFG["presentation"],
-                                args.preview_scale, args.rt_subframes, args.warmup_updates)
+                                args.preview_scale, args.rt_subframes, args.warmup_updates, resources=RESOURCES)
 
 
 def main():
@@ -635,14 +640,15 @@ def main():
         info["isaac_sim_version"] = [str(v) for v in get_version()]
     except Exception as e:  # noqa: BLE001
         info["isaac_sim_version"] = f"unavailable: {e}"
-    info["config_files"] = {k: str(p.relative_to(ROOT)).replace("\\", "/") for k, p in CFG_FILES.items()}
-    info["config_sha256"] = {k: hashlib.sha256(p.read_bytes()).hexdigest() for k, p in CFG_FILES.items()}
+    info["config_files"] = {k: display_path(APP_CONFIG.files[k], ROOT) for k in APP_CONFIG.hashes(*CFG_NAMES)}
+    info["config_sha256"] = APP_CONFIG.hashes(*CFG_NAMES)
+    info["resolved_config"] = CFG
     if not args.no_preview:
         stage = None
         info["preview"] = preview(info["sensors"])
     side = OUT.with_suffix(".json")
     side.write_text(json.dumps(info, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
-    print(f"[scene] wrote {side.relative_to(ROOT)}")
+    print(f"[scene] wrote {display_path(side, ROOT)}")
 
 
 if __name__ == "__main__":

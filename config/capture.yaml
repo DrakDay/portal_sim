@@ -1,8 +1,7 @@
 # Single Pass 采集计划（M1：仅双 LiDAR）。sim/capture.py 读取；每次运行写入 runs/<pass_id>/manifest.json。
 # 时间：float64 仿真秒，原点 = 时间轴开始播放（t = 0）。LiDAR 时钟与时间轴同原点（2026-12-11 实测：第 k 帧覆盖 [0.1k, 0.1k+0.1] s）。
 
-output_root: runs
-seed: 42                     # M1 无随机项；写入 manifest 以备后续噪声 / 缺陷
+# 输出目录、随机种子及实时传输参数见 runtime.yaml。
 
 pass:
   cart_present: true         # false = 空轨对照（小车在会话层设为不可见；不可见物体 RTX LiDAR 无回波，2026-12-11 实测）
@@ -13,13 +12,7 @@ pass:
   tail_s: 0.3                # 到达 x_end 后继续采集，补完最后一圈扫描
 
 timeline:
-  updates_hz: 60             # 每次 app.update() 推进 1/60 s（2026-12-11 实测）。车位姿由 USD 时间采样给出，渲染按当前时间插值
-
-live:                        # --live：每圈扫描在写盘之外同时推送给实时融合（portal_core.live）
-  host: 127.0.0.1            # 只绑定本机。不要改成 0.0.0.0；也不是 python_server（8226）
-  port: 8765
-  queue_scans: 8             # 每个订阅者的发送队列上限；满了丢最旧的实时消息并计数，录盘不受影响
-  wait_subscriber_s: 30      # 开始推进前等待订阅者连接；超时则不等，照常录制
+  updates_hz: 60             # 每次 app.update() 推进 1/60 s。更新前在会话层显式设置下一步的小车位姿
 
 lidar:
   sides: [left, right]       # 设备参数见 sensors.yaml lidar

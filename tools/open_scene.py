@@ -7,19 +7,22 @@ modified, and the setting is gone when the window closes. Pass --show-proxies to
 """
 from pathlib import Path
 import sys
-import yaml
-from isaacsim import SimulationApp
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from portal_core.config import load_config
+
+SCENE = load_config().portal.scene
+from isaacsim import SimulationApp
 app = SimulationApp({'headless': False})
 from isaacsim.core.experimental.utils.stage import open_stage
 from pxr import Usd, UsdGeom
 import omni.usd
-ok, _ = open_stage(str(ROOT / 'assets/portal_scene.usd'))
+ok, _ = open_stage(str(ROOT / SCENE.output))
 if not ok:
     app.close(exit_code=1)
 if '--show-proxies' not in sys.argv:
     stage = omni.usd.get_context().get_stage()
-    paths = yaml.safe_load((ROOT / 'config/portal.yaml').read_text(encoding='utf-8'))['scene']['camera_hidden_paths']
+    paths = SCENE.camera_hidden_paths
     with Usd.EditContext(stage, stage.GetSessionLayer()):
         for p in paths:
             prim = stage.GetPrimAtPath(p)

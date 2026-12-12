@@ -11,14 +11,17 @@ import time
 
 import numpy as np
 
-from portal_core import LidarProfile, select_points, sensor_to_portal
+from portal_core import select_points, sensor_to_portal
+from portal_core.lidar import resolve_lidar_devices
 from .background import Background, voxel_keys
 
 
 class OnlineLidarFusion:
-    def __init__(self, manifest: dict, lidar_cfg: dict, fusion_cfg: dict, portal_cfg: dict, background: Background | None):
+    def __init__(self, manifest: dict, lidar_cfg: dict, fusion_cfg: dict, portal_cfg: dict, background: Background | None,
+                 *, override_lidar: bool = False):
         self.c = fusion_cfg['lidar_online']
-        self.profiles = {s: LidarProfile.from_config(lidar_cfg, d) for s, d in manifest['devices'].items() if d['kind'] == 'lidar'}
+        self.devices = resolve_lidar_devices(manifest, lidar_cfg, override=override_lidar)
+        self.profiles = {s: d.profile(manifest['devices'][s]) for s, d in self.devices.items()}
         self.T = {s: np.asarray(manifest['calibration'][s]['sensor_to_portal'], float) for s in self.profiles}
         self.bg = background
         cart, env = portal_cfg['cart'], portal_cfg['envelope']
@@ -37,7 +40,6 @@ class OnlineLidarFusion:
         self.acc_rows: list[tuple] = []
         self.model_keys = np.zeros(0, np.int64)         # sorted voxel keys of the accumulated cart model
         self.reg_prev: dict[str, tuple] = {}             # stream -> (time, displacement) of its last registered scan
-        self.c = dict(self.c, scan_rate_hz=float(lidar_cfg['rotation_hz']))
         self.results: list[dict] = []
 
     def _profile(self, xz: np.ndarray) -> np.ndarray:
@@ -123,7 +125,7 @@ class OnlineLidarFusion:
                     tm = float(tf.mean())
                     s_tm = s_last + self.v_est * (tm - t_last) + delta
                     prev = self.reg_prev.get(stream)   # same LiDAR, one scan period earlier (left/right are ms apart)
-                    if prev is not None and tm - prev[0] > 0.5 / self.c['scan_rate_hz']:
+                    if prev is not None and tm - prev[0] > 0.5 / self.devices[stream].values['rotation_hz']:
                         v_reg = (s_tm - prev[1]) / (tm - prev[0])
                         self.v_hist = (self.v_hist + [v_reg])[-self.c['velocity_window_scans']:]
                         self.v_est = float(np.median(self.v_hist))

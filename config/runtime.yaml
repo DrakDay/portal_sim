@@ -1,0 +1,4 @@
+# Explicit project overrides only. RuntimeConfig and LiveConfig define all
+# defaults, including the random seed. PORTAL_SIM_<KEY> overrides YAML values.
+# Use distinct runs_root and output_root when reading shared recordings.
+{}

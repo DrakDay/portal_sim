@@ -17,6 +17,10 @@ from pathlib import Path
 
 import numpy as np
 from pxr import Gf, Sdf, Usd, Vt
+if __package__:
+    from .asset_signatures import gaussian_signatures
+else:
+    from asset_signatures import gaussian_signatures
 
 SH_C0 = 0.28209479177387814          # SH band-0 constant: DC colour = 0.5 + SH_C0 * coeff
 SPLAT_CHILD = "Splats"               # child of the default prim that holds the particle arrays (NuRec export)
@@ -102,7 +106,7 @@ def cart_origin_in_room(lab: dict) -> np.ndarray:
     return np.array(reg["origin_in_room"], float) + np.array([reg["cart_x_in_portal_frame"], 0.0, 0.0])
 
 
-def ensure_derived(root: Path, lab: dict, force: bool = False) -> dict:
+def ensure_derived(root: Path, lab: dict, force: bool = False, *, resources=None) -> dict:
     """Make sure both derived gs files exist and match config/lab_room.yaml. Returns a summary dict."""
     src = root / lab["source"]["dir"] / lab["source"]["gaussians"]
     src_hash = sha256(src)
@@ -111,26 +115,23 @@ def ensure_derived(root: Path, lab: dict, force: bool = False) -> dict:
         "hollow": dict(dst=root / lab["hollow_cart"]["output"], offset=None),
         "cart_only": dict(dst=root / lab["cart_display"]["output"], offset=origin),
     }
-    if lab.get('background_cleanup'):
-        jobs['cleaned'] = dict(dst=root / lab['background_cleanup']['output'], offset=None)
-    expected = {k: dict(source=str(src.relative_to(root)).replace("\\", "/"), source_sha256=src_hash,
-                        kind=k, hollow_cart=lab["hollow_cart"]["boxes"], colors=lab["hollow_cart"]["colors"],
-                        cart_origin_in_room=(origin.round(6).tolist() if k == "cart_only" else None))
-                for k in jobs}
-    if 'cleaned' in jobs:
-        expected['cleaned']['background_cleanup'] = lab['background_cleanup']
-        expected['cleaned']['cleanup_algorithm_version'] = 1
+    jobs['cleaned'] = dict(dst=root / lab['background_cleanup']['output'], offset=None)
+    source = (src.relative_to(root) if src.is_relative_to(root) else src).as_posix()
+    expected = gaussian_signatures(lab, source, src_hash, origin.round(6).tolist())
     summary = {}
     for kind, job in jobs.items():
         dst, side = job["dst"], job["dst"].with_suffix(".json")
+        if resources is not None:
+            resources.writable(dst)
+            resources.writable(side)
         if not force and dst.exists() and side.exists():
             old = json.loads(side.read_text(encoding="utf-8"))
             if {k: old.get(k) for k in expected[kind]} == expected[kind]:
-                print(f"  gs {kind}: up to date ({dst.relative_to(root)}, {old['count']} Gaussians)")
+                print(f"  gs {kind}: up to date ({(dst.relative_to(root) if dst.is_relative_to(root) else dst)}, {old['count']} Gaussians)")
                 summary[kind] = old
                 continue
         assert src.resolve() != dst.resolve(), "refusing to overwrite the source splat"
-        print(f"  gs {kind}: building {dst.relative_to(root)}")
+        print(f"  gs {kind}: building {(dst.relative_to(root) if dst.is_relative_to(root) else dst)}")
         layer, _stage, prim = _open_copy(src, dst)   # keep the stage alive while editing prim
         pos, sh = _read(prim)
         cart = select_cart(pos, sh, lab["hollow_cart"])
@@ -148,7 +149,7 @@ def ensure_derived(root: Path, lab: dict, force: bool = False) -> dict:
         layer.Save()
         if sha256(src) != src_hash:
             raise RuntimeError("source splat changed while editing!")
-        rec = dict(expected[kind], output=str(dst.relative_to(root)).replace("\\", "/"), count=int(keep.sum()),
+        rec = dict(expected[kind], output=str((dst.relative_to(root) if dst.is_relative_to(root) else dst)).replace("\\", "/"), count=int(keep.sum()),
                    source_count=int(len(pos)), extent=[newpos.min(0).round(4).tolist(), newpos.max(0).round(4).tolist()])
         side.write_text(json.dumps(rec, indent=2), encoding="utf-8")
         print(f"    kept {rec['count']} of {len(pos)}; {dst.stat().st_size / 1e6:.1f} MB")

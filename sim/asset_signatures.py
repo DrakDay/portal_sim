@@ -1,0 +1,31 @@
+"""Cache signatures for derived lab assets. These functions need no USD runtime."""
+from __future__ import annotations
+
+import hashlib
+import json
+
+
+def sidecar_boxes(boxes: list[dict]) -> list[dict]:
+    """Omit empty selectors to keep signatures compatible with existing assets."""
+    return [{k: v for k, v in box.items() if v or k not in ('only_color', 'keep_y_bands')} for box in boxes]
+
+
+def gaussian_signatures(lab: dict, source: str, source_sha256: str, cart_origin: list[float]) -> dict:
+    hollow = lab['hollow_cart']
+    expected = {kind: dict(source=source, source_sha256=source_sha256, kind=kind,
+                           hollow_cart=sidecar_boxes(hollow['boxes']), colors=hollow['colors'],
+                           cart_origin_in_room=cart_origin if kind == 'cart_only' else None)
+                for kind in ('hollow', 'cart_only', 'cleaned')}
+    cleanup = lab['background_cleanup']
+    expected['cleaned']['background_cleanup'] = dict(
+        cleanup, boxes=sidecar_boxes(cleanup['boxes']), restored_for_display=sidecar_boxes(cleanup['restored_for_display']))
+    expected['cleaned']['cleanup_algorithm_version'] = 1
+    return expected
+
+
+def room_proxy_signature(lab: dict, source: str, source_size: int, source_mtime: int) -> tuple[dict, str]:
+    cfg = lab['lidar_room_proxy']
+    boxes = {box['name']: box for box in sidecar_boxes(lab['background_cleanup']['restored_for_display'])}
+    signature = dict(source=source, source_size=source_size, source_mtime=source_mtime, params=cfg,
+                     boxes={name: boxes[name] for name in cfg['exclude_boxes']}, registration=lab['registration'], version=2)
+    return signature, hashlib.sha256(json.dumps(signature, sort_keys=True).encode()).hexdigest()

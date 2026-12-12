@@ -93,14 +93,11 @@ lidar:                      # Ouster OS0-64
   min_range_m: 0.0          # [CHOICE 用户 2026-12-11] REV8 配置为 0.0 m（规格表 v4.0）；读取时按此过滤。REV7 时为 0.5
   range_precision_m: {REV7: [0.008, 0.04], REV8: [0.0025, 0.015]}  # [DATASHEET] 1σ，>1 m，1024@10Hz
   range_accuracy_m: {REV7: 0.025, REV8: 0.0125}                     # [DATASHEET] Lambertian 目标
-  # 测距噪声（采集时加入，固定随机种子 capture.yaml seed）：REV8 规格表 v4.0 精度曲线，1σ，>1 m 有效，近处沿用
+  # 测距噪声（采集时加入，固定随机种子 runtime.yaml seed）：REV8 规格表 v4.0 精度曲线，1σ，>1 m 有效，近处沿用
   #   90 % 反射率平直 0.25 cm；10 % 反射率 15 m 后上升到 35 m 处 1.5 cm。反射率未知，按 σ(r) = near + (far-near)·max(0,(r-knee)/(35-knee))²
   range_noise: {sigma_near_m: 0.0025, sigma_far_m: 0.015, knee_m: 15.0, far_m: 35.0}
   sim_min_range_m: 0.02     # 仿真录制下限：REV8 0 m 的仿真近似（RTX 参数需 > 0）；自身外壳由采集脚本隐藏
-  sim_attribute_overrides:  # 覆盖 Isaac OS0 资产的 RTX 参数（资产原值写进 manifest）
-    "omni:sensor:Core:nearRangeM": 0.02           # 资产 0.5 -> sim_min_range_m（REV8 0 m）
-    "omni:sensor:Core:minDistBetweenEchosM": 0.02 # 资产 0.4。这个参数实际也在截断近距离（实测最近点被卡在 0.40 m）；
-                                                  #   2026-12-11 先改 0.3，REV8 0 m 决定后改 0.02
+  # RTX nearRangeM 和 minDistBetweenEchosM 均从 sim_min_range_m 派生。
   aux_output_level: FULL    # FULL：每点带 objId（经 StableIdMap 映射到 prim 路径），用于区分代理 mesh / GS / 小车回波
 
 acoustic:                   # 被动麦克风阵列（声学相机），型号待定

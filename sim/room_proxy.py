@@ -6,12 +6,15 @@ source hash and parameters; regenerated only when they change. Needs pxr (run in
 """
 from __future__ import annotations
 
-import hashlib
 import json
 from pathlib import Path
 
 import numpy as np
 from scipy.ndimage import gaussian_filter, label
+if __package__:
+    from .asset_signatures import room_proxy_signature
+else:
+    from asset_signatures import room_proxy_signature
 
 
 def surface_nets(field: np.ndarray, iso: float, origin: np.ndarray, voxel: float):
@@ -61,19 +64,22 @@ def surface_nets(field: np.ndarray, iso: float, origin: np.ndarray, voxel: float
     return verts, np.vstack(quads)
 
 
-def build(root: Path, lab: dict) -> dict:
+def build(root: Path, lab: dict, *, resources=None) -> dict:
     from pxr import Gf, Sdf, Usd, UsdGeom, Vt
     cfg = lab['lidar_room_proxy']
     src = root / lab['background_cleanup']['output']
     dst = root / cfg['output']
     side = dst.with_suffix('.json')
-    boxes = {b['name']: b for b in lab['background_cleanup'].get('restored_for_display', [])}
-    sig = dict(source=str(src.relative_to(root)), source_size=src.stat().st_size, source_mtime=int(src.stat().st_mtime),
-               params=cfg, boxes={n: boxes[n] for n in cfg['exclude_boxes']}, registration=lab["registration"], version=2)
-    tag = hashlib.sha256(json.dumps(sig, sort_keys=True).encode()).hexdigest()
+    if resources is not None:
+        resources.writable(dst)
+        resources.writable(side)
+    boxes = {b['name']: b for b in lab['background_cleanup']['restored_for_display']}
+    source = str(src.relative_to(root) if src.is_relative_to(root) else src)
+    stat = src.stat()
+    sig, tag = room_proxy_signature(lab, source, stat.st_size, int(stat.st_mtime))
     if dst.exists() and side.exists() and json.loads(side.read_text(encoding='utf-8')).get('tag') == tag:
         info = json.loads(side.read_text(encoding='utf-8'))
-        print(f"  lidar room proxy: up to date ({dst.relative_to(root)}, {info['triangles']} triangles)")
+        print(f"  lidar room proxy: up to date ({(dst.relative_to(root) if dst.is_relative_to(root) else dst)}, {info['triangles']} triangles)")
         return info
     stage = Usd.Stage.Open(str(src))
     prim = next(p for p in stage.Traverse() if 'Gaussian' in p.GetTypeName())
@@ -135,5 +141,5 @@ def build(root: Path, lab: dict) -> dict:
                 shell=[slo.round(3).tolist(), shi.round(3).tolist()],
                 vertices=int(len(verts)), triangles=int(len(tris)), bounds=[verts.min(0).round(3).tolist(), verts.max(0).round(3).tolist()])
     side.write_text(json.dumps(info, indent=1), encoding='utf-8')
-    print(f"  lidar room proxy: built {dst.relative_to(root)} ({info['triangles']} triangles, {info['components_removed']} floaters removed)")
+    print(f"  lidar room proxy: built {(dst.relative_to(root) if dst.is_relative_to(root) else dst)} ({info['triangles']} triangles, {info['components_removed']} floaters removed)")
     return info

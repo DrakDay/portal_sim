@@ -5,7 +5,7 @@ from pxr import UsdGeom
 from PIL import Image
 import presentation
 
-def render(app, root, output, sensors, pc, scale=0.5, subframes=8, warmup=60):
+def render(app, root, output, sensors, pc, scale=0.5, subframes=8, warmup=60, *, resources=None):
     import omni.replicator.core as rep
     import isaacsim.core.experimental.utils.stage as su
     ok,stage=su.open_stage(str(output))
@@ -19,7 +19,8 @@ def render(app, root, output, sensors, pc, scale=0.5, subframes=8, warmup=60):
     assert not stage.GetPrimAtPath('/World').GetVariantSets().HasVariantSet('render_pass')
     jobs=[(n,s['camera'],s['resolution']) for n,s in sensors.items() if 'camera' in s]
     jobs += [('presentation_'+n,pc['camera_path'],pc['resolution']) for n in pc['presets']]
-    out=root/'preview/final_scene'; out.mkdir(parents=True,exist_ok=True)
+    out = resources.project_output('preview/final_scene') if resources else root / 'preview/final_scene'
+    out.mkdir(parents=True, exist_ok=True)
     rows=[]
     for name,path,res in jobs:
         if name.startswith('presentation_'):
@@ -33,9 +34,11 @@ def render(app, root, output, sensors, pc, scale=0.5, subframes=8, warmup=60):
         img=np.asarray(rgb.get_data())[...,:3].astype('uint8')
         labels=sem.get_data(); ids=np.asarray(labels['data'])
         fractions={str(v):float((ids==int(k)).mean()) for k,v in labels['info']['idToLabels'].items()}
-        Image.fromarray(img).save(out/f'{name}.png')
+        path = out / f'{name}.png'
+        Image.fromarray(img).save(resources.writable(path) if resources else path)
         rows.append(dict(camera=name,frames=1,sim_time=[0,0],resolution=size,classes=fractions,
-                         anomalies=['black frame'] if img.mean()<3 else [],png=str((out/f'{name}.png').relative_to(root))))
+                         anomalies=['black frame'] if img.mean()<3 else [],
+                         png=str(path.relative_to(root) if path.is_relative_to(root) else path)))
         print('[preview]',rows[-1],flush=True)
         rgb.detach(); sem.detach(); rp.destroy()
     print('LiDAR and acoustic: NOT CAPTURED. Thermal images are RGB/semantic checks, not temperature synthesis.')

@@ -38,7 +38,7 @@ def refine(stage, api, cfg, root='/World/Cart/test'):
             tangents=np.diff(profile,axis=0)
             seg_n=np.c_[tangents[:,0],-tangents[:,1]]          # (radial, axial) normal of each profile segment
             seg_n/=np.maximum(np.linalg.norm(seg_n,axis=1,keepdims=True),1e-12)
-            crease=np.cos(np.radians(c.get('wheel_crease_deg',30)))
+            crease=np.cos(np.radians(c['wheel_crease_deg']))
             def end_normal(j,k):
                 """Normal of segment j at profile point k: averaged with the neighbour only across gentle bends."""
                 o=j-1 if k==j else j+1
@@ -97,7 +97,7 @@ def refine(stage, api, cfg, root='/World/Cart/test'):
                                 (x,y,cfg['bolster']['top_plate']['z'][1]+bolts['height']/2),
                                 bolts['radius'],bolts['height'],api.STEEL,cfg['semantic']['bolster'],bolts['segments'])
             bolt.AddOrientOp(UsdGeom.XformOp.PrecisionDouble).Set(api.quat_rpy_deg(90,0,0))
-            wing=bolts.get('wing')
+            wing=bolts['wing']
             if wing:     # wing nut: flat bar across the hex body
                 z0=cfg['bolster']['top_plate']['z'][1]+bolts['height']
                 api.box_rng(stage,f'{root}/top_fastener_{ix}_{iy}_wing',(x-wing['span']/2,x+wing['span']/2),
@@ -107,11 +107,11 @@ def refine(stage, api, cfg, root='/World/Cart/test'):
     def upright(path,x,y,z0,radius,height,segments):
         part=api.cylinder_y(stage,path,(x,y,z0+height/2),radius,height,api.STEEL,cfg['semantic']['bolster'],segments)
         part.AddOrientOp(UsdGeom.XformOp.PrecisionDouble).Set(api.quat_rpy_deg(90,0,0))
-    b=c.get('top_button')
+    b=c['top_button']
     if b:        # emergency stop: metal base + red cap
         upright(f'{root}/top_button_base',b['x'],b['y'],roof,b['base_radius'],b['base_height'],b['segments'])
         upright(f'{root}/top_button',b['x'],b['y'],roof+b['base_height'],b['radius'],b['height'],b['segments'])
-    k=c.get('top_knob')
+    k=c['top_knob']
     if k:
         upright(f'{root}/top_knob',k['x'],k['y'],roof,k['radius'],k['height'],k['segments'])
     # Convert remaining cart boxes into explicit editable meshes, preserving paths and transforms.
@@ -252,9 +252,9 @@ def apply_appearance(stage,api,cfg,root):
     from PIL import Image
     from scipy.ndimage import distance_transform_edt
     c=cfg['reconstruction']; settings=c['appearance']; bake=settings['bake']
-    textured=settings.get('textured_categories',[])
-    field=SplatField(api.ROOT/'assets/lab/projectroom_gs_cart_only.usdc',bake) if textured else None
-    texdir=api.ROOT/'assets/cart/textures'; texdir.mkdir(parents=True,exist_ok=True)
+    textured=settings['textured_categories']
+    field=SplatField(api.ROOT / api.LAB['cart_display']['output'],bake) if textured else None
+    texdir=api.RESOURCES.writable('assets/cart/textures'); texdir.mkdir(parents=True,exist_ok=True)
     for old in texdir.glob('*.png'): old.unlink()          # generated output only; no stale textures
     UsdGeom.Scope.Define(stage,root+'/Looks')
     stats={}; pending=[]; materials={}
@@ -311,7 +311,7 @@ def apply_appearance(stage,api,cfg,root):
         _,(iy,ix)=distance_transform_edt(~p['filled'],return_indices=True)   # bleed into padding
         img=img[iy,ix]
         filename=p['matpath'].rsplit('/',1)[1]+'.png'
-        Image.fromarray((linear_to_srgb(img)*255+.5).astype('uint8')).save(texdir/filename)
+        Image.fromarray((linear_to_srgb(img)*255+.5).astype('uint8')).save(api.RESOURCES.writable(texdir / filename))
         UsdGeom.PrimvarsAPI(p['prim']).CreatePrimvar('st',Sdf.ValueTypeNames.TexCoord2fArray,UsdGeom.Tokens.faceVarying).Set(Vt.Vec2fArray.FromNumpy(p['st']))
         reader=UsdShade.Shader.Define(stage,p['matpath']+'/UV'); reader.CreateIdAttr('UsdPrimvarReader_float2')
         reader.CreateInput('varname',Sdf.ValueTypeNames.Token).Set('st')
@@ -333,7 +333,7 @@ def apply_appearance(stage,api,cfg,root):
             owner=str(prim.GetParent().GetPath())
             baked=stats.get(owner,{}).get('texture')
             UsdShade.MaterialBindingAPI.Apply(prim).Bind(materials[owner] if baked else mat)
-    (api.ROOT/'assets/cart/appearance.json').write_text(json.dumps({
+    api.RESOURCES.writable('assets/cart/appearance.json').write_text(json.dumps({
         'method':'photo-calibrated base albedo per category (2026-12-11); for appearance.textured_categories the base is '
                  'modulated by 3DGS DC colour relative to the category median, sampled as opacity-weighted anisotropic '
                  'Gaussians on a box-projection UV atlas (face-varying st). DC radiance is a colour proxy, not reflectance.',

@@ -23,7 +23,7 @@ def look_at_matrix(eye, target, up=(0.0, 0.0, 1.0)) -> Gf.Matrix4d:
 
 def preset_pose(cfg: dict, name: str, cart_x: float = 0.0):
     p = cfg["presets"][name]
-    off = np.array([cart_x, 0.0, 0.0]) if p.get("follow_cart") else np.zeros(3)
+    off = np.array([cart_x, 0.0, 0.0]) if p["follow_cart"] else np.zeros(3)
     return np.asarray(p["eye"], float) + off, np.asarray(p["target"], float) + off, float(p["focal_mm"])
 
 

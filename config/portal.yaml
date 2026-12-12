@@ -66,15 +66,15 @@ scene:
   output: assets/portal_scene.usd   # sim/scene.py 输出（旁边写同名 .json 记录配置哈希和版本）
   room_splat: true
   architecture: single_pass
-  time_codes_per_second: 30.0  # 场景 USD 的时间码；采集脚本运行时会按自己的步长重设
+  time_codes_per_second: 30.0  # 构建时写入 USD，采集读取该值并记录；采集步长由 capture.yaml 的 timeline.updates_hz 决定
   max_duration_s: 3600.0    # 写进 endTimeCode。没有时间范围时时间轴只在一帧里循环，LiDAR 不出数据
-  ground: false              # 实验室地面（z = ground_z），只在 test 遍可见
+  ground: false              # 可选几何地面（z = ground_z）；默认使用实验室 GS
   ground_size_xy: [8.0, 8.0]
   ground_thickness: 0.02
   room_box: null  # Original GS room supplies the environment.
   # 这些 mesh 只给 LiDAR、遮挡与间隙检查用，对相机隐藏（primvars:hideForCamera，逐个 Gprim 写入）；
   # 画面里的钢轨和门架来自 GS。2026-12-11 实测 Isaac Sim 6.2：hideForCamera 的墙相机不可见，OS0 RTX LiDAR 仍有回波。
-  # 隐藏后语义分割（伪热像）中也没有这些类别。
+  # 相机隐藏不移除语义标签；语义输出仍需独立检查。
   # /World/LidarProxy：LiDAR 专用房间代理 mesh（lab_room.yaml lidar_room_proxy），同样对相机隐藏
   camera_hidden_paths: [/World/Rails, /World/Portal/frame, /World/Portal/sensors, /World/LidarProxy]
   # 2026-12-11 实验室为室内顶灯柔光，GS 辐射与视角无关。旧值 dome 300 / sun 1200 使 mesh 背光面过暗：

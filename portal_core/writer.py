@@ -15,12 +15,20 @@ from .run_io import LIDAR_DTYPE, SCHEMA, scan_name
 class RunWriter:
     """Creates runs/<pass_id>/ and writes streams; used by sim/capture.py."""
 
-    def __init__(self, root: Path, prefix: str = 'pass_'):
+    def __init__(self, root: Path, prefix: str = 'pass_', *, reserved_root: Path | None = None):
         root.mkdir(parents=True, exist_ok=True)
-        taken = [int(p.name[len(prefix):]) for p in root.glob(prefix + '*') if p.name[len(prefix):].isdigit()]
-        self.pass_id = f'{prefix}{(max(taken) + 1 if taken else 1):04d}'
-        self.dir = root / self.pass_id
-        self.dir.mkdir()
+        roots = {root, reserved_root} - {None}
+        taken = [int(p.name[len(prefix):]) for base in roots for p in base.glob(prefix + '*')
+                 if p.name[len(prefix):].isdigit()]
+        number = max(taken, default=0) + 1
+        while True:
+            self.pass_id = f'{prefix}{number:04d}'
+            self.dir = root / self.pass_id
+            try:
+                self.dir.mkdir()
+                break
+            except FileExistsError:
+                number += 1
         self.index: dict[str, list] = {}
 
     def write_lidar_scan(self, stream: str, points: np.ndarray, t_start: float, t_end: float, raw: dict) -> None:
