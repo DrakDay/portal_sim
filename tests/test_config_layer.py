@@ -288,7 +288,7 @@ class SourceContractTests(unittest.TestCase):
 
         visit(Config, '', cfg)
         self.assertEqual(sorted(set(unused)), [])
-        self.assertTrue(any('resolved_config' in ast.unparse(tree) for name, tree in sources() if name == 'sim/capture.py'))
+        self.assertTrue(any('resolved_config' in ast.unparse(tree) for name, tree in sources() if name == 'sim/capture_session.py'))
 
     def test_literal_reads_from_config_snapshots_exist(self):
         # The compatibility dictionary is used by Isaac-side code we cannot import in this suite.
@@ -298,8 +298,12 @@ class SourceContractTests(unittest.TestCase):
         # sim/scene/ modules bind config sections to these local names (ctx.portal, ctx.sensors, ...).
         scene = {k: resolved[v] for k, v in dict(P='portal', S='sensors', CM='cart_model', lab='lab_room', sc='scene').items()}
         scene['col'] = resolved['scene']['display_colors']
-        capture = {'CAP': resolved['capture'], 'LIDAR': resolved['sensors']['lidar'], 'SCENE': resolved['scene']}
-        capture['LIDAR']['sim_attribute_overrides'] = rtx_range_attributes(capture['LIDAR']['sim_min_range_m'])
+        lidar = dict(resolved['sensors']['lidar'], sim_attribute_overrides=rtx_range_attributes(resolved['sensors']['lidar']['sim_min_range_m']))
+        # sim/capture_session.py binds config sections to these local names; sim/lidar_returns.py takes them as arguments.
+        capture = {'cfg': resolved, 'cap': resolved['capture'], 'cap_lidar': resolved['capture']['lidar'],
+                   'lidar_cfg': lidar, 'scene_cfg': resolved['scene']}
+        returns = {'capture_lidar': resolved['capture']['lidar'], 'lidar': lidar,
+                   'nz': resolved['sensors']['lidar']['range_noise']}
         unknown = object()
 
         def evaluate(node, bindings):
@@ -313,7 +317,8 @@ class SourceContractTests(unittest.TestCase):
             return unknown
 
         for name, tree in sources():
-            bindings = aliases | (scene if name.startswith('sim/scene/') else capture if name == 'sim/capture.py'
+            bindings = aliases | (scene if name.startswith('sim/scene/') else capture if name == 'sim/capture_session.py'
+                                  else returns if name == 'sim/lidar_returns.py'
                                   else {'cfg': resolved} if name == 'tools/audit_scene.py' else {})
             for node in ast.walk(tree):
                 if isinstance(node, ast.Subscript):
@@ -354,8 +359,8 @@ class OfflineProcessingTests(unittest.TestCase):
                     scan = pts.copy()
                     scan['t'] += t0 - 1
                     writer.write_lidar_scan(stream, scan, t0, t0 + 0.05, {})
-                    writer.write_truth(f'{stream}_hits_{t0:010.6f}.npy', np.zeros(len(pts), np.uint16))
-                writer.write_truth('lidar_hit_prims.json', {'0': '/World/Cart/test'})
+                    writer.write_lidar_hits(stream, t0, np.zeros(len(pts), np.uint16))
+                writer.write_hit_prims({'0': '/World/Cart/test'})
                 writer.finish(dict(
                     streams={stream: dict(kind='lidar')}, devices={stream: dict(device, rings_without_returns=[])},
                     capture_diagnostics=dict(wall_time_s=1, sim_time_s=1, realtime_factor=1, **{

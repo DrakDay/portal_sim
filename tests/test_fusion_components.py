@@ -15,6 +15,7 @@ from fusion.preprocessing import ScanPreprocessor
 from portal_core import LIDAR_DTYPE, LidarProfile, Run, RunWriter
 from portal_core.config import load_config
 from portal_core.lidar import resolve_lidar_devices
+from portal_core.truth import HitClasses
 from tools.pointcloud_view import load_frames
 
 
@@ -99,15 +100,17 @@ class ScanMergeTests(unittest.TestCase):
                 transform[1, 3] = i
                 calibration[stream] = dict(sensor_to_portal=transform.tolist())
                 writer.write_lidar_scan(stream, points, 1.0, 1.1, {})
-                writer.write_truth(f'{stream}_hits_{1.0:010.6f}.npy', np.array([i, 1 - i], dtype=np.uint16))
-            writer.write_truth('lidar_hit_prims.json', {'0': '<GS>', '1': '/World/Cart/test'})
+                writer.write_lidar_hits(stream, 1.0, np.array([i, 1 - i], dtype=np.uint16))
+            writer.write_hit_prims({'0': '<GS>', '1': '/World/Cart/test'})
             writer.finish(dict(streams={s: dict(kind='lidar') for s in streams},
                                devices=dict.fromkeys(streams, device), calibration=calibration))
             run = Run(Path(temp) / writer.pass_id)
-            cfg = load_config(environ={}).as_dict()
+            config = load_config(environ={})
+            cfg = config.as_dict()
             devices = resolve_lidar_devices(run.manifest, cfg['sensors']['lidar'])
             crop = dict(min=[-2, -2, -2], max=[2, 2, 2])
-            names, (frame,) = load_frames(run, False, crop, 0, 1, devices=devices)
+            classes = HitClasses(config.hit_classes, cfg['scene']['paths'])
+            names, (frame,) = load_frames(run, False, crop, 0, 1, devices=devices, hit_classes=classes)
         self.assertEqual(names, list(streams))
         np.testing.assert_array_equal(frame['xyz'], [[250, 0, 0], [250, 1000, 0]])
         np.testing.assert_array_equal(frame['src'], [0, 1])

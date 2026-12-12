@@ -25,3 +25,8 @@ lidar:
   replace_static_roots: [/World/LidarProxy, /World/Rails, /World/Portal]
   replaced_intensity: 0.5    # 替换点强度 = 此值 × |cos 入射角|（RTX 强度模型未知，仅作占位；融合不使用强度）
   validation_scans: 10       # 前若干圈把 RTX 的 mesh 回波也重算一遍，记录 |Δr| 以验证求交与 RTX 一致
+  validation_rays: 2000      # 上述验证每圈抽样约这么多条 mesh 光线（等间隔）；P3 前为代码常量，取值不变
+  # 每圈回波处理步骤（sim/lidar_returns.py），按此顺序执行；解码在最前、转 LIDAR_DTYPE 并按时间排序在最后，固定。
+  # gs_returns = 上面的 3DGS 回波处理；range_noise = sensors.yaml lidar.range_noise（每个 LiDAR 独立随机种子）。
+  # 2026-12-12 P3（审计 A5）由 capture.py finalize() 拆出，顺序与随机数消耗与之前一致。
+  return_processing: [gs_returns, range_noise]

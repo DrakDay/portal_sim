@@ -1,0 +1,35 @@
+# LiDAR 真值命中类别（runs/<pass>/truth/lidar_hit_prims.json 的 prim 路径 → 类别），由 portal_core/truth.py 解析。
+# 只给 evaluation/m1_lidar.py（报告）和 tools/pointcloud_view.py（诊断着色）用；融合不读取。
+# 2026-12-12 P3（审计 B5）：取代两处各自的前缀表，取值与 P3 之前两张表的结果逐点一致。
+#
+# 前缀按录制时的约定解析：manifest resolved_config.scene.paths（P2 起记录）；早于此的录制（manifest 无
+# resolved_config，如共享 runs/pass_0004、pass_0005）使用 legacy_scene_paths。当前 scene.yaml 改名不影响旧录制的分类。
+# 规则：标签以 '<' 开头（RTX 无法映射到 prim 的 3DGS / 非 prim 回波）→ unmapped；否则按 prefixed 顺序，
+# 第一个其场景路径（config/scene.yaml paths.<scene_path>）是命中路径字符串前缀的类别；都不匹配 → other。
+# viewer：pointcloud_view 中的显示类别（viewer_palette 的 name）。
+unmapped: {label: 3DGS (not replaced), viewer: 3DGS / non-prim}
+# 必须有一个 scene_path: cart 的类别（评估的小车指标、查看器的融合小车点云着色使用它）。
+prefixed:
+  - {label: cart, scene_path: cart, viewer: cart}
+  # P3 之前的查看器没有房间代理类别，代理命中显示为 other prim；需要单独着色时改这里并在 viewer_palette 加一项
+  - {label: room proxy (3DGS re-cast), scene_path: lidar_proxy, viewer: other prim}
+  - {label: rails, scene_path: rails, viewer: rail proxy}
+  - {label: portal frame, scene_path: portal_frame, viewer: portal proxy}
+  - {label: sensor housings, scene_path: sensors, viewer: sensor housing}
+other: {label: other, viewer: other prim}
+# 未记录 scene.paths 的录制所用的历史约定（P2 之前 capture/评估代码中的固定路径，数据契约，勿随场景改名修改）。
+# 须覆盖 prefixed 中所有 scene_path。
+legacy_scene_paths:
+  cart: /World/Cart
+  lidar_proxy: /World/LidarProxy
+  rails: /World/Rails
+  portal_frame: /World/Portal/frame
+  sensors: /World/Portal/sensors
+# 查看器图例与颜色（sRGB 0–255，仅显示用），顺序 = 类别编号；第一项是查看器可隐藏的背景类，须为 unmapped 的 viewer。
+viewer_palette:
+  - {name: 3DGS / non-prim, rgb: [150, 150, 150]}
+  - {name: cart, rgb: [230, 60, 50]}
+  - {name: rail proxy, rgb: [60, 120, 255]}
+  - {name: portal proxy, rgb: [40, 200, 120]}
+  - {name: sensor housing, rgb: [240, 190, 40]}
+  - {name: other prim, rgb: [200, 80, 220]}

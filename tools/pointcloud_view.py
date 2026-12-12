@@ -27,27 +27,16 @@ from fusion.lidar_merge import merge_scans  # noqa: E402
 from portal_core import Run  # noqa: E402
 from portal_core.config import load_config  # noqa: E402
 from portal_core.lidar import DeviceParameters, lidar_provenance, resolve_lidar_devices  # noqa: E402
+from portal_core.truth import HitClasses, has_hit_prims, hit_prim_table, load_hits  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
-HIT_CLASSES = [('3DGS / non-prim', (150, 150, 150)), ('cart', (230, 60, 50)), ('rail proxy', (60, 120, 255)),
-               ('portal proxy', (40, 200, 120)), ('sensor housing', (240, 190, 40)), ('other prim', (200, 80, 220))]
-
-
-def hit_class(path: str) -> int:
-    if path.startswith('<'):
-        return 0
-    for k, prefix in ((1, '/World/Cart'), (2, '/World/Rails'), (3, '/World/Portal/frame'), (4, '/World/Portal/sensors')):
-        if path.startswith(prefix):
-            return k
-    return 5
-
-
-def load_frames(run: Run, native: bool, crop: dict, max_points: int, stride: int, *, devices: dict[str, DeviceParameters]):
+def load_frames(run: Run, native: bool, crop: dict, max_points: int, stride: int, *, devices: dict[str, DeviceParameters],
+                hit_classes: HitClasses):
+    """Merged frames; cls = hit_classes viewer index per point from truth (diagnostic colouring only)."""
     run_dir = run.dir
-    prims = json.loads((run_dir / 'truth/lidar_hit_prims.json').read_text(encoding='utf-8')) \
-        if (run_dir / 'truth/lidar_hit_prims.json').exists() else {}
-    cls_of = np.array([hit_class(prims[str(i)]) for i in range(len(prims))], np.uint8) if prims else None
+    table = hit_prim_table(run_dir) if has_hit_prims(run_dir) else []
+    cls_of = hit_classes.viewer_indices(table) if table else None
     streams = run.lidar_streams
     profiles = {s: None if native else devices[s].profile(run.manifest['devices'][s]) for s in streams}
     scans = {s: run.scans(s) for s in streams}
@@ -59,7 +48,7 @@ def load_frames(run: Run, native: bool, crop: dict, max_points: int, stride: int
         classes = np.zeros(len(xyz), np.uint8)
         if cls_of is not None:
             classes = np.concatenate([
-                cls_of[np.load(run_dir / 'truth' / f"{s}_hits_{entry['t_start']:010.6f}.npy")[merged.masks[s]]]
+                cls_of[load_hits(run_dir, s, entry['t_start'])[merged.masks[s]]]
                 for s, entry in entries.items()
             ])
         lo, hi = np.array(crop['min']), np.array(crop['max'])
@@ -74,10 +63,10 @@ def load_frames(run: Run, native: bool, crop: dict, max_points: int, stride: int
     return streams, frames
 
 
-def save_pngs(frames, out: Path, title: str):
+def save_pngs(frames, out: Path, title: str, palette: list[tuple[str, tuple]]):
     from PIL import Image, ImageDraw
     f = frames[len(frames) // 2]
-    cols = np.array([c for _, c in HIT_CLASSES], np.uint8)
+    cols = np.array([c for _, c in palette], np.uint8)
     for name, (a, b), (lo, hi) in (('top', (0, 1), ((-2.0, -1.4), (2.0, 1.4))), ('side', (0, 2), ((-2.0, -0.45), (2.0, 1.35)))):
         W, H = 1200, int(1200 * (hi[1] - lo[1]) / (hi[0] - lo[0]))
         img = Image.new('RGB', (W, H + 40), (18, 18, 22)); px = img.load()
@@ -91,7 +80,7 @@ def save_pngs(frames, out: Path, title: str):
         d = ImageDraw.Draw(img)
         d.text((10, 8), f"{title} | {name} view (portal frame, x {lo[0]}..{hi[0]} m) | t = {f['t']:.1f} s | colour = hit (truth)", fill='white')
         x0 = 10
-        for label, c in HIT_CLASSES:
+        for label, c in palette:
             d.rectangle([x0, 26, x0 + 10, 36], fill=c); d.text((x0 + 14, 24), label, fill='white'); x0 += 150
         img.save(out / f'{name}.png')
 
@@ -177,18 +166,19 @@ def main():
     run_dir = resources.run_input(a.run)
     run = Run(run_dir)
     log = logging.LoggerAdapter(logger, {'run_id': run.pass_id})
+    hit_classes = HitClasses.for_run(app_cfg.hit_classes, run_dir)     # the recording's prim path convention
     if a.cart_cloud:
         c = np.load(a.cart_cloud)
         streams = run.lidar_streams
         f = dict(t=0.0, xyz=np.round(c[:, :3] * 1000).astype('<i2'), src=c[:, 3].astype(np.uint8),
-                 ring=np.zeros(len(c), np.uint8), cls=np.ones(len(c), np.uint8),
+                 ring=np.zeros(len(c), np.uint8), cls=np.full(len(c), hit_classes.viewer_index_of_scene_path('cart'), np.uint8),
                  counts={s: int((c[:, 3] == i).sum()) for i, s in enumerate(streams)})
         cloud_dir = Path(a.cart_cloud).parent.resolve()
         out = resources.writable(Path(a.out).resolve()) if a.out else (
             cloud_dir if cloud_dir.is_relative_to(resources.output) else resources.result_dir(run.pass_id, cloud_dir.name))
         out.mkdir(parents=True, exist_ok=True)
         enc = lambda arr: base64.b64encode(np.ascontiguousarray(arr).tobytes()).decode()  # noqa: E731
-        data = dict(streams=streams, classes=HIT_CLASSES, subtitle=f'{run_dir.name} · fused cart cloud, motion-compensated, cart frame',
+        data = dict(streams=streams, classes=hit_classes.palette, subtitle=f'{run_dir.name} · fused cart cloud, motion-compensated, cart frame',
                     frames=[dict(t=0.0, counts=f['counts'], xyz=enc(f['xyz']), src=enc(f['src']), ring=enc(f['ring']), cls=enc(f['cls']))])
         resources.writable(out / 'cart_cloud.html').write_text(HTML.replace('__TITLE__', f'{run_dir.name} fused cart cloud')
                                              .replace('__DATA__', json.dumps(data)), encoding='utf-8')
@@ -197,7 +187,7 @@ def main():
     crop = dict(min=[-2.5, -1.6, -0.5], max=[2.5, 1.6, 1.6]) if a.crop == 'portal' else dict(min=[-30, -30, -5], max=[30, 30, 10])
     cfg = app_cfg.as_dict()
     devices = {} if a.native else resolve_lidar_devices(run.manifest, cfg['sensors']['lidar'], override=a.use_current_lidar_config)
-    streams, frames = load_frames(run, a.native, crop, a.max_points, a.stride, devices=devices)
+    streams, frames = load_frames(run, a.native, crop, a.max_points, a.stride, devices=devices, hit_classes=hit_classes)
     if a.native:
         profile = 'native rings, sim near range'
     else:
@@ -208,7 +198,7 @@ def main():
         run.pass_id, 'viewer_native' if a.native else 'viewer_hw')
     out.mkdir(parents=True, exist_ok=True)
     enc = lambda arr: base64.b64encode(np.ascontiguousarray(arr).tobytes()).decode()  # noqa: E731
-    data = dict(streams=streams, classes=HIT_CLASSES, subtitle=f'{run.pass_id} · {profile} · crop {crop["min"]}..{crop["max"]} m',
+    data = dict(streams=streams, classes=hit_classes.palette, subtitle=f'{run.pass_id} · {profile} · crop {crop["min"]}..{crop["max"]} m',
                 lidar_devices=lidar_provenance(devices), lidar_config_override=a.use_current_lidar_config,
                 frames=[dict(t=f['t'], counts=f['counts'], xyz=enc(f['xyz']), src=enc(f['src']), ring=enc(f['ring']), cls=enc(f['cls']))
                         for f in frames])
@@ -217,7 +207,7 @@ def main():
         HTML.replace('__TITLE__', title).replace('__DATA__', json.dumps(data).replace('<', r'\u003c')), encoding='utf-8')
     for name in ('top.png', 'side.png'):
         resources.writable(out / name)
-    save_pngs(frames, out, f'{run.pass_id} · {profile}')
+    save_pngs(frames, out, f'{run.pass_id} · {profile}', hit_classes.palette)
     log.info('Wrote %s (%.1f MB, %d frames), top.png and side.png',
              out / 'pointcloud.html', (out / 'pointcloud.html').stat().st_size / 1e6, len(frames))
 

@@ -30,7 +30,9 @@ class Boundaries(unittest.TestCase):
                 mods = {n.module or '' for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
                 mods |= {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
                 self.assertFalse({m for m in mods if m.split('.')[0] in ('isaacsim', 'omni', 'pxr', 'carb')}, f)
-                if pkg != 'evaluation' and f.name != 'writer.py':   # writer.py is the generation-side truth writer
+                # writer.py is the generation-side truth writer; truth.py is the truth module for evaluation and
+                # allowlisted diagnostics (tests/test_boundaries.py keeps fusion and the observation readers off it).
+                if pkg != 'evaluation' and f.name not in ('writer.py', 'truth.py'):
                     src = f.read_text(encoding='utf-8')
                     docs = {id(n.value) for n in ast.walk(tree) if isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant)}
                     for code in [n.value for n in ast.walk(tree)
