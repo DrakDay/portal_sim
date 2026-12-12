@@ -1,6 +1,6 @@
 # Rail Cart Inspection Portal | Repository structure and implementation plan
 
-2026-12-11 · Plan only. Nothing below except the "Current" column exists yet. Status lives in [FUSION_STATE.md](FUSION_STATE.md); requirements in [PROJECT_SPEC.md](PROJECT_SPEC.md); design and acceptance in [SENSOR_FUSION.md](SENSOR_FUSION.md). This file answers one question: **where does each piece of the M0–M5 / V0–V4 work live, and which code may depend on which.**
+2026-12-12 · Active layout and implementation plan. M0 and M1 (dual LiDAR) are implemented and refactoring P0 (local-only safety net) is in place; later stages (V0–V4, M2–M5) remain planned. Detailed status lives in [FUSION_STATE.md](FUSION_STATE.md); requirements in [PROJECT_SPEC.md](PROJECT_SPEC.md); design and acceptance in [SENSOR_FUSION.md](SENSOR_FUSION.md); engineering standards and roles in [ENGINEERING_STANDARDS.md](ENGINEERING_STANDARDS.md). This file answers one question: **where does each piece of the M0–M5 / V0–V4 work live, and which code may depend on which.**
 
 ## 1. Layers and dependency rules
 
@@ -25,29 +25,29 @@ flowchart LR
 | `evaluation/` is the only consumer of truth. It compares fusion outputs against truth after the fact. | Same test |
 | `viewer/` talks only to `gateway/` over localhost HTTP. It never reaches the Isaac Sim python_server (127.0.0.1:8226). | Gateway binds 127.0.0.1; no proxy route to 8226 |
 | Parameters come from `config/`. Code holds no geometry, rates or thresholds. | Review; config hashes recorded in every manifest |
-| Replay works without Isaac Sim installed: `portal_core`, `fusion`, `evaluation`, `gateway`, `viewer` must run on recorded `runs/`. | CI-style test on a small fixture run under `tests/fixtures/` |
+| Replay works without Isaac Sim installed: `portal_core`, `fusion`, `evaluation`, `gateway`, `viewer` must run on recorded `runs/`. | CI-style test on a small fixture run under `tests/fixtures/` (currently local-only under P0; see §5) |
 
 ## 2. Target layout
 
-| Path | Role | Current (2026-12-11) | Introduced in |
+| Path | Role | Current (2026-12-12) | Introduced in |
 |---|---|---|---|
-| `config/` | All runtime parameters, one file per concern | portal, sensors, cart_model, lab_room, presentation, rendering, cart_validation | exists |
+| `config/` | All runtime parameters, one file per concern | portal, sensors, cart_model, lab_room, presentation, rendering, cart_validation, capture, fusion | exists |
 | `config/temperatures.yaml` | Component temperature table for thermal synthesis | **missing** (referenced by PROJECT_SPEC) | M3 |
-| `config/capture.yaml` | Pass plan: speed, seed, travel range, warm-up, active profile (`rendering.yaml` profiles move here or are referenced) | — | M1 |
-| `config/fusion.yaml` | Per-defect rules, association tolerances, score definitions | — | M4 |
+| `config/capture.yaml` | Pass plan: speed, seed, travel range, warm-up, active profile (`rendering.yaml` profiles move here or are referenced) | exists | M1 |
+| `config/fusion.yaml` | Online fusion parameters; later per-defect rules, association tolerances, score definitions | exists (M1 dual-LiDAR online fusion) | M1 (online), M4 (defect rules) |
 | `assets/` | Scene and asset files. `assets/cart/` is the **frozen cart** (rail_cart.usd + textures + appearance.json); `assets/source/` original scan (ignored, never modified); `assets/lab/*.usdc` derived splats (ignored, regenerated) | as described | exists |
-| `sim/` | Isaac Sim side: scene build, presentation camera, single-pass capture, live preview server | `sim/scene.py`, `gs_edit.py`, `cart_refinement.py`, `presentation.py`, `scene_preview.py` | moved at M1 start |
-| `sim/capture.py` | One traversal → `runs/pass_XXXX/` (RGB, both LiDARs, thermal label frames, source transforms, presentation frames, generation-only data) | — | M1 (LiDAR), M2 (RGB + presentation), M3 (thermal masks, sources) |
+| `sim/` | Isaac Sim side: scene build, presentation camera, single-pass capture, live preview server | `sim/scene.py`, `gs_edit.py`, `cart_refinement.py`, `presentation.py`, `scene_preview.py`, `room_proxy.py`, `lidar_raycast.py`, `capture.py` | moved at M1 start |
+| `sim/capture.py` | One traversal → `runs/pass_XXXX/` (RGB, both LiDARs, thermal label frames, source transforms, presentation frames, generation-only data) | exists (M1 LiDAR + `--live`) | M1 (LiDAR), M2 (RGB + presentation), M3 (thermal masks, sources) |
 | `synth/thermal.py`, `synth/acoustic.py` | Offline synthesis from recorded masks / source trajectories; no Isaac | — | M3 |
 | `portal_core/` | Python package: run layout and manifest schema, stream readers with allowlist, float64 time base, calibration and frames, component naming, live channel | `run_io.py` (readers), `writer.py` (only truth writer), `lidar.py` (device profile), `live.py` (localhost publisher / subscriber) | M1, grows each stage |
 | `fusion/` | Dual-LiDAR merge, motion estimation, association, modality evidence, decision, Alert JSON | `lidar_merge.py`, `background.py`, `online.py` (per-scan fusion) | M1 (merge, online), M2 (projection), M4 (decision) |
-| `evaluation/` | Metrics against truth: P/R/F1, localisation error, timing residuals, coverage | `m1_lidar.py` (M1 report → runs/<pass>/evaluation_m1/) | M1, M4, M5 |
+| `evaluation/` | Metrics against truth: P/R/F1, localisation error, timing residuals, coverage | `m1_lidar.py` (pre-P1 writes `runs/<pass>/evaluation_m1/`; migrating to dedicated output root in P1 — see [ENGINEERING_STANDARDS.md §3](ENGINEERING_STANDARDS.md#3-configuration-management)) | M1, M4, M5 |
 | `gateway/` | Local HTTP + event stream: run discovery, time-indexed samples, A/B jobs, controls | — | V1 |
 | `viewer/` | Browser front end, eight workspaces | — | V1 (Overview, Sensors), V2 (Fusion Lab), V3, V4 |
-| `tools/` | Offline diagnostics and validation: cart comparison, scene audit, LiDAR background check, GUI viewer | `tools/validate_cart.py`, `audit_scene.py`, `check_lidar_background.py`, `open_scene.py` | moved at M1 start |
-| `experiments/` | Versioned run plans (seed/speed/defect sweeps) as YAML; results go to `runs/` | — | M5 / V4 |
-| `tests/` | unittest/pytest for everything that does not need Isaac; boundary test; synthetic fixtures | `test_m1_lidar.py` (run with `python -m unittest discover -s tests`; Isaac's python has no pytest) | M1 |
-| `docs/` | Five documents (see AGENTS.md routing) | exists | — |
+| `tools/` | Offline diagnostics and validation: cart comparison, scene audit, LiDAR background check, GUI viewer, fusion runner, point-cloud viewer | `tools/validate_cart.py`, `audit_scene.py`, `check_lidar_background.py`, `open_scene.py`, `run_fusion.py`, `pointcloud_view.py` (plus local-only `scene_snapshot.py` during P0 refactoring; see §5) | moved at M1 start |
+| `experiments/` | Versioned experiment plans (seed/speed/defect sweeps) as YAML; derived results go to the validated output root (recorded `runs/` are read-only; see [ENGINEERING_STANDARDS.md §3](ENGINEERING_STANDARDS.md#3-configuration-management)) | — | M5 / V4 |
+| `tests/` | unittest for everything that does not need Isaac; boundary test; synthetic fixtures | `test_m1_lidar.py` (tracked); local-only P0 safety net (`test_m1_regression.py`, `test_pure_functions.py`, `fixtures/`, `baselines/`; see §5). Run with `& "$env:ISAAC_SIM_DIR\python.bat" -m unittest discover -s tests` (see [ENGINEERING_STANDARDS.md §6](ENGINEERING_STANDARDS.md#6-testing-and-verification); Isaac's python has no pytest) | M1 |
+| `docs/` | Five documents under `docs/` (see AGENTS.md routing) | exists (`PROJECT_SPEC`, `SENSOR_FUSION`, `FUSION_STATE`, `PROJECT_STRUCTURE`, `ENGINEERING_STANDARDS`) | — |
 | `runs/` | Recorded passes (`runs/pass_XXXX/` per PROJECT_SPEC "数据格式" + SENSOR_FUSION §9 additions) | ignored | M1 |
 | `preview/`, `reports/`, `wip/` | Static previews, run logs and reports, scratch work | ignored | exists |
 
@@ -75,8 +75,10 @@ M (sensing) and V (viewer) stages interleave so each viewer stage has real recor
 
 ## 5. Version control
 
-| Tracked | Ignored |
-|---|---|
-| `config/`, code directories, `docs/`, `AGENTS.md`, `CLAUDE.md`, `assets/portal_scene.usd/.json`, `assets/cart/`, `assets/lab/*.json` sidecars, `tests/fixtures/` (small) | `assets/source/`, `assets/lab/*.usdc`, `runs/`, `preview/`, `reports/`, `wip/`, `assets/wip/` |
+| Tracked | Ignored (`.gitignore`) | Local-only during refactoring (`.git/info/exclude`) |
+|---|---|---|
+| `config/`, code directories, `docs/`, `AGENTS.md`, `CLAUDE.md`, `assets/portal_scene.usd/.json`, `assets/cart/`, `assets/lab/*.json` sidecars, tracked `tests/` (`tests/test_m1_lidar.py`) | `assets/source/`, `assets/lab/*.usdc`, `runs/`, `preview/`, `reports/`, `wip/`, `assets/wip/` | P0 safety net (user decision 2026-12-12): `tests/fixtures/`, `tests/baselines/`, `tests/test_m1_regression.py`, `tests/test_pure_functions.py`, `tools/scene_snapshot.py` |
+
+**Current decision and unresolved conflict (2026-12-12):** Per the user's 2026-12-12 decision, the P0 refactoring safety net (`tests/fixtures/`, `tests/baselines/`, `tests/test_m1_regression.py`, `tests/test_pure_functions.py`, `tools/scene_snapshot.py`) stays **local-only**, excluded via `.git/info/exclude` (not `.gitignore`), is never pushed, and is scheduled to be deleted after refactoring completes. **Unresolved conflict:** this conflicts with the architecture audit / §1 target, which originally assumed a small tracked fixture under `tests/fixtures/` (and permanent regression tests) for continuous non-Isaac replay verification across machines. This document records the active 2026-12-12 user decision and flags the conflict without resolving it; a user decision is required after refactoring on whether to delete all P0 artifacts or promote a small tracked regression fixture/test suite.
 
 Evidence that a handoff relies on is summarised in FUSION_STATE with paths and numbers, because `reports/` and `preview/` exist only on the machine that produced them.
