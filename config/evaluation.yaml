@@ -1,0 +1,14 @@
+# M1 offline evaluation protocol, preserving the pre-P4 reference metrics.
+static_jitter:
+  # Zero-based start indices of consecutive scan pairs in the empty pass; stop is exclusive.
+  pair_start_indices: [10, 30]
+  threshold_m: 0.05
+# Portal-frame height bands for background-removal retention, in metres.
+cart_height_bins_m: [[-0.02, 0.02], [0.02, 0.06], [0.06, 0.10], [0.10, 0.20], [0.20, 0.30]]
+near_field:
+  # M1 range buckets and the historical REV7 minimum-range comparison.
+  range_edges_m: [0.3, 0.5, 1.0]
+  comparison_revision: REV7
+  comparison_min_range_m: 0.5
+# Exclude bootstrap and stopping transitions from steady-state speed scoring.
+motion_margin_s: 0.5

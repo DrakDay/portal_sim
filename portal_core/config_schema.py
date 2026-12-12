@@ -352,6 +352,27 @@ class FusionConfig:
 
 
 @dataclass(frozen=True)
+class StaticJitterConfig:
+    pair_start_indices: Annotated[tuple[Unsigned, Unsigned], 'increasing']
+    threshold_m: Positive
+
+
+@dataclass(frozen=True)
+class NearFieldConfig:
+    range_edges_m: Annotated[tuple[Positive, ...], 'nonempty', 'increasing_edges']
+    comparison_revision: Annotated[str, 'nonempty']
+    comparison_min_range_m: Nonnegative
+
+
+@dataclass(frozen=True)
+class EvaluationConfig:
+    static_jitter: StaticJitterConfig
+    cart_height_bins_m: Annotated[tuple[Interval, ...], 'nonempty', 'disjoint_intervals']
+    near_field: NearFieldConfig
+    motion_margin_s: Nonnegative
+
+
+@dataclass(frozen=True)
 class Semantic:
     wheel: str
     axle: str

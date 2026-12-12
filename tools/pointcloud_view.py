@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import base64
 import json
+import logging
 import sys
 from pathlib import Path
 
@@ -22,9 +23,12 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from portal_core import Run, select_mask, sensor_to_portal  # noqa: E402
+from fusion.lidar_merge import merge_scans  # noqa: E402
+from portal_core import Run  # noqa: E402
 from portal_core.config import load_config  # noqa: E402
 from portal_core.lidar import DeviceParameters, lidar_provenance, resolve_lidar_devices  # noqa: E402
+
+logger = logging.getLogger(__name__)
 
 HIT_CLASSES = [('3DGS / non-prim', (150, 150, 150)), ('cart', (230, 60, 50)), ('rail proxy', (60, 120, 255)),
                ('portal proxy', (40, 200, 120)), ('sensor housing', (240, 190, 40)), ('other prim', (200, 80, 220))]
@@ -49,25 +53,24 @@ def load_frames(run: Run, native: bool, crop: dict, max_points: int, stride: int
     scans = {s: run.scans(s) for s in streams}
     frames = []
     for k in range(0, min(len(v) for v in scans.values()), stride):
-        parts = []
-        for si, s in enumerate(streams):
-            entry = scans[s][k]
-            pts = run.load_scan(s, entry)
-            m = select_mask(pts, profiles[s])
-            xyz = sensor_to_portal(pts[m], run.sensor_to_portal(s))
-            hits = np.load(run_dir / 'truth' / f"{s}_hits_{entry['t_start']:010.6f}.npy")[m] \
-                if cls_of is not None else np.zeros(m.sum(), np.uint16)
-            parts.append((xyz, np.full(len(xyz), si, np.uint8), pts['ring'][m].astype(np.uint8),
-                          cls_of[hits] if cls_of is not None else np.zeros(len(xyz), np.uint8)))
-        xyz = np.vstack([p[0] for p in parts])
+        entries = {s: scans[s][k] for s in streams}
+        merged = merge_scans(run, entries, profiles)
+        xyz = merged.xyz
+        classes = np.zeros(len(xyz), np.uint8)
+        if cls_of is not None:
+            classes = np.concatenate([
+                cls_of[np.load(run_dir / 'truth' / f"{s}_hits_{entry['t_start']:010.6f}.npy")[merged.masks[s]]]
+                for s, entry in entries.items()
+            ])
         lo, hi = np.array(crop['min']), np.array(crop['max'])
         inside = np.all((xyz >= lo) & (xyz <= hi), axis=1)
         idx = np.flatnonzero(inside)
         if max_points and len(idx) > max_points:       # optional regular thinning (keeps the scan-line pattern)
             idx = idx[:: int(np.ceil(len(idx) / max_points))]
-        cat = lambda j: np.concatenate([p[j] for p in parts])[idx]  # noqa: E731
-        frames.append(dict(t=scans[streams[0]][k]['t_start'], xyz=np.round(xyz[idx] * 1000).astype('<i2'), src=cat(1), ring=cat(2), cls=cat(3),
-                           counts={streams[i]: int((cat(1) == i).sum()) for i in range(len(streams))}))
+        source = merged.source[idx]
+        frames.append(dict(t=entries[streams[0]]['t_start'], xyz=np.round(xyz[idx] * 1000).astype('<i2'),
+                           src=source.astype(np.uint8), ring=merged.ring[idx].astype(np.uint8), cls=classes[idx],
+                           counts={s: int((source == i).sum()) for i, s in enumerate(streams)}))
     return streams, frames
 
 
@@ -173,6 +176,7 @@ def main():
     resources = app_cfg.resources
     run_dir = resources.run_input(a.run)
     run = Run(run_dir)
+    log = logging.LoggerAdapter(logger, {'run_id': run.pass_id})
     if a.cart_cloud:
         c = np.load(a.cart_cloud)
         streams = run.lidar_streams
@@ -188,7 +192,7 @@ def main():
                     frames=[dict(t=0.0, counts=f['counts'], xyz=enc(f['xyz']), src=enc(f['src']), ring=enc(f['ring']), cls=enc(f['cls']))])
         resources.writable(out / 'cart_cloud.html').write_text(HTML.replace('__TITLE__', f'{run_dir.name} fused cart cloud')
                                              .replace('__DATA__', json.dumps(data)), encoding='utf-8')
-        print(f'wrote {out / "cart_cloud.html"} ({len(c)} points)')
+        log.info('Wrote %s (%d points)', out / 'cart_cloud.html', len(c))
         return
     crop = dict(min=[-2.5, -1.6, -0.5], max=[2.5, 1.6, 1.6]) if a.crop == 'portal' else dict(min=[-30, -30, -5], max=[30, 30, 10])
     cfg = app_cfg.as_dict()
@@ -214,8 +218,12 @@ def main():
     for name in ('top.png', 'side.png'):
         resources.writable(out / name)
     save_pngs(frames, out, f'{run.pass_id} · {profile}')
-    print(f'wrote {out / "pointcloud.html"} ({(out / "pointcloud.html").stat().st_size / 1e6:.1f} MB), top.png, side.png; {len(frames)} frames')
+    log.info('Wrote %s (%.1f MB, %d frames), top.png and side.png',
+             out / 'pointcloud.html', (out / 'pointcloud.html').stat().st_size / 1e6, len(frames))
 
 
 if __name__ == '__main__':
+    handler = logging.StreamHandler(sys.stdout)
+    handler.setFormatter(logging.Formatter('%(levelname)s [run_id=%(run_id)s] %(message)s', defaults={'run_id': '-'}))
+    logging.basicConfig(level=logging.INFO, handlers=[handler])
     main()
