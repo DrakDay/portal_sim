@@ -604,16 +604,1631 @@
   ],
   "config_files": {
     "portal": "config/portal.yaml",
+    "scene": "config/scene.yaml",
     "sensors": "config/sensors.yaml",
     "cart_model": "config/cart_model.yaml",
     "lab_room": "config/lab_room.yaml",
     "presentation": "config/presentation.yaml"
   },
   "config_sha256": {
-    "portal": "4ebb46ba3114de3f084b66dfa88b190e78ee8917e52029b90a444d898ae83898",
-    "sensors": "33bc3149586314e2fcd1ea27fe34aec353f5975fef5baea830fe7bddf9e10537",
-    "cart_model": "c5f4fe5ebd29642ab1d5974f2876e1d29082b6317686c004a74858465536510a",
+    "portal": "7403518d9a4cce0268c35e1d693ef3d5619c9a09ce0b21bedf3587033201f8c7",
+    "scene": "7a3936d4c15603c26add1a64b47b51f4a8e404345d8f9c6d14210a0ec2d52b77",
+    "sensors": "bfa506df6fdc9c6e1c19c170d45ed4f2dd5de8df62a98f3c6380e11b904aef76",
+    "cart_model": "39db5f28dd7fccd03592aa8907a464463c371998a635d104e9b093c78dfc13b4",
     "lab_room": "85f96aa2492e3b795978b3661797968fb5fd3d196c4f885fe0dd51b12f0b6632",
     "presentation": "756db18687207ff2413d3c887d7841b054f16ebb569e607b407c0c40de074368"
+  },
+  "resolved_config": {
+    "portal": {
+      "ground_z": -0.317,
+      "rail": {
+        "gauge": 0.807,
+        "head_width": 0.076,
+        "height": 0.13,
+        "x_range": [
+          -1.228,
+          1.152
+        ],
+        "profile": {
+          "head_thickness": 0.018,
+          "web_width": 0.014,
+          "foot_width": 0.09,
+          "foot_thickness": 0.015,
+          "material": {
+            "diffuseColor": [
+              0.32,
+              0.28,
+              0.22
+            ],
+            "metallic": 0.7,
+            "roughness": 0.58
+          }
+        },
+        "superelevation": 0.015
+      },
+      "cart": {
+        "model": "config/cart_model.yaml",
+        "asset": "assets/cart/rail_cart.usd",
+        "width_y": 0.914,
+        "length_x": 0.587,
+        "length_x_with_wheels": 0.76,
+        "height": 0.266,
+        "motion": {
+          "speed": 0.5,
+          "start_x": 0.0
+        }
+      },
+      "portal": {
+        "post_inner_y": {
+          "left": 0.833,
+          "right": -0.883
+        },
+        "post_size_x": 0.05,
+        "post_size_y": 0.05,
+        "beam_underside_z": 1.084,
+        "beam_size_z": 0.049,
+        "beam_size_x": 0.05,
+        "arch": {
+          "radius": 0.505,
+          "center_offset_y": 0.399,
+          "center_z": 0.6,
+          "thickness_x": 0.01,
+          "segments": 16
+        }
+      },
+      "envelope": {
+        "lateral_tolerance": 0.05,
+        "vertical_tolerance": 0.05
+      },
+      "requested_measurements": {
+        "frame_length": 0.587,
+        "overall_length": 0.737,
+        "wheel_diameter_approx": 0.234,
+        "axle_spacing_approx": 0.533
+      },
+      "scene": {
+        "output": "assets/portal_scene.usd",
+        "room_splat": true,
+        "architecture": "single_pass",
+        "time_codes_per_second": 30.0,
+        "max_duration_s": 3600.0,
+        "ground": false,
+        "ground_size_xy": [
+          8.0,
+          8.0
+        ],
+        "ground_thickness": 0.02,
+        "camera_hidden_paths": [
+          "/World/Rails",
+          "/World/Portal/frame",
+          "/World/Portal/sensors",
+          "/World/LidarProxy"
+        ],
+        "dome_light_intensity": 600.0,
+        "sun_light_intensity": 300.0,
+        "sun_light_rpy_deg": [
+          0.0,
+          50.0,
+          30.0
+        ],
+        "paths": {
+          "world": "/World",
+          "lights": "/World/Lights",
+          "ground": "/World/Ground",
+          "rails": "/World/Rails",
+          "portal": "/World/Portal",
+          "portal_frame": "/World/Portal/frame",
+          "sensors": "/World/Portal/sensors",
+          "cart": "/World/Cart",
+          "cart_component": "/World/Cart/test",
+          "environment": "/World/Environment",
+          "lidar_proxy": "/World/LidarProxy"
+        },
+        "display_colors": {
+          "white": [
+            0.85,
+            0.85,
+            0.82
+          ],
+          "red": [
+            0.7,
+            0.08,
+            0.08
+          ],
+          "steel": [
+            0.35,
+            0.35,
+            0.37
+          ],
+          "green": [
+            0.15,
+            0.6,
+            0.2
+          ],
+          "frame": [
+            0.12,
+            0.12,
+            0.13
+          ],
+          "rail": [
+            0.45,
+            0.45,
+            0.5
+          ],
+          "floor": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "sensor": {
+            "rgb": [
+              1.0,
+              0.85,
+              0.1
+            ],
+            "thermal": [
+              0.95,
+              0.25,
+              0.15
+            ],
+            "lidar": [
+              0.1,
+              0.55,
+              1.0
+            ],
+            "acoustic": [
+              0.2,
+              0.8,
+              0.3
+            ]
+          }
+        },
+        "stage_load": {
+          "warmup_updates": 60,
+          "timeout_s": 180.0
+        },
+        "preview": {
+          "scale": 0.5,
+          "rt_subframes": 16,
+          "warmup_updates": 60
+        }
+      }
+    },
+    "scene": {
+      "output": "assets/portal_scene.usd",
+      "room_splat": true,
+      "architecture": "single_pass",
+      "time_codes_per_second": 30.0,
+      "max_duration_s": 3600.0,
+      "ground": false,
+      "ground_size_xy": [
+        8.0,
+        8.0
+      ],
+      "ground_thickness": 0.02,
+      "camera_hidden_paths": [
+        "/World/Rails",
+        "/World/Portal/frame",
+        "/World/Portal/sensors",
+        "/World/LidarProxy"
+      ],
+      "dome_light_intensity": 600.0,
+      "sun_light_intensity": 300.0,
+      "sun_light_rpy_deg": [
+        0.0,
+        50.0,
+        30.0
+      ],
+      "paths": {
+        "world": "/World",
+        "lights": "/World/Lights",
+        "ground": "/World/Ground",
+        "rails": "/World/Rails",
+        "portal": "/World/Portal",
+        "portal_frame": "/World/Portal/frame",
+        "sensors": "/World/Portal/sensors",
+        "cart": "/World/Cart",
+        "cart_component": "/World/Cart/test",
+        "environment": "/World/Environment",
+        "lidar_proxy": "/World/LidarProxy"
+      },
+      "display_colors": {
+        "white": [
+          0.85,
+          0.85,
+          0.82
+        ],
+        "red": [
+          0.7,
+          0.08,
+          0.08
+        ],
+        "steel": [
+          0.35,
+          0.35,
+          0.37
+        ],
+        "green": [
+          0.15,
+          0.6,
+          0.2
+        ],
+        "frame": [
+          0.12,
+          0.12,
+          0.13
+        ],
+        "rail": [
+          0.45,
+          0.45,
+          0.5
+        ],
+        "floor": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "sensor": {
+          "rgb": [
+            1.0,
+            0.85,
+            0.1
+          ],
+          "thermal": [
+            0.95,
+            0.25,
+            0.15
+          ],
+          "lidar": [
+            0.1,
+            0.55,
+            1.0
+          ],
+          "acoustic": [
+            0.2,
+            0.8,
+            0.3
+          ]
+        }
+      },
+      "stage_load": {
+        "warmup_updates": 60,
+        "timeout_s": 180.0
+      },
+      "preview": {
+        "scale": 0.5,
+        "rt_subframes": 16,
+        "warmup_updates": 60
+      }
+    },
+    "sensors": {
+      "frames": {
+        "parent": "world",
+        "prefix": "portal"
+      },
+      "camera_defaults": {
+        "horizontal_aperture_mm": 20.955,
+        "clipping_range_m": [
+          0.01,
+          50.0
+        ]
+      },
+      "side_mount": {
+        "standoff": 0.0
+      },
+      "instances": [
+        {
+          "id": "rgb_top",
+          "type": "rgb",
+          "mount": "beam_underside",
+          "frame": "portal/rgb_top",
+          "side": null
+        },
+        {
+          "id": "lidar_left",
+          "type": "lidar",
+          "mount": "post_inner_face",
+          "frame": "portal/lidar_left",
+          "side": "left"
+        },
+        {
+          "id": "lidar_right",
+          "type": "lidar",
+          "mount": "post_inner_face",
+          "frame": "portal/lidar_right",
+          "side": "right"
+        },
+        {
+          "id": "thermal_left",
+          "type": "thermal",
+          "mount": "post_inner_face",
+          "frame": "portal/thermal_left",
+          "side": "left"
+        },
+        {
+          "id": "thermal_right",
+          "type": "thermal",
+          "mount": "post_inner_face",
+          "frame": "portal/thermal_right",
+          "side": "right"
+        },
+        {
+          "id": "acoustic_left",
+          "type": "acoustic",
+          "mount": "post_inner_face",
+          "frame": "portal/acoustic_left",
+          "side": "left"
+        },
+        {
+          "id": "acoustic_right",
+          "type": "acoustic",
+          "mount": "post_inner_face",
+          "frame": "portal/acoustic_right",
+          "side": "right"
+        }
+      ],
+      "rgb": {
+        "model": "TBD（镜头待选型，要求 HFOV ≥ 88°，16:9）",
+        "purpose": "车顶俯视 RGB：车顶及部件外观检查（缺失 / 变形）",
+        "frame_origin": "front_face",
+        "mount_y": 0.0,
+        "body_length": 0.149,
+        "rpy_deg": [
+          0.0,
+          90.0,
+          0.0
+        ],
+        "size_xyz": [
+          0.149,
+          0.06,
+          0.06
+        ],
+        "resolution": [
+          3840,
+          2160
+        ],
+        "fps": 30.0,
+        "pixel_format": "bayer8",
+        "hfov_deg": 90.0,
+        "distortion": null,
+        "coverage_requirement": {
+          "across_y": 1.1,
+          "along_x": 0.73
+        },
+        "body_length_sweep": [
+          0.149,
+          0.1,
+          0.0
+        ]
+      },
+      "thermal": {
+        "model": "FLIR A70 Image Streaming, 95° lens",
+        "purpose": "侧面长波红外热像：轴承 / 车轮温度（过热检测）",
+        "mount_z": {
+          "left": 0.173,
+          "right": 0.193
+        },
+        "rpy_deg": [
+          0.0,
+          0.0,
+          -90.0
+        ],
+        "size_xyz": [
+          0.12,
+          0.08,
+          0.08
+        ],
+        "frame_origin": "front_face",
+        "spectral_band_um": [
+          7.5,
+          14.0
+        ],
+        "resolution": [
+          640,
+          480
+        ],
+        "fov_deg": [
+          95.0,
+          74.0
+        ],
+        "fps": 30.0,
+        "netd_mk": 60.0,
+        "ifov_mrad": 2.9,
+        "bit_depth": 16,
+        "min_focus_m": 0.1,
+        "distortion": null,
+        "bracket_offset_xyz": [
+          0,
+          0,
+          0
+        ]
+      },
+      "lidar": {
+        "model": "Ouster OS0-64",
+        "purpose": "侧面 3D 点云：车体轮廓、部件缺失 / 变形、通过包络",
+        "mount_z": {
+          "left": 0.338,
+          "right": 0.298
+        },
+        "rpy_deg": [
+          0.0,
+          0.0,
+          -90.0
+        ],
+        "size_xyz": [
+          0.087,
+          0.087,
+          0.087
+        ],
+        "frame_origin": "center",
+        "usd_asset": "Ouster/OS0/OS0.usd",
+        "sim_config": "OS0",
+        "sim_variant": "OS0_REV7_128ch10hz1024res",
+        "hardware_revision": "REV8",
+        "channels": 64,
+        "beam_spacing": "uniform",
+        "vertical_fov_deg": 90.0,
+        "horizontal_resolution": 1024,
+        "rotation_hz": 10,
+        "min_range_m": 0.0,
+        "range_precision_m": {
+          "REV7": [
+            0.008,
+            0.04
+          ],
+          "REV8": [
+            0.0025,
+            0.015
+          ]
+        },
+        "range_accuracy_m": {
+          "REV7": 0.025,
+          "REV8": 0.0125
+        },
+        "range_noise": {
+          "sigma_near_m": 0.0025,
+          "sigma_far_m": 0.015,
+          "knee_m": 15.0,
+          "far_m": 35.0
+        },
+        "sim_min_range_m": 0.02,
+        "aux_output_level": "FULL",
+        "bracket_offset_xyz": [
+          0,
+          0,
+          0
+        ]
+      },
+      "acoustic": {
+        "model": "TBD（64 通道被动麦克风阵列）",
+        "purpose": "声学相机（波束成形）：车轮 / 轴承异响定位",
+        "mount_z": {
+          "left": 0.093,
+          "right": 0.093
+        },
+        "rpy_deg": [
+          0.0,
+          0.0,
+          -90.0
+        ],
+        "size_xyz": [
+          0.04,
+          0.2,
+          0.2
+        ],
+        "frame_origin": "front_face",
+        "bracket_offset_xyz": [
+          0.0,
+          -0.16,
+          0.0
+        ],
+        "channels": 64,
+        "sample_rate_hz": 200000,
+        "bit_depth": 32,
+        "array_geometry": {
+          "type": "grid",
+          "rows": 8,
+          "cols": 8,
+          "pitch_m": 0.02
+        }
+      }
+    },
+    "capture": {
+      "pass": {
+        "cart_present": true,
+        "speed_mps": 0.25,
+        "x_start": -0.8,
+        "x_end": 0.8,
+        "warmup_s": 1.0,
+        "tail_s": 0.3
+      },
+      "timeline": {
+        "updates_hz": 60.0
+      },
+      "lidar": {
+        "sides": [
+          "left",
+          "right"
+        ],
+        "prim_name": "os0",
+        "hide_own_housing": true,
+        "hide_own_model": true,
+        "gs_returns": "replace",
+        "replace_static_roots": [
+          "/World/LidarProxy",
+          "/World/Rails",
+          "/World/Portal"
+        ],
+        "replaced_intensity": 0.5,
+        "validation_scans": 10
+      }
+    },
+    "fusion": {
+      "lidar_online": {
+        "background_voxel_m": 0.01,
+        "background_dilate_voxels": 0,
+        "corridor_x_m": [
+          -2.5,
+          2.5
+        ],
+        "corridor_z_floor_m": -0.02,
+        "motion_bin_m": 0.005,
+        "motion_bin_z_m": 0.02,
+        "max_speed_mps": 1.0,
+        "velocity_window_scans": 5,
+        "min_foreground_points": 200,
+        "accumulate_voxel_m": 0.01,
+        "register_search_m": 0.05,
+        "register_step_m": 0.0025,
+        "register_min_hits": 100,
+        "min_observations": 2,
+        "latency_budget_s": 0.1
+      }
+    },
+    "evaluation": {
+      "static_jitter": {
+        "pair_start_indices": [
+          10,
+          30
+        ],
+        "threshold_m": 0.05
+      },
+      "cart_height_bins_m": [
+        [
+          -0.02,
+          0.02
+        ],
+        [
+          0.02,
+          0.06
+        ],
+        [
+          0.06,
+          0.1
+        ],
+        [
+          0.1,
+          0.2
+        ],
+        [
+          0.2,
+          0.3
+        ]
+      ],
+      "near_field": {
+        "range_edges_m": [
+          0.3,
+          0.5,
+          1.0
+        ],
+        "comparison_revision": "REV7",
+        "comparison_min_range_m": 0.5
+      },
+      "motion_margin_s": 0.5
+    },
+    "cart_model": {
+      "semantic": {
+        "wheel": "wheel",
+        "axle": "axle",
+        "bearing": "bearing",
+        "frame": "body",
+        "bolster": "body",
+        "electronics_box": "body"
+      },
+      "wheel": {
+        "tread_radius": 0.114,
+        "width": 0.07,
+        "flange_radius": 0.126,
+        "flange_thickness": 0.012,
+        "segments": 96,
+        "center_y": 0.4035
+      },
+      "axle": {
+        "x": [
+          -0.266,
+          0.266
+        ],
+        "radius": 0.015,
+        "segments": 16,
+        "half_length": 0.456
+      },
+      "bearing": {
+        "radius": 0.03,
+        "y_range": [
+          0.449,
+          0.456
+        ],
+        "segments": 32
+      },
+      "side_frame": {
+        "center_y": 0.45,
+        "thickness": 0.012,
+        "x_range": [
+          -0.2935,
+          0.2935
+        ],
+        "window_x": [
+          -0.05,
+          0.05
+        ],
+        "top_profile": [
+          [
+            -0.2935,
+            0.118
+          ],
+          [
+            -0.27,
+            0.136
+          ],
+          [
+            -0.23,
+            0.15
+          ],
+          [
+            -0.19,
+            0.174
+          ],
+          [
+            -0.15,
+            0.19
+          ],
+          [
+            -0.11,
+            0.222
+          ],
+          [
+            -0.085,
+            0.246
+          ],
+          [
+            0.085,
+            0.246
+          ],
+          [
+            0.11,
+            0.222
+          ],
+          [
+            0.15,
+            0.19
+          ],
+          [
+            0.19,
+            0.174
+          ],
+          [
+            0.23,
+            0.15
+          ],
+          [
+            0.27,
+            0.136
+          ],
+          [
+            0.2935,
+            0.118
+          ]
+        ],
+        "bottom_profile": [
+          [
+            -0.2935,
+            0.096
+          ],
+          [
+            -0.25,
+            0.1
+          ],
+          [
+            -0.2,
+            0.086
+          ],
+          [
+            -0.15,
+            0.072
+          ],
+          [
+            -0.085,
+            0.066
+          ],
+          [
+            0.085,
+            0.066
+          ],
+          [
+            0.15,
+            0.072
+          ],
+          [
+            0.2,
+            0.086
+          ],
+          [
+            0.25,
+            0.1
+          ],
+          [
+            0.2935,
+            0.096
+          ]
+        ],
+        "window_z": [
+          0.1,
+          0.18
+        ]
+      },
+      "bolster": {
+        "top_plate": {
+          "x": [
+            -0.085,
+            0.086
+          ],
+          "z": [
+            0.246,
+            0.262
+          ]
+        },
+        "web_x": [
+          -0.08,
+          0.075
+        ],
+        "web_thickness": 0.012,
+        "web_z": [
+          0.064,
+          0.246
+        ],
+        "half_span_y": 0.444
+      },
+      "electronics_box": {
+        "x": [
+          -0.074,
+          0.073
+        ],
+        "y": [
+          0.38,
+          0.442
+        ],
+        "z": [
+          0.093,
+          0.201
+        ]
+      },
+      "reconstruction": {
+        "enabled": true,
+        "truss_opening_positive_x": [
+          [
+            0.263,
+            0.114
+          ],
+          [
+            0.092,
+            0.094
+          ],
+          [
+            0.092,
+            0.177
+          ]
+        ],
+        "wheel_profile": [
+          [
+            -0.57,
+            0.0
+          ],
+          [
+            -0.57,
+            0.24
+          ],
+          [
+            -0.48,
+            0.3
+          ],
+          [
+            -0.48,
+            0.84
+          ],
+          [
+            -0.53,
+            1.04
+          ],
+          [
+            -0.36,
+            1.04
+          ],
+          [
+            -0.3,
+            1.0
+          ],
+          [
+            0.35,
+            1.0
+          ],
+          [
+            0.48,
+            0.94
+          ],
+          [
+            0.49,
+            0.85
+          ],
+          [
+            0.3,
+            0.78
+          ],
+          [
+            0.28,
+            0.29
+          ],
+          [
+            0.5,
+            0.24
+          ],
+          [
+            0.5,
+            0.0
+          ]
+        ],
+        "tread_profile_segment": 6,
+        "wheel_crease_deg": 30.0,
+        "bearing_fastener": {
+          "radius": 0.012,
+          "center_y": 0.4655,
+          "length": 0.01,
+          "segments": 6
+        },
+        "bearing_washer": {
+          "radius": 0.017,
+          "center_y": 0.4585,
+          "length": 0.004,
+          "segments": 32
+        },
+        "axle_collar": {
+          "radius": 0.02,
+          "length": 0.014,
+          "gap": 0.002,
+          "segments": 32
+        },
+        "frame_fasteners": {
+          "radius": 0.0035,
+          "center_y": 0.4565,
+          "length": 0.001,
+          "segments": 12,
+          "x": [
+            -0.066,
+            0.066
+          ],
+          "z": [
+            0.085,
+            0.234
+          ]
+        },
+        "top_fasteners": {
+          "x": [
+            -0.07,
+            0.07
+          ],
+          "y": [
+            -0.34,
+            0.34
+          ],
+          "radius": 0.007,
+          "height": 0.006,
+          "segments": 6,
+          "wing": {
+            "span": 0.026,
+            "thickness": 0.003,
+            "height": 0.008
+          }
+        },
+        "appearance": {
+          "bake": {
+            "texel_size": 0.002,
+            "max_texture_size": 2048,
+            "padding_px": 3,
+            "query_neighbors": 32,
+            "query_radius": 0.05,
+            "extra_sigma": 0.003,
+            "back_tolerance": 0.003,
+            "coverage_full": 0.5,
+            "reference_min_confidence": 0.5,
+            "luminance_ratio_categories": [
+              "wheel"
+            ],
+            "luminance_weights": [
+              0.2126,
+              0.7152,
+              0.0722
+            ],
+            "ratio_range": [
+              0.35,
+              1.6
+            ],
+            "strength": 1.0,
+            "detail_margin": 0.006
+          },
+          "materials": {
+            "paint": {
+              "color": [
+                0.78,
+                0.78,
+                0.78
+              ],
+              "metallic": 0.3,
+              "roughness": 0.42
+            },
+            "cover": {
+              "color": [
+                0.72,
+                0.72,
+                0.73
+              ],
+              "metallic": 0.2,
+              "roughness": 0.55
+            },
+            "wheel": {
+              "color": [
+                0.167,
+                0.005,
+                0.004
+              ],
+              "metallic": 0.05,
+              "roughness": 0.5
+            },
+            "tread": {
+              "color": [
+                0.14,
+                0.006,
+                0.005
+              ],
+              "metallic": 0.15,
+              "roughness": 0.45
+            },
+            "steel": {
+              "color": [
+                0.32,
+                0.32,
+                0.32
+              ],
+              "metallic": 0.8,
+              "roughness": 0.4
+            },
+            "nut": {
+              "color": [
+                0.75,
+                0.75,
+                0.73
+              ],
+              "metallic": 0.9,
+              "roughness": 0.3
+            },
+            "green": {
+              "color": [
+                0.03,
+                0.33,
+                0.06
+              ],
+              "metallic": 0.0,
+              "roughness": 0.45
+            },
+            "fastener": {
+              "color": [
+                0.035,
+                0.035,
+                0.035
+              ],
+              "metallic": 0.3,
+              "roughness": 0.55
+            },
+            "button": {
+              "color": [
+                0.6,
+                0.03,
+                0.03
+              ],
+              "metallic": 0.0,
+              "roughness": 0.35
+            }
+          },
+          "textured_categories": [
+            "paint",
+            "cover",
+            "wheel",
+            "green"
+          ]
+        },
+        "top_button": {
+          "x": -0.005,
+          "y": 0.119,
+          "radius": 0.017,
+          "height": 0.006,
+          "segments": 32,
+          "base_radius": 0.02,
+          "base_height": 0.003
+        },
+        "top_knob": {
+          "x": 0.004,
+          "y": -0.238,
+          "radius": 0.011,
+          "height": 0.01,
+          "segments": 24
+        }
+      }
+    },
+    "lab_room": {
+      "source": {
+        "dir": "assets/source/projectroom",
+        "scene": "scene.usda",
+        "gaussians": "gs.usdc",
+        "cameras": "cameras.usda",
+        "collision_proxy": "Projectroom_collision.usdc",
+        "scale_check": "ceiling tile grid 0.6100/0.6103 m vs 2 ft 0.6096 m -> metric, scale error ~0.1%"
+      },
+      "measured": {
+        "floor_z": 0.0,
+        "rail_plus_y": {
+          "center_y": -1.139,
+          "top_z": 0.324,
+          "width": 0.079,
+          "x": [
+            -1.24,
+            1.32
+          ]
+        },
+        "rail_minus_y": {
+          "center_y": -1.946,
+          "top_z": 0.309,
+          "width": 0.073,
+          "x": [
+            -1.22,
+            1.16
+          ]
+        },
+        "rail_top_z": 0.317,
+        "gauge_center_to_center": 0.807,
+        "track_center_y": -1.543,
+        "usable_rail_x": [
+          -1.22,
+          1.16
+        ],
+        "portal": {
+          "x": 0.008,
+          "pillar_inner_y": {
+            "plus_y": -0.71,
+            "minus_y": -2.426
+          },
+          "inner_width": 1.716,
+          "beam_underside_z": 1.401,
+          "beam_top_z": 1.45,
+          "arch_corner": {
+            "radius": 0.505,
+            "center_minus_y_side": [
+              -1.967,
+              0.917
+            ],
+            "meets_pillar_z": 1.128
+          },
+          "pillar_attachments": {
+            "inner_y": {
+              "plus_y": -0.815,
+              "minus_y": -2.311
+            },
+            "z": [
+              0.33,
+              0.66
+            ]
+          },
+          "center_device": {
+            "y": -1.529,
+            "bottom_z": 1.252
+          }
+        },
+        "cart": {
+          "top_z": 0.583,
+          "x": [
+            -1.022,
+            -0.284
+          ],
+          "y": [
+            -1.994,
+            -1.08
+          ]
+        }
+      },
+      "registration": {
+        "origin_in_room": [
+          0.008,
+          -1.543,
+          0.317
+        ],
+        "yaw_deg": 0.0,
+        "cart_x_in_portal_frame": -0.661
+      },
+      "cart_display": {
+        "output": "assets/lab/projectroom_gs_cart_only.usdc"
+      },
+      "hollow_cart": {
+        "output": "assets/lab/projectroom_gs_cart_removed.usdc",
+        "colors": {
+          "red": {
+            "r_min": 0.4,
+            "g_max": 0.28,
+            "b_max": 0.28
+          }
+        },
+        "boxes": [
+          {
+            "name": "above_rails",
+            "min": [
+              -1.052,
+              -2.024,
+              0.334
+            ],
+            "max": [
+              -0.254,
+              -1.05,
+              0.7
+            ],
+            "only_color": null,
+            "keep_y_bands": []
+          },
+          {
+            "name": "wheel_contact",
+            "min": [
+              -1.052,
+              -2.024,
+              0.2
+            ],
+            "max": [
+              -0.254,
+              -1.05,
+              0.334
+            ],
+            "only_color": "red",
+            "keep_y_bands": []
+          }
+        ],
+        "margin": 0.03
+      },
+      "lidar_room_proxy": {
+        "output": "assets/lab/room_lidar_proxy.usdc",
+        "voxel_m": 0.03,
+        "min_opacity": 0.2,
+        "max_scale_m": 0.2,
+        "smooth_sigma_voxels": 1.0,
+        "iso_density": 0.15,
+        "min_component_voxels": 300,
+        "shell_percentiles": [
+          0.5,
+          99.5
+        ],
+        "exclude_boxes": [
+          "rail_left",
+          "rail_right",
+          "scanned_portal"
+        ]
+      },
+      "background_cleanup": {
+        "output": "assets/lab/projectroom_gs_cleaned.usdc",
+        "colors": {},
+        "boxes": [
+          {
+            "name": "retired_left_sensors",
+            "min": [
+              -0.42,
+              -1.03,
+              0.2
+            ],
+            "max": [
+              0.42,
+              -0.725,
+              0.9
+            ],
+            "only_color": null,
+            "keep_y_bands": []
+          },
+          {
+            "name": "retired_right_sensors",
+            "min": [
+              -0.42,
+              -2.411,
+              0.2
+            ],
+            "max": [
+              0.42,
+              -2.05,
+              0.9
+            ],
+            "only_color": null,
+            "keep_y_bands": []
+          }
+        ],
+        "restored_for_display": [
+          {
+            "name": "rail_left",
+            "min": [
+              -1.27,
+              -1.205,
+              0.185
+            ],
+            "max": [
+              1.35,
+              -1.075,
+              0.35
+            ],
+            "only_color": null,
+            "keep_y_bands": []
+          },
+          {
+            "name": "rail_right",
+            "min": [
+              -1.27,
+              -2.015,
+              0.185
+            ],
+            "max": [
+              1.35,
+              -1.875,
+              0.35
+            ],
+            "only_color": null,
+            "keep_y_bands": []
+          },
+          {
+            "name": "scanned_portal",
+            "min": [
+              -0.075,
+              -2.52,
+              0.0
+            ],
+            "max": [
+              0.095,
+              -0.6,
+              1.49
+            ],
+            "only_color": null,
+            "keep_y_bands": []
+          },
+          {
+            "name": "retired_left_sensors_prev",
+            "min": [
+              -0.42,
+              -1.03,
+              0.2
+            ],
+            "max": [
+              0.42,
+              -0.56,
+              0.9
+            ],
+            "only_color": null,
+            "keep_y_bands": []
+          },
+          {
+            "name": "retired_right_sensors_prev",
+            "min": [
+              -0.42,
+              -2.7,
+              0.2
+            ],
+            "max": [
+              0.42,
+              -2.05,
+              0.9
+            ],
+            "only_color": null,
+            "keep_y_bands": []
+          }
+        ]
+      }
+    },
+    "presentation": {
+      "camera_path": "/World/Presentation/camera",
+      "resolution": [
+        1280,
+        720
+      ],
+      "horizontal_aperture_mm": 20.955,
+      "clipping_range_m": [
+        0.02,
+        60.0
+      ],
+      "jpeg_quality": 80,
+      "default_preset": "overview",
+      "presets": {
+        "overview": {
+          "label": "总览",
+          "eye": [
+            2.0,
+            1.8,
+            1.45
+          ],
+          "target": [
+            -0.15,
+            -0.05,
+            0.25
+          ],
+          "focal_mm": 12.0,
+          "follow_cart": false
+        },
+        "trackside": {
+          "label": "轨旁",
+          "eye": [
+            -0.95,
+            1.75,
+            0.5
+          ],
+          "target": [
+            -0.15,
+            -0.05,
+            0.25
+          ],
+          "focal_mm": 12.0,
+          "follow_cart": false
+        },
+        "portal_closeup": {
+          "label": "门架近景",
+          "eye": [
+            1.35,
+            0.45,
+            0.85
+          ],
+          "target": [
+            0.0,
+            -0.05,
+            0.45
+          ],
+          "focal_mm": 14.0,
+          "follow_cart": false
+        },
+        "cart_follow": {
+          "label": "跟随小车",
+          "eye": [
+            -0.55,
+            1.25,
+            0.85
+          ],
+          "target": [
+            0.15,
+            0.0,
+            0.15
+          ],
+          "focal_mm": 14.0,
+          "follow_cart": true
+        }
+      }
+    },
+    "cart_validation": {
+      "resolution": [
+        640,
+        480
+      ],
+      "horizontal_aperture_mm": 20.955,
+      "focal_mm": 24.0,
+      "clipping_range": [
+        0.01,
+        60.0
+      ],
+      "warmup_frames": 48,
+      "subframes": 8,
+      "stage_warmup_updates": 60,
+      "annotator_warmup_updates": 10,
+      "background_steps": 8,
+      "mask_source": "depth",
+      "mask_threshold": 8,
+      "reference_debris": {
+        "enabled": true,
+        "below_flange_tolerance": 0.01,
+        "low_zone_tolerance": 0.01,
+        "wheel_tolerance": 0.02
+      },
+      "views": {
+        "front": {
+          "eye": [
+            1.8,
+            0.0,
+            0.18
+          ],
+          "target": [
+            0.0,
+            0.0,
+            0.14
+          ],
+          "held_out": false,
+          "focal_mm": null
+        },
+        "rear": {
+          "eye": [
+            -1.8,
+            0.0,
+            0.18
+          ],
+          "target": [
+            0.0,
+            0.0,
+            0.14
+          ],
+          "held_out": true,
+          "focal_mm": null
+        },
+        "left": {
+          "eye": [
+            0.0,
+            1.8,
+            0.18
+          ],
+          "target": [
+            0.0,
+            0.0,
+            0.14
+          ],
+          "held_out": false,
+          "focal_mm": null
+        },
+        "right": {
+          "eye": [
+            0.0,
+            -1.8,
+            0.18
+          ],
+          "target": [
+            0.0,
+            0.0,
+            0.14
+          ],
+          "held_out": false,
+          "focal_mm": null
+        },
+        "top": {
+          "eye": [
+            0.0,
+            0.0,
+            2.0
+          ],
+          "target": [
+            0.0,
+            0.0,
+            0.14
+          ],
+          "held_out": false,
+          "focal_mm": null
+        },
+        "front_left": {
+          "eye": [
+            1.4,
+            1.4,
+            0.9
+          ],
+          "target": [
+            0.0,
+            0.0,
+            0.14
+          ],
+          "held_out": false,
+          "focal_mm": null
+        },
+        "front_right": {
+          "eye": [
+            1.4,
+            -1.4,
+            0.9
+          ],
+          "target": [
+            0.0,
+            0.0,
+            0.14
+          ],
+          "held_out": false,
+          "focal_mm": null
+        },
+        "rear_left": {
+          "eye": [
+            -1.4,
+            1.4,
+            0.9
+          ],
+          "target": [
+            0.0,
+            0.0,
+            0.14
+          ],
+          "held_out": true,
+          "focal_mm": null
+        },
+        "rear_right": {
+          "eye": [
+            -1.4,
+            -1.4,
+            0.9
+          ],
+          "target": [
+            0.0,
+            0.0,
+            0.14
+          ],
+          "held_out": true,
+          "focal_mm": null
+        },
+        "wheel_low": {
+          "eye": [
+            0.65,
+            1.0,
+            0.06
+          ],
+          "target": [
+            0.266,
+            0.4035,
+            0.114
+          ],
+          "held_out": false,
+          "focal_mm": 32.0
+        },
+        "bearing": {
+          "eye": [
+            0.266,
+            0.95,
+            0.19
+          ],
+          "target": [
+            0.266,
+            0.45,
+            0.114
+          ],
+          "held_out": false,
+          "focal_mm": 38.0
+        },
+        "frame": {
+          "eye": [
+            0.0,
+            1.15,
+            0.29
+          ],
+          "target": [
+            0.0,
+            0.45,
+            0.16
+          ],
+          "held_out": false,
+          "focal_mm": 24.0
+        }
+      }
+    },
+    "runtime": {
+      "gpu_device": "cuda:0",
+      "runs_root": "runs",
+      "output_root": "runs",
+      "lab_assets_root": "assets/lab",
+      "source_scan_root": "assets/source",
+      "seed": 42,
+      "live": {
+        "host": "127.0.0.1",
+        "port": 8765,
+        "queue_scans": 8,
+        "wait_subscriber_s": 30.0,
+        "subscriber_poll_s": 0.05,
+        "connect_poll_s": 0.2,
+        "connect_timeout_s": 60.0,
+        "fusion_connect_timeout_s": 300.0,
+        "connect_attempt_timeout_s": 5.0,
+        "drain_timeout_s": 5.0
+      }
+    }
   }
 }
