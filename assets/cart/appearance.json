@@ -1,10 +1,10 @@
 {
   "method": "photo-calibrated base albedo per category (2026-12-11); for appearance.textured_categories the base is modulated by 3DGS DC colour relative to the category median, sampled as opacity-weighted anisotropic Gaussians on a box-projection UV atlas (face-varying st). DC radiance is a colour proxy, not reflectance.",
   "reference_linear": {
-    "wheel": [
-      0.1292,
-      0.0006,
-      0.0003
+    "cover": [
+      0.5794,
+      0.5252,
+      0.4933
     ],
     "green": [
       0.1247,
@@ -16,10 +16,10 @@
       0.3953,
       0.3975
     ],
-    "cover": [
-      0.5794,
-      0.5252,
-      0.4933
+    "wheel": [
+      0.1292,
+      0.0006,
+      0.0003
     ]
   },
   "parts": {

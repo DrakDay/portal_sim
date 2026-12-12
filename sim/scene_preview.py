@@ -1,22 +1,18 @@
-"""Static checks of the fixed production stage; no variants or reference cart."""
-import time
+"""Static checks of the fixed production stage; no variants or reference cart. Needs pxr (after Kit start)."""
 import numpy as np
 from pxr import UsdGeom
 from PIL import Image
-import presentation
 
-def render(app, root, output, sensors, pc, scale=0.5, subframes=8, warmup=60, *, resources=None):
+from sim import presentation, runtime
+from sim.scene.checks import SceneCheckError, check_single_mesh_cart
+
+def render(app, root, output, sensors, pc, scale, subframes, warmup, *, resources=None, paths, load_timeout_s):
+    """paths: sim.usd_paths.ScenePaths; scale/subframes/warmup/load_timeout_s from config/scene.yaml (preview, stage_load)."""
     import omni.replicator.core as rep
-    import isaacsim.core.experimental.utils.stage as su
-    ok,stage=su.open_stage(str(output))
-    if not ok: raise RuntimeError(str(output))
-    for _ in range(warmup): app.update()
-    deadline=time.perf_counter()+180
-    while su.is_stage_loading():
-        if time.perf_counter()>deadline: raise TimeoutError('stage loading')
-        app.update()
-    assert not stage.GetPrimAtPath('/World/Cart/display')
-    assert not stage.GetPrimAtPath('/World').GetVariantSets().HasVariantSet('render_pass')
+    stage=runtime.open_stage(app,output,warmup_updates=warmup,timeout_s=load_timeout_s)
+    check_single_mesh_cart(stage,paths)          # no display/reference cart beside the mesh cart
+    if stage.GetPrimAtPath(paths.world).GetVariantSets().HasVariantSet('render_pass'):
+        raise SceneCheckError(f'{output}: legacy render_pass variant set on {paths.world}')
     jobs=[(n,s['camera'],s['resolution']) for n,s in sensors.items() if 'camera' in s]
     jobs += [('presentation_'+n,pc['camera_path'],pc['resolution']) for n in pc['presets']]
     out = resources.project_output('preview/final_scene') if resources else root / 'preview/final_scene'

@@ -26,7 +26,7 @@ from portal_core import LIDAR_DTYPE, LivePublisher, LiveSource, RunWriter
 from portal_core.config import Config, ConfigError, check_scene_calibration, load_config, load_scene_calibration
 from portal_core.config_schema import ISAAC_PYTHON_SERVER_PORT
 from portal_core.lidar import resolve_lidar_devices
-from sim.asset_signatures import gaussian_signatures, room_proxy_signature
+from sim.asset_signatures import gaussian_signatures, gaussian_source, room_proxy_signature, room_proxy_source
 from sim.lidar_settings import rtx_range_attributes
 from tools import pointcloud_view, run_fusion
 
@@ -37,9 +37,9 @@ LEGACY_HARNESS = {'tests/test_m1_regression.py', 'tests/test_pure_functions.py',
 
 def sources():
     for package in ('portal_core', 'sim', 'fusion', 'evaluation', 'tools', 'tests'):
-        for path in (ROOT / package).glob('*.py'):
+        for path in sorted((ROOT / package).rglob('*.py')):     # includes the sim/scene/ package
             relative = path.relative_to(ROOT).as_posix()
-            if relative not in LEGACY_HARNESS and path != Path(__file__):
+            if relative not in LEGACY_HARNESS and path != Path(__file__) and 'fixtures' not in path.parts:
                 yield relative, ast.parse(path.read_text(encoding='utf-8-sig'))
 
 
@@ -92,7 +92,8 @@ class LoaderTests(unittest.TestCase):
 
     def test_missing_invalid_and_cross_file_errors(self):
         for overrides, message in (
-            ({'portal': {'scene': {'camera_hidden_paths': None}}}, 'portal.scene.camera_hidden_paths: expected a sequence'),
+            ({'scene': {'camera_hidden_paths': None}}, 'scene.camera_hidden_paths: expected a sequence'),
+            ({'portal': {'scene': {'output': 'x.usd'}}}, 'portal.scene: unknown key'),
             ({'capture': {'pass': {'speed_mps': True}}}, 'capture.pass.speed_mps: expected a finite number'),
             ({'capture': {'lidar': {'sides': ['left', 'left']}}}, 'capture.lidar.sides: expected unique'),
             ({'sensors': {'lidar': {'rotation_hz': 20}}}, 'sensors.lidar.rotation_hz: does not match'),
@@ -177,6 +178,30 @@ class SidecarTests(unittest.TestCase):
         self.assertEqual(signature, proxy['signature'])
         self.assertEqual(tag, proxy['tag'])
 
+    def test_signatures_do_not_depend_on_asset_roots(self):
+        """P1 fix: shared read-only asset roots outside the checkout must still match the recorded sidecars."""
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        environ = {'PORTAL_SIM_LAB_ASSETS_ROOT': str(tmp / 'lab'), 'PORTAL_SIM_SOURCE_SCAN_ROOT': str(tmp / 'source')}
+        cfg = load_config(environ=environ)
+        self.assertTrue(Path(cfg.as_dict()['lab_room']['source']['dir']).is_absolute())   # IO paths follow the roots
+        lab = cfg.as_dict(resolve_paths=False)['lab_room']
+        recorded = {group: json.loads((ROOT / 'assets/lab' / Path(lab[group]['output']).name).with_suffix('.json')
+                                      .read_text(encoding='utf-8'))
+                    for group in ('hollow_cart', 'cart_display', 'background_cleanup', 'lidar_room_proxy')}
+        origin = np.asarray(lab['registration']['origin_in_room'])
+        origin[0] += lab['registration']['cart_x_in_portal_frame']
+        gaussian = gaussian_signatures(lab, gaussian_source(ROOT, lab), recorded['cart_display']['source_sha256'],
+                                       origin.round(6).tolist())
+        for kind, group in dict(hollow='hollow_cart', cart_only='cart_display', cleaned='background_cleanup').items():
+            with self.subTest(kind=kind):
+                self.assertEqual(gaussian[kind], {key: recorded[group][key] for key in gaussian[kind]})
+        proxy = recorded['lidar_room_proxy']
+        source = room_proxy_source(ROOT, lab)
+        if sys.platform != 'win32':   # the checked-in sidecar was created on Windows
+            source = str(PureWindowsPath(source))
+        _, tag = room_proxy_signature(lab, source, proxy['signature']['source_size'], proxy['signature']['source_mtime'])
+        self.assertEqual(tag, proxy['tag'])
+
 
 class SourceContractTests(unittest.TestCase):
     def test_only_loader_can_read_yaml_or_build_yaml_paths(self):
@@ -208,9 +233,9 @@ class SourceContractTests(unittest.TestCase):
             'portal.cart.motion': {'speed'},
             'portal.rail': {'superelevation'},
             'portal.requested_measurements': {'frame_length', 'wheel_diameter_approx', 'axle_spacing_approx'},
-            'sensors.rgb_top': {'model', 'purpose', 'mount', 'fps', 'pixel_format', 'distortion',
-                                'coverage_requirement', 'body_length_sweep'},
-            'sensors.rgb_top.coverage_requirement': {'across_y', 'along_x'},
+            'sensors.rgb': {'model', 'purpose', 'fps', 'pixel_format', 'distortion',
+                            'coverage_requirement', 'body_length_sweep'},
+            'sensors.rgb.coverage_requirement': {'across_y', 'along_x'},
             'sensors.lidar': {'model', 'purpose', 'usd_asset', 'vertical_fov_deg', 'range_precision_m', 'range_accuracy_m'},
             'sensors.thermal': {'model', 'purpose', 'spectral_band_um', 'fps', 'netd_mk', 'ifov_mrad',
                                 'bit_depth', 'min_focus_m', 'distortion'},
@@ -270,8 +295,10 @@ class SourceContractTests(unittest.TestCase):
         # Check fully qualified literal accesses, including the known section aliases in scene/capture.
         resolved = load_config(environ={}).as_dict()
         aliases = {'CFG': resolved}
-        scene = {k: resolved[v] for k, v in dict(P='portal', S='sensors', CM='cart_model', LAB='lab_room').items()}
-        capture = {'CAP': resolved['capture'], 'LIDAR': resolved['sensors']['lidar']}
+        # sim/scene/ modules bind config sections to these local names (ctx.portal, ctx.sensors, ...).
+        scene = {k: resolved[v] for k, v in dict(P='portal', S='sensors', CM='cart_model', lab='lab_room', sc='scene').items()}
+        scene['col'] = resolved['scene']['display_colors']
+        capture = {'CAP': resolved['capture'], 'LIDAR': resolved['sensors']['lidar'], 'SCENE': resolved['scene']}
         capture['LIDAR']['sim_attribute_overrides'] = rtx_range_attributes(capture['LIDAR']['sim_min_range_m'])
         unknown = object()
 
@@ -286,7 +313,8 @@ class SourceContractTests(unittest.TestCase):
             return unknown
 
         for name, tree in sources():
-            bindings = aliases | (scene if name == 'sim/scene.py' else capture if name == 'sim/capture.py' else {})
+            bindings = aliases | (scene if name.startswith('sim/scene/') else capture if name == 'sim/capture.py'
+                                  else {'cfg': resolved} if name == 'tools/audit_scene.py' else {})
             for node in ast.walk(tree):
                 if isinstance(node, ast.Subscript):
                     evaluate(node, bindings)

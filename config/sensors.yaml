@@ -27,11 +27,24 @@ camera_defaults:            # USD Camera 的通用参数（焦距由 FOV 反算�
 side_mount:
   standoff: 0.0             # [PLACEHOLDER] 传感器背面到立柱内侧面
 
-rgb_top:
-  frame: portal/rgb_top
+# 已配置的仪器（2026-12-12 P2 审计 B1）：每台一项，数量与顺序都来自这里（场景构建、标定检查、审计）。
+#   id    = USD prim 名：<scene.paths.sensors>/<id>；frame = frame_id，须为 <frames.prefix>/<id>
+#   type  = 下方同名参数块（rgb / thermal / lidar / acoustic）；sim/scene/sensors.py 按类型注册构建器
+#   mount = beam_underside（横梁底面，C 口）| post_inner_face（立柱内侧面，需 side）
+#   presentation 相机不是仪器，见 config/presentation.yaml
+instances:
+  - {id: rgb_top,        type: rgb,      mount: beam_underside,               frame: portal/rgb_top}
+  - {id: lidar_left,     type: lidar,    mount: post_inner_face, side: left,  frame: portal/lidar_left}
+  - {id: lidar_right,    type: lidar,    mount: post_inner_face, side: right, frame: portal/lidar_right}
+  - {id: thermal_left,   type: thermal,  mount: post_inner_face, side: left,  frame: portal/thermal_left}
+  - {id: thermal_right,  type: thermal,  mount: post_inner_face, side: right, frame: portal/thermal_right}
+  - {id: acoustic_left,  type: acoustic, mount: post_inner_face, side: left,  frame: portal/acoustic_left}
+  - {id: acoustic_right, type: acoustic, mount: post_inner_face, side: right, frame: portal/acoustic_right}
+
+rgb:                        # 类型参数（实例 rgb_top）
   model: TBD（镜头待选型，要求 HFOV ≥ 88°，16:9）
   purpose: 车顶俯视 RGB：车顶及部件外观检查（缺失 / 变形）
-  mount: beam_underside     # C 口直接装在横梁底面
+  # 安装：C 口直接装在横梁底面（instances: mount beam_underside）
   frame_origin: front_face  # 镜头前端（离轨面 0.935）
   mount_y: 0.0              # [SPLAT] 旧设备 y 在轨道中心线 +0.014，取轨道中心
   body_length: 0.149        # [SPLAT] 旧设备 横梁底面(1.401)→设备底(1.252)；新相机+镜头总长待选型后替换
@@ -51,11 +64,9 @@ rgb_top:
   body_length_sweep: [0.149, 0.10, 0.0]   # 覆盖检查扫参：旧设备长度 / 较短机身 / 镜头贴梁底 -> 工作距离 0.669 / 0.718 / 0.818
 
 thermal:                    # FLIR A70 Image Streaming, 95° lens
-  sides: [left, right]
   model: FLIR A70 Image Streaming, 95° lens
   purpose: 侧面长波红外热像：轴承 / 车轮温度（过热检测）
   spectral_band_um: [7.5, 14.0]   # [SPEC]
-  frame_fmt: portal/thermal_{side}
   frame_origin: front_face
   mount_z: {left: 0.173, right: 0.193}   # [SPLAT] 旧 FLIR AX8：离地 +Y ~0.49 / -Y ~0.51
   rpy_deg: [0.0, 0.0, -90.0]
@@ -70,15 +81,14 @@ thermal:                    # FLIR A70 Image Streaming, 95° lens
   distortion: null          # TODO 真机标定后补
 
 lidar:                      # Ouster OS0-64
-  sides: [left, right]
   model: Ouster OS0-64
   purpose: 侧面 3D 点云：车体轮廓、部件缺失 / 变形、通过包络
-  frame_fmt: portal/lidar_{side}
   frame_origin: center
   mount_z: {left: 0.338, right: 0.298}   # [SPLAT] 旧 RealSense：离地 +Y ~0.655 / -Y ~0.615
   rpy_deg: [0.0, 0.0, -90.0]
   size_xyz: [0.087, 0.087, 0.087]  # [PLACEHOLDER] OS0 约 Ø87 mm
   usd_asset: Ouster/OS0/OS0.usd
+  sim_config: OS0           # Isaac Sim 6.2 RTX LiDAR 配置名（Lidar.create(config=...)），变体见 sim_variant
   # 仿真：Isaac Sim 6.2 只有 128 线 OS0（REV6/REV7 × 10 Hz 512/1024/2048、20 Hz 512/1024）。
   # 采集按原生 128 线录制（含 ring），读取时按下方 hardware 抽线并按 min_range_m 过滤，同一份数据可对比 REV7/REV8。
   sim_variant: OS0_REV7_128ch10hz1024res
@@ -101,10 +111,8 @@ lidar:                      # Ouster OS0-64
   aux_output_level: FULL    # FULL：每点带 objId（经 StableIdMap 映射到 prim 路径），用于区分代理 mesh / GS / 小车回波
 
 acoustic:                   # 被动麦克风阵列（声学相机），型号待定
-  sides: [left, right]
   model: TBD（64 通道被动麦克风阵列）
   purpose: 声学相机（波束成形）：车轮 / 轴承异响定位
-  frame_fmt: portal/acoustic_{side}
   frame_origin: front_face  # 阵列面中心
   mount_z: {left: 0.093, right: 0.093}   # [SPLAT] 旧 miniDSP UMA-16：离地 ~0.41 两侧；轮心 0.117
   bracket_offset_xyz: [0.0, -0.16, 0.0]  # [CHOICE] 外伸支架偏移，left 侧 body frame（right 侧镜像 y）。

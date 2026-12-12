@@ -32,7 +32,8 @@ class RunWriter:
         self.index: dict[str, list] = {}
 
     def write_lidar_scan(self, stream: str, points: np.ndarray, t_start: float, t_end: float, raw: dict) -> None:
-        assert points.dtype == LIDAR_DTYPE
+        if points.dtype != LIDAR_DTYPE:
+            raise TypeError(f'write_lidar_scan({stream!r}): points dtype {points.dtype}, expected LIDAR_DTYPE {LIDAR_DTYPE}')
         d = self.dir / stream
         d.mkdir(exist_ok=True)
         name = scan_name(t_start)

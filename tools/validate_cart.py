@@ -7,27 +7,28 @@ import hashlib
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'sim'))
 sys.path.insert(0, str(ROOT))
 from portal_core.config import load_config
+from sim import runtime
+from sim.usd_paths import VALIDATION_CAMERA, VALIDATION_MESH, VALIDATION_REFERENCE, SPLAT_CHILD, ScenePaths, child
 ap =argparse.ArgumentParser()
-ap.add_argument('--scene', help='override portal.scene.output')
+ap.add_argument('--scene', help='override scene.output')
 ap.add_argument('--output', help='override preview/comparison output location')
 ap.add_argument('--views', nargs='*')
 args = ap.parse_args()
 APP_CONFIG = load_config()
 CFG = APP_CONFIG.as_dict()
 RESOURCES = APP_CONFIG.resources
-SCENE = ROOT / (args.scene if args.scene is not None else CFG['portal']['scene']['output'])
+SCENE = ROOT / (args.scene if args.scene is not None else CFG['scene']['output'])
 OUT = RESOURCES.writable(args.output) if args.output is not None else RESOURCES.project_output('preview/comparison')
-from isaacsim import SimulationApp
-app = SimulationApp({'headless': True})
+PATHS = ScenePaths.from_config(CFG['scene']['paths'])
+MESH, REFERENCE, CAMERA = (PATHS.validation(n) for n in (VALIDATION_MESH, VALIDATION_REFERENCE, VALIDATION_CAMERA))
+app = runtime.start_app()
 import numpy as np
 from PIL import Image, ImageDraw
 from pxr import Usd, UsdGeom, UsdLux, Sdf, Gf, Vt
-import omni.usd
 import omni.replicator.core as rep
-import presentation
+from sim import presentation
 
 def debris_mask(pos, cart, rule):
     """Reference splats that cannot belong to the cart, from the configured cart envelope only."""
@@ -45,25 +46,24 @@ def debris_mask(pos, cart, rule):
     return below, low & ~below
 
 def run():
-    cfg, pc, portal = CFG['cart_validation'], CFG['presentation'], CFG['portal']
+    cfg, pc = CFG['cart_validation'], CFG['presentation']
     out = OUT
     out.mkdir(parents=True, exist_ok=True)
     source = Usd.Stage.Open(str(SCENE))
     flat = source.Flatten()
-    omni.usd.get_context().new_stage()
-    stage = omni.usd.get_context().get_stage()
+    stage = runtime.new_stage()
     UsdGeom.SetStageUpAxis(stage, 'Z')
     UsdGeom.SetStageMetersPerUnit(stage, 1)
-    UsdGeom.Xform.Define(stage, '/World')
-    Sdf.CopySpec(flat, '/World/Cart/test', stage.GetRootLayer(), '/World/Mesh')
-    UsdGeom.Imageable(stage.GetPrimAtPath('/World/Mesh')).MakeVisible()
-    ref = UsdGeom.Xform.Define(stage, '/World/Reference')
+    UsdGeom.Xform.Define(stage, PATHS.world)
+    Sdf.CopySpec(flat, PATHS.cart_component, stage.GetRootLayer(), MESH)
+    UsdGeom.Imageable(stage.GetPrimAtPath(MESH)).MakeVisible()
+    ref = UsdGeom.Xform.Define(stage, REFERENCE)
     ref.GetPrim().GetReferences().AddReference(str(ROOT / CFG['lab_room']['cart_display']['output']))
     debris = {'enabled': False}
     rule = cfg['reference_debris']
     if rule['enabled']:
         cart = CFG['cart_model']
-        splats = stage.GetPrimAtPath('/World/Reference/Splats')
+        splats = stage.GetPrimAtPath(child(REFERENCE, SPLAT_CHILD))
         pos = np.asarray(splats.GetAttribute('positions').Get(), float)
         below, low = debris_mask(pos, cart, rule)
         opacity = np.asarray(splats.GetAttribute('opacities').Get(), np.float32).copy()
@@ -72,8 +72,8 @@ def run():
         debris = {'enabled': True, 'rule': rule, 'total_splats': int(len(pos)),
                   'removed_below_flange': int(below.sum()), 'removed_low_outside_wheels': int(low.sum())}
         print('reference debris removed:', debris, flush=True)
-    Sdf.CopySpec(flat, '/World/Lights', stage.GetRootLayer(), '/World/Lights')
-    cam = UsdGeom.Camera.Define(stage, '/World/Camera')
+    Sdf.CopySpec(flat, PATHS.lights, stage.GetRootLayer(), PATHS.lights)
+    cam = UsdGeom.Camera.Define(stage, CAMERA)
     cam.AddTransformOp()
     w,h = cfg['resolution']
     ha = cfg['horizontal_aperture_mm']
@@ -83,19 +83,20 @@ def run():
     views = dict(cfg['views'])
     for name,p in pc['presets'].items():
         views['presentation_'+name] = dict(eye=p['eye'], target=p['target'], focal_mm=p['focal_mm'], held_out=False)
-    sensor = source.GetPrimAtPath('/World/Portal/sensors/rgb_top/camera')
-    views['rgb_top'] = {'matrix': np.asarray(UsdGeom.Xformable(sensor).ComputeLocalToWorldTransform(Usd.TimeCode.Default())).tolist(),
-                        'focal_mm': UsdGeom.Camera(sensor).GetFocalLengthAttr().Get(), 'held_out': False}
+    for rgb_id in (i['id'] for i in CFG['sensors']['instances'] if i['type'] == 'rgb'):   # zero or more RGB views
+        sensor = source.GetPrimAtPath(PATHS.sensor_camera(rgb_id))
+        views[rgb_id] = {'matrix': np.asarray(UsdGeom.Xformable(sensor).ComputeLocalToWorldTransform(Usd.TimeCode.Default())).tolist(),
+                         'focal_mm': UsdGeom.Camera(sensor).GetFocalLengthAttr().Get(), 'held_out': False}
     if args.views:
         views = {k:views[k] for k in args.views}
-    for _ in range(60): app.update()
-    rp = rep.create.render_product('/World/Camera', (w,h))
+    runtime.update(app, cfg['stage_warmup_updates'])
+    rp = rep.create.render_product(CAMERA, (w,h))
     annot = rep.AnnotatorRegistry.get_annotator('rgb')
     annot.attach(rp)
     depth = rep.AnnotatorRegistry.get_annotator('distance_to_image_plane')
     depth.attach(rp)
-    for _ in range(10): app.update()
-    result = {'scene':args.scene or portal['scene']['output'],'scene_sha256':hashlib.sha256(SCENE.read_bytes()).hexdigest(),
+    runtime.update(app, cfg['annotator_warmup_updates'])
+    result = {'scene':args.scene or CFG['scene']['output'],'scene_sha256':hashlib.sha256(SCENE.read_bytes()).hexdigest(),
               'config':cfg,'method':('foreground = finite distance_to_image_plane per render' if cfg['mask_source']=='depth'
                                      else 'difference from matched empty-stage render > configured threshold')+'; union foreground metrics; '
                        +('reference GS debris (below flange / low zone outside wheels) hidden via opacity override' if debris['enabled'] else 'raw GS includes selection debris'),
@@ -107,13 +108,13 @@ def run():
         cam.GetOrderedXformOps()[0].Set(mat)
         focal = v['focal_mm'] if v['focal_mm'] is not None else cfg['focal_mm']
         cam.GetFocalLengthAttr().Set(focal)
-        for path in ('/World/Reference','/World/Mesh'):
+        for path in (REFERENCE,MESH):
             UsdGeom.Imageable(stage.GetPrimAtPath(path)).GetVisibilityAttr().Set('invisible')
-        for _ in range(8): rep.orchestrator.step(rt_subframes=1)
+        for _ in range(cfg['background_steps']): rep.orchestrator.step(rt_subframes=1)
         bg=np.asarray(annot.get_data())[...,:3].astype(np.int16)
         imgs = []; depths = []
         for mode in ('reference','mesh'):
-            for path,visible in (('/World/Reference',mode=='reference'),('/World/Mesh',mode=='mesh')):
+            for path,visible in ((REFERENCE,mode=='reference'),(MESH,mode=='mesh')):
                 UsdGeom.Imageable(stage.GetPrimAtPath(path)).GetVisibilityAttr().Set('inherited' if visible else 'invisible')
             for _ in range(cfg['warmup_frames']):
                 rep.orchestrator.step(rt_subframes=1)
@@ -167,13 +168,4 @@ def run():
     annot.detach(); rp.destroy()
     print('Seven sensor streams: NOT CAPTURED. Static offline comparison only.',flush=True)
 
-status=0
-try:
-    run()
-except Exception:
-    import traceback
-    traceback.print_exc()
-    sys.stdout.flush()
-    status=1
-finally:
-    app.close(exit_code=status)
+sys.exit(runtime.run_and_close(app, run))

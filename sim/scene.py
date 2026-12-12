@@ -1,664 +1,75 @@
 """Build the lab rail-cart inspection portal scene -> assets/portal_scene.usd (+ .json sidecar).
 
-World frame = portal frame (CLAUDE.md): origin = portal section x track centreline, z = 0 rail top, +X travel, +Y left.
+World frame = portal frame: origin = portal section x track centreline, z = 0 rail top, +X travel, +Y left.
+Prim roots come from config/scene.yaml `paths` (defaults shown):
 
-Contents (everything from config/*.yaml):
   /World/Lights                      dome + sun
-  /World/Ground/floor                lab floor (z = portal.ground_z)
+  /World/Ground/floor                optional lab floor (z = portal.ground_z)
   /World/Rails/rail_{left,right}     semantic "rail"
   /World/Portal/frame/...            posts, top beam, arch corner plates (semantic "portal")
-  /World/Portal/sensors/<name>       sensor frame Xforms (portal_sim:frame_id = portal/<name>)
+  /World/Portal/sensors/<id>         sensor frame Xforms for sensors.yaml instances (portal_sim:frame_id)
         body                         placeholder housing (occluder / clearance checks)
-        camera                       USD Camera for rgb_top / thermal_* (looks along body +X)
+        camera                       USD Camera for rgb / thermal types (looks along body +X)
   /World/Cart                        cart Xform (kinematic; translate x = cart position)
         test/...                     reference to the frozen cart asset (portal.yaml cart.asset);
                                      --rebuild-cart regenerates it from config/cart_model.yaml + cart_refinement.py
-        # Legacy test path retained for stable component bindings; mesh is the only cart.
   /World/Environment                 lab-room splat with the cart hollowed out, moved into the portal frame
         room, ReferenceCameras       (the colleague's capture cameras, for validation renders)
+  /World/LidarProxy/room             LiDAR-only room proxy (hidden from cameras)
   /World/Presentation/camera         audience camera for the live dashboard (config/presentation.yaml), not a sensor
   Fixed single-pass composition; cart-only GS is an offline reference.
 
 Run:  & E:\\App\\isaacsim\\python.bat sim\\scene.py [--rebuild-gs] [--rebuild-cart] [--no-preview]
 The preview renders the fixed scene from RGB, thermal and presentation cameras to preview/final_scene/.
 These are static RGB/semantic checks, not temperature synthesis or seven-stream acquisition.
+Importing this file has no side effects; the build code lives in the sim/scene/ package.
 """
 from __future__ import annotations
 
 import argparse
-import hashlib
-import json
-import math
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-ap.add_argument("--rebuild-gs", action="store_true", help="force regeneration of the derived splat files")
-ap.add_argument("--rebuild-cart", action="store_true",
-                help="regenerate the cart from config/cart_model.yaml + cart_refinement.py and overwrite the frozen "
-                     "asset (portal.yaml cart.asset); default: reference the frozen asset unchanged")
-ap.add_argument("--no-preview", action="store_true", help="skip the smoke-test renders")
-ap.add_argument("--preview-scale", type=float, default=0.5, help="preview resolution = sensor resolution x this")
-ap.add_argument("--rt-subframes", type=int, default=16)
-ap.add_argument("--warmup-updates", type=int, default=60, help="app updates after opening the stage")
-args, _unknown = ap.parse_known_args()
 
-sys.path.insert(0, str(ROOT))
-from portal_core.config import check_scene_calibration, display_path, load_config, load_scene_calibration, relative_asset_path  # noqa: E402
-
-APP_CONFIG = load_config()
-CFG = APP_CONFIG.as_dict()
-RESOURCES = APP_CONFIG.resources
-CFG_NAMES = ('portal', 'sensors', 'cart_model', 'lab_room', 'presentation')
-BASELINE = load_scene_calibration(ROOT)
-P, S, CM, LAB = CFG["portal"], CFG["sensors"], CFG["cart_model"], CFG["lab_room"]
-OUT = RESOURCES.writable(P["scene"]["output"])
-RESOURCES.writable(OUT.with_suffix('.json'))
-if args.rebuild_cart:
-    RESOURCES.writable(P["cart"]["asset"])
-
-from isaacsim import SimulationApp  # noqa: E402
-
-simulation_app = SimulationApp({"headless": True})
-
-import numpy as np  # noqa: E402
-from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdSemantics, UsdShade, Vt  # noqa: E402
-
-sys.path.insert(0, str(ROOT / "sim"))
-import gs_edit  # noqa: E402
-import presentation  # noqa: E402
-
-SIDES = (("left", 1), ("right", -1))
-
-# cosmetic display colours only (no physical meaning)
-WHITE, RED, STEEL, GREEN = (0.85, 0.85, 0.82), (0.70, 0.08, 0.08), (0.35, 0.35, 0.37), (0.15, 0.60, 0.20)
-FRAME_COL, RAIL_COL, FLOOR_COL = (0.12, 0.12, 0.13), (0.45, 0.45, 0.50), (0.50, 0.50, 0.50)
-SENSOR_COL = {"rgb": (1.0, 0.85, 0.1), "thermal": (0.95, 0.25, 0.15), "lidar": (0.1, 0.55, 1.0), "acoustic": (0.2, 0.8, 0.3)}
-
-
-# ============================================================ math helpers
-def rotmat_rpy_deg(r, p, y):
-    """ROS-style fixed-axis roll/pitch/yaw (R = Rz(y) Ry(p) Rx(r)), column-vector convention."""
-    r, p, y = (math.radians(v) for v in (r, p, y))
-    rz = np.array([[math.cos(y), -math.sin(y), 0], [math.sin(y), math.cos(y), 0], [0, 0, 1]])
-    ry = np.array([[math.cos(p), 0, math.sin(p)], [0, 1, 0], [-math.sin(p), 0, math.cos(p)]])
-    rx = np.array([[1, 0, 0], [0, math.cos(r), -math.sin(r)], [0, math.sin(r), math.cos(r)]])
-    return rz @ ry @ rx
-
-
-def quat_rpy_deg(r, p, y) -> Gf.Quatd:
-    r, p, y = (math.radians(v) / 2 for v in (r, p, y))
-    cr, sr, cp, sp, cy, sy = math.cos(r), math.sin(r), math.cos(p), math.sin(p), math.cos(y), math.sin(y)
-    return Gf.Quatd(cr * cp * cy + sr * sp * sy,
-                    Gf.Vec3d(sr * cp * cy - cr * sp * sy, cr * sp * cy + sr * cp * sy, cr * cp * sy - sr * sp * cy))
-
-
-def ear_clip(poly):
-    """Triangulate a simple polygon [(u, v), ...] of either winding -> list of index triples (CCW)."""
-    pts = [np.array(p, float) for p in poly]
-    area2 = sum(pts[i - 1][0] * pts[i][1] - pts[i][0] * pts[i - 1][1] for i in range(len(pts)))
-    idx = list(range(len(pts))) if area2 > 0 else list(range(len(pts)))[::-1]
-
-    def cross(o, a, b):
-        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
-
-    tris = []
-    while len(idx) > 3:
-        for k in range(len(idx)):
-            i0, i1, i2 = idx[k - 1], idx[k], idx[(k + 1) % len(idx)]
-            a, b, c = pts[i0], pts[i1], pts[i2]
-            if cross(a, b, c) <= 1e-12:
-                continue
-            if any(cross(a, b, pts[j]) >= 0 and cross(b, c, pts[j]) >= 0 and cross(c, a, pts[j]) >= 0
-                   for j in idx if j not in (i0, i1, i2)):
-                continue
-            tris.append((i0, i1, i2))
-            idx.pop(k)
-            break
-        else:
-            raise ValueError("ear_clip: polygon is not simple")
-    tris.append(tuple(idx))
-    return tris
-
-
-# ============================================================ USD authoring helpers
-def label(prim, cls):
-    UsdSemantics.LabelsAPI.Apply(prim, "class").CreateLabelsAttr().Set([cls])
-
-
-def xform(stage, path, translate=(0, 0, 0), quat: Gf.Quatd | None = None):
-    x = UsdGeom.Xform.Define(stage, path)
-    x.AddTranslateOp().Set(Gf.Vec3d(*map(float, translate)))
-    if quat is not None:
-        x.AddOrientOp(UsdGeom.XformOp.PrecisionDouble).Set(quat)
-    return x
-
-
-def cube(stage, path, center, size, color, cls=None, quat: Gf.Quatd | None = None):
-    c = UsdGeom.Cube.Define(stage, path)
-    c.CreateSizeAttr(1.0)
-    c.CreateExtentAttr([Gf.Vec3f(-0.5), Gf.Vec3f(0.5)])
-    c.AddTranslateOp().Set(Gf.Vec3d(*map(float, center)))
-    if quat is not None:
-        c.AddOrientOp(UsdGeom.XformOp.PrecisionDouble).Set(quat)
-    c.AddScaleOp().Set(Gf.Vec3f(*map(float, size)))
-    c.CreateDisplayColorAttr([Gf.Vec3f(*color)])
-    if cls:
-        label(c.GetPrim(), cls)
-    return c
-
-
-def box_rng(stage, path, xr, yr, zr, color, cls):
-    return cube(stage, path, ((xr[0] + xr[1]) / 2, (yr[0] + yr[1]) / 2, (zr[0] + zr[1]) / 2),
-                (xr[1] - xr[0], yr[1] - yr[0], zr[1] - zr[0]), color, cls)
-
-
-def cylinder_y(stage, path, center, radius, length, color, cls, segments):
-    """Explicit mesh cylinder along Y (implicit UsdGeom.Cylinder is tessellated coarsely by RTX)."""
-    t = np.linspace(0, 2 * np.pi, segments, endpoint=False)
-    ring = [(radius * math.cos(a), radius * math.sin(a)) for a in t]          # (x, z)
-    n = segments
-    pts = [(x, -length / 2, z) for x, z in ring] + [(x, length / 2, z) for x, z in ring]
-    counts = [n, n] + [4] * n
-    ids = list(range(n)) + list(range(2 * n - 1, n - 1, -1))
-    for k in range(n):
-        k2 = (k + 1) % n
-        ids += [k, k2, n + k2, n + k]
-    m = mesh(stage, path, pts, counts, ids, color, cls)
-    m.AddTranslateOp().Set(Gf.Vec3d(*map(float, center)))
-    return m
-
-
-def mesh(stage, path, points, counts, indices, color, cls):
-    pts = np.asarray(points, float)
-    m = UsdGeom.Mesh.Define(stage, path)
-    m.CreatePointsAttr(Vt.Vec3fArray([Gf.Vec3f(*p) for p in pts.tolist()]))
-    m.CreateFaceVertexCountsAttr(counts)
-    m.CreateFaceVertexIndicesAttr(indices)
-    m.CreateExtentAttr([Gf.Vec3f(*pts.min(0).tolist()), Gf.Vec3f(*pts.max(0).tolist())])
-    m.CreateSubdivisionSchemeAttr(UsdGeom.Tokens.none)
-    m.CreateDoubleSidedAttr(True)
-    m.CreateDisplayColorAttr([Gf.Vec3f(*color)])
-    label(m.GetPrim(), cls)
-    return m
-
-
-def extrude(stage, path, outline, axis, c0, thickness, color, cls):
-    """Prism from a 2-D outline. axis 'y': outline in (x, z); axis 'x': outline in (y, z)."""
-    n = len(outline)
-    lo, hi = c0 - thickness / 2, c0 + thickness / 2
-    if axis == "y":
-        pts = [(u, lo, v) for u, v in outline] + [(u, hi, v) for u, v in outline]
-    else:
-        pts = [(lo, u, v) for u, v in outline] + [(hi, u, v) for u, v in outline]
-    counts, ids = [], []
-    for a, b, c in ear_clip(outline):
-        counts += [3, 3]
-        ids += [a, c, b, n + a, n + b, n + c]
-    for k in range(n):
-        k2 = (k + 1) % n
-        counts.append(4)
-        ids += [k, k2, n + k2, n + k]
-    return mesh(stage, path, pts, counts, ids, color, cls)
-
-
-def rel(target: Path) -> str:
-    return relative_asset_path(target, OUT.parent)
-
-
-# ============================================================ scene parts
-def build_lights(stage):
-    sc = P["scene"]
-    UsdGeom.Scope.Define(stage, "/World/Lights")
-    UsdLux.DomeLight.Define(stage, "/World/Lights/dome").CreateIntensityAttr(sc["dome_light_intensity"])
-    sun = UsdLux.DistantLight.Define(stage, "/World/Lights/sun")
-    sun.CreateIntensityAttr(sc["sun_light_intensity"])
-    sun.AddOrientOp(UsdGeom.XformOp.PrecisionDouble).Set(quat_rpy_deg(*sc["sun_light_rpy_deg"]))
-
-
-def build_ground_and_rails(stage):
-    gz, r, sc = P["ground_z"], P["rail"], P["scene"]
-    # typed parents: visibility authored on an untyped prim is ignored, so the render_pass variants could not hide them
-    xform(stage, "/World/Rails")
-    if sc["ground"]:
-        xform(stage, "/World/Ground")
-    room = sc["room_box"]
-    if sc["ground"]:
-        t = sc["ground_thickness"]
-        if room:                                   # floor covers the room footprint
-            (x0r, x1r), (y0r, y1r) = room["x"], room["y"]
-            cube(stage, "/World/Ground/floor", ((x0r + x1r) / 2, (y0r + y1r) / 2, gz - t / 2), (x1r - x0r, y1r - y0r, t), FLOOR_COL)
-        else:
-            sx, sy = sc["ground_size_xy"]
-            cube(stage, "/World/Ground/floor", (0, 0, gz - t / 2), (sx, sy, t), FLOOR_COL)
-    if room:                                       # simplified lab walls + ceiling for the test pass (LiDAR / thermal)
-        xform(stage, "/World/Room")
-        (x0r, x1r), (y0r, y1r), zc, w = room["x"], room["y"], room["ceiling_z"], room["wall_thickness"]
-        h, cx, cy = zc - gz, (x0r + x1r) / 2, (y0r + y1r) / 2
-        wall_col = (0.78, 0.78, 0.76)
-        for name, c, size in (("wall_x_min", (x0r - w / 2, cy, gz + h / 2), (w, y1r - y0r, h)),
-                              ("wall_x_max", (x1r + w / 2, cy, gz + h / 2), (w, y1r - y0r, h)),
-                              ("wall_y_min", (cx, y0r - w / 2, gz + h / 2), (x1r - x0r, w, h)),
-                              ("wall_y_max", (cx, y1r + w / 2, gz + h / 2), (x1r - x0r, w, h)),
-                              ("ceiling", (cx, cy, zc + w / 2), (x1r - x0r, y1r - y0r, w))):
-            cube(stage, f"/World/Room/{name}", c, size, wall_col, "room")
-        lt = room["light"]
-        if lt:                                     # the closed room blocks the dome / sun: ceiling light inside
-            sl = UsdLux.SphereLight.Define(stage, "/World/Room/ceiling_light")
-            sl.CreateRadiusAttr(float(lt["radius"]))
-            sl.CreateIntensityAttr(float(lt["intensity"]))
-            sl.AddTranslateOp().Set(Gf.Vec3d(*map(float, lt["position"])))
-    x0, x1 = r["x_range"]
-    for side, sgn in SIDES:
-        profile=r['profile']
-        if profile:
-            head=r['head_width']/2; foot=profile['foot_width']/2; web=profile['web_width']/2
-            h=r['height']; ht=profile['head_thickness']; ft=profile['foot_thickness']; yc=sgn*r['gauge']/2
-            outline=[(-head,0),(head,0),(head,-ht),(web,-ht),(web,-h+ft),(foot,-h+ft),
-                     (foot,-h),(-foot,-h),(-foot,-h+ft),(-web,-h+ft),(-web,-ht),(-head,-ht)]
-            rail=extrude(stage,f'/World/Rails/rail_{side}',[(y+yc,z) for y,z in outline],
-                         'x',(x0+x1)/2,x1-x0,RAIL_COL,'rail')
-            mat=UsdShade.Material.Define(stage,f'/World/Rails/steel_{side}')
-            shader=UsdShade.Shader.Define(stage,str(mat.GetPath())+'/Shader'); shader.CreateIdAttr('UsdPreviewSurface')
-            for key,value in profile['material'].items():
-                shader.CreateInput(key,Sdf.ValueTypeNames.Color3f if isinstance(value,list) else Sdf.ValueTypeNames.Float).Set(Gf.Vec3f(*value) if isinstance(value,list) else value)
-            mat.CreateSurfaceOutput().ConnectToSource(shader.ConnectableAPI(),'surface')
-            UsdShade.MaterialBindingAPI.Apply(rail.GetPrim()).Bind(mat)
-        else:
-            cube(stage, f"/World/Rails/rail_{side}", ((x0 + x1) / 2, sgn * r["gauge"] / 2, -r["height"] / 2),
-                 (x1 - x0, r["head_width"], r["height"]), RAIL_COL, "rail")
-
-
-def build_portal_frame(stage):
-    pt, gz = P["portal"], P["ground_z"]
-    yi = pt["post_inner_y"]
-    beam_bot = pt["beam_underside_z"]
-    beam_top = beam_bot + pt["beam_size_z"]
-    xform(stage, "/World/Portal")
-    xform(stage, "/World/Portal/frame")
-    for side, sgn in SIDES:
-        yc = yi[side] + sgn * pt["post_size_y"] / 2
-        cube(stage, f"/World/Portal/frame/post_{side}", (0, yc, (gz + beam_top) / 2),
-             (pt["post_size_x"], pt["post_size_y"], beam_top - gz), FRAME_COL, "portal")
-    y_out = (yi["left"] + pt["post_size_y"], yi["right"] - pt["post_size_y"])
-    cube(stage, "/World/Portal/frame/top_beam", (0, sum(y_out) / 2, beam_bot + pt["beam_size_z"] / 2),
-         (pt["beam_size_x"], y_out[0] - y_out[1], pt["beam_size_z"]), FRAME_COL, "portal")
-    # arch corner plates: region between post inner face, beam underside and the circular arc
-    a = pt["arch"]
-    y_mid = (yi["left"] + yi["right"]) / 2
-    info = {}
-    for side, sgn in SIDES:
-        cy, cz, R = y_mid + sgn * a["center_offset_y"], a["center_z"], a["radius"]
-        y_face = yi[side]
-        z_meet = cz + math.sqrt(R ** 2 - (y_face - cy) ** 2)
-        y_meet = cy + sgn * math.sqrt(R ** 2 - (beam_bot - cz) ** 2)
-        th0, th1 = math.atan2(z_meet - cz, y_face - cy), math.atan2(beam_bot - cz, y_meet - cy)
-        arc = [(cy + R * math.cos(t), cz + R * math.sin(t)) for t in np.linspace(th0, th1, a["segments"] + 1)]
-        extrude(stage, f"/World/Portal/frame/arch_{side}", [(y_face, beam_bot)] + arc, "x", 0.0,
-                a["thickness_x"], FRAME_COL, "portal")
-        info[side] = dict(meets_post_z=round(z_meet, 4), meets_beam_y=round(y_meet, 4))
-    return info
-
-
-def build_test_cart(stage, root="/World/Cart/test"):
-    """Mesh cart in cart-local coordinates (origin = mid-axle x track centreline, z = 0 rail top)."""
-    sem = CM["semantic"]
-    W, A, B, F = CM["wheel"], CM["axle"], CM["bearing"], CM["side_frame"]
-    BO, EB = CM["bolster"], CM["electronics_box"]
-    xform(stage, root)
-    zc = W["tread_radius"]
-    for n, xa in enumerate(A["x"], start=1):
-        cylinder_y(stage, f"{root}/axle_{n}", (xa, 0, zc), A["radius"], 2 * A["half_length"], STEEL, sem["axle"],
-                   A["segments"])
-        for side, sgn in SIDES:
-            cylinder_y(stage, f"{root}/wheel_{n}_{side}", (xa, sgn * W["center_y"], zc), W["tread_radius"],
-                       W["width"], RED, sem["wheel"], W["segments"])
-            yf = sgn * (W["center_y"] - W["width"] / 2 - W["flange_thickness"] / 2)   # flange on the inner side
-            cylinder_y(stage, f"{root}/wheel_{n}_{side}_flange", (xa, yf, zc), W["flange_radius"],
-                       W["flange_thickness"], STEEL, sem["wheel"], W["segments"])
-            b0, b1 = B["y_range"]
-            cylinder_y(stage, f"{root}/bearing_{n}_{side}", (xa, sgn * (b0 + b1) / 2, zc), B["radius"], b1 - b0,
-                       WHITE, sem["bearing"], B["segments"])
-    # bow-shaped side frames: rear arm, front arm, and the top / bottom bars around the centre window
-    top, bot = F["top_profile"], F["bottom_profile"]
-    wx0, wx1 = F["window_x"]
-
-    def zi(prof, x):
-        return float(np.interp(x, [p[0] for p in prof], [p[1] for p in prof]))
-
-    for side, sgn in SIDES:
-        yc, t = sgn * F["center_y"], F["thickness"]
-        arm_rear = ([p for p in top if p[0] <= wx0] + [[wx0, zi(top, wx0)], [wx0, zi(bot, wx0)]]
-                    + [p for p in bot if p[0] <= wx0][::-1])
-        arm_front = ([[wx1, zi(top, wx1)]] + [p for p in top if p[0] >= wx1] + [p for p in bot if p[0] >= wx1][::-1]
-                     + [[wx1, zi(bot, wx1)]])
-        for name, ol in (("arm_rear", arm_rear), ("arm_front", arm_front)):
-            ol = [tuple(p) for i, p in enumerate(ol) if i == 0 or tuple(p) != tuple(ol[i - 1])]
-            extrude(stage, f"{root}/side_frame_{side}_{name}", ol, "y", yc, t, WHITE, sem["frame"])
-        z_top = min(zi(top, wx0), zi(top, wx1))
-        z_bot = max(zi(bot, wx0), zi(bot, wx1))
-        box_rng(stage, f"{root}/side_frame_{side}_top_bar", (wx0, wx1), (yc - t / 2, yc + t / 2),
-                (F["window_z"][1], z_top), WHITE, sem["frame"])
-        box_rng(stage, f"{root}/side_frame_{side}_bottom_bar", (wx0, wx1), (yc - t / 2, yc + t / 2),
-                (z_bot, F["window_z"][0]), WHITE, sem["frame"])
-    hs = BO["half_span_y"]
-    box_rng(stage, f"{root}/bolster_top", BO["top_plate"]["x"], (-hs, hs), BO["top_plate"]["z"], WHITE, sem["bolster"])
-    for k, wxp in enumerate(BO["web_x"]):
-        box_rng(stage, f"{root}/bolster_web_{k}", (wxp - BO["web_thickness"] / 2, wxp + BO["web_thickness"] / 2),
-                (-hs, hs), BO["web_z"], WHITE, sem["bolster"])
-    box_rng(stage, f"{root}/electronics_box", EB["x"], EB["y"], EB["z"], GREEN, sem["electronics_box"])
-
-
-def cart_source_hashes() -> dict:
-    """Inputs that define the generated cart; stored in the frozen asset to detect drift."""
-    files = {"cart_model.yaml": APP_CONFIG.files["cart_model"], "cart_refinement.py": ROOT / "sim/cart_refinement.py"}
-    # Line endings normalised: git checkouts may switch CRLF/LF without changing content.
-    return {k: hashlib.sha256(p.read_bytes().replace(b"\r\n", b"\n")).hexdigest()[:16] for k, p in files.items()}
-
-
-def build_cart(stage):
-    c = P["cart"]
-    cart = xform(stage, "/World/Cart", (c["motion"]["start_x"], 0, 0))
-    cart.GetPrim().SetCustomDataByKey("portal_sim:note", "kinematic cart; move by setting xformOp:translate x")
-    if args.rebuild_cart:
-        build_test_cart(stage)
-        if CM['reconstruction']['enabled']:
-            import cart_refinement
-            cart_refinement.refine(stage, sys.modules[__name__], CM)
-        return "generated"
-    asset = ROOT / c["asset"]
-    if not asset.exists():
-        raise FileNotFoundError(f"{asset} missing: run scene.py --rebuild-cart once to create the frozen cart")
-    frozen = Sdf.Layer.FindOrOpen(str(asset)).customLayerData.get("portal_sim:cart_sources", {})
-    if frozen and frozen != cart_source_hashes():
-        print(f"[cart] WARNING: cart_model.yaml / cart_refinement.py changed since {c['asset']} was frozen; "
-              "the scene keeps the frozen cart. Run --rebuild-cart to apply the changes.")
-    stage.DefinePrim("/World/Cart/test").GetReferences().AddReference(rel(asset), "/World/Cart/test")
-    return "frozen"
-
-
-
-def hide_for_camera(stage, roots):
-    """Invisible to primary (camera) rays, still present for RTX LiDAR, shadows and clearance checks."""
-    count = 0
-    for root in roots:
-        for prim in Usd.PrimRange(stage.GetPrimAtPath(root)):
-            if prim.IsA(UsdGeom.Gprim):
-                UsdGeom.PrimvarsAPI(prim).CreatePrimvar("hideForCamera", Sdf.ValueTypeNames.Bool).Set(True)
-                count += 1
-    return count
-
-
-def build_environment(stage):
-    reg = LAB["registration"]
-    env = UsdGeom.Xform.Define(stage, "/World/Environment")
-    # p_portal = Rz(-yaw) (p_room - origin)
-    env.AddRotateZOp().Set(-float(reg["yaw_deg"]))
-    env.AddTranslateOp().Set(Gf.Vec3d(*(-np.array(reg["origin_in_room"], float)).tolist()))
-    room = stage.DefinePrim("/World/Environment/room", "Xform")
-    room.GetReferences().AddReference(rel(ROOT / LAB["background_cleanup"]["output"]))
-    src = ROOT / LAB["source"]["dir"]
-    cams = stage.DefinePrim("/World/Environment/ReferenceCameras", "Scope")
-    cams.GetReferences().AddReference(rel(src / LAB["source"]["cameras"]))
-
-
-def camera_frame_matrix() -> Gf.Matrix4d:
-    """USD camera looks -Z with +Y up; put it in a body frame (x forward, y left, z up). Rows = images of cam axes."""
-    return Gf.Matrix4d(0, -1, 0, 0,   # cam +X (image right) = body -Y
-                       0, 0, 1, 0,    # cam +Y (image up)    = body +Z
-                       -1, 0, 0, 0,   # cam +Z (backwards)   = body -X
-                       0, 0, 0, 1)
-
-
-def add_camera(stage, frame_path, width, height, hfov_deg):
-    cd = S["camera_defaults"]
-    cam = UsdGeom.Camera.Define(stage, f"{frame_path}/camera")
-    cam.AddTransformOp().Set(camera_frame_matrix())
-    ha = cd["horizontal_aperture_mm"]
-    cam.CreateHorizontalApertureAttr(ha)
-    cam.CreateVerticalApertureAttr(ha * height / width)
-    cam.CreateFocalLengthAttr(ha / 2 / math.tan(math.radians(hfov_deg) / 2))
-    cam.CreateClippingRangeAttr(Gf.Vec2f(*cd["clipping_range_m"]))
-    cam.CreateProjectionAttr(UsdGeom.Tokens.perspective)
-    return cam
-
-
-def build_sensors(stage):
-    """Sensor frames + housings + cameras. Returns {name: dict(kind, side, frame_xyz, rpy, ...)}."""
-    pt = P["portal"]
-    yi = pt["post_inner_y"]
-    xform(stage, "/World/Portal/sensors")
-    out = {}
-
-    def place(name, kind, side, center, size_xyz, rpy, frame_origin, frame_id):
-        R = rotmat_rpy_deg(*rpy)
-        center = np.asarray(center, float)
-        size_xyz = np.asarray(size_xyz, float)
-        body_off = np.array([size_xyz[0] / 2, 0, 0]) if frame_origin == "front_face" else np.zeros(3)
-        origin = center + R @ body_off
-        fpath = f"/World/Portal/sensors/{name}"
-        fr = xform(stage, fpath, origin, quat_rpy_deg(*rpy))
-        fr.GetPrim().CreateAttribute("portal_sim:frame_id", Sdf.ValueTypeNames.String).Set(frame_id)
-        fr.GetPrim().CreateAttribute("portal_sim:kind", Sdf.ValueTypeNames.String).Set(kind)
-        cube(stage, f"{fpath}/body", -body_off, size_xyz, SENSOR_COL[kind])
-        out[name] = dict(kind=kind, side=side, path=fpath, frame_id=frame_id, origin=origin.round(4).tolist(),
-                         rpy_deg=list(map(float, rpy)), body_center=center.round(4).tolist())
-        return fpath
-
-    rgb = S["rgb_top"]
-    lens_z = pt["beam_underside_z"] - rgb["body_length"]
-    size = [rgb["body_length"]] + list(rgb["size_xyz"][1:])
-    f = place("rgb_top", "rgb", None, (0, rgb["mount_y"], lens_z + rgb["body_length"] / 2), size, rgb["rpy_deg"],
-              rgb["frame_origin"], rgb["frame"])
-    w, h = rgb["resolution"]
-    add_camera(stage, f, w, h, rgb["hfov_deg"])
-    out["rgb_top"].update(camera=f"{f}/camera", resolution=[w, h])
-
-    standoff = S["side_mount"]["standoff"]
-    for kind in ("lidar", "thermal", "acoustic"):
-        cfg = S[kind]
-        for side, sgn in SIDES:
-            if side not in cfg["sides"]:
-                continue
-            rr, pp, yy = cfg["rpy_deg"]
-            rpy = (rr, pp, yy) if side == "left" else (rr, pp, -yy)
-            mz = cfg["mount_z"][side] if isinstance(cfg["mount_z"], dict) else cfg["mount_z"]
-            center = np.array([0.0, yi[side] - sgn * (standoff + cfg["size_xyz"][0] / 2), mz])
-            off = np.array(cfg["bracket_offset_xyz"], float)
-            if side == "right":
-                off[1] = -off[1]          # mirror the bracket so both sides move the same way in world X
-            center = center + rotmat_rpy_deg(*rpy) @ off
-            name = f"{kind}_{side}"
-            f = place(name, kind, side, center, cfg["size_xyz"], rpy, cfg["frame_origin"],
-                      cfg["frame_fmt"].format(side=side))
-            if kind == "thermal":
-                w, h = cfg["resolution"]
-                add_camera(stage, f, w, h, cfg["fov_deg"][0])
-                out[name].update(camera=f"{f}/camera", resolution=[w, h])
-    return out
-
-
-# ============================================================ checks
-def aabb(stage, path, cache):
-    r = cache.ComputeWorldBound(stage.GetPrimAtPath(path)).ComputeAlignedRange()
-    return np.array(r.GetMin()), np.array(r.GetMax())
-
-
-def gap(a, b):
-    return float(np.linalg.norm(np.maximum(0, np.maximum(a[0] - b[1], b[0] - a[1]))))
-
-
-def clearance_report(stage, sensors):
-    cache = UsdGeom.BBoxCache(Usd.TimeCode.Default(), [UsdGeom.Tokens.default_], useExtentsHint=False)
-    c, env_cfg = P["cart"], P["envelope"]
-    cart_box = aabb(stage, "/World/Cart/test", cache)
-    x_cart = P["cart"]["motion"]["start_x"]
-    size = cart_box[1] - cart_box[0]
-    half_y = max(c["width_y"] / 2, abs(cart_box[0][1]), abs(cart_box[1][1]))
-    top = max(c["height"], cart_box[1][2])
-    env = (np.array([-1e3, -half_y - env_cfg["lateral_tolerance"], cart_box[0][2]]),
-           np.array([1e3, half_y + env_cfg["lateral_tolerance"], top + env_cfg["vertical_tolerance"]]))
-    print(f"\n[geometry] test-cart mesh bbox {size[0]:.3f} x {size[1]:.3f} m, z {cart_box[0][2]:+.3f}..{cart_box[1][2]:.3f}"
-          f" (config width {c['width_y']:.3f}, height {c['height']:.3f}); cart x = {x_cart:+.3f}")
-    print(f"[geometry] swept envelope |y| <= {env[1][1]:.3f}, z <= {env[1][2]:.3f} "
-          f"(uses the larger of config and mesh + tolerances {env_cfg['lateral_tolerance']}/{env_cfg['vertical_tolerance']})")
-    parts = {p.GetName(): aabb(stage, str(p.GetPath()), cache)
-             for p in stage.GetPrimAtPath("/World/Cart/test").GetChildren()}
-    items = {n: aabb(stage, f"{s['path']}/body", cache) for n, s in sensors.items()}
-    for p in stage.GetPrimAtPath("/World/Portal/frame").GetChildren():
-        items[p.GetName()] = aabb(stage, str(p.GetPath()), cache)
-    rows, intrusions = [], []
-    print(f"{'item':<16}{'frame origin':<28}{'gap_env':>9}{'housing->cart':>15}{'origin->cart':>14}  nearest cart part")
-    for n, box in items.items():
-        o = np.array(sensors[n]["origin"]) if n in sensors else (box[0] + box[1]) / 2
-        near = min(parts, key=lambda k: gap((o, o), parts[k]))
-        r = dict(item=n, gap_envelope=gap(box, env), housing_to_cart=gap(box, cart_box),
-                 origin_to_cart=gap((o, o), cart_box), nearest_part=near, origin_to_nearest=gap((o, o), parts[near]))
-        rows.append(r)
-        if r["gap_envelope"] == 0.0:
-            intrusions.append(n)
-        print(f"{n:<16}{str(np.round(o, 3)):<28}{r['gap_envelope']:>9.3f}{r['housing_to_cart']:>15.3f}"
-              f"{r['origin_to_cart']:>14.3f}  {near} {r['origin_to_nearest']:.3f}")
-    overlaps = [(a, b) for a in sensors for b in sensors if a < b and gap(items[a], items[b]) == 0.0]
-    lidar_min = S["lidar"]["min_range_m"]
-    near_lidar = [r for r in rows if r["item"].startswith("lidar") and r["origin_to_cart"] < lidar_min]
-    print(f"[check] envelope intrusions: {intrusions or 'none'}")
-    print(f"[check] sensor housing overlaps: {overlaps or 'none'}")
-    print(f"[check] LiDAR origin closer than min range {lidar_min} m to cart bbox: "
-          f"{[r['item'] for r in near_lidar] or 'none'}")
-    return dict(cart_bbox=[b.round(4).tolist() for b in cart_box], envelope=[e.round(4).tolist() for e in env],
-                rows=[{k: (round(v, 4) if isinstance(v, float) else v) for k, v in r.items()} for r in rows],
-                intrusions=intrusions, overlaps=overlaps)
-
-
-# ============================================================ build
-def build():
-    print("[gs] derived splat files")
-    gs_summary = gs_edit.ensure_derived(ROOT, LAB, force=args.rebuild_gs, resources=RESOURCES) if P["scene"]["room_splat"] else {}
-    room_proxy = None
-    if P["scene"]["room_splat"] and LAB["lidar_room_proxy"] is not None:
-        import room_proxy as rp
-        room_proxy = rp.build(ROOT, LAB, resources=RESOURCES)
-    for k in ("hollow_cart", "cart_display"):
-        if not (ROOT / LAB[k]["output"]).exists():
-            raise FileNotFoundError(ROOT / LAB[k]["output"])
-
-    OUT.parent.mkdir(parents=True, exist_ok=True)
-    layer = Sdf.Layer.Find(str(OUT))
-    if layer is None:
-        if OUT.exists():
-            OUT.unlink()
-        layer = Sdf.Layer.CreateNew(str(OUT))
-    else:
-        layer.Clear()
-    stage = Usd.Stage.Open(layer)
-    UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
-    UsdGeom.SetStageMetersPerUnit(stage, 1.0)
-    # a real time range: with start == end the timeline loops over one frame and RTX lidar never outputs a scan
-    tcps = float(P["scene"]["time_codes_per_second"])
-    stage.SetTimeCodesPerSecond(tcps)
-    stage.SetStartTimeCode(0.0)
-    stage.SetEndTimeCode(tcps * float(P["scene"]["max_duration_s"]))
-    world = UsdGeom.Xform.Define(stage, "/World")
-    stage.SetDefaultPrim(world.GetPrim())
-
-    build_lights(stage)
-    build_ground_and_rails(stage)
-    arch = build_portal_frame(stage)
-    sensors = build_sensors(stage)
-    cart_mode = build_cart(stage)
-    print(f"[cart] {cart_mode}: {P['cart']['asset'] if cart_mode == 'frozen' else 'config/cart_model.yaml'}")
-    if P["scene"]["room_splat"]:
-        build_environment(stage)
-    if room_proxy is not None:      # LiDAR-only room surfaces (portal frame), hidden from cameras below
-        rp_prim = stage.DefinePrim("/World/LidarProxy/room", "Xform")
-        rp_prim.GetReferences().AddReference(rel(ROOT / LAB["lidar_room_proxy"]["output"]))
-        rp_prim.SetCustomDataByKey("portal_sim:note", "LiDAR-only room proxy from the cleaned 3DGS (sim/room_proxy.py)")
-    hidden = hide_for_camera(stage, P["scene"]["camera_hidden_paths"])
-    print(f"[scene] camera-hidden (LiDAR/collision only) Gprims: {hidden}")
-    # audience camera for the live dashboard; not a sensor, visible in every render pass
-    presentation.define_camera(stage, CFG["presentation"])
-    print(f"[portal] arch meets posts/beam: {arch}")
-    report = clearance_report(stage, sensors)
-    check_scene_calibration(sensors, BASELINE)
-    assert [p.GetName() for p in stage.GetPrimAtPath('/World/Cart').GetChildren()] == ['test']
-    assert not any('Gaussian' in p.GetTypeName() for p in Usd.PrimRange(stage.GetPrimAtPath('/World/Cart')))
-    report['requested_dimensions'] = P['requested_measurements']
-    bbox = np.asarray(report['cart_bbox'])
-    report['dimension_error_m'] = {'width': float(bbox[1,1]-bbox[0,1]-P['cart']['width_y']),
-        'top_above_rail': float(bbox[1,2]-P['cart']['height']),
-        'overall_vs_requested': float(bbox[1,0]-bbox[0,0]-P['requested_measurements']['overall_length'])}
-
-    cart_out = ROOT / P["cart"]["asset"]
-    if cart_mode == "generated":
-        cart_out = RESOURCES.writable(cart_out)
-    layer.customLayerData = {"portal_sim:generator": "sim/scene.py",
-                             "portal_sim:config_sha256": APP_CONFIG.hashes(*CFG_NAMES, length=16),
-                             "portal_sim:cart": cart_mode}
-    if cart_mode == "generated":
-        # Overwrite the frozen cart asset: same component paths and materials as production.
-        cart_out.parent.mkdir(parents=True, exist_ok=True)
-        cart_layer = Sdf.Layer.CreateAnonymous()
-        cart_stage = Usd.Stage.Open(cart_layer)
-        UsdGeom.SetStageMetersPerUnit(cart_stage, 1.0)
-        UsdGeom.SetStageUpAxis(cart_stage, 'Z')
-        UsdGeom.Xform.Define(cart_stage, '/World')
-        Sdf.CopySpec(layer, '/World/Cart', cart_layer, '/World/Cart')
-        cart_stage.SetDefaultPrim(cart_stage.GetPrimAtPath('/World'))
-        for prim in cart_stage.Traverse():
-            attr = prim.GetAttribute('inputs:file')
-            if attr and attr.Get():
-                attr.Set(Sdf.AssetPath(attr.Get().path.replace('./cart/textures/', './textures/')))
-        cart_layer.customLayerData = {"portal_sim:generator": "sim/scene.py --rebuild-cart",
-                                      "portal_sim:cart_sources": cart_source_hashes()}
-        cart_layer.Export(str(cart_out))
-        print(f"[cart] froze generated cart -> {display_path(cart_out, ROOT)}")
-        # The scene references the frozen asset like a normal build, so both modes compose identically.
-        stage.RemovePrim("/World/Cart/test")
-        stage.DefinePrim("/World/Cart/test").GetReferences().AddReference(rel(cart_out), "/World/Cart/test")
-    layer.customLayerData = dict(layer.customLayerData, **{"portal_sim:cart_asset_sha256":
-                                                             hashlib.sha256(cart_out.read_bytes()).hexdigest()[:16]})
-    layer.Save()
-    print(f"\n[scene] saved {display_path(OUT, ROOT)}  (single-pass mesh cart + GS laboratory)")
-    return stage, dict(architecture=P["scene"]["architecture"], sensors=sensors, clearance=report, gs=gs_summary, arch=arch,
-                       cart=dict(mode=cart_mode, asset=P["cart"]["asset"]))
-
-
-# ============================================================ preview / smoke test
-def preview(sensors):
-    import scene_preview
-    return scene_preview.render(simulation_app, ROOT, OUT, sensors, CFG["presentation"],
-                                args.preview_scale, args.rt_subframes, args.warmup_updates, resources=RESOURCES)
-
-
-def main():
-    stage, info = build()
-    try:
-        from isaacsim.core.version import get_version
-        info["isaac_sim_version"] = [str(v) for v in get_version()]
-    except Exception as e:  # noqa: BLE001
-        info["isaac_sim_version"] = f"unavailable: {e}"
-    info["config_files"] = {k: display_path(APP_CONFIG.files[k], ROOT) for k in APP_CONFIG.hashes(*CFG_NAMES)}
-    info["config_sha256"] = APP_CONFIG.hashes(*CFG_NAMES)
-    info["resolved_config"] = CFG
-    if not args.no_preview:
-        stage = None
-        info["preview"] = preview(info["sensors"])
-    side = OUT.with_suffix(".json")
-    side.write_text(json.dumps(info, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
-    print(f"[scene] wrote {display_path(side, ROOT)}")
+def parse_args(argv=None) -> argparse.Namespace:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--rebuild-gs", action="store_true", help="force regeneration of the derived splat files")
+    ap.add_argument("--rebuild-cart", action="store_true",
+                    help="regenerate the cart from config/cart_model.yaml + cart_refinement.py and overwrite the frozen "
+                         "asset (portal.yaml cart.asset); default: reference the frozen asset unchanged")
+    ap.add_argument("--no-preview", action="store_true", help="skip the smoke-test renders")
+    ap.add_argument("--preview-scale", type=float, help="override scene.preview.scale (resolution = sensor x scale)")
+    ap.add_argument("--rt-subframes", type=int, help="override scene.preview.rt_subframes")
+    ap.add_argument("--warmup-updates", type=int, help="override scene.preview.warmup_updates")
+    args, _unknown = ap.parse_known_args(argv)
+    return args
+
+
+def main(argv=None) -> int:
+    args = parse_args(argv)
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    # Configuration, output locations and the calibration baseline are validated before Isaac Sim starts.
+    from portal_core.config import load_config
+    from sim import runtime
+    from sim.scene.context import make_context
+
+    ctx = make_context(ROOT, load_config(), rebuild_cart=args.rebuild_cart, rebuild_gs=args.rebuild_gs)
+    pv = ctx.scene["preview"]
+    options = dict(preview=not args.no_preview,
+                   preview_scale=pv["scale"] if args.preview_scale is None else args.preview_scale,
+                   rt_subframes=pv["rt_subframes"] if args.rt_subframes is None else args.rt_subframes,
+                   warmup_updates=pv["warmup_updates"] if args.warmup_updates is None else args.warmup_updates)
+    app = runtime.start_app()
+
+    def body():
+        from sim.scene import build      # needs pxr: import after Kit has started
+        build.run(app, ctx, **options)
+
+    return runtime.run_and_close(app, body)
 
 
 if __name__ == "__main__":
-    import traceback
-    status = 0
-    try:
-        main()
-    except Exception:  # noqa: BLE001  - SimulationApp.close() exits the process, so print before closing
-        traceback.print_exc()
-        sys.stdout.flush()
-        status = 1
-    simulation_app.close(exit_code=status)
-    sys.exit(status)
+    sys.exit(main())

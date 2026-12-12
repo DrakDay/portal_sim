@@ -1,0 +1,64 @@
+# Scene build (sim/scene.py) — USD stage composition, prim path conventions, display colours and render defaults.
+# 坐标系见 config/portal.yaml。几何尺寸在 portal.yaml / sensors.yaml / cart_model.yaml，这里只放场景组装参数。
+# 2026-12-12 P2：由 portal.yaml 的 scene 段拆出（审计 B2/B4/B9/B12）。
+
+output: assets/portal_scene.usd   # sim/scene.py 输出（旁边写同名 .json 记录配置哈希和版本）
+room_splat: true
+architecture: single_pass
+time_codes_per_second: 30.0  # 构建时写入 USD，采集读取该值并记录；采集步长由 capture.yaml 的 timeline.updates_hz 决定
+max_duration_s: 3600.0    # 写进 endTimeCode。没有时间范围时时间轴只在一帧里循环，LiDAR 不出数据
+ground: false              # 可选几何地面（z = portal.ground_z）；默认使用实验室 GS
+ground_size_xy: [8.0, 8.0]
+ground_thickness: 0.02
+# 这些 mesh 只给 LiDAR、遮挡与间隙检查用，对相机隐藏（primvars:hideForCamera，逐个 Gprim 写入）；
+# 画面里的钢轨和门架来自 GS。2026-12-11 实测 Isaac Sim 6.2：hideForCamera 的墙相机不可见，OS0 RTX LiDAR 仍有回波。
+# 相机隐藏不移除语义标签；语义输出仍需独立检查。
+# /World/LidarProxy：LiDAR 专用房间代理 mesh（lab_room.yaml lidar_room_proxy），同样对相机隐藏
+camera_hidden_paths: [/World/Rails, /World/Portal/frame, /World/Portal/sensors, /World/LidarProxy]
+# 2026-12-11 实验室为室内顶灯柔光，GS 辐射与视角无关。旧值 dome 300 / sun 1200 使 mesh 背光面过暗：
+# 17 个对比视角的 GS/mesh 亮度比离散度（log std）铝板 0.30、车轮 0.48；600/300 降到 0.14 / 0.25。
+# 750/0（纯穹顶）铝板 0.11、车轮 0.26，但失去方向感，未采用。改灯光后需按对比结果重标 cart 反照率。
+dome_light_intensity: 600.0
+sun_light_intensity: 300.0
+sun_light_rpy_deg: [0.0, 50.0, 30.0]
+
+# USD prim 路径约定：只由 sim/usd_paths.py 解析，sim/ 与 Isaac 侧工具不得再写 "/World/..." 字面量。
+# 改动这些值会改变场景、采集 manifest 与 truth 中的 prim 路径（数据契约），需同步旧数据的读取方。
+paths:
+  world: /World
+  lights: /World/Lights
+  ground: /World/Ground
+  rails: /World/Rails
+  portal: /World/Portal
+  portal_frame: /World/Portal/frame
+  sensors: /World/Portal/sensors        # 传感器 frame：<sensors>/<sensor id>（id 见 sensors.yaml instances）
+  cart: /World/Cart                     # 运动学小车 Xform（采集时在会话层设置 translate x）
+  cart_component: /World/Cart/test      # 冻结小车资产的根 prim；场景在同一路径引用它（历史路径，组件绑定依赖它）
+  environment: /World/Environment
+  lidar_proxy: /World/LidarProxy
+
+# 仅用于显示的颜色（displayColor，无物理含义）。小车颜色也写入冻结资产，改动需 --rebuild-cart。
+display_colors:
+  white: [0.85, 0.85, 0.82]
+  red: [0.70, 0.08, 0.08]
+  steel: [0.35, 0.35, 0.37]
+  green: [0.15, 0.60, 0.20]
+  frame: [0.12, 0.12, 0.13]
+  rail: [0.45, 0.45, 0.50]
+  floor: [0.50, 0.50, 0.50]
+  sensor:                               # 按传感器类型（sensors.yaml types）
+    rgb: [1.0, 0.85, 0.1]
+    thermal: [0.95, 0.25, 0.15]
+    lidar: [0.1, 0.55, 1.0]
+    acoustic: [0.2, 0.8, 0.3]
+
+# 打开场景后的等待（sim/runtime.py）：先执行 warmup_updates 次 app.update()，再等待加载完成，最多 timeout_s 秒。
+stage_load:
+  warmup_updates: 60
+  timeout_s: 180.0
+
+# scene.py 构建后的冒烟渲染（preview/final_scene/）。命令行参数只做覆盖。
+preview:
+  scale: 0.5                # 预览分辨率 = 传感器分辨率 × scale（最小 64 px）
+  rt_subframes: 16
+  warmup_updates: 60        # 打开场景后的 app.update() 次数，以及每台相机的 replicator 预热步数

@@ -3,6 +3,22 @@ from __future__ import annotations
 
 import hashlib
 import json
+from pathlib import Path
+
+
+def _repo_path(root: Path, value: str) -> Path:
+    path = root / value
+    return path.relative_to(root) if path.is_relative_to(root) else path
+
+
+def gaussian_source(root: Path, lab: dict) -> str:
+    """Source splat as recorded in sidecars. lab must hold YAML paths (Config.as_dict(resolve_paths=False))."""
+    return _repo_path(root, str(Path(lab['source']['dir']) / lab['source']['gaussians'])).as_posix()
+
+
+def room_proxy_source(root: Path, lab: dict) -> str:
+    """Cleaned splat as recorded in the room proxy tag (native separators, as the sidecars were written)."""
+    return str(_repo_path(root, lab['background_cleanup']['output']))
 
 
 def sidecar_boxes(boxes: list[dict]) -> list[dict]:

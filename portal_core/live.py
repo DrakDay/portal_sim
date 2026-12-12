@@ -127,7 +127,8 @@ class LivePublisher:
                     c['cv'].notify()
 
     def publish_scan(self, stream: str, entry: dict, points: np.ndarray) -> None:
-        assert points.dtype == LIDAR_DTYPE
+        if points.dtype != LIDAR_DTYPE:
+            raise TypeError(f'publish_scan({stream!r}): points dtype {points.dtype}, expected LIDAR_DTYPE {LIDAR_DTYPE}')
         self._push(dict(type='scan', stream=stream, entry=entry, count=int(len(points)), published_wall=time.time()),
                    points.tobytes())
 

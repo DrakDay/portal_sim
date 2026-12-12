@@ -1,21 +1,26 @@
 """Config-driven structural openings, wheel profiles and GS-derived appearance.
 
-Called by scene.py after the compatible component tree is authored. Source arrays
-are read only. DC radiance is a color proxy, not recovered intrinsic reflectance.
+Called by sim/scene/cart.py after the compatible component tree is authored. Source arrays
+are read only. DC radiance is a color proxy, not recovered intrinsic reflectance. Needs pxr.
 """
-from pathlib import Path
 import json
 import numpy as np
 from pxr import Usd, UsdGeom, UsdShade, Gf, Sdf, Vt
 
-def refine(stage, api, cfg, root='/World/Cart/test'):
+from sim.usd_geom import SIDES, box_rng, cylinder_y, extrude, mesh, quat_rpy_deg, xform
+from sim.usd_paths import SPLAT_CHILD
+
+def refine(stage, cfg, *, colors, splat_path, resources, root, cart_root):
+    """cfg: resolved cart_model; colors: scene.display_colors; splat_path: cart-only 3DGS (lab_room.cart_display);
+    root: cart component prim (scene.paths.cart_component); cart_root: kinematic cart prim (scene.paths.cart)."""
+    WHITE,RED,STEEL=colors['white'],colors['red'],colors['steel']
     c=cfg['reconstruction']; f=cfg['side_frame']; w=cfg['wheel']
     # Each arm is split into three closed prisms around a triangular aperture.
-    for side,sgn in api.SIDES:
+    for side,sgn in SIDES:
         for end,xsgn in [('front',1),('rear',-1)]:
             path=f'{root}/side_frame_{side}_arm_{end}'
             stage.RemovePrim(path)
-            api.xform(stage,path)
+            xform(stage,path)
             tip,bottom,top=[np.array(p,float) for p in c['truss_opening_positive_x']]
             wx=f['window_x'][1]; xmax=f['x_range'][1]
             upper=[[wx,float(np.interp(wx,*np.asarray(f['top_profile']).T))]]+[p for p in f['top_profile'] if p[0]>wx]
@@ -24,14 +29,14 @@ def refine(stage, api, cfg, root='/World/Cart/test'):
                       lower+[tip.tolist(),bottom.tolist()],
                       [upper[0],lower[0],bottom.tolist(),top.tolist()]]
             for i,poly in enumerate(polygons):
-                api.extrude(stage,f'{path}/rib_{i}',[(xsgn*p[0],p[1]) for p in poly],
-                            'y',sgn*f['center_y'],f['thickness'],api.WHITE,cfg['semantic']['frame'])
+                extrude(stage,f'{path}/rib_{i}',[(xsgn*p[0],p[1]) for p in poly],
+                            'y',sgn*f['center_y'],f['thickness'],WHITE,cfg['semantic']['frame'])
     # Revolved wheel profile with a red recessed web and dark outer running surface.
     for n,xa in enumerate(cfg['axle']['x'],1):
-        for side,sgn in api.SIDES:
+        for side,sgn in SIDES:
             path=f'{root}/wheel_{n}_{side}'
             stage.RemovePrim(path); stage.RemovePrim(path+'_flange')
-            api.xform(stage,path,(xa,sgn*w['center_y'],w['tread_radius']))
+            xform(stage,path,(xa,sgn*w['center_y'],w['tread_radius']))
             rings=c['wheel_profile']
             count=w['segments']; angles=np.arange(count)*2*np.pi/count
             profile=np.asarray(rings,float)*np.array([w['width'],w['tread_radius']])
@@ -56,7 +61,7 @@ def refine(stage, api, cfg, root='/World/Cart/test'):
                 base=2*j*count
                 for i in range(count):
                     ids.extend([base+i,base+(i+1)%count,base+count+(i+1)%count,base+count+i]); counts.append(4)
-            m=api.mesh(stage,path+'/profile',pts,counts,ids,api.RED,cfg['semantic']['wheel'])
+            m=mesh(stage,path+'/profile',pts,counts,ids,RED,cfg['semantic']['wheel'])
             m.CreateNormalsAttr(Vt.Vec3fArray.FromNumpy(np.asarray(normals,dtype='float32')))
             m.SetNormalsInterpolation('vertex')
             # Dark tread is a material subset, leaving a continuous editable wheel surface.
@@ -68,45 +73,45 @@ def refine(stage, api, cfg, root='/World/Cart/test'):
             flange.CreateIndicesAttr(list(range(3*count,6*count)))
             # Preserve the former flange path and attachment origin without duplicating surfaces.
             yf=sgn*(w['center_y']-w['width']/2-w['flange_thickness']/2)
-            anchor=api.xform(stage,path+'_flange',(xa,yf,w['tread_radius']))
+            anchor=xform(stage,path+'_flange',(xa,yf,w['tread_radius']))
             anchor.GetPrim().CreateRelationship('portal_sim:geometry').SetTargets([flange.GetPath()])
             anchor.GetPrim().SetCustomDataByKey('portal_sim:note','Legacy flange anchor; edit the linked wheel profile subset.')
             m.GetPrim().SetCustomDataByKey('portal_sim:appearance','wheel')
             # Axle end outside the side frame: zinc washer + hex nut (photo). Path of the nut kept as _fastener.
             for key,suffix in (('bearing_washer','washer'),('bearing_fastener','fastener')):
                 cap=c[key]
-                api.cylinder_y(stage,f'{root}/bearing_{n}_{side}_{suffix}',
+                cylinder_y(stage,f'{root}/bearing_{n}_{side}_{suffix}',
                                (xa,sgn*cap['center_y'],w['tread_radius']),cap['radius'],cap['length'],
-                               api.STEEL,cfg['semantic']['bearing'],cap['segments'])
+                               STEEL,cfg['semantic']['bearing'],cap['segments'])
             col=c['axle_collar']
             inner=w['center_y']+min(p[0] for p in c['wheel_profile'])*w['width']
-            api.cylinder_y(stage,f'{root}/axle_{n}_collar_{side}',
+            cylinder_y(stage,f'{root}/axle_{n}_collar_{side}',
                            (xa,sgn*(inner-col['gap']-col['length']/2),w['tread_radius']),col['radius'],col['length'],
-                           api.STEEL,cfg['semantic']['axle'],col['segments'])
+                           STEEL,cfg['semantic']['axle'],col['segments'])
     screws=c['frame_fasteners']
-    for side,sgn in api.SIDES:
+    for side,sgn in SIDES:
         for ix,x in enumerate(screws['x']):
             for iz,z in enumerate(screws['z']):
-                api.cylinder_y(stage,f'{root}/frame_fastener_{side}_{ix}_{iz}',
+                cylinder_y(stage,f'{root}/frame_fastener_{side}_{ix}_{iz}',
                                (x,sgn*screws['center_y'],z),screws['radius'],screws['length'],
-                               api.STEEL,cfg['semantic']['frame'],screws['segments'])
+                               STEEL,cfg['semantic']['frame'],screws['segments'])
     bolts=c['top_fasteners']
     for ix,x in enumerate(bolts['x']):
         for iy,y in enumerate(bolts['y']):
-            bolt=api.cylinder_y(stage,f'{root}/top_fastener_{ix}_{iy}',
+            bolt=cylinder_y(stage,f'{root}/top_fastener_{ix}_{iy}',
                                 (x,y,cfg['bolster']['top_plate']['z'][1]+bolts['height']/2),
-                                bolts['radius'],bolts['height'],api.STEEL,cfg['semantic']['bolster'],bolts['segments'])
-            bolt.AddOrientOp(UsdGeom.XformOp.PrecisionDouble).Set(api.quat_rpy_deg(90,0,0))
+                                bolts['radius'],bolts['height'],STEEL,cfg['semantic']['bolster'],bolts['segments'])
+            bolt.AddOrientOp(UsdGeom.XformOp.PrecisionDouble).Set(quat_rpy_deg(90,0,0))
             wing=bolts['wing']
             if wing:     # wing nut: flat bar across the hex body
                 z0=cfg['bolster']['top_plate']['z'][1]+bolts['height']
-                api.box_rng(stage,f'{root}/top_fastener_{ix}_{iy}_wing',(x-wing['span']/2,x+wing['span']/2),
+                box_rng(stage,f'{root}/top_fastener_{ix}_{iy}_wing',(x-wing['span']/2,x+wing['span']/2),
                             (y-wing['thickness']/2,y+wing['thickness']/2),(z0-0.001,z0+wing['height']),
-                            api.STEEL,cfg['semantic']['bolster'])
+                            STEEL,cfg['semantic']['bolster'])
     roof=cfg['bolster']['top_plate']['z'][1]
     def upright(path,x,y,z0,radius,height,segments):
-        part=api.cylinder_y(stage,path,(x,y,z0+height/2),radius,height,api.STEEL,cfg['semantic']['bolster'],segments)
-        part.AddOrientOp(UsdGeom.XformOp.PrecisionDouble).Set(api.quat_rpy_deg(90,0,0))
+        part=cylinder_y(stage,path,(x,y,z0+height/2),radius,height,STEEL,cfg['semantic']['bolster'],segments)
+        part.AddOrientOp(UsdGeom.XformOp.PrecisionDouble).Set(quat_rpy_deg(90,0,0))
     b=c['top_button']
     if b:        # emergency stop: metal base + red cap
         upright(f'{root}/top_button_base',b['x'],b['y'],roof,b['base_radius'],b['base_height'],b['segments'])
@@ -123,7 +128,7 @@ def refine(stage, api, cfg, root='/World/Cart/test'):
         m.CreatePointsAttr(pts); m.CreateFaceVertexCountsAttr([4]*6)
         m.CreateFaceVertexIndicesAttr([0,3,2,1,4,5,6,7,0,1,5,4,1,2,6,5,2,3,7,6,3,0,4,7])
         m.CreateSubdivisionSchemeAttr('none')
-    apply_appearance(stage,api,cfg,root)
+    apply_appearance(stage,cfg,root,cart_root=cart_root,splat_path=splat_path,resources=resources)
     for prim in Usd.PrimRange(stage.GetPrimAtPath(root)):
         if prim.IsA(UsdGeom.Gprim) or (prim.GetParent().GetPath()==Sdf.Path(root)):
             prim.CreateAttribute('portal_sim:component_id',Sdf.ValueTypeNames.String).Set(str(prim.GetPath()).removeprefix(root+'/'))
@@ -150,7 +155,7 @@ class SplatField:
     """Cart-only 3DGS splats evaluated as anisotropic Gaussians (DC colour, opacity, scale, orientation)."""
     def __init__(self,path,bake):
         from scipy.spatial import cKDTree
-        gs_stage=Usd.Stage.Open(str(path)); prim=gs_stage.GetDefaultPrim().GetChild('Splats')
+        gs_stage=Usd.Stage.Open(str(path)); prim=gs_stage.GetDefaultPrim().GetChild(SPLAT_CHILD)
         self.pos=np.asarray(prim.GetAttribute('positions').Get(),float)
         sh=np.asarray(prim.GetAttribute('radiance:sphericalHarmonicsCoefficients').Get()).reshape(len(self.pos),-1,3)[:,0]
         self.lin=srgb_to_linear(.5+0.28209479177387814*sh)        # DC radiance treated as display sRGB
@@ -177,10 +182,10 @@ class SplatField:
             color[s:s+chunk]=np.einsum('bk,bkc->bc',w,self.lin[ix])/np.maximum(w.sum(1),1e-12)[:,None]
         return color,weight
 
-def cart_frame_points(stage,prim):
+def cart_frame_points(stage,prim,cart_root):
     points=np.asarray(UsdGeom.Mesh(prim).GetPointsAttr().Get(),dtype=float)
     local=UsdGeom.Xformable(prim).ComputeLocalToWorldTransform(Usd.TimeCode.Default())
-    parent=UsdGeom.Xformable(stage.GetPrimAtPath('/World/Cart')).ComputeLocalToWorldTransform(Usd.TimeCode.Default()).GetInverse()
+    parent=UsdGeom.Xformable(stage.GetPrimAtPath(cart_root)).ComputeLocalToWorldTransform(Usd.TimeCode.Default()).GetInverse()
     return (np.c_[points,np.ones(len(points))]@np.asarray(local*parent))[:,:3]
 
 def build_atlas(points,counts,indices,bake):
@@ -248,13 +253,13 @@ def build_atlas(points,counts,indices,bake):
     st=np.concatenate(st).astype('float32')
     return st,sample_pos,sample_n,filled,{'texel_size':texel,'charts':len(charts),'size':[width,height]}
 
-def apply_appearance(stage,api,cfg,root):
+def apply_appearance(stage,cfg,root,*,cart_root,splat_path,resources):
     from PIL import Image
     from scipy.ndimage import distance_transform_edt
     c=cfg['reconstruction']; settings=c['appearance']; bake=settings['bake']
     textured=settings['textured_categories']
-    field=SplatField(api.ROOT / api.LAB['cart_display']['output'],bake) if textured else None
-    texdir=api.RESOURCES.writable('assets/cart/textures'); texdir.mkdir(parents=True,exist_ok=True)
+    field=SplatField(splat_path,bake) if textured else None
+    texdir=resources.writable('assets/cart/textures'); texdir.mkdir(parents=True,exist_ok=True)
     for old in texdir.glob('*.png'): old.unlink()          # generated output only; no stale textures
     UsdGeom.Scope.Define(stage,root+'/Looks')
     stats={}; pending=[]; materials={}
@@ -263,7 +268,7 @@ def apply_appearance(stage,api,cfg,root):
     details=[]
     for prim in Usd.PrimRange(stage.GetPrimAtPath(root)):
         if prim.IsA(UsdGeom.Mesh) and material_category(str(prim.GetPath())) not in textured:
-            pts=cart_frame_points(stage,prim)
+            pts=cart_frame_points(stage,prim,cart_root)
             details.append((pts.min(0)-bake['detail_margin'],pts.max(0)+bake['detail_margin']))
     def near_detail(p):
         hit=np.zeros(len(p),bool)
@@ -284,9 +289,9 @@ def apply_appearance(stage,api,cfg,root):
         UsdShade.MaterialBindingAPI.Apply(prim).Bind(mat); materials[full]=mat
         if category not in textured or not prim.IsA(UsdGeom.Mesh):
             stats[full]={'category':category,'texture':None}; continue
-        mesh=UsdGeom.Mesh(prim); points=cart_frame_points(stage,prim)
-        st,spos,snorm,filled,info=build_atlas(points,list(mesh.GetFaceVertexCountsAttr().Get()),
-                                              list(mesh.GetFaceVertexIndicesAttr().Get()),bake)
+        mesh_=UsdGeom.Mesh(prim); points=cart_frame_points(stage,prim,cart_root)
+        st,spos,snorm,filled,info=build_atlas(points,list(mesh_.GetFaceVertexCountsAttr().Get()),
+                                              list(mesh_.GetFaceVertexIndicesAttr().Get()),bake)
         gs,weight=field.sample(spos[filled],snorm[filled])
         weight[near_detail(spos[filled])]=0
         pending.append(dict(prim=prim,full=full,matpath=matpath,shader=shader,category=category,st=st,
@@ -294,7 +299,7 @@ def apply_appearance(stage,api,cfg,root):
     # Per-category GS reference colour: textures carry the GS variation *relative* to it, so the
     # photo-calibrated base albedo stays the mean and baked lab lighting cannot shift the whole part.
     reference={}
-    for cat in {p['category'] for p in pending}:
+    for cat in sorted({p['category'] for p in pending}):       # sorted: reproducible appearance.json
         g=np.concatenate([p['gs'][p['conf']>=bake['reference_min_confidence']] for p in pending if p['category']==cat])
         reference[cat]=np.median(g,axis=0) if len(g) else None
     for p in pending:
@@ -311,7 +316,7 @@ def apply_appearance(stage,api,cfg,root):
         _,(iy,ix)=distance_transform_edt(~p['filled'],return_indices=True)   # bleed into padding
         img=img[iy,ix]
         filename=p['matpath'].rsplit('/',1)[1]+'.png'
-        Image.fromarray((linear_to_srgb(img)*255+.5).astype('uint8')).save(api.RESOURCES.writable(texdir / filename))
+        Image.fromarray((linear_to_srgb(img)*255+.5).astype('uint8')).save(resources.writable(texdir / filename))
         UsdGeom.PrimvarsAPI(p['prim']).CreatePrimvar('st',Sdf.ValueTypeNames.TexCoord2fArray,UsdGeom.Tokens.faceVarying).Set(Vt.Vec2fArray.FromNumpy(p['st']))
         reader=UsdShade.Shader.Define(stage,p['matpath']+'/UV'); reader.CreateIdAttr('UsdPrimvarReader_float2')
         reader.CreateInput('varname',Sdf.ValueTypeNames.Token).Set('st')
@@ -333,9 +338,9 @@ def apply_appearance(stage,api,cfg,root):
             owner=str(prim.GetParent().GetPath())
             baked=stats.get(owner,{}).get('texture')
             UsdShade.MaterialBindingAPI.Apply(prim).Bind(materials[owner] if baked else mat)
-    api.RESOURCES.writable('assets/cart/appearance.json').write_text(json.dumps({
+    resources.writable('assets/cart/appearance.json').write_text(json.dumps({
         'method':'photo-calibrated base albedo per category (2026-12-11); for appearance.textured_categories the base is '
                  'modulated by 3DGS DC colour relative to the category median, sampled as opacity-weighted anisotropic '
                  'Gaussians on a box-projection UV atlas (face-varying st). DC radiance is a colour proxy, not reflectance.',
         'reference_linear':{k:(None if v is None else v.round(4).tolist()) for k,v in reference.items()},
-        'parts':stats},indent=2))
+        'parts':stats},indent=2),newline='\n')
