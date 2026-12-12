@@ -243,12 +243,12 @@ Single-device inspection remains available even when a recipe cannot run. Disabl
 
 Extend the pass layout additively. Keep existing runs readable. Prefer a sidecar index generated from existing data when available. Proposed additions:
 
-| Path under runs/pass_XXXX/ | Purpose |
+| Location / path | Purpose |
 |---|---|
-| presentation/<preset>/ | Isaac Sim rendered frames or video with timestamp mapping. Independent of the seven instruments |
-| viewer/index.json | Stream IDs, units, frame IDs, sample times, relative payload references, source type, scene revision, acquisition epoch and missing ranges |
-| experiments/<experiment_id>/selection.json | Frozen A/B recipes, source references, calibration and software revisions |
-| experiments/<experiment_id>/results/ | Derived clouds, measurements, alerts, quality diagnostics, metrics and report |
+| `runs/pass_XXXX/presentation/<preset>/` | Isaac Sim rendered frames or video with timestamp mapping. Independent of the seven instruments |
+| `runs/pass_XXXX/viewer/index.json` | Stream IDs, units, frame IDs, sample times, relative payload references, source type, scene revision, acquisition epoch and missing ranges |
+| `experiments/<experiment_id>/selection.json` (experiment plans under `experiments/`) | Frozen A/B recipes, versioned experiment plans, source references, calibration and software revisions |
+| `<output_root>/<pass_id>/experiments/<experiment_id>/results/` (validated output root) | Derived clouds, measurements, alerts, quality diagnostics, metrics and report (written to the validated output root; isolated from shared recorded runs when `output_root` is overridden) |
 
 Example saved comparison, with illustrative IDs only:
 
@@ -293,6 +293,6 @@ The production builder now implements the fixed Single Pass composition. `/World
 
 `gs_edit.py` preserves the original and cart-only assets and generates `projectroom_gs_cleaned.usdc` with config-defined exclusions for replaced rails, portal and retired sensors. Reference cameras and registration remain unchanged. The builder checks all seven frame IDs, origins and RPY values against the preserved baseline. `scene_preview.py` checks fixed-scene RGB and semantic output. Thermal previews are ordinary RGB/semantic checks, not temperatures.
 
-`validate_cart.py` is strictly offline and changes reference/mesh visibility for matched static comparisons. config/rendering.yaml keeps the live/dataset workload targets; the scene-only camera benchmark script was removed on 2026-12-11 and no current benchmark exists. `check_lidar_background.py` is a static diagnostic, not a production acquisition mode. No seven-stream synchronization claim follows from these scene tests.
+`validate_cart.py` is strictly offline and changes reference/mesh visibility for matched static comparisons. The scene-only camera benchmark script was removed on 2026-12-11 and no scene benchmark or workload-profile config currently exists (M5/V4 will define it). `check_lidar_background.py` is a static diagnostic, not a production acquisition mode. No seven-stream synchronization claim follows from these scene tests.
 
 Evidence, measured dimensions/conflicts, visual limitations, per-view metrics, benchmark results and exact PowerShell commands were written to reports/ (cart_reconstruction.md, cart_metrics.md, scene_performance.md). Since 2026-12-11 reports/ is local only (git-ignored) and those files predate the texture bake, lighting and mask changes; current metrics are in preview/comparison/metrics.json and the FUSION_STATE session log. The requested overall length remains inconsistent with wheel diameter plus axle spacing; do not silently rescale it in future capture code. Gaussian DC color maps are radiance approximations, not calibrated albedo.
