@@ -143,7 +143,7 @@ A70 和 64 通道阵列较大，按原高度直接替换会重叠。两侧声学
 - `/World/Environment` 按 config/lab_room.yaml 的 registration 放置静态房间并保留 ReferenceCameras。`/World/Cart` 改 translate x 移动。优先复用原 test 网格子树，旧 display 小车不激活。保留旧路径映射，避免破坏部件绑定。
 - `/World/Portal/sensors/<name>` 属性 `portal_sim:frame_id` 记录 frame。body 为外壳占位，rgb_top 与 thermal 另有朝 body +X 的 camera。
 - 旧 render_pass 仅用于历史资产兼容。构建时一次选定混合场景，不使用 overlay 采集。原 `/World/Room` 的 room_box 可用于离线对照或必要的局部补洞，避免与 3DGS 整屋叠放。不得假定 3DGS 对 LiDAR 不可见。
-- `/World/Presentation/camera` 读取 config/presentation.yaml 和 sim/presentation.py。preview/scene/ 输出同一场景的 RGB、热像检查及演示预览。检查黑帧、类别、背景残影和两侧点云。
+- `/World/Presentation/camera` 读取 config/presentation.yaml 和 sim/presentation.py。preview/final_scene/ 输出同一场景的 RGB、热像检查及演示预览。检查黑帧、类别、背景残影和两侧点云。
 
 ## 安装几何验证
 
