@@ -150,6 +150,14 @@ Example payload for interface tests only:
 }
 ```
 
+### Live channel and online fusion (implemented in M1, 2026-12-11)
+
+"Real time" means option A (user decision): fusion keeps up with the data, producing a result for every scan within one scan period (0.1 s), while the simulator itself may run slower than wall clock. The capture process writes every scan to runs/ and, with `--live`, also publishes it on a localhost TCP channel (portal_core.live; 127.0.0.1 only, never the python_server port). Each subscriber receives an allowlisted observation manifest first, then scans through a bounded queue; when a subscriber falls behind, the oldest live messages are dropped and counted, recording is never affected. `Run.iter_scans()` (replay, optionally paced at simulation rate) and `LiveSource.iter_scans()` yield the same scan dictionaries, so the same fusion code runs live and on recordings, and later on hardware recordings.
+
+LiDAR scene model: RTX returns from meshes are kept; returns from the 3DGS (object ID mapped to no prim) are re-cast on the GPU (warp, sim/lidar_raycast.py) along the same ray against the LiDAR-visible meshes — the LiDAR-only room proxy generated from the cleaned 3DGS (sim/room_proxy.py: opacity-weighted density, surface nets, floater removal, backstop box shell), rails, portal, housings and the cart at each ray's own time. Re-casting RTX's own mesh hits agrees to 1.5 mm median. Capture then adds seeded Gaussian range noise from the REV8 datasheet precision curve (sensors.yaml range_noise: 1σ 0.25 cm, rising to 1.5 cm at 35 m beyond 15 m). Range bias (±1.25 cm accuracy), intensity and dual returns are not modelled.
+
+Online dual-LiDAR fusion (fusion/online.py, parameters in config/fusion.yaml): emulated device (ring subset, minimum range) → portal frame → cart corridor → static background removal against an empty-track pass (voxel occupancy) → along-track motion by scan-to-model registration of each scan against the accumulated cart model (binary X-Z occupancy cross-correlation only to bootstrap; point-count profiles and scan-to-previous-scan correlation are biased towards zero because the visible window is fixed to the sensor) → per-point motion compensation using each point's own timestamp → cart-frame accumulation, keeping voxels observed in at least two scans. Truth is used only by evaluation and the diagnostic viewer colouring.
+
 ## 6. Verification roadmap
 
 These are candidate milestones. The current scope preserves the scene-only repository. Begin implementation only when requested. Directory placement, import boundaries and the interleaved M/V order are in [PROJECT_STRUCTURE.md](PROJECT_STRUCTURE.md).

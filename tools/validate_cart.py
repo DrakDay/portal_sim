@@ -7,7 +7,8 @@ import hashlib
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-ap = argparse.ArgumentParser()
+sys.path.insert(0, str(ROOT / 'sim'))
+ap =argparse.ArgumentParser()
 ap.add_argument('--scene', default='assets/portal_scene.usd')
 ap.add_argument('--output', default='preview/comparison')
 ap.add_argument('--views', nargs='*')

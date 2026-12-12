@@ -42,13 +42,13 @@ registration:                 # 仿真门架坐标系（原点=门架中心线�
   cart_x_in_portal_frame: -0.661           # 房间里小车中心 x(-0.653) 减门架 x
 
 cart_display:                 # splat 小车（只用于显示），由 hollow_cart.boxes 选中的 Gaussian 提取
-  output: assets/lab/projectroom_gs_cart_only.usdc       # 由 scripts/gs_edit.py 生成（scene.py 自动检查是否过期）
+  output: assets/lab/projectroom_gs_cart_only.usdc       # 由 sim/gs_edit.py 生成（scene.py 自动检查是否过期）
   # 局部坐标原点 = 代理小车 Xform 原点在房间中的位置
   #   = registration.origin_in_room + [cart_x_in_portal_frame, 0, 0] = (-0.653, -1.543, 0.317)
 
 hollow_cart:                  # [CHOICE] 挖空小车用的包围盒（房间坐标），由 measured.cart 外扩 margin 得到
   margin: 0.03
-  output: assets/lab/projectroom_gs_cart_removed.usdc    # 由 scripts/gs_edit.py 生成
+  output: assets/lab/projectroom_gs_cart_removed.usdc    # 由 sim/gs_edit.py 生成
   boxes:
     - {name: above_rails, min: [-1.052, -2.024, 0.334], max: [-0.254, -1.050, 0.700]}   # z_min = 较高轨面 + 1 cm
     - {name: wheel_contact, min: [-1.052, -2.024, 0.200], max: [-0.254, -1.050, 0.334],
@@ -57,6 +57,24 @@ hollow_cart:                  # [CHOICE] 挖空小车用的包围盒（房间坐
     red: {r_min: 0.40, g_max: 0.28, b_max: 0.28}
 
 # Reproducible removal of replaced scanned rig only. Original/hollow/reference preserved.
+# LiDAR 专用房间代理 mesh（2026-12-11，用户选方案 1）。GS 对 RTX LiDAR 可见但回波深度逐圈随机跳动
+# （静止场景 |dr| 中位 3.3 cm、p90 54 cm），且无法只对 LiDAR 隐藏（非视觉材质对粒子场无效，已实测）。
+# 由清理后的 GS 生成：不透明度加权密度体素化 -> 高斯平滑 -> surface nets 提取等值面 -> 去掉小连通块。
+# 场景里对相机隐藏；采集时把打在 GS 上的回波沿原光线重新与 mesh 求交替换（sim/capture.py）。
+lidar_room_proxy:
+  output: assets/lab/room_lidar_proxy.usdc
+  voxel_m: 0.03
+  # 第一版（不透明度 >= 0.5、尺寸 <= 0.1 m、阈值 0.3）墙面与吊顶大量漏洞：78 % 的 GS 光线穿过代理无交点（2026-12-11）
+  min_opacity: 0.2
+  max_scale_m: 0.2
+  smooth_sigma_voxels: 1.0
+  iso_density: 0.15            # 平滑后不透明度密度阈值
+  min_component_voxels: 300    # 更小的连通块视为漂浮物
+  # 兜底外壳：按 GS 分布的分位数边界加地面、天花板、四面墙六个平面，漏过细节 mesh 的光线最终落在外壳上
+  shell_percentiles: [0.5, 99.5]
+  # 已有实测 mesh 代理的区域不再生成，避免与 /World/Rails、/World/Portal/frame 重复（盒子见 background_cleanup.restored_for_display）
+  exclude_boxes: [rail_left, rail_right, scanned_portal]
+
 background_cleanup:
   output: assets/lab/projectroom_gs_cleaned.usdc
   colors: {}

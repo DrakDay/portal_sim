@@ -7,7 +7,7 @@ Two derived files, both driven by config/lab_room.yaml:
 
 Each output gets a .json sidecar holding the source sha256 and the selection parameters; `ensure_derived()`
 rebuilds an output only when it is missing or its sidecar no longer matches (pass force=True to always rebuild).
-Needs pxr, i.e. run inside Isaac Sim's python (scripts/scene.py calls this after SimulationApp has started).
+Needs pxr, i.e. run inside Isaac Sim's python (sim/scene.py calls this after SimulationApp has started).
 """
 from __future__ import annotations
 
@@ -143,7 +143,7 @@ def ensure_derived(root: Path, lab: dict, force: bool = False) -> dict:
             "portal_sim:edit": ("cart and replaced rig Gaussians removed (config/lab_room.yaml)" if kind == "cleaned"
                                 else "cart Gaussians removed (config/lab_room.yaml hollow_cart)" if kind == "hollow"
                                 else "cart-only Gaussians, positions relative to the cart-local origin"),
-            "portal_sim:generator": "scripts/gs_edit.py",
+            "portal_sim:generator": "sim/gs_edit.py",
         }
         layer.Save()
         if sha256(src) != src_hash:

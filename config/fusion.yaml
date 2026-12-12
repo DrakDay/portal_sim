@@ -1,0 +1,24 @@
+# 融合参数（fusion/ 读取；不依赖 Isaac Sim）。M1：双 LiDAR 在线处理。
+lidar_online:
+  # 静态背景：空轨过车（cart_present: false）所有回波按体素占据建模，在线扣除（墙、3DGS、代理钢轨/门架、外壳）
+  # 2026-12-11：3DGS 回波替换为代理 mesh 求交后，静止场景逐圈抖动 |dr| 中位 0.3 mm、p90 1.1 mm，
+  # 不再需要粗体素和外扩（旧值 0.03 m + 外扩 1：钢轨上方 6 cm 内的轮缘、轮底全被扣掉）
+  background_voxel_m: 0.01
+  background_dilate_voxels: 0
+  # 通过走廊：portal.yaml cart.width_y / height 加 envelope 容差；z 下限略低于轨面以保留轮缘
+  corridor_x_m: [-2.5, 2.5]
+  corridor_z_floor_m: -0.02
+  # 车速估计：相邻两圈前景点 X-Z 二值占据图沿 X 互相关（不用点数：点密度峰跟着传感器不动，见 fusion/online.py）
+  motion_bin_m: 0.005
+  motion_bin_z_m: 0.02
+  max_speed_mps: 1.0
+  velocity_window_scans: 5         # 滑动中位数，抑制单圈可见面变化
+  min_foreground_points: 200       # 少于此数认为车不在视野内
+  accumulate_voxel_m: 0.01         # 小车坐标系累积点云的去重体素（也是配准模型的体素）
+  # 扫描-模型配准：每圈在预测位移附近搜索修正量，使点落入已累积车体模型体素的数量最多。
+  # 互相关只用于起步；之后用配准，避免"可见窗口随传感器不动"把速度拉向 0（2026-12-11 实测中段 0.15–0.2 m/s）
+  register_search_m: 0.05
+  register_step_m: 0.0025
+  register_min_hits: 100
+  min_observations: 2              # 输出车体点云只保留至少两圈观测到的体素（剔除零星静态散点）
+  latency_budget_s: 0.1            # A 方案：每圈（两台 LiDAR）处理须在一个扫描周期内完成

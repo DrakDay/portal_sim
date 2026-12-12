@@ -1,0 +1,110 @@
+{
+ "tag": "c3a72a893d3ff5397061cdd656ff7f20b912ac181b84d4b6b756521b9fd45936",
+ "signature": {
+  "source": "assets\\lab\\projectroom_gs_cleaned.usdc",
+  "source_size": 246750939,
+  "source_mtime": 1797032873,
+  "params": {
+   "output": "assets/lab/room_lidar_proxy.usdc",
+   "voxel_m": 0.03,
+   "min_opacity": 0.2,
+   "max_scale_m": 0.2,
+   "smooth_sigma_voxels": 1.0,
+   "iso_density": 0.15,
+   "min_component_voxels": 300,
+   "shell_percentiles": [
+    0.5,
+    99.5
+   ],
+   "exclude_boxes": [
+    "rail_left",
+    "rail_right",
+    "scanned_portal"
+   ]
+  },
+  "boxes": {
+   "rail_left": {
+    "name": "rail_left",
+    "min": [
+     -1.27,
+     -1.205,
+     0.185
+    ],
+    "max": [
+     1.35,
+     -1.075,
+     0.35
+    ]
+   },
+   "rail_right": {
+    "name": "rail_right",
+    "min": [
+     -1.27,
+     -2.015,
+     0.185
+    ],
+    "max": [
+     1.35,
+     -1.875,
+     0.35
+    ]
+   },
+   "scanned_portal": {
+    "name": "scanned_portal",
+    "min": [
+     -0.075,
+     -2.52,
+     0.0
+    ],
+    "max": [
+     0.095,
+     -0.6,
+     1.49
+    ]
+   }
+  },
+  "registration": {
+   "origin_in_room": [
+    0.008,
+    -1.543,
+    0.317
+   ],
+   "yaw_deg": 0.0,
+   "cart_x_in_portal_frame": -0.661
+  },
+  "version": 2
+ },
+ "splats_used": 664841,
+ "grid": [
+  254,
+  218,
+  108
+ ],
+ "components_removed": 847,
+ "shell": [
+  [
+   -3.427,
+   -1.479,
+   -0.371
+  ],
+  [
+   3.648,
+   4.626,
+   2.5
+  ]
+ ],
+ "vertices": 366415,
+ "triangles": 735568,
+ "bounds": [
+  [
+   -3.585,
+   -1.562,
+   -0.45
+  ],
+  [
+   3.897,
+   4.806,
+   2.6
+  ]
+ ]
+}

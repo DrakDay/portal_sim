@@ -19,7 +19,7 @@ Contents (everything from config/*.yaml):
   /World/Presentation/camera         audience camera for the live dashboard (config/presentation.yaml), not a sensor
   Fixed single-pass composition; cart-only GS is an offline reference.
 
-Run:  & E:\\App\\isaacsim\\python.bat scripts\\scene.py [--rebuild-gs] [--rebuild-cart] [--no-preview]
+Run:  & E:\\App\\isaacsim\\python.bat sim\\scene.py [--rebuild-gs] [--rebuild-cart] [--no-preview]
 The preview renders the fixed scene from RGB, thermal and presentation cameras to preview/final_scene/.
 These are static RGB/semantic checks, not temperature synthesis or seven-stream acquisition.
 """
@@ -54,7 +54,7 @@ import numpy as np  # noqa: E402
 import yaml  # noqa: E402
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdSemantics, UsdShade, Vt  # noqa: E402
 
-sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "sim"))
 import gs_edit  # noqa: E402
 import presentation  # noqa: E402
 
@@ -345,8 +345,9 @@ def build_test_cart(stage, root="/World/Cart/test"):
 
 def cart_source_hashes() -> dict:
     """Inputs that define the generated cart; stored in the frozen asset to detect drift."""
-    files = {"cart_model.yaml": CFG_FILES["cart_model"], "cart_refinement.py": ROOT / "scripts/cart_refinement.py"}
-    return {k: hashlib.sha256(p.read_bytes()).hexdigest()[:16] for k, p in files.items()}
+    files = {"cart_model.yaml": CFG_FILES["cart_model"], "cart_refinement.py": ROOT / "sim/cart_refinement.py"}
+    # Line endings normalised: git checkouts may switch CRLF/LF without changing content.
+    return {k: hashlib.sha256(p.read_bytes().replace(b"\r\n", b"\n")).hexdigest()[:16] for k, p in files.items()}
 
 
 def build_cart(stage):
@@ -526,6 +527,10 @@ def clearance_report(stage, sensors):
 def build():
     print("[gs] derived splat files")
     gs_summary = gs_edit.ensure_derived(ROOT, LAB, force=args.rebuild_gs) if P["scene"]["room_splat"] else {}
+    room_proxy = None
+    if P["scene"]["room_splat"] and LAB.get("lidar_room_proxy"):
+        import room_proxy as rp
+        room_proxy = rp.build(ROOT, LAB)
     for k in ("hollow_cart", "cart_display"):
         if not (ROOT / LAB[k]["output"]).exists():
             raise FileNotFoundError(ROOT / LAB[k]["output"])
@@ -557,6 +562,10 @@ def build():
     print(f"[cart] {cart_mode}: {P['cart']['asset'] if cart_mode == 'frozen' else 'config/cart_model.yaml'}")
     if P["scene"]["room_splat"]:
         build_environment(stage)
+    if room_proxy is not None:      # LiDAR-only room surfaces (portal frame), hidden from cameras below
+        rp_prim = stage.DefinePrim("/World/LidarProxy/room", "Xform")
+        rp_prim.GetReferences().AddReference(rel(ROOT / LAB["lidar_room_proxy"]["output"]))
+        rp_prim.SetCustomDataByKey("portal_sim:note", "LiDAR-only room proxy from the cleaned 3DGS (sim/room_proxy.py)")
     hidden = hide_for_camera(stage, P["scene"].get("camera_hidden_paths", []))
     print(f"[scene] camera-hidden (LiDAR/collision only) Gprims: {hidden}")
     # audience camera for the live dashboard; not a sensor, visible in every render pass
@@ -579,7 +588,7 @@ def build():
         'overall_vs_requested': float(bbox[1,0]-bbox[0,0]-P.get('requested_measurements',{}).get('overall_length',P['cart']['length_x_with_wheels']))}
 
     cart_out = ROOT / P["cart"]["asset"]
-    layer.customLayerData = {"portal_sim:generator": "scripts/scene.py",
+    layer.customLayerData = {"portal_sim:generator": "sim/scene.py",
                              "portal_sim:config_sha256": {k: hashlib.sha256(p.read_bytes()).hexdigest()[:16]
                                                           for k, p in CFG_FILES.items()},
                              "portal_sim:cart": cart_mode}
@@ -597,7 +606,7 @@ def build():
             attr = prim.GetAttribute('inputs:file')
             if attr and attr.Get():
                 attr.Set(Sdf.AssetPath(attr.Get().path.replace('./cart/textures/', './textures/')))
-        cart_layer.customLayerData = {"portal_sim:generator": "scripts/scene.py --rebuild-cart",
+        cart_layer.customLayerData = {"portal_sim:generator": "sim/scene.py --rebuild-cart",
                                       "portal_sim:cart_sources": cart_source_hashes()}
         cart_layer.Export(str(cart_out))
         print(f"[cart] froze generated cart -> {cart_out.relative_to(ROOT)}")

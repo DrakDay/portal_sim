@@ -1,0 +1,34 @@
+# Single Pass 采集计划（M1：仅双 LiDAR）。sim/capture.py 读取；每次运行写入 runs/<pass_id>/manifest.json。
+# 时间：float64 仿真秒，原点 = 时间轴开始播放（t = 0）。LiDAR 时钟与时间轴同原点（2026-12-11 实测：第 k 帧覆盖 [0.1k, 0.1k+0.1] s）。
+
+output_root: runs
+seed: 42                     # M1 无随机项；写入 manifest 以备后续噪声 / 缺陷
+
+pass:
+  cart_present: true         # false = 空轨对照（小车在会话层设为不可见；不可见物体 RTX LiDAR 无回波，2026-12-11 实测）
+  speed_mps: 0.25            # [CHOICE 2026-12-11] 用户确认
+  x_start: -0.8              # [CHOICE] 车中心沿 +X 行程；可用行程约 1.6 m（PROJECT_SPEC）
+  x_end: 0.8
+  warmup_s: 1.0              # 车停在 x_start，背景加载稳定；期间及跨越边界的扫描丢弃，只计数
+  tail_s: 0.3                # 到达 x_end 后继续采集，补完最后一圈扫描
+
+timeline:
+  updates_hz: 60             # 每次 app.update() 推进 1/60 s（2026-12-11 实测）。车位姿由 USD 时间采样给出，渲染按当前时间插值
+
+live:                        # --live：每圈扫描在写盘之外同时推送给实时融合（portal_core.live）
+  host: 127.0.0.1            # 只绑定本机。不要改成 0.0.0.0；也不是 python_server（8226）
+  port: 8765
+  queue_scans: 8             # 每个订阅者的发送队列上限；满了丢最旧的实时消息并计数，录盘不受影响
+  wait_subscriber_s: 30      # 开始推进前等待订阅者连接；超时则不等，照常录制
+
+lidar:
+  sides: [left, right]       # 设备参数见 sensors.yaml lidar
+  prim_name: os0             # 创建于 /World/Portal/sensors/lidar_<side>/<prim_name>（仅本次会话，不写回场景文件）
+  hide_own_housing: true     # 占位外壳包住传感器，会挡掉约 2/3 光线（2026-12-11 实测 8162 vs 2939 个车体点）；真机看不到自身外壳
+  hide_own_model: true       # OS0 资产自带的 os0_mesh：近距离 0.02 m 时每圈约 1.5 万个点打在 5 cm 处（2026-12-11 实测）
+  # 3DGS 回波：replace = 沿原光线对 LiDAR 可见 mesh（房间代理、钢轨、门架、外壳、小车）重新求交（sim/lidar_raycast.py）；
+  # keep = 保留 RTX 的 3DGS 回波（逐圈抖动大，见 lab_room.yaml lidar_room_proxy）
+  gs_returns: replace
+  replace_static_roots: [/World/LidarProxy, /World/Rails, /World/Portal]
+  replaced_intensity: 0.5    # 替换点强度 = 此值 × |cos 入射角|（RTX 强度模型未知，仅作占位；融合不使用强度）
+  validation_scans: 10       # 前若干圈把 RTX 的 mesh 回波也重算一遍，记录 |Δr| 以验证求交与 RTX 一致

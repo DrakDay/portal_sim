@@ -36,22 +36,22 @@ flowchart LR
 | `config/capture.yaml` | Pass plan: speed, seed, travel range, warm-up, active profile (`rendering.yaml` profiles move here or are referenced) | — | M1 |
 | `config/fusion.yaml` | Per-defect rules, association tolerances, score definitions | — | M4 |
 | `assets/` | Scene and asset files. `assets/cart/` is the **frozen cart** (rail_cart.usd + textures + appearance.json); `assets/source/` original scan (ignored, never modified); `assets/lab/*.usdc` derived splats (ignored, regenerated) | as described | exists |
-| `sim/` | Isaac Sim side: scene build, presentation camera, single-pass capture, live preview server | `scripts/scene.py`, `gs_edit.py`, `cart_refinement.py`, `presentation.py`, `scene_preview.py` | move at M1 start |
+| `sim/` | Isaac Sim side: scene build, presentation camera, single-pass capture, live preview server | `sim/scene.py`, `gs_edit.py`, `cart_refinement.py`, `presentation.py`, `scene_preview.py` | moved at M1 start |
 | `sim/capture.py` | One traversal → `runs/pass_XXXX/` (RGB, both LiDARs, thermal label frames, source transforms, presentation frames, generation-only data) | — | M1 (LiDAR), M2 (RGB + presentation), M3 (thermal masks, sources) |
 | `synth/thermal.py`, `synth/acoustic.py` | Offline synthesis from recorded masks / source trajectories; no Isaac | — | M3 |
-| `portal_core/` | Python package: run layout and manifest schema, stream readers with allowlist, float64 time base, calibration and frames, component naming | — | M1 (run I/O, LiDAR reader), grows each stage |
-| `fusion/` | Dual-LiDAR merge, motion estimation, association, modality evidence, decision, Alert JSON | — | M1 (merge), M2 (projection), M4 (decision) |
-| `evaluation/` | Metrics against truth: P/R/F1, localisation error, timing residuals, coverage | — | M4, M5 |
+| `portal_core/` | Python package: run layout and manifest schema, stream readers with allowlist, float64 time base, calibration and frames, component naming, live channel | `run_io.py` (readers), `writer.py` (only truth writer), `lidar.py` (device profile), `live.py` (localhost publisher / subscriber) | M1, grows each stage |
+| `fusion/` | Dual-LiDAR merge, motion estimation, association, modality evidence, decision, Alert JSON | `lidar_merge.py`, `background.py`, `online.py` (per-scan fusion) | M1 (merge, online), M2 (projection), M4 (decision) |
+| `evaluation/` | Metrics against truth: P/R/F1, localisation error, timing residuals, coverage | `m1_lidar.py` (M1 report → runs/<pass>/evaluation_m1/) | M1, M4, M5 |
 | `gateway/` | Local HTTP + event stream: run discovery, time-indexed samples, A/B jobs, controls | — | V1 |
 | `viewer/` | Browser front end, eight workspaces | — | V1 (Overview, Sensors), V2 (Fusion Lab), V3, V4 |
-| `tools/` | Offline diagnostics and validation: cart comparison, scene audit, LiDAR background check, GUI viewer | `scripts/validate_cart.py`, `audit_scene.py`, `check_lidar_background.py`, `open_scene.py` | move at M1 start |
+| `tools/` | Offline diagnostics and validation: cart comparison, scene audit, LiDAR background check, GUI viewer | `tools/validate_cart.py`, `audit_scene.py`, `check_lidar_background.py`, `open_scene.py` | moved at M1 start |
 | `experiments/` | Versioned run plans (seed/speed/defect sweeps) as YAML; results go to `runs/` | — | M5 / V4 |
-| `tests/` | pytest for everything that does not need Isaac; boundary test; small fixture run | — | M1 |
+| `tests/` | unittest/pytest for everything that does not need Isaac; boundary test; synthetic fixtures | `test_m1_lidar.py` (run with `python -m unittest discover -s tests`; Isaac's python has no pytest) | M1 |
 | `docs/` | Five documents (see AGENTS.md routing) | exists | — |
 | `runs/` | Recorded passes (`runs/pass_XXXX/` per PROJECT_SPEC "数据格式" + SENSOR_FUSION §9 additions) | ignored | M1 |
 | `preview/`, `reports/`, `wip/` | Static previews, run logs and reports, scratch work | ignored | exists |
 
-The `scripts/` → `sim/` + `tools/` move happens once, as the first commit of M1, together with path updates in docs. Entry points keep their names. Until then `scripts/` stays as is.
+The `scripts/` → `sim/` + `tools/` move was the first change of M1 (2026-12-11), with path updates in configs and docs. Entry points kept their names; historical session-log entries keep the old paths.
 
 ## 3. Frozen cart
 
@@ -64,7 +64,7 @@ M (sensing) and V (viewer) stages interleave so each viewer stage has real recor
 | # | Stage | Builds | Depends on | Exit evidence (detail in SENSOR_FUSION §6, §10) |
 |---|---|---|---|---|
 | 1 | **M0** Scene audit | done in scene/tools; frozen cart; depth-mask validation | — | Recorded in FUSION_STATE 2026-12-11. Open: GS-vs-mesh LiDAR duplicate returns, semantic labels of camera-hidden proxies |
-| 2 | **M1** Dual LiDAR | repo move; `config/capture.yaml`; `sim/capture.py` (LiDAR only); `portal_core` run I/O + LiDAR reader; `fusion/lidar_merge`; `tests/` with fixture | M0 | Empty and moving passes, per-ring hits, near-field coverage, monotonic float64 times, GS/proxy return classification |
+| 2 | **M1** Dual LiDAR — **done 2026-12-11** | repo move; `config/capture.yaml`, `config/fusion.yaml`; `sim/capture.py` (+ `--live`), `sim/room_proxy.py`, `sim/lidar_raycast.py`; `portal_core` (run I/O, writer, LiDAR profile, live channel); `fusion/` (merge, background, online); `evaluation/m1_lidar.py`; `tools/run_fusion.py`, `tools/pointcloud_view.py`; `tests/` | M0 | Empty and moving passes, per-ring hits, near-field coverage, monotonic float64 times, GS/proxy return classification; real-time online fusion (option A). Report: FUSION_STATE 2026-12-11 M1 entry |
 | 3 | **V0 / V1** Inventory, Overview + Sensors replay | `gateway/` (run discovery, samples, cursor); `viewer/` Overview + Sensors; presentation frames recorded by capture | M1 run | Replay of one pass without Isaac; seek/pause/step; explicit gaps |
 | 4 | **M2** Single Pass alignment | RGB + presentation in the same capture; `fusion/projection`; shared structural defect via cart override | M1 | One run ID, RGB on LiDAR geometry, timing residuals, defect visible in RGB + LiDAR + semantics |
 | 5 | **V2** Fusion Lab | A/B jobs, saved `experiments/<id>/selection.json`, layer vs input semantics | M1–M2 runs | Left/right/dual comparison reproducible after reload |

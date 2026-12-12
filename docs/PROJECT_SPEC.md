@@ -64,7 +64,7 @@ V5 将原 V4 的 CLAUDE.md 正文移至本文件，沿用 V4 的 Single Pass 决
 
 ## 工作规矩（必须遵守）
 
-1. 交互模式只用来探索。通过 python_server（127.0.0.1:8226）在 GUI 调好的内容必须固化成 scripts/ 下的 standalone 脚本或 assets/ 下的 USD。
+1. 交互模式只用来探索。通过 python_server（127.0.0.1:8226）在 GUI 调好的内容必须固化成 sim/、tools/ 等目录下的 standalone 脚本（见 PROJECT_STRUCTURE.md）或 assets/ 下的 USD。
 2. 所有实验必须可一键复现。随机种子、车速、缺陷注入参数写入每次运行的 manifest.json。
 3. 先查 API 再写代码。Isaac Sim 6.x 传感器优先核对 `isaacsim.sensors.experimental.rtx`，旧的 `isaacsim.sensors.rtx` 已弃用。不确定时先用 Isaac Sim skills 或对应版本文档核实，避免套用 4.x/5.x 示例。
 4. 从 config/portal.yaml、config/sensors.yaml 及对应专项配置读取几何和传感器参数，脚本中不写魔法数字。
@@ -104,7 +104,8 @@ A70 和 64 通道阵列较大，按原高度直接替换会重叠。两侧声学
 
 ### 2 × Ouster OS0-64
 
-- 项目规格为 64 线，垂直 90°（±45°），水平 360°，512/1024/2048 可选，10 或 20 Hz，最近约 0.3 m。默认试用 1024 @ 10 Hz。
+- **2026-12-11 用户决定：采购 REV8，最近距离配置为 0.0 m**（规格表 REV8 v4.0：0.0 / 0.3 可选，出厂默认 0.5，须改配置）。REV7（v3.0）最近距离固定 0.5 m：仿真中车过门架时侧架与车身落入盲区，只剩车轮，因此不采用。
+- 项目规格为 64 线，垂直 90°（±45°），水平 360°。采用 1024 @ 10 Hz（REV8 另有 512/2048/4096 与 5–40 Hz）。REV8 测距精度 1σ 0.25–1.5 cm、准确度 ±1.25 cm（Lambertian，>1 m）。
 - 检查 `Ouster/OS0/OS0.usd` 与 `SUPPORTED_LIDAR_CONFIGS`。若只有 128 线，则隔行取 ring 到 64 线并记入 manifest。尝试 `aux_output_level="BASIC"`，核验逐点时间戳和 ring。
 - 重点检查近场 0.3 m 以内车体丢点。两台面对面安装，结果注明仿真无法真实复现 crosstalk。
 
@@ -130,19 +131,19 @@ A70 和 64 通道阵列较大，按原高度直接替换会重叠。两侧声学
 
 ### 场景组合
 
-- **保留静态实验室**。从 `assets/lab/projectroom_gs_cart_removed.usdc` 派生可复现背景。检查原停车位置残留的深色踏面、阴影和漂浮点。轨道、拱形门架和传感器外壳的实测 Mesh 只用于 LiDAR、遮挡和间隙检查，对相机隐藏（`primvars:hideForCamera`，列表在 portal.yaml `scene.camera_hidden_paths`）；画面中的钢轨和门架由 GS 显示。背景只清理旧传感器 Gaussian（2026-12-11 用户决定）。GS 钢轨/门架与 Mesh 对 LiDAR 是否产生重复回波尚未验证。保留原始采集和选择参数。
-- **唯一小车**。2026-12-11 定型并冻结为 `assets/cart/rail_cart.usd`（portal.yaml `cart.asset`），场景直接引用、构建时不再生成。改车时编辑 config/cart_model.yaml 或 scripts/cart_refinement.py 后运行 `scene.py --rebuild-cart` 覆盖该资产；缺陷用每次运行的 USD override 叠加，不改冻结资产。以 config/cart_model.yaml 和既有网格为起点，使用 body、wheel、axle、bearing 标签，轨道为 rail。生成外观、检测、伪热像、声源、部件真值和包络时共用同一组变换及部件 ID。原车 `assets/lab/projectroom_gs_cart_only.usdc` 仅供离线参考，禁止挂入正式采集场景。
+- **保留静态实验室**。从 `assets/lab/projectroom_gs_cart_removed.usdc` 派生可复现背景。检查原停车位置残留的深色踏面、阴影和漂浮点。轨道、拱形门架和传感器外壳的实测 Mesh 只用于 LiDAR、遮挡和间隙检查，对相机隐藏（`primvars:hideForCamera`，列表在 portal.yaml `scene.camera_hidden_paths`）；画面中的钢轨和门架由 GS 显示。背景只清理旧传感器 Gaussian（2026-12-11 用户决定）。**LiDAR 不使用 GS 回波**（2026-12-11 用户选方案 1）：GS 对 RTX LiDAR 可见，但同一光束逐圈深度随机跳动（静止场景 |dr| 中位 3.3 cm、p90 54 cm），且无法只对 LiDAR 隐藏。改由清理后的 GS 生成 LiDAR 专用房间代理 mesh（/World/LidarProxy，对相机隐藏，lab_room.yaml lidar_room_proxy），采集时把打在 GS 上的回波沿原光线对代理 mesh、钢轨、门架、外壳和小车重新求交。保留原始采集和选择参数。
+- **唯一小车**。2026-12-11 定型并冻结为 `assets/cart/rail_cart.usd`（portal.yaml `cart.asset`），场景直接引用、构建时不再生成。改车时编辑 config/cart_model.yaml 或 sim/cart_refinement.py 后运行 `scene.py --rebuild-cart` 覆盖该资产；缺陷用每次运行的 USD override 叠加，不改冻结资产。以 config/cart_model.yaml 和既有网格为起点，使用 body、wheel、axle、bearing 标签，轨道为 rail。生成外观、检测、伪热像、声源、部件真值和包络时共用同一组变换及部件 ID。原车 `assets/lab/projectroom_gs_cart_only.usdc` 仅供离线参考，禁止挂入正式采集场景。
 - **外观复刻**。历史平均轮廓 IoU 约 0.88，不能代表材质相似度。优先把实心侧架改成开口三角桁架，补齐轮缘、深色踏面、车轴、轴承座、横梁和电子盒。保持实测轮径、轴距、车宽和车高。采用多视角参考投影、UV 贴图和 PBR 材质，还原红色轮漆、金属、橡胶与磨损，避免把固定阴影、高光或背景烘焙进基础色。
 - **外观验收**。固定内外参、车位、曝光、裁剪范围，比较顶部、左右、斜前后和近景。保留未参与贴图的验证视角。输出参考、渲染、轮廓差异、颜色误差和遮挡说明。缺失的踏面用实物照片或测量补充。原 3DGS 缺口不应复制到结构件。细则见架构文档第 3 节。
 
 ### 运行与资源
 - 小车用 kinematic 匀速穿过，初始 0.5 m/s，不做动力学仿真。建模门架、侧柱与顶梁以检查遮挡和包络。
-- 用 `& "$env:ISAAC_SIM_DIR\python.bat" scripts\scene.py` 生成 assets/portal_scene.usd。加 --rebuild-gs 强制重新生成 splat，加 --rebuild-cart 按 cart_model.yaml 重新生成并覆盖冻结小车，加 --no-preview 跳过预览。assets/portal_scene.json 记录配置哈希、版本、间隙报告和预览检查。
-- scripts/gs_edit.py 输出至 assets/lab/，不改源文件。旁边 JSON 记录源 sha256 和选择参数，配置变化自动重新生成。
+- 用 `& "$env:ISAAC_SIM_DIR\python.bat" sim\scene.py` 生成 assets/portal_scene.usd。加 --rebuild-gs 强制重新生成 splat，加 --rebuild-cart 按 cart_model.yaml 重新生成并覆盖冻结小车，加 --no-preview 跳过预览。assets/portal_scene.json 记录配置哈希、版本、间隙报告和预览检查。
+- sim/gs_edit.py 输出至 assets/lab/，不改源文件。旁边 JSON 记录源 sha256 和选择参数，配置变化自动重新生成。
 - `/World/Environment` 按 config/lab_room.yaml 的 registration 放置静态房间并保留 ReferenceCameras。`/World/Cart` 改 translate x 移动。优先复用原 test 网格子树，旧 display 小车不激活。保留旧路径映射，避免破坏部件绑定。
 - `/World/Portal/sensors/<name>` 属性 `portal_sim:frame_id` 记录 frame。body 为外壳占位，rgb_top 与 thermal 另有朝 body +X 的 camera。
 - 旧 render_pass 仅用于历史资产兼容。构建时一次选定混合场景，不使用 overlay 采集。原 `/World/Room` 的 room_box 可用于离线对照或必要的局部补洞，避免与 3DGS 整屋叠放。不得假定 3DGS 对 LiDAR 不可见。
-- `/World/Presentation/camera` 读取 config/presentation.yaml 和 scripts/presentation.py。preview/scene/ 输出同一场景的 RGB、热像检查及演示预览。检查黑帧、类别、背景残影和两侧点云。
+- `/World/Presentation/camera` 读取 config/presentation.yaml 和 sim/presentation.py。preview/scene/ 输出同一场景的 RGB、热像检查及演示预览。检查黑帧、类别、背景残影和两侧点云。
 
 ## 安装几何验证
 
@@ -210,6 +211,7 @@ runs/pass_XXXX/
 - [x] 旧设备位安装高度与声学阵列 −X 偏移 0.16 m
 - [ ] RGB 镜头型号与畸变参数
 - [ ] 声学相机型号与阵列几何
-- [ ] OS0 10 或 20 Hz 及水平分辨率
+- [x] OS0：REV8，1024 @ 10 Hz，最近距离 0.0 m（2026-12-11）
+- [x] 实时含义：融合须跟上数据，每圈在一个扫描周期内出结果；仿真可慢于实时（方案 A，2026-12-11）
 - [ ] 正常与过热温度表
 - [ ] 通过包络运动容差

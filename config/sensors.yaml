@@ -79,17 +79,29 @@ lidar:                      # Ouster OS0-64
   rpy_deg: [0.0, 0.0, -90.0]
   size_xyz: [0.087, 0.087, 0.087]  # [PLACEHOLDER] OS0 约 Ø87 mm
   usd_asset: Ouster/OS0/OS0.usd
-  sim_variant: OS0_REV7_128ch10hz1024res   # Isaac Sim 只有 128 线 OS0；隔行取 ring 降到 64 线并写入 manifest
-  channels: 64              # [SPEC]
-  vertical_fov_deg: 90.0    # [SPEC]
-  horizontal_resolution: 1024  # [PLACEHOLDER]（TODO 10/20 Hz、分辨率）
-  rotation_hz: 10           # [PLACEHOLDER]
-  min_range_m: 0.3          # [SPEC] 约值
+  # 仿真：Isaac Sim 6.2 只有 128 线 OS0（REV6/REV7 × 10 Hz 512/1024/2048、20 Hz 512/1024）。
+  # 采集按原生 128 线录制（含 ring），读取时按下方 hardware 抽线并按 min_range_m 过滤，同一份数据可对比 REV7/REV8。
+  sim_variant: OS0_REV7_128ch10hz1024res
+  # 真机：Ouster 规格表 REV7 v3.0（2026-06）/ REV8 v4.0（2026-08-03），用户 2026-12-11 提供
+  hardware_revision: REV8   # [CHOICE 用户 2026-12-11] REV8（最近距离可配 0.0 / 0.3 / 0.5，出厂默认 0.5，须配置为 0.0）。
+                            #   REV7 固定 0.5 m：车过门架时侧架与车身落入盲区（runs/pass_0003 viewer_hw 对比 viewer_native）
+  channels: 64              # [CHOICE 2026-12-11] 32/64/128 可选；64 线由 128 线隔行（偶数 ring）得到，假设均匀分布
+  beam_spacing: uniform     # [CHOICE] 32/64 线另有 gradient / below-horizon 等分布，需按真机 beam angles 抽线
+  vertical_fov_deg: 90.0    # [DATASHEET] +45° .. -45°（REV7 ±1.0°）
+  horizontal_resolution: 1024  # [CHOICE 2026-12-11] REV7: 512/1024/2048；REV8 另有 4096
+  rotation_hz: 10           # [CHOICE 2026-12-11] REV7: 10/20 Hz（2048 仅 10 Hz）；REV8: 5–40 Hz
+  min_range_m: 0.0          # [CHOICE 用户 2026-12-11] REV8 配置为 0.0 m（规格表 v4.0）；读取时按此过滤。REV7 时为 0.5
+  range_precision_m: {REV7: [0.008, 0.04], REV8: [0.0025, 0.015]}  # [DATASHEET] 1σ，>1 m，1024@10Hz
+  range_accuracy_m: {REV7: 0.025, REV8: 0.0125}                     # [DATASHEET] Lambertian 目标
+  # 测距噪声（采集时加入，固定随机种子 capture.yaml seed）：REV8 规格表 v4.0 精度曲线，1σ，>1 m 有效，近处沿用
+  #   90 % 反射率平直 0.25 cm；10 % 反射率 15 m 后上升到 35 m 处 1.5 cm。反射率未知，按 σ(r) = near + (far-near)·max(0,(r-knee)/(35-knee))²
+  range_noise: {sigma_near_m: 0.0025, sigma_far_m: 0.015, knee_m: 15.0, far_m: 35.0}
+  sim_min_range_m: 0.02     # 仿真录制下限：REV8 0 m 的仿真近似（RTX 参数需 > 0）；自身外壳由采集脚本隐藏
   sim_attribute_overrides:  # 覆盖 Isaac OS0 资产的 RTX 参数（资产原值写进 manifest）
-    "omni:sensor:Core:nearRangeM": 0.3            # 资产 0.5 -> 规格 min_range_m
-    "omni:sensor:Core:minDistBetweenEchosM": 0.3  # 资产 0.4。这个参数实际也在截断近距离（实测最近点被卡在 0.40 m），
-                                                  #   改成 0.3 后左侧最近点降到 0.36 m（用户 2026-12-11 确认改为 0.3）
-  aux_output_level: BASIC
+    "omni:sensor:Core:nearRangeM": 0.02           # 资产 0.5 -> sim_min_range_m（REV8 0 m）
+    "omni:sensor:Core:minDistBetweenEchosM": 0.02 # 资产 0.4。这个参数实际也在截断近距离（实测最近点被卡在 0.40 m）；
+                                                  #   2026-12-11 先改 0.3，REV8 0 m 决定后改 0.02
+  aux_output_level: FULL    # FULL：每点带 objId（经 StableIdMap 映射到 prim 路径），用于区分代理 mesh / GS / 小车回波
 
 acoustic:                   # 被动麦克风阵列（声学相机），型号待定
   sides: [left, right]

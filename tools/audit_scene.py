@@ -1,7 +1,8 @@
 """Verify final stage composition, topology, source integrity and external textures."""
 from pathlib import Path
-import json,hashlib
+import json,hashlib,sys
 ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/'sim'))
 from isaacsim import SimulationApp
 app=SimulationApp({'headless':True})
 from pxr import Usd,UsdGeom,UsdSemantics

@@ -63,7 +63,7 @@ envelope:                   # 车辆通过包络 = 车体外轮廓 + 运动容�
   vertical_tolerance: 0.05  # [PLACEHOLDER]
 
 scene:
-  output: assets/portal_scene.usd   # scripts/scene.py 输出（旁边写同名 .json 记录配置哈希和版本）
+  output: assets/portal_scene.usd   # sim/scene.py 输出（旁边写同名 .json 记录配置哈希和版本）
   room_splat: true
   architecture: single_pass
   time_codes_per_second: 30.0  # 场景 USD 的时间码；采集脚本运行时会按自己的步长重设
@@ -75,7 +75,8 @@ scene:
   # 这些 mesh 只给 LiDAR、遮挡与间隙检查用，对相机隐藏（primvars:hideForCamera，逐个 Gprim 写入）；
   # 画面里的钢轨和门架来自 GS。2026-12-11 实测 Isaac Sim 6.2：hideForCamera 的墙相机不可见，OS0 RTX LiDAR 仍有回波。
   # 隐藏后语义分割（伪热像）中也没有这些类别。
-  camera_hidden_paths: [/World/Rails, /World/Portal/frame, /World/Portal/sensors]
+  # /World/LidarProxy：LiDAR 专用房间代理 mesh（lab_room.yaml lidar_room_proxy），同样对相机隐藏
+  camera_hidden_paths: [/World/Rails, /World/Portal/frame, /World/Portal/sensors, /World/LidarProxy]
   # 2026-12-11 实验室为室内顶灯柔光，GS 辐射与视角无关。旧值 dome 300 / sun 1200 使 mesh 背光面过暗：
   # 17 个对比视角的 GS/mesh 亮度比离散度（log std）铝板 0.30、车轮 0.48；600/300 降到 0.14 / 0.25。
   # 750/0（纯穹顶）铝板 0.11、车轮 0.26，但失去方向感，未采用。改灯光后需按对比结果重标 cart 反照率。
