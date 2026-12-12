@@ -23,8 +23,8 @@ from typing import Annotated, Literal, Union, get_args, get_origin, get_type_hin
 import yaml
 
 from .config_schema import (
-    DEFAULT_RUNS_ROOT, ISAAC_PYTHON_SERVER_PORT, Bounds, CaptureConfig, CartModelConfig, CartValidationConfig, FusionConfig,
-    LabRoomConfig, MaterialName, PortalConfig, PresentationConfig, RuntimeConfig, SensorsConfig,
+    DEFAULT_RUNS_ROOT, ISAAC_PYTHON_SERVER_PORT, Bounds, CaptureConfig, CartModelConfig, CartValidationConfig,
+    EvaluationConfig, FusionConfig, LabRoomConfig, MaterialName, PortalConfig, PresentationConfig, RuntimeConfig, SensorsConfig,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -54,6 +54,11 @@ def _convert(value, annotation, path: str):
                 _require(lower and result <= rule.maximum, path, f'expected {op} {rule.minimum} and <= {rule.maximum}')
             elif rule == 'increasing':
                 _require(result[0] < result[1], path, 'expected an increasing interval')
+            elif rule == 'increasing_edges':
+                _require(all(a < b for a, b in zip(result, result[1:])), path, 'expected increasing edges')
+            elif rule == 'disjoint_intervals':
+                _require(all(a[1] <= b[0] for a, b in zip(result, result[1:])), path,
+                         'expected ordered, non-overlapping intervals')
             elif rule == 'profile':
                 _require(len(result) >= 2 and all(a[0] < b[0] for a, b in zip(result, result[1:])),
                          path, 'expected at least two profile points with increasing x')
@@ -304,6 +309,7 @@ class Config:
     sensors: SensorsConfig
     capture: CaptureConfig
     fusion: FusionConfig
+    evaluation: EvaluationConfig
     cart_model: CartModelConfig
     lab_room: LabRoomConfig
     presentation: PresentationConfig
@@ -433,7 +439,15 @@ def load_config(root: Path = ROOT, *, environ: Mapping[str, str] | None = None, 
         raw = _merge(raw, overrides)
     for name in raw:
         _require(name in _sections(), str(name), 'unknown config section')
-    sections = {name: _convert(raw[name], annotation, name) for name, annotation in _sections().items()}
+    sections = {}
+    for name, annotation in _sections().items():
+        try:
+            sections[name] = _convert(raw[name], annotation, name)
+        except ConfigError as exc:
+            exc.add_note(f'Base configuration: {paths[name]}')
+            if 'environment' in paths:
+                exc.add_note(f'Environment overlay: {paths["environment"]}')
+            raise
     cfg = Config(**sections, resources=ResourceRoots.from_runtime(root, sections['runtime']), files=MappingProxyType(paths))
     _validate(cfg)
     return cfg

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import sys
 import time
 from pathlib import Path
@@ -22,6 +23,8 @@ from portal_core.config import load_config  # noqa: E402
 from portal_core.lidar import lidar_provenance  # noqa: E402
 from fusion.background import Background  # noqa: E402
 from fusion.online import OnlineLidarFusion  # noqa: E402
+
+logger = logging.getLogger(__name__)
 
 
 def main():
@@ -55,10 +58,12 @@ def main():
         live = app_cfg.runtime.live
         source = LiveSource(live.host, live.port, connect_timeout_s=live.fusion_connect_timeout_s, settings=live)
         manifest, scans, mode = source.manifest, source.iter_scans(), 'live'
-        print(f"[fusion] connected to {live.host}:{live.port} ({manifest['pass_id']})", flush=True)
     else:
         run = Run(resources.run_input(a.replay))
         manifest, scans, mode = run.manifest, run.iter_scans(rate=a.rate or None), f'replay_x{a.rate:g}'
+    log = logging.LoggerAdapter(logger, {'run_id': manifest['pass_id']})
+    if a.live:
+        log.info('Connected to %s:%s', live.host, live.port)
     fusion = OnlineLidarFusion(manifest, lidar_cfg, fusion_config['fusion'], fusion_config['portal'], bg,
                                override_lidar=a.use_current_lidar_config)
     wall0 = time.perf_counter()
@@ -66,8 +71,9 @@ def main():
         r = fusion.process(scan)
         if not a.quiet:
             v = '   -  ' if r['v_est'] is None else f"{r['v_est']:+.3f}"
-            print(f"[fusion] {r['stream']:<11} t {r['t_start']:6.2f}  fg {r['foreground']:5d}  v {v} m/s  acc {r['accumulated']:6d}  "
-                  f"proc {r['proc_s'] * 1e3:5.1f} ms  latency {r['latency_s'] * 1e3:6.1f} ms", flush=True)
+            log.info('%-11s t %6.2f  fg %5d  v %s m/s  acc %6d  proc %5.1f ms  latency %6.1f ms',
+                     r['stream'], r['t_start'], r['foreground'], v, r['accumulated'],
+                     r['proc_s'] * 1e3, r['latency_s'] * 1e3)
     wall = time.perf_counter() - wall0
     res = fusion.results
     proc = np.array([r['proc_s'] for r in res]); lat = np.array([r['latency_s'] for r in res])
@@ -90,8 +96,11 @@ def main():
     resources.writable(out / 'results.json').write_text(
         json.dumps(dict(summary=summary, scans=res, resolved_config=fusion_config), indent=1), encoding='utf-8')
     np.save(resources.writable(out / 'cart_cloud.npy'), fusion.cart_cloud())
-    print('[fusion] summary', json.dumps(summary), flush=True)
+    log.info('Fusion summary %s', json.dumps(summary))
 
 
 if __name__ == '__main__':
+    handler = logging.StreamHandler(sys.stdout)
+    handler.setFormatter(logging.Formatter('%(levelname)s [run_id=%(run_id)s] %(message)s', defaults={'run_id': '-'}))
+    logging.basicConfig(level=logging.INFO, handlers=[handler])
     main()

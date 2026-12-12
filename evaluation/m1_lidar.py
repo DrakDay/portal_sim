@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import sys
 from pathlib import Path
 
@@ -16,8 +17,11 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from portal_core import Run, select_mask, sensor_to_portal  # noqa: E402
 from portal_core.config import ResourceRoots, load_config  # noqa: E402
+from portal_core.config_schema import NearFieldConfig, StaticJitterConfig  # noqa: E402
 from portal_core.lidar import DeviceParameters, lidar_provenance, resolve_lidar_devices  # noqa: E402
 from fusion.background import Background  # noqa: E402
+
+logger = logging.getLogger(__name__)
 
 CLASSES = (('cart', '/World/Cart'), ('room proxy (3DGS re-cast)', '/World/LidarProxy'), ('rails', '/World/Rails'),
            ('portal frame', '/World/Portal/frame'), ('sensor housings', '/World/Portal/sensors'))
@@ -59,9 +63,11 @@ def capture_section(run: Run, full: dict) -> dict:
     return out
 
 
-def rings_and_classes(run_dir: Path, run: Run, lidar_cfg: dict, cls: np.ndarray, *, override_lidar: bool = False) -> dict:
+def rings_and_classes(run_dir: Path, run: Run, devices: dict[str, DeviceParameters], cls: np.ndarray,
+                      near_field: NearFieldConfig) -> dict:
     out = {}
-    devices = resolve_lidar_devices(run.manifest, lidar_cfg, override=override_lidar)
+    edges = near_field.range_edges_m
+    range_labels = [f'<{edges[0]}', *(f'{a}-{b}' for a, b in zip(edges, edges[1:])), f'>={edges[-1]}']
     for s in run.lidar_streams:
         prof = devices[s].profile(run.manifest['devices'][s])
         ring_counts = np.zeros(run.manifest['devices'][s]['native_channels'], int)
@@ -75,6 +81,7 @@ def rings_and_classes(run_dir: Path, run: Run, lidar_cfg: dict, cls: np.ndarray,
             cart_range.append(np.sqrt(p['x'][m].astype(float) ** 2 + p['y'][m] ** 2 + p['z'][m] ** 2))
         total = sum(cnt.values())
         cr = np.concatenate(cart_range) if cart_range else np.zeros(0)
+        range_counts, _ = np.histogram(cr, bins=(-np.inf, *edges, np.inf))
         kept = prof.kept_rings()
         out[s] = dict(
             hit_classes={k: dict(points=v, share=round(v / total, 4)) for k, v in sorted(cnt.items(), key=lambda kv: -kv[1])},
@@ -82,19 +89,20 @@ def rings_and_classes(run_dir: Path, run: Run, lidar_cfg: dict, cls: np.ndarray,
             profile_rings=len(kept), profile_rings_with_returns=int((ring_counts[kept] > 0).sum()),
             returns_per_ring_per_scan=[round(float(x), 1) for x in np.percentile(ring_counts / len(run.scans(s)), [0, 50, 100])],
             cart_hits=int(len(cr)),
-            cart_hits_by_range_m={'<0.3': int((cr < 0.3).sum()), '0.3-0.5': int(((cr >= 0.3) & (cr < 0.5)).sum()),
-                                  '0.5-1.0': int(((cr >= 0.5) & (cr < 1.0)).sum()), '>=1.0': int((cr >= 1.0).sum())},
-            cart_hits_lost_with_rev7_min_0p5_m=round(float((cr < 0.5).mean()), 4) if len(cr) else None)
+            cart_hits_by_range_m=dict(zip(range_labels, range_counts.tolist())),
+            cart_hits_below_comparison_min_range_share=(
+                round(float((cr < near_field.comparison_min_range_m).mean()), 4) if len(cr) else None))
     return out
 
 
-def static_jitter(run: Run, devices: dict[str, DeviceParameters]) -> dict:
+def static_jitter(run: Run, devices: dict[str, DeviceParameters], config: StaticJitterConfig) -> dict:
     """Same (ring, azimuth column) in consecutive scans of the empty pass."""
     out = {}
+    start, stop = config.pair_start_indices
     for s in run.lidar_streams:
         columns = devices[s].values['horizontal_resolution']
         sc, d = run.scans(s), []
-        for a, b in zip(sc[10:30], sc[11:31]):
+        for a, b in zip(sc[start:stop], sc[start + 1:stop + 1]):
             cells = []
             for e in (a, b):
                 p = run.load_scan(s, e)
@@ -106,12 +114,20 @@ def static_jitter(run: Run, devices: dict[str, DeviceParameters]) -> dict:
             common = cells[0].keys() & cells[1].keys()
             d.extend(abs(cells[1][k] - cells[0][k]) for k in common)
         d = np.asarray(d)
-        out[s] = dict(cells=int(len(d)), abs_dr_median_mm=round(float(np.median(d)) * 1e3, 2),
-                      abs_dr_p90_mm=round(float(np.percentile(d, 90)) * 1e3, 2), share_over_5cm=round(float((d > 0.05).mean()), 4))
+        out[s] = dict(columns=columns, cells=len(d),
+                      abs_dr_median_mm=round(float(np.median(d)) * 1e3, 2) if d.size else None,
+                      abs_dr_p90_mm=round(float(np.percentile(d, 90)) * 1e3, 2) if d.size else None,
+                      share_over_threshold=round(float((d > config.threshold_m).mean()), 4) if d.size else None)
     return out
 
 
-def background_section(cart_dir: Path, run: Run, empty: Run, cfg: dict, cls: np.ndarray, *,
+def _height_edge(edge: float) -> str:
+    label = f'{edge:+.2f}'
+    return label if float(label) == edge else f'{edge:+}'
+
+
+def background_section(cart_dir: Path, run: Run, empty: Run, cfg: dict, cls: np.ndarray,
+                       bands: tuple[tuple[float, float], ...], *,
                        resources: ResourceRoots, override_lidar: bool = False) -> dict:
     lidar_cfg, fc = cfg['sensors']['lidar'], cfg['fusion']['lidar_online']
     bg = Background.from_empty_run(empty, lidar_cfg, fc['background_voxel_m'], fc['background_dilate_voxels'],
@@ -119,7 +135,6 @@ def background_section(cart_dir: Path, run: Run, empty: Run, cfg: dict, cls: np.
     devices = resolve_lidar_devices(run.manifest, lidar_cfg, override=override_lidar)
     cart, env = cfg['portal']['cart'], cfg['portal']['envelope']
     half_y, ztop = cart['width_y'] / 2 + env['lateral_tolerance'], cart['height'] + env['vertical_tolerance']
-    bands = [(-0.02, 0.02), (0.02, 0.06), (0.06, 0.10), (0.10, 0.20), (0.20, 0.30)]
     kept = {b: [0, 0] for b in bands}
     fg_total, fg_cart = 0, 0
     for s in run.lidar_streams:
@@ -136,13 +151,16 @@ def background_section(cart_dir: Path, run: Run, empty: Run, cfg: dict, cls: np.
             for b in bands:
                 inb = (c == 'cart') & (xyz[:, 2] >= b[0]) & (xyz[:, 2] < b[1])
                 kept[b][0] += int(inb.sum()); kept[b][1] += int((inb & notbg).sum())
+    by_height = {}
+    for band, (total, retained) in kept.items():
+        lo, hi = map(_height_edge, band)
+        by_height[f'{lo}..{hi}'] = dict(cart=total, kept=retained, share=round(retained / max(total, 1), 4))
     return dict(background=dict(pass_id=empty.pass_id, voxel_m=fc['background_voxel_m'], dilate=fc['background_dilate_voxels']),
-                cart_points_kept_by_height={f'{b[0]:+.2f}..{b[1]:+.2f}': dict(cart=v[0], kept=v[1], share=round(v[1] / max(v[0], 1), 4))
-                                            for b, v in kept.items()},
+                cart_points_kept_by_height=by_height,
                 foreground_points=fg_total, foreground_cart_share=round(fg_cart / max(fg_total, 1), 4))
 
 
-def fusion_section(cart_dir: Path, fusion_dir: Path, bbox: list, *, resources: ResourceRoots) -> dict:
+def fusion_section(cart_dir: Path, fusion_dir: Path, bbox: list, *, resources: ResourceRoots, motion_margin_s: float) -> dict:
     res = json.loads((fusion_dir / 'results.json').read_text(encoding='utf-8'))
     summary = res['summary']
     pass_id = summary['pass_id']
@@ -154,7 +172,7 @@ def fusion_section(cart_dir: Path, fusion_dir: Path, bbox: list, *, resources: R
         manifest = cart_manifest if cart_id == pass_id else output_pass / 'manifest.json'
     plan = json.loads(manifest.read_text(encoding='utf-8'))['plan']
     t0, t1 = plan['motion_window_s']
-    margin = 0.5                                                        # skip bootstrap and the stop transition
+    margin = motion_margin_s
     v = np.array([r['v_est'] for r in res['scans'] if r['v_est'] is not None and t0 + margin <= r['t_start'] <= t1 - margin])
     err = v - plan['speed_mps']
     c = np.load(fusion_dir / 'cart_cloud.npy')
@@ -165,27 +183,49 @@ def fusion_section(cart_dir: Path, fusion_dir: Path, bbox: list, *, resources: R
                 periods_over_budget=s['periods_over_budget'], budget_ms=s['budget_ms'], latency_ms_p50=s['latency_ms_p50'],
                 latency_ms_p95=s['latency_ms_p95'], lidar_devices=s.get('lidar_devices'),
                 lidar_config_override=s.get('lidar_config_override'),
-                speed=dict(truth_mps=plan['speed_mps'], n=int(len(v)), mean_error_mps=round(float(err.mean()), 4),
-                           rmse_mps=round(float(np.sqrt((err ** 2).mean())), 4), max_abs_error_mps=round(float(np.abs(err).max()), 4)),
+                speed=dict(truth_mps=plan['speed_mps'], n=len(v),
+                           mean_error_mps=round(float(err.mean()), 4) if err.size else None,
+                           rmse_mps=round(float(np.sqrt((err ** 2).mean())), 4) if err.size else None,
+                           max_abs_error_mps=round(float(np.abs(err).max()), 4) if err.size else None),
                 cart_cloud=dict(points=int(len(c)), extent_p0_5_p99_5_m=[round(float(x), 3) for x in size],
                                 bbox_m=[round(float(x), 3) for x in ref], error_m=[round(float(x), 3) for x in size - ref],
                                 z_min_m=round(float(c[:, 2].min()), 3)))
 
 
-def to_md(r: dict) -> str:
+def _recording_source(manifest: dict) -> str:
+    software = manifest.get('software') or {}
+    version = software.get('isaac_sim')
+    # Capture stores the version string first, followed by build metadata.
+    if isinstance(version, (list, tuple)):
+        version = next(iter(version), None)
+    if not isinstance(version, str) or not version:
+        return 'Unknown acquisition source'
+    generator = software.get('generator')
+    details = f'Isaac Sim {version}, {generator}' if generator else f'Isaac Sim {version}'
+    return f'Simulation ({details})'
+
+
+def to_md(r: dict, *, manifest: dict) -> str:
     L = [f"# M1 dual-LiDAR evaluation — {r['cart_pass']} (background {r['empty_pass']})", '',
-         'Simulation results (Isaac Sim RTX LiDAR).', '']
-    if 'lidar_devices' in r:
-        for label, devices in r['lidar_devices'].items():
-            for stream, device in devices.items():
-                v = device['values']
-                L.append(f"- {label} {stream}: {v['revision']} · {v['channels']} channels · {v['min_range_m']} m minimum · "
-                         f"{v['horizontal_resolution']} columns at {v['rotation_hz']} Hz ({device['sources']['channels']})")
-        L.append('')
+         f'Offline evaluation of recorded LiDAR scans. Source: {_recording_source(manifest)}.', '']
+    for label, devices in r['lidar_devices'].items():
+        for stream, device in devices.items():
+            v = device['values']
+            native = r['native_lidar_devices'][label][stream]
+            variant = f" ({native['sim_variant']})" if native['sim_variant'] else ''
+            L.append(f"- {label} {stream}: recorded {native['native_channels']} channels{variant} · "
+                     f"processing profile {v['revision']} · {v['channels']} channels · {v['min_range_m']:g} m minimum · "
+                     f"{v['horizontal_resolution']} columns at {v['rotation_hz']:g} Hz ({device['sources']['channels']})")
+    L.append('')
+
     def table(title, rows, head):
         L.extend([f'## {title}', '', '| ' + ' | '.join(head) + ' |', '|' + '---|' * len(head)])
         L.extend('| ' + ' | '.join(str(x) for x in row) + ' |' for row in rows)
         L.append('')
+
+    def percent(value, digits):
+        return '—' if value is None else f'{value:.{digits}%}'
+
     c = r['capture']
     table('Capture', [[s, v['scans'], v['dropped'], v['monotonic'], v['empty_outputs'], v['points_per_scan'], v['rings_without_returns']]
                       for s, v in c.items() if s.startswith('lidar_')],
@@ -197,18 +237,27 @@ def to_md(r: dict) -> str:
                                               v['returns_per_ring_per_scan'], '; '.join(f"{k} {d['share']:.1%}" for k, d in v['hit_classes'].items())]
                                              for s, v in rc.items()],
           ['stream', 'native rings with returns', 'profile rings with returns', 'returns/ring/scan min/med/max', 'hit classes'])
-    table('Near field (cart hits by range)', [[s, v['cart_hits'], v['cart_hits_by_range_m'], f"{v['cart_hits_lost_with_rev7_min_0p5_m']:.1%}"]
-                                              for s, v in rc.items()], ['stream', 'cart hits', 'by range (m)', 'lost with REV7 0.5 m'])
-    table('Static jitter (empty pass, consecutive scans)', [[s, v['cells'], v['abs_dr_median_mm'], v['abs_dr_p90_mm'], f"{v['share_over_5cm']:.2%}"]
+    evaluation = r['resolved_config']['evaluation']
+    near_field = evaluation['near_field']
+    comparison = f"below {near_field['comparison_revision']} minimum ({near_field['comparison_min_range_m']:g} m)"
+    table('Near field (cart hits by range)', [[s, v['cart_hits'], v['cart_hits_by_range_m'],
+                                               percent(v['cart_hits_below_comparison_min_range_share'], 1)]
+                                              for s, v in rc.items()], ['stream', 'cart hits', 'by range (m)', comparison])
+    threshold = evaluation['static_jitter']['threshold_m']
+    table('Static jitter (empty pass, consecutive scans)', [[s, v['columns'], v['cells'], v['abs_dr_median_mm'],
+                                                             v['abs_dr_p90_mm'], percent(v['share_over_threshold'], 2)]
                                                             for s, v in r['static_jitter'].items()],
-          ['stream', 'cells', '|dr| median mm', '|dr| p90 mm', '> 5 cm'])
+          ['stream', 'recorded columns', 'cells', 'absolute dr median (mm)', 'absolute dr p90 (mm)', f'> {threshold:g} m'])
     b = r['background']
     table('Background removal', [[k, v['cart'], v['kept'], f"{v['share']:.1%}"] for k, v in b['cart_points_kept_by_height'].items()],
           ['cart z band (m)', 'cart points after device filtering', 'kept', 'share'])
     L.append(f"Foreground purity: {b['foreground_cart_share']:.2%} of {b['foreground_points']} corridor foreground points are cart.\n")
     for f in r['fusion']:
+        speed = f['speed']
+        speed_errors = (f"{speed['mean_error_mps']:+.4f} / {speed['rmse_mps']:.4f} / {speed['max_abs_error_mps']:.4f}"
+                        if speed['n'] else '—')
         table(f"Online fusion — {f['mode']}", [[f['scans'], f"{f['per_period_ms_p95']} / {f['per_period_ms_max']}", f['periods_over_budget'],
-                                               f"{f['latency_ms_p50']} / {f['latency_ms_p95']}", f"{f['speed']['mean_error_mps']:+.4f} / {f['speed']['rmse_mps']:.4f} / {f['speed']['max_abs_error_mps']:.4f}",
+                                               f"{f['latency_ms_p50']} / {f['latency_ms_p95']}", speed_errors,
                                                f"{f['cart_cloud']['extent_p0_5_p99_5_m']} vs {f['cart_cloud']['bbox_m']}"]],
               ['scans', f"per-period ms p95 / max (budget {f['budget_ms']:g})", 'periods over budget', 'latency ms p50 / p95', 'speed error mean / RMSE / max (m/s)',
                'cart extent p0.5–p99.5 vs bbox (m)'])
@@ -225,27 +274,44 @@ def main():
     overrides = {'runtime': {'output_root': a.output_root}} if a.output_root is not None else None
     app_cfg = load_config(overrides=overrides)
     cfg, resources = app_cfg.as_dict(), app_cfg.resources
+    evaluation = app_cfg.evaluation
     cart_dir, empty_dir = resources.run_input(a.cart), resources.run_input(a.empty)
     run, empty = Run(cart_dir), Run(empty_dir)
+    log = logging.LoggerAdapter(logger, {'run_id': run.pass_id})
     lc, override = cfg['sensors']['lidar'], a.use_current_lidar_config
     cart_devices = resolve_lidar_devices(run.manifest, lc, override=override)
-    empty_devices = resolve_lidar_devices(empty.manifest, lc, override=override)
+    recorded_empty_devices = resolve_lidar_devices(empty.manifest, lc)
+    empty_devices = resolve_lidar_devices(empty.manifest, lc, override=True) if override else recorded_empty_devices
+    native_devices = {}
+    for label, recording in (('cart', run), ('empty', empty)):
+        metadata = recording.manifest['devices']
+        native_devices[label] = {
+            s: dict(sim_variant=metadata[s].get('sim_variant'), native_channels=metadata[s]['native_channels'])
+            for s in recording.lidar_streams
+        }
     full = json.loads((cart_dir / 'manifest.json').read_text(encoding='utf-8'))
     cls, _ = load_truth(cart_dir)
     bbox = json.loads((ROOT / cfg['portal']['scene']['output']).with_suffix('.json').read_text(encoding='utf-8'))['clearance']['cart_bbox']
     report = dict(cart_pass=run.pass_id, empty_pass=empty.pass_id, capture=capture_section(run, full),
                   lidar_config_override=override, resolved_config=cfg,
+                  evaluation_config_hashes=app_cfg.hashes('evaluation'), native_lidar_devices=native_devices,
                   lidar_devices=dict(cart=lidar_provenance(cart_devices), empty=lidar_provenance(empty_devices)),
-                  rings_and_classes=rings_and_classes(cart_dir, run, lc, cls, override_lidar=override),
-                  static_jitter=static_jitter(empty, empty_devices),
-                  background=background_section(cart_dir, run, empty, cfg, cls, resources=resources, override_lidar=override),
-                  fusion=[fusion_section(cart_dir, ROOT / f, bbox, resources=resources) for f in a.fusion])
+                  rings_and_classes=rings_and_classes(cart_dir, run, cart_devices, cls, evaluation.near_field),
+                  static_jitter=static_jitter(empty, recorded_empty_devices, evaluation.static_jitter),
+                  background=background_section(cart_dir, run, empty, cfg, cls, evaluation.cart_height_bins_m,
+                                                resources=resources, override_lidar=override),
+                  fusion=[fusion_section(cart_dir, ROOT / f, bbox, resources=resources, motion_margin_s=evaluation.motion_margin_s)
+                          for f in a.fusion])
     out = resources.result_dir(run.pass_id, 'evaluation_m1')
     out.mkdir(parents=True, exist_ok=True)
+    markdown = to_md(report, manifest=full)
     resources.writable(out / 'report.json').write_text(json.dumps(report, indent=1), encoding='utf-8')
-    resources.writable(out / 'report.md').write_text(to_md(report), encoding='utf-8')
-    print(to_md(report))
+    resources.writable(out / 'report.md').write_text(markdown, encoding='utf-8')
+    log.info('Evaluation report written to %s\n%s', out, markdown.rstrip())
 
 
 if __name__ == '__main__':
+    handler = logging.StreamHandler(sys.stdout)
+    handler.setFormatter(logging.Formatter('%(levelname)s [run_id=%(run_id)s] %(message)s', defaults={'run_id': '-'}))
+    logging.basicConfig(level=logging.INFO, handlers=[handler])
     main()
