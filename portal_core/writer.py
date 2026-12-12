@@ -1,6 +1,8 @@
 """Write runs/<pass_id>/ (generation side: sim/capture.py, later the hardware recorder).
 
-The only module that writes truth/. Observation readers (run_io.Run, live.LiveSource) never open it.
+The only module that writes truth/. Observation readers (run_io.Run, live.LiveSource) never open it. Truth file names
+come from portal_core/truth.py, imported only inside the truth writers so that importing portal_core for observation
+(fusion, gateway) does not load the truth module.
 """
 from __future__ import annotations
 
@@ -41,7 +43,8 @@ class RunWriter:
         self.index.setdefault(stream, []).append(dict(file=name, t_start=t_start, t_end=t_end, points=int(len(points)), **raw))
 
     def write_truth(self, name: str, data) -> Path:
-        d = self.dir / 'truth'
+        from . import truth
+        d = self.dir / truth.TRUTH_DIR
         d.mkdir(exist_ok=True)
         p = d / name
         if isinstance(data, np.ndarray):
@@ -51,6 +54,24 @@ class RunWriter:
         else:
             p.write_text(json.dumps(data, indent=1), encoding='utf-8')
         return p
+
+    def write_lidar_hits(self, stream: str, t_start: float, hit_index: np.ndarray) -> Path:
+        """Per-point index into the hit prim table, same order as write_lidar_scan(stream, ..., t_start)."""
+        from .truth import hits_name
+        return self.write_truth(hits_name(stream, t_start), hit_index)
+
+    def write_hit_prims(self, table: dict[str, str]) -> Path:
+        """{str(index): hit label}."""
+        from .truth import HIT_PRIMS_FILE
+        return self.write_truth(HIT_PRIMS_FILE, table)
+
+    def write_cart_trajectory(self, csv: str) -> Path:
+        from .truth import CART_TRAJECTORY_FILE
+        return self.write_truth(CART_TRAJECTORY_FILE, csv)
+
+    def truth_files(self) -> list[str]:
+        from .truth import truth_dir
+        return sorted(f.name for f in truth_dir(self.dir).glob('*'))
 
     def finish(self, manifest: dict) -> Path:
         for stream, scans in self.index.items():

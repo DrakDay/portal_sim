@@ -1,7 +1,7 @@
 """GPU ray casting against the LiDAR-visible meshes of the stage (warp), used to replace 3DGS returns.
 
 RTX LiDAR returns from the 3DGS particle field jitter by centimetres to decimetres between scans and cannot be
-hidden from the LiDAR alone. sim/capture.py keeps RTX returns from meshes and re-casts the rays that hit the 3DGS
+hidden from the LiDAR alone. Capture (sim/lidar_returns.py gs_returns step) keeps RTX returns from meshes and re-casts the rays that hit the 3DGS
 against: static meshes (room proxy, rails, portal, housings; world frame) and the cart (cart frame, translated by
 the planned cart x at each ray's own time). Needs Isaac Sim (pxr, warp).
 """

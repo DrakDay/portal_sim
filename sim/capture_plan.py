@@ -1,0 +1,124 @@
+"""Single Pass timing plan (capture.yaml pass + timeline). Pure: no Isaac Sim or USD imports.
+
+Hold the cart at x_start for warmup_s, move at constant speed to x_end, keep capturing for tail_s. Scans are kept only
+when they lie completely inside [end of warm-up, end of tail].
+"""
+from __future__ import annotations
+
+import math
+import time
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+
+import numpy as np
+
+EXTRA_UPDATES = 3          # updates past the plan so the last scan in the window is delivered
+FLUSH_UPDATES = 3          # updates after the loop that flush writers without advancing the plan by much
+WINDOW_TOLERANCE_S = 1e-9
+
+
+@dataclass(frozen=True)
+class PassPlan:
+    cart_present: bool
+    speed_mps: float
+    x_start: float
+    x_end: float
+    warmup_s: float
+    tail_s: float
+    updates_hz: float
+
+    @classmethod
+    def from_config(cls, capture: Mapping) -> PassPlan:
+        """capture: resolved capture section (Config.as_dict()['capture'])."""
+        p = capture['pass']
+        return cls(cart_present=p['cart_present'], speed_mps=p['speed_mps'], x_start=p['x_start'], x_end=p['x_end'],
+                   warmup_s=p['warmup_s'], tail_s=p['tail_s'], updates_hz=capture['timeline']['updates_hz'])
+
+    @property
+    def duration_move(self) -> float:
+        return (self.x_end - self.x_start) / self.speed_mps
+
+    @property
+    def t_move0(self) -> float:
+        return self.warmup_s
+
+    @property
+    def t_move1(self) -> float:
+        return self.warmup_s + self.duration_move
+
+    @property
+    def t_total(self) -> float:
+        return self.t_move1 + self.tail_s
+
+    @property
+    def dt(self) -> float:
+        return 1.0 / self.updates_hz
+
+    @property
+    def n_updates(self) -> int:
+        return math.ceil(self.t_total / self.dt) + EXTRA_UPDATES
+
+    @property
+    def window(self) -> tuple[float, float]:
+        return self.t_move0, self.t_total
+
+    def cart_x(self, t: float) -> float:
+        """Planned cart centre: hold at x_start, constant speed to x_end, then hold."""
+        return self.x_start + self.speed_mps * min(max(t - self.t_move0, 0.0), self.duration_move)
+
+    def cart_x_array(self, t) -> np.ndarray:
+        """cart_x for an array of times (per-ray times of the 3DGS re-cast)."""
+        return self.x_start + self.speed_mps * np.clip(np.asarray(t) - self.t_move0, 0.0, self.duration_move)
+
+    def in_window(self, ts_ns: int, period_ns: int) -> bool:
+        t0, t1 = ts_ns * 1e-9, (ts_ns + period_ns) * 1e-9
+        w0, w1 = self.window
+        return t0 >= w0 - WINDOW_TOLERANCE_S and t1 <= w1 + WINDOW_TOLERANCE_S
+
+
+@dataclass(frozen=True)
+class PassRun:
+    traj: list[tuple[float, float]]        # (timeline time after the update, planned cart x set before it)
+    wall_s: float
+    updates: int
+    live_dropped: int | None
+
+
+def drive_pass(plan: PassPlan, timeline, update: Callable[[], None], set_cart_x: Callable[[float], None], *,
+               open_live: Callable[[], object] | None = None, prepare_live: Callable[[object], None] | None = None,
+               clock: Callable[[], float] = time.perf_counter) -> PassRun:
+    """Play the timeline through the plan: before every update set the cart to its planned x at the next step.
+
+    timeline: play() / stop() / get_current_time() (omni.timeline interface). open_live() creates the live publisher
+    (port and thread open from then on); prepare_live(publisher) sends the meta message and waits for a subscriber.
+    The publisher is owned here from the moment it exists and the timeline from the moment it plays: both are released
+    in finally, also when an update, the wait or the publisher setup raises.
+    """
+    publisher, played, wall0, wall1, traj = None, False, None, None, []
+    live_dropped = None
+    try:
+        if open_live is not None:
+            publisher = open_live()
+            if prepare_live is not None:
+                prepare_live(publisher)
+        timeline.play()
+        played = True
+        wall0 = clock()
+        for _ in range(plan.n_updates):
+            t_next = float(timeline.get_current_time()) + plan.dt      # the update renders the next timeline step
+            x = plan.cart_x(t_next)
+            set_cart_x(x)
+            update()
+            traj.append((float(timeline.get_current_time()), x))
+        for _ in range(FLUSH_UPDATES):          # flush writers without advancing past the plan by much
+            update()
+    finally:
+        try:
+            if played:
+                timeline.stop()
+                wall1 = clock()                 # wall time of the pass itself, before the live channel drains
+        finally:
+            if publisher is not None:
+                live_dropped = publisher.dropped
+                publisher.close()
+    return PassRun(traj=traj, wall_s=wall1 - wall0, updates=plan.n_updates, live_dropped=live_dropped)

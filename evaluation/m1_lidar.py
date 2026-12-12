@@ -19,31 +19,19 @@ from portal_core import Run, select_mask, sensor_to_portal  # noqa: E402
 from portal_core.config import ResourceRoots, load_config  # noqa: E402
 from portal_core.config_schema import NearFieldConfig, StaticJitterConfig  # noqa: E402
 from portal_core.lidar import DeviceParameters, lidar_provenance, resolve_lidar_devices  # noqa: E402
+from portal_core.truth import HitClasses, hit_prim_table, is_raycast, load_hits  # noqa: E402
 from fusion.background import Background  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
-CLASSES = (('cart', '/World/Cart'), ('room proxy (3DGS re-cast)', '/World/LidarProxy'), ('rails', '/World/Rails'),
-           ('portal frame', '/World/Portal/frame'), ('sensor housings', '/World/Portal/sensors'))
-
-
-def class_of(path: str) -> str:
-    if path.startswith('<'):
-        return '3DGS (not replaced)'
-    for name, prefix in CLASSES:
-        if path.startswith(prefix):
-            return name
-    return 'other'
-
-
-def load_truth(run_dir: Path):
-    prims = json.loads((run_dir / 'truth/lidar_hit_prims.json').read_text(encoding='utf-8'))
-    table = [prims[str(i)] for i in range(len(prims))]
-    return np.array([class_of(p) for p in table], dtype=object), np.array([p.endswith(' [raycast]') for p in table])
+def load_truth(run_dir: Path, classes: HitClasses):
+    """Evaluation class label and re-cast flag per hit prim table index."""
+    table = hit_prim_table(run_dir)
+    return classes.labels(table), np.array([is_raycast(p) for p in table])
 
 
 def hits(run_dir: Path, stream: str, entry: dict) -> np.ndarray:
-    return np.load(run_dir / 'truth' / f"{stream}_hits_{entry['t_start']:010.6f}.npy")
+    return load_hits(run_dir, stream, entry['t_start'])
 
 
 def capture_section(run: Run, full: dict) -> dict:
@@ -64,7 +52,7 @@ def capture_section(run: Run, full: dict) -> dict:
 
 
 def rings_and_classes(run_dir: Path, run: Run, devices: dict[str, DeviceParameters], cls: np.ndarray,
-                      near_field: NearFieldConfig) -> dict:
+                      near_field: NearFieldConfig, *, cart_label: str) -> dict:
     out = {}
     edges = near_field.range_edges_m
     range_labels = [f'<{edges[0]}', *(f'{a}-{b}' for a, b in zip(edges, edges[1:])), f'>={edges[-1]}']
@@ -77,7 +65,7 @@ def rings_and_classes(run_dir: Path, run: Run, devices: dict[str, DeviceParamete
             ring_counts += np.bincount(p['ring'], minlength=len(ring_counts))[:len(ring_counts)]
             for c, n in zip(*np.unique(cls[h], return_counts=True)):
                 cnt[c] = cnt.get(c, 0) + int(n)
-            m = cls[h] == 'cart'
+            m = cls[h] == cart_label
             cart_range.append(np.sqrt(p['x'][m].astype(float) ** 2 + p['y'][m] ** 2 + p['z'][m] ** 2))
         total = sum(cnt.values())
         cr = np.concatenate(cart_range) if cart_range else np.zeros(0)
@@ -127,7 +115,7 @@ def _height_edge(edge: float) -> str:
 
 
 def background_section(cart_dir: Path, run: Run, empty: Run, cfg: dict, cls: np.ndarray,
-                       bands: tuple[tuple[float, float], ...], *,
+                       bands: tuple[tuple[float, float], ...], *, cart_label: str,
                        resources: ResourceRoots, override_lidar: bool = False) -> dict:
     lidar_cfg, fc = cfg['sensors']['lidar'], cfg['fusion']['lidar_online']
     bg = Background.from_empty_run(empty, lidar_cfg, fc['background_voxel_m'], fc['background_dilate_voxels'],
@@ -147,9 +135,9 @@ def background_section(cart_dir: Path, run: Run, empty: Run, cfg: dict, cls: np.
             notbg = ~bg.contains(xyz)
             corr = (np.abs(xyz[:, 1]) <= half_y) & (xyz[:, 2] >= fc['corridor_z_floor_m']) & (xyz[:, 2] <= ztop)
             fg = notbg & corr
-            fg_total += int(fg.sum()); fg_cart += int((fg & (c == 'cart')).sum())
+            fg_total += int(fg.sum()); fg_cart += int((fg & (c == cart_label)).sum())
             for b in bands:
-                inb = (c == 'cart') & (xyz[:, 2] >= b[0]) & (xyz[:, 2] < b[1])
+                inb = (c == cart_label) & (xyz[:, 2] >= b[0]) & (xyz[:, 2] < b[1])
                 kept[b][0] += int(inb.sum()); kept[b][1] += int((inb & notbg).sum())
     by_height = {}
     for band, (total, retained) in kept.items():
@@ -290,15 +278,18 @@ def main():
             for s in recording.lidar_streams
         }
     full = json.loads((cart_dir / 'manifest.json').read_text(encoding='utf-8'))
-    cls, _ = load_truth(cart_dir)
+    classes = HitClasses.for_run(app_cfg.hit_classes, cart_dir)        # the recording's prim path convention
+    log.info('Hit classes resolved with %s', classes.source)
+    cls, _ = load_truth(cart_dir, classes)
+    cart_label = classes.class_label_of_scene_path('cart')
     bbox = json.loads((ROOT / cfg['portal']['scene']['output']).with_suffix('.json').read_text(encoding='utf-8'))['clearance']['cart_bbox']
     report = dict(cart_pass=run.pass_id, empty_pass=empty.pass_id, capture=capture_section(run, full),
                   lidar_config_override=override, resolved_config=cfg,
-                  evaluation_config_hashes=app_cfg.hashes('evaluation'), native_lidar_devices=native_devices,
+                  evaluation_config_hashes=app_cfg.hashes('evaluation', 'hit_classes'), native_lidar_devices=native_devices,
                   lidar_devices=dict(cart=lidar_provenance(cart_devices), empty=lidar_provenance(empty_devices)),
-                  rings_and_classes=rings_and_classes(cart_dir, run, cart_devices, cls, evaluation.near_field),
+                  rings_and_classes=rings_and_classes(cart_dir, run, cart_devices, cls, evaluation.near_field, cart_label=cart_label),
                   static_jitter=static_jitter(empty, recorded_empty_devices, evaluation.static_jitter),
-                  background=background_section(cart_dir, run, empty, cfg, cls, evaluation.cart_height_bins_m,
+                  background=background_section(cart_dir, run, empty, cfg, cls, evaluation.cart_height_bins_m, cart_label=cart_label,
                                                 resources=resources, override_lidar=override),
                   fusion=[fusion_section(cart_dir, ROOT / f, bbox, resources=resources, motion_margin_s=evaluation.motion_margin_s)
                           for f in a.fusion])

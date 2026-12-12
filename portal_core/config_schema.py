@@ -303,6 +303,9 @@ class LidarCapture:
     replace_static_roots: tuple[str, ...]
     replaced_intensity: Fraction
     validation_scans: Unsigned
+    validation_rays: PositiveInt
+    # Return processing steps after decoding, in order (sim/lidar_returns.py STEPS); each at most once.
+    return_processing: tuple[Literal['gs_returns', 'range_noise'], ...]
 
 
 @dataclass(frozen=True)
@@ -355,6 +358,38 @@ class EvaluationConfig:
     cart_height_bins_m: Annotated[tuple[Interval, ...], 'nonempty', 'disjoint_intervals']
     near_field: NearFieldConfig
     motion_margin_s: Nonnegative
+
+
+Rgb8 = tuple[Annotated[int, Bounds(0, 255)], Annotated[int, Bounds(0, 255)], Annotated[int, Bounds(0, 255)]]
+
+
+@dataclass(frozen=True)
+class HitClass:
+    label: Annotated[str, 'nonempty']          # evaluation label (evaluation/m1_lidar.py report)
+    viewer: Annotated[str, 'nonempty']         # viewer_palette entry (tools/pointcloud_view.py)
+
+
+@dataclass(frozen=True)
+class PrefixedHitClass(HitClass):
+    scene_path: Annotated[str, 'identifier']   # key of scene.paths; its prim path is the class prefix
+
+
+@dataclass(frozen=True)
+class ViewerHitClass:
+    name: Annotated[str, 'nonempty']
+    rgb: Rgb8
+
+
+@dataclass(frozen=True)
+class HitClassesConfig:
+    """Truth hit classes (portal_core/truth.py): evaluation and offline diagnostics only, never fusion."""
+
+    unmapped: HitClass
+    prefixed: Annotated[tuple[PrefixedHitClass, ...], 'nonempty']
+    other: HitClass
+    viewer_palette: Annotated[tuple[ViewerHitClass, ...], 'nonempty']
+    # scene.paths key -> prim path for recordings whose manifest has no resolved_config.scene.paths (pre-P2).
+    legacy_scene_paths: dict[str, str]
 
 
 @dataclass(frozen=True)

@@ -24,7 +24,7 @@ import yaml
 
 from .config_schema import (
     DEFAULT_RUNS_ROOT, ISAAC_PYTHON_SERVER_PORT, Bounds, CaptureConfig, CartModelConfig, CartValidationConfig,
-    EvaluationConfig, FusionConfig, SUPPORTED_MOUNTS, LabRoomConfig, MaterialName, PortalConfig, PresentationConfig,
+    EvaluationConfig, FusionConfig, HitClassesConfig, SUPPORTED_MOUNTS, LabRoomConfig, MaterialName, PortalConfig, PresentationConfig,
     RuntimeConfig, SceneConfig, SensorsConfig,
 )
 
@@ -313,6 +313,7 @@ class Config:
     capture: CaptureConfig
     fusion: FusionConfig
     evaluation: EvaluationConfig
+    hit_classes: HitClassesConfig
     cart_model: CartModelConfig
     lab_room: LabRoomConfig
     presentation: PresentationConfig
@@ -415,6 +416,12 @@ def _validate(cfg: Config) -> None:
         _require(set(lab.lidar_room_proxy.exclude_boxes) <= {b.name for b in lab.background_cleanup.restored_for_display},
                  'lab_room.lidar_room_proxy.exclude_boxes', 'unknown restored box')
 
+    steps = c.lidar.return_processing
+    _require(len(set(steps)) == len(steps), 'capture.lidar.return_processing', 'duplicate step')
+    # capture.lidar.gs_returns (replace / keep) is applied by this step and recorded in capture_diagnostics.gs_returns.
+    _require('gs_returns' in steps, 'capture.lidar.return_processing',
+             'must include gs_returns (capture.lidar.gs_returns selects replace or keep; manifest diagnostics need it)')
+    _validate_hit_classes(cfg)
     if c.lidar.gs_returns == 'replace':
         _require(cfg.scene.room_splat and lab.lidar_room_proxy is not None, 'capture.lidar.gs_returns',
                  'replacement requires scene.room_splat and lab_room.lidar_room_proxy')
@@ -427,6 +434,28 @@ def _validate(cfg: Config) -> None:
         asset = getattr(lab, name)
         if asset is not None:
             cfg.resources.lab_path(asset.output, f'lab_room.{name}.output')
+
+
+def _validate_hit_classes(cfg: Config) -> None:
+    hc = cfg.hit_classes
+    scene_keys = {f.name for f in fields(cfg.scene.paths)}
+    for i, cls in enumerate(hc.prefixed):
+        _require(cls.scene_path in scene_keys, f'hit_classes.prefixed.{i}.scene_path',
+                 f'unknown scene path {cls.scene_path!r} (expected one of {sorted(scene_keys)})')
+        _require(cls.scene_path in hc.legacy_scene_paths, 'hit_classes.legacy_scene_paths', f'missing {cls.scene_path!r}')
+    _require(any(c.scene_path == 'cart' for c in hc.prefixed), 'hit_classes.prefixed',
+             "needs a class with scene_path 'cart' (evaluation cart metrics, viewer cart cloud)")
+    for key, path in hc.legacy_scene_paths.items():
+        _require(key in scene_keys, f'hit_classes.legacy_scene_paths.{key}', f'unknown scene path (expected one of {sorted(scene_keys)})')
+        _require(_PRIM_PATH.fullmatch(path) is not None, f'hit_classes.legacy_scene_paths.{key}', f'invalid USD prim path {path!r}')
+    labels = [hc.unmapped.label, *(c.label for c in hc.prefixed), hc.other.label]
+    _require(len(set(labels)) == len(labels), 'hit_classes', 'duplicate label')
+    names = [v.name for v in hc.viewer_palette]
+    _require(len(set(names)) == len(names), 'hit_classes.viewer_palette', 'duplicate name')
+    for key, cls in (('unmapped', hc.unmapped), ('other', hc.other), *((f'prefixed.{i}', c) for i, c in enumerate(hc.prefixed))):
+        _require(cls.viewer in names, f'hit_classes.{key}.viewer', f'{cls.viewer!r} is not in viewer_palette')
+    # The viewer's background toggle hides class index 0.
+    _require(names[0] == hc.unmapped.viewer, 'hit_classes.viewer_palette', f'first entry must be {hc.unmapped.viewer!r}')
 
 
 _PRIM_PATH = re.compile(r'(/[A-Za-z_][A-Za-z0-9_]*)+')

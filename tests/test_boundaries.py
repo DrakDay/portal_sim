@@ -1,4 +1,4 @@
-"""P2 boundary checks (docs/ENGINEERING_STANDARDS.md §7): centralised USD paths and side-effect-free imports."""
+"""Boundary checks (docs/ENGINEERING_STANDARDS.md §7): centralised USD paths (whole repo since P3), truth isolation and side-effect-free imports."""
 from __future__ import annotations
 
 import ast
@@ -10,25 +10,57 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PATH_MODULE = 'sim/usd_paths.py'
-# Isaac-side tools owned by the scene layer. fusion/, evaluation/ and tools/pointcloud_view.py, run_fusion.py keep
-# their '/World' class tables until P3 (audit B5) and are outside this check.
+# Isaac-side tools owned by the scene layer.
 SCENE_TOOLS = ('tools/audit_scene.py', 'tools/validate_cart.py', 'tools/open_scene.py')
-# Entry scripts that still run at import time: capture's CaptureSession split is P3 (audit A4/A5);
-# validate_cart is an offline one-shot script kept unchanged apart from bootstrap/paths.
-SCRIPT_ENTRYPOINTS = {'sim/capture.py', 'tools/validate_cart.py'}
+# Entry scripts that still run at import time: validate_cart is an offline one-shot script kept unchanged apart from
+# bootstrap/paths.
+SCRIPT_ENTRYPOINTS = {'tools/validate_cart.py'}
 # Importable without Isaac Sim / pxr; checked by actually importing them.
 PURE_MODULES = ('sim.geometry', 'sim.usd_paths', 'sim.runtime', 'sim.asset_signatures', 'sim.lidar_settings',
                 'sim.room_proxy', 'sim.scene', 'sim.scene.context', 'sim.scene.placement',
-                'sim.scene.cart_sources')
-GUARDED_ENTRYPOINTS = ('sim/scene.py', 'tools/audit_scene.py', 'tools/open_scene.py')
+                'sim.scene.cart_sources', 'sim.capture_plan', 'sim.lidar_returns')
+GUARDED_ENTRYPOINTS = ('sim/scene.py', 'sim/capture.py', 'tools/audit_scene.py', 'tools/open_scene.py')
 ISAAC_PREFIXES = ('isaacsim', 'omni', 'pxr', 'carb')
 # Module-level calls allowed in import-safe modules (pure constructors).
 PURE_CALLS = {'Path', 'frozenset', 'set', 'dict', 'tuple', 'list', 'compile', 'TypeVar'}
+# Top-level directories that hold no tracked source (generated, local or test data).
+NON_SOURCE_DIRS = {'.git', '.claude', 'assets', 'runs', 'preview', 'reports', 'wip', '__pycache__'}
+TRUTH_MODULE = 'portal_core.truth'
+# Observation side (PROJECT_STRUCTURE §1, ENGINEERING_STANDARDS §4): importing these must not load the truth module.
+OBSERVATION_MODULES = ('portal_core', 'portal_core.run_io', 'portal_core.live', 'portal_core.lidar', 'portal_core.config',
+                       'fusion.lidar_merge', 'fusion.background', 'fusion.online', 'fusion.preprocessing', 'fusion.motion',
+                       'fusion.accumulation', 'tools.run_fusion')
+# Code allowed to import the truth module: the truth writer, capture-side labelling, evaluation, the allowlisted
+# diagnostic viewer.
+TRUTH_IMPORTERS = ('portal_core/writer.py', 'sim/', 'evaluation/', 'tools/pointcloud_view.py')
 
 
 def scene_layer_files():
     files = sorted(p for p in (ROOT / 'sim').rglob('*.py'))
     return [p.relative_to(ROOT).as_posix() for p in files] + list(SCENE_TOOLS)
+
+
+def source_files():
+    """Every Python source of the repository except tests (test fixtures name prim paths on purpose)."""
+    out = []
+    for p in sorted(ROOT.rglob('*.py')):
+        rel = p.relative_to(ROOT)
+        if rel.parts[0] in NON_SOURCE_DIRS | {'tests'} or '__pycache__' in rel.parts:
+            continue
+        out.append(rel.as_posix())
+    return out
+
+
+def imported_modules(tree, package: str = '') -> set[str]:
+    names = {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
+    for n in ast.walk(tree):
+        if isinstance(n, ast.ImportFrom):
+            base = n.module or ''
+            if n.level:
+                base = '.'.join(package.split('.')[:len(package.split('.')) - n.level + 1] + ([base] if base else []))
+            names.add(base)
+            names |= {f'{base}.{a.name}' for a in n.names}
+    return names
 
 
 def docstring_nodes(tree) -> set[int]:
@@ -42,8 +74,9 @@ def docstring_nodes(tree) -> set[int]:
 
 class UsdPathConventionTests(unittest.TestCase):
     def test_no_world_literals_outside_path_module(self):
+        """Whole repository (audit B5): prim paths come from config scene.paths via sim/usd_paths.py or the truth module."""
         offenders = []
-        for rel in scene_layer_files():
+        for rel in source_files():
             if rel == PATH_MODULE:
                 continue
             tree = ast.parse((ROOT / rel).read_text(encoding='utf-8-sig'))
@@ -53,6 +86,8 @@ class UsdPathConventionTests(unittest.TestCase):
                     if node.value.startswith('/World'):
                         offenders.append(f'{rel}:{node.lineno} {node.value!r}')
         self.assertEqual(offenders, [], 'build prim paths through sim/usd_paths.py (config scene.paths)')
+        self.assertIn('evaluation/m1_lidar.py', source_files())
+        self.assertIn('tools/pointcloud_view.py', source_files())
 
     def test_path_module_is_pure_and_matches_schema(self):
         from dataclasses import fields
@@ -64,6 +99,29 @@ class UsdPathConventionTests(unittest.TestCase):
         imported = {a.name.split('.')[0] for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
         imported |= {n.module.split('.')[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module}
         self.assertFalse(imported & set(ISAAC_PREFIXES), imported)
+
+
+class TruthIsolationTests(unittest.TestCase):
+    def test_only_allowlisted_code_imports_the_truth_module(self):
+        offenders = []
+        for rel in source_files():
+            package = '.'.join(Path(rel).parts[:-1])          # relative imports resolve against the file's directory
+            mods = imported_modules(ast.parse((ROOT / rel).read_text(encoding='utf-8-sig')), package)
+            if any(m == TRUTH_MODULE or m.startswith(TRUTH_MODULE + '.') for m in mods) and rel != 'portal_core/truth.py':
+                if not rel.startswith(TRUTH_IMPORTERS):
+                    offenders.append(rel)
+        self.assertEqual(offenders, [])
+
+    def test_observation_imports_do_not_load_the_truth_module(self):
+        code = '\n'.join([
+            'import importlib, sys',
+            f'sys.path.insert(0, {str(ROOT)!r})',
+            f'for name in {OBSERVATION_MODULES!r}: importlib.import_module(name)',
+            f'print({TRUTH_MODULE!r} in sys.modules)',
+        ])
+        proc = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, cwd=ROOT, timeout=120)
+        self.assertEqual(proc.returncode, 0, proc.stderr[-2000:])
+        self.assertEqual(proc.stdout.strip().splitlines()[-1], 'False')
 
 
 class SideEffectFreeImportTests(unittest.TestCase):
