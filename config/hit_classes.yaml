@@ -15,6 +15,13 @@ prefixed:
   - {label: room proxy (3DGS re-cast), scene_path: lidar_proxy, viewer: other prim}
   - {label: rails, scene_path: rails, viewer: rail proxy}
   - {label: portal frame, scene_path: portal_frame, viewer: portal proxy}
+  # A9（2026-12-12）：其他 LiDAR 的机身回波（capture.yaml lidar_bodies: only_self）。每台录制的 LiDAR 按 <sensors>/<id>/ 匹配，
+  # id 取自录制的标定 frame_id（旧录制没有该字段时不匹配，落入下面的通用类别）。须排在 sensor housings 之前。
+  # 外壳 body 是场景里的占位方盒（sensors.yaml size_xyz），回波只近似真实外形；
+  - {label: LiDAR housings (placeholder boxes), scene_path: sensors, sensor_type: lidar, sensor_child: body, viewer: sensor housing}
+  # 其余是采集时创建的 OS0 资产模型网格（<prim_name>/os0_mesh，Isaac 资产几何，不是占位体）。
+  - {label: LiDAR OS0 model meshes, scene_path: sensors, sensor_type: lidar, viewer: sensor housing}
+  # 其余传感器外壳（rgb / thermal / acoustic，RTX 直接渲染，capture.yaml other_sensor_bodies）
   - {label: sensor housings, scene_path: sensors, viewer: sensor housing}
 other: {label: other, viewer: other prim}
 # 未记录 scene.paths 的录制所用的历史约定（P2 之前 capture/评估代码中的固定路径，数据契约，勿随场景改名修改）。

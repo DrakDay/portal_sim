@@ -23,7 +23,7 @@ from portal_core.config import Config, display_path
 from portal_core.truth import UNMAPPED_HIT
 from sim import runtime as sim_runtime
 from sim.capture_plan import PassPlan, drive_pass
-from sim.lidar_returns import RaycastContext, ReturnProcessor
+from sim.lidar_returns import BodyContext, RaycastContext, ReturnProcessor, body_occluder_ids, rtx_hidden_body_ids
 from sim.lidar_settings import rtx_range_attributes
 from sim.usd_paths import ScenePaths
 
@@ -104,15 +104,16 @@ class CaptureSession:
                                                                ts_ns=sc['ts_ns'], points=int(len(pts))), pts)
 
     # ---- stage setup -----------------------------------------------------------------------------------------------
-    def _hide_lidar_bodies(self, stage, session_layer) -> list[str]:
-        """Session-layer invisibility of the LiDAR housings (capture.yaml hide_own_housing). Returns hidden paths."""
+    def _hide_sensor_bodies(self, stage, session_layer) -> list[str]:
+        """Session-layer invisibility for RTX: every LiDAR housing (RTX cannot hide a body from one LiDAR only; capture.yaml
+        lidar_bodies decides which LiDAR sees which body, in the return processing) and the housings of sensor types
+        not listed in capture.yaml other_sensor_bodies. Returns hidden paths."""
         cap_lidar, hidden = self.cap['lidar'], []
-        if cap_lidar['hide_own_housing']:
-            with Usd.EditContext(stage, session_layer):
-                for side in cap_lidar['sides']:
-                    body = self.paths.sensor_body(self.lidar_ids[side]['id'])
-                    UsdGeom.Imageable(stage.GetPrimAtPath(body)).MakeInvisible()
-                    hidden.append(body)
+        ids = rtx_hidden_body_ids(self.cfg['sensors']['instances'], cap_lidar['other_sensor_bodies'])
+        with Usd.EditContext(stage, session_layer):
+            for body in (self.paths.sensor_body(i) for i in ids):
+                UsdGeom.Imageable(stage.GetPrimAtPath(body)).MakeInvisible()
+                hidden.append(body)
         return hidden
 
     def _create_sensors(self, stage, session_layer, hidden: list[str]) -> dict:
@@ -123,13 +124,13 @@ class CaptureSession:
             lidar = Lidar.create(path=self.paths.sensor_child(self.lidar_ids[side]['id'], cap_lidar['prim_name']),
                                  config=lidar_cfg['sim_config'], variant=lidar_cfg['sim_variant'],
                                  aux_output_level=lidar_cfg['aux_output_level'], attributes=lidar_cfg['sim_attribute_overrides'])
-            if cap_lidar['hide_own_model']:          # the sensor's own visual mesh (os0_mesh) is hit at 5 cm otherwise
-                # The asset is <prim_name>/sensor (OmniLidar, = lidar.prims[0]) next to <prim_name>/os0_mesh: hide from the parent.
-                with Usd.EditContext(stage, session_layer):
-                    for q in Usd.PrimRange(lidar.prims[0].GetParent()):
-                        if q.IsA(UsdGeom.Gprim):
-                            UsdGeom.Imageable(q).MakeInvisible()
-                            hidden.append(str(q.GetPath()))
+            # The sensor's own visual mesh (os0_mesh) is hit at 5 cm otherwise; hidden from RTX like the housings.
+            # The asset is <prim_name>/sensor (OmniLidar, = lidar.prims[0]) next to <prim_name>/os0_mesh: hide from the parent.
+            with Usd.EditContext(stage, session_layer):
+                for q in Usd.PrimRange(lidar.prims[0].GetParent()):
+                    if q.IsA(UsdGeom.Gprim):
+                        UsdGeom.Imageable(q).MakeInvisible()
+                        hidden.append(str(q.GetPath()))
             runtime = LidarSensor(lidar, annotators=['generic-model-output'])
             sensors[side] = dict(prim=lidar.prims[0], runtime=runtime,
                                  writer=runtime.attach_writer('ScanWriter', session=self, side=side))
@@ -157,6 +158,18 @@ class CaptureSession:
                                        source='USD world transform of the simulated sensor prim (ideal mount)')
         return devices, calibration
 
+    @staticmethod
+    def _sensor_pose(sensors: dict, calibration: dict) -> dict:
+        pose = {}
+        for side in sensors:
+            T = np.asarray(calibration[f'lidar_{side}']['sensor_to_portal'], float)
+            pose[side] = (T[:3, :3], T[:3, 3])
+        return pose
+
+    @staticmethod
+    def _far_m(sensors: dict) -> float:
+        return float(next(iter(sensors.values()))['attrs']['omni:sensor:Core:farRangeM'])
+
     def _raycast_context(self, stage, sensors: dict, calibration: dict) -> RaycastContext | None:
         """3DGS re-cast against the LiDAR-visible meshes (capture.yaml gs_returns: replace), else None."""
         cap_lidar, plan = self.cap['lidar'], self.plan
@@ -166,15 +179,26 @@ class CaptureSession:
         cart_on = plan.cart_present
         rc = SceneRaycaster(stage, cap_lidar['replace_static_roots'], self.paths.cart_component if cart_on else None,
                             plan.cart_x(0.0), device=self.config.runtime.gpu_device)
-        pose = {}
-        for side in sensors:
-            T = np.asarray(calibration[f'lidar_{side}']['sensor_to_portal'], float)
-            pose[side] = (T[:3, :3], T[:3, 3])
-        ctx = RaycastContext(raycaster=rc, sensor_pose=pose, cart_x=plan.cart_x_array if cart_on else None,
-                             far_m=float(next(iter(sensors.values()))['attrs']['omni:sensor:Core:farRangeM']))
+        ctx = RaycastContext(raycaster=rc, sensor_pose=self._sensor_pose(sensors, calibration),
+                             cart_x=plan.cart_x_array if cart_on else None, far_m=self._far_m(sensors))
         print(f"[capture] 3DGS returns re-cast against {rc.static.n} static + {rc.cart.n} cart triangles "
               f"({len(rc.static_paths)} static prims)", flush=True)
         return ctx
+
+    def _body_context(self, stage, sensors: dict, calibration: dict) -> BodyContext | None:
+        """capture.yaml lidar_bodies: only_self -> per LiDAR, the bodies of the other LiDARs (housing + os0 mesh)."""
+        if self.cap['lidar']['lidar_bodies'] != 'only_self':
+            return None
+        from sim.lidar_raycast import BodyOccluders      # warp
+        # Every assembled LiDAR body counts, also one whose side is not captured in this pass (its housing box is in the
+        # stage; its OS0 model exists only when that LiDAR is created).
+        ids = body_occluder_ids({side: self.lidar_ids[side]['id'] for side in sensors},
+                                [i['id'] for i in self.lidar_ids.values()], self.cap['lidar']['lidar_bodies'])
+        roots = {side: [self.paths.sensor(i) for i in others] for side, others in ids.items()}
+        occ = BodyOccluders(stage, roots, device=self.config.runtime.gpu_device)
+        for side, info in occ.summary().items():
+            print(f"[capture] lidar_{side} sees other LiDAR bodies: {info['triangles']} triangles ({info['prims']})", flush=True)
+        return BodyContext(occluders=occ, sensor_pose=self._sensor_pose(sensors, calibration), far_m=self._far_m(sensors))
 
     def _open_live(self) -> LivePublisher:
         """Open the live channel; the session publishes to it from the writer callbacks (drive_pass closes it)."""
@@ -206,7 +230,7 @@ class CaptureSession:
             tr.Set(Gf.Vec3d(plan.cart_x(0.0), 0, 0))
             if not plan.cart_present:
                 UsdGeom.Imageable(cart).MakeInvisible()
-        hidden = self._hide_lidar_bodies(stage, session_layer)
+        hidden = self._hide_sensor_bodies(stage, session_layer)
         sensors = self._create_sensors(stage, session_layer, hidden)
 
         writer = RunWriter(self.config.resources.output, reserved_root=self.config.resources.runs)
@@ -216,7 +240,8 @@ class CaptureSession:
         self.period_ns = next(iter(devices.values()))['scan_period_ns']
         self.returns = ReturnProcessor.from_config(cap['lidar']['return_processing'], cap['lidar'], self.lidar_cfg,
                                                    seed=self.config.runtime.seed,
-                                                   raycast=self._raycast_context(stage, sensors, calibration))
+                                                   raycast=self._raycast_context(stage, sensors, calibration),
+                                                   bodies=self._body_context(stage, sensors, calibration))
 
         def set_cart_x(x: float) -> None:
             with Usd.EditContext(stage, session_layer):
@@ -295,6 +320,7 @@ class CaptureSession:
                           config_sha16=self.config.hashes('capture', 'sensors', 'portal', 'scene', 'runtime', length=16)),
             capture_diagnostics=dict(diagnostics, live_published=self.live, live_dropped=live_dropped,
                                      gs_returns=self.returns.step('gs_returns').diagnostics(),
+                                     lidar_bodies=self.returns.step('lidar_bodies').diagnostics(),
                                      wall_time_s=round(wall, 2), sim_time_s=round(traj[-1, 0], 4),
                                      realtime_factor=round(traj[-1, 0] / wall, 3), updates=n_updates),
             # Generation-only (outside OBSERVATION_MANIFEST_KEYS): never read by fusion.

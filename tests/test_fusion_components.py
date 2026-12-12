@@ -15,7 +15,7 @@ from fusion.preprocessing import ScanPreprocessor
 from portal_core import LIDAR_DTYPE, LidarProfile, Run, RunWriter
 from portal_core.config import load_config
 from portal_core.lidar import resolve_lidar_devices
-from portal_core.truth import HitClasses
+from portal_core.truth import HitClasses, sensor_ids_from_instances
 from tools.pointcloud_view import load_frames
 
 
@@ -109,7 +109,7 @@ class ScanMergeTests(unittest.TestCase):
             cfg = config.as_dict()
             devices = resolve_lidar_devices(run.manifest, cfg['sensors']['lidar'])
             crop = dict(min=[-2, -2, -2], max=[2, 2, 2])
-            classes = HitClasses(config.hit_classes, cfg['scene']['paths'])
+            classes = HitClasses(config.hit_classes, cfg['scene']['paths'], sensor_ids=sensor_ids_from_instances(cfg['sensors']['instances']))
             names, (frame,) = load_frames(run, False, crop, 0, 1, devices=devices, hit_classes=classes)
         self.assertEqual(names, list(streams))
         np.testing.assert_array_equal(frame['xyz'], [[250, 0, 0], [250, 1000, 0]])

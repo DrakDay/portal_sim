@@ -38,6 +38,8 @@ def capture_section(run: Run, full: dict) -> dict:
     d = full['capture_diagnostics']
     out = dict(wall_s=d['wall_time_s'], sim_s=d['sim_time_s'], realtime_factor=d['realtime_factor'],
                gs_returns={k: v for k, v in d.get('gs_returns', {}).items() if k != 'raycast_vs_rtx_on_mesh_hits'})
+    if 'lidar_bodies' in d:              # recordings since A9 (capture.yaml lidar_bodies)
+        out['body_visibility'] = {k: v for k, v in d['lidar_bodies'].items() if k != 'occluders'}   # not a 'lidar_*' stream key
     val = d.get('gs_returns', {}).get('raycast_vs_rtx_on_mesh_hits', [])
     if val:
         out['raycast_vs_rtx_abs_dr_median_m'] = float(np.median([v['abs_dr_median_m'] for v in val if v['abs_dr_median_m'] is not None]))
@@ -180,6 +182,15 @@ def fusion_section(cart_dir: Path, fusion_dir: Path, bbox: list, *, resources: R
                                 z_min_m=round(float(c[:, 2].min()), 3)))
 
 
+def body_visibility_line(lb: dict) -> str:
+    """Report text for capture_diagnostics.lidar_bodies (recordings since A9), stated per mode."""
+    if lb['mode'] == 'only_self':
+        return (f"LiDAR bodies: only_self — each LiDAR sees the other LiDARs' bodies, never its own; body returns per stream "
+                f"{lb['body_returns']}. Housing returns hit placeholder boxes (approximate shape); OS0 model returns hit the "
+                "simulator's sensor asset mesh.")
+    return f"LiDAR bodies: {lb['mode']} — no LiDAR housing or OS0 model is visible to any LiDAR."
+
+
 def _recording_source(manifest: dict) -> str:
     software = manifest.get('software') or {}
     version = software.get('isaac_sim')
@@ -218,6 +229,8 @@ def to_md(r: dict, *, manifest: dict) -> str:
     table('Capture', [[s, v['scans'], v['dropped'], v['monotonic'], v['empty_outputs'], v['points_per_scan'], v['rings_without_returns']]
                       for s, v in c.items() if s.startswith('lidar_')],
           ['stream', 'scans', 'dropped (warm-up/boundary)', 'monotonic t', 'empty outputs', 'points/scan min/med/max', 'rings without returns'])
+    if 'body_visibility' in c:
+        L.append(body_visibility_line(c['body_visibility']) + '\n')
     L.append(f"3DGS returns: {c['gs_returns']}; re-cast vs RTX on mesh hits |dr| median {c.get('raycast_vs_rtx_abs_dr_median_m', 0) * 1e3:.2f} mm; "
              f"{c['sim_s']} s simulated in {c['wall_s']} s wall.\n")
     rc = r['rings_and_classes']

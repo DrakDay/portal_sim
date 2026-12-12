@@ -7,6 +7,10 @@ the steps in between come from capture.yaml lidar.return_processing, in that ord
   gs_returns   capture.yaml lidar.gs_returns: replace = re-cast returns whose object ID maps to no prim (the 3DGS)
                along the same ray against the LiDAR-visible meshes (sim/lidar_raycast.py); rays without a mesh hit are
                dropped. keep = leave them as RTX returned them (only counted).
+  lidar_bodies capture.yaml lidar.lidar_bodies (audit A9): only_self = every ray is also cast against the housings and
+               os0 meshes of the *other* LiDARs (hidden from RTX, which cannot show a body to one LiDAR only); a closer
+               body hit replaces the return. The housings are placeholder boxes, so these returns only approximate the
+               real device shapes. all_lidar_bodies = no LiDAR body is visible (pre-A9 behaviour; step does nothing).
   range_noise  sensors.yaml lidar.range_noise: device range noise, seeded per LiDAR side.
 
 Steps modify one ReturnBatch in place. Dropped returns stay in the batch (keep = False) until to_points(), so every
@@ -71,6 +75,64 @@ class RaycastContext:
     far_m: float
 
 
+def rtx_hidden_body_ids(instances: Sequence[Mapping], other_sensor_bodies: Sequence[str]) -> list[str]:
+    """Sensor ids whose housing is hidden from RTX, over every assembled instance (sensors.yaml instances), captured or
+    not: every LiDAR (RTX cannot hide a body from one LiDAR only), then every non-LiDAR instance whose type is not in
+    capture.yaml other_sensor_bodies."""
+    return [i['id'] for i in instances if i['type'] == 'lidar'] + \
+        [i['id'] for i in instances if i['type'] != 'lidar' and i['type'] not in other_sensor_bodies]
+
+
+def body_occluder_ids(captured: Mapping[str, str], lidar_ids: Sequence[str], mode: str) -> dict[str, list[str]]:
+    """capture.yaml lidar_bodies: per captured side (side -> its LiDAR id), the assembled LiDAR ids whose bodies it sees in
+    the lidar_bodies step. only_self: every other assembled LiDAR (captured or not), never its own; all_lidar_bodies: none."""
+    if mode == 'all_lidar_bodies':
+        return {side: [] for side in captured}
+    if mode != 'only_self':
+        raise ValueError(f'unknown lidar_bodies mode {mode!r}')
+    return {side: [i for i in lidar_ids if i != own] for side, own in captured.items()}
+
+
+@dataclass(frozen=True)
+class BodyContext:
+    """lidar_bodies needs: occluders.cast(side, origin, dirs, max_t) -> (range, normal, path) for that LiDAR's bodies
+    and occluders.summary() -> {side: {...}} for the manifest (sim/lidar_raycast.BodyOccluders)."""
+    occluders: object
+    sensor_pose: Mapping[str, tuple[np.ndarray, np.ndarray]]
+    far_m: float
+
+
+class LidarBodies:
+    """lidar_bodies step. Counts body returns per side for manifest capture_diagnostics.lidar_bodies."""
+    name = 'lidar_bodies'
+
+    def __init__(self, mode: str, *, bodies: BodyContext | None, replaced_intensity: float):
+        if (mode == 'only_self') != (bodies is not None):
+            raise ValueError(f"lidar_bodies mode {mode!r} needs body occluders exactly when mode == 'only_self'")
+        self.mode, self.bodies, self.replaced_intensity = mode, bodies, replaced_intensity
+        self.returns: dict[str, int] = {}
+
+    def __call__(self, b: ReturnBatch) -> None:
+        if self.bodies is None:
+            return
+        R, o = self.bodies.sensor_pose[b.side]
+        dw = b.directions @ R.T
+        t, nrm, hit = self.bodies.occluders.cast(b.side, o, dw, self.bodies.far_m)
+        # A body in front of the return (or on a ray whose 3DGS re-cast found no mesh) becomes the return.
+        closer = np.flatnonzero((t > 0) & ((t < b.range_m) | ~b.keep))
+        b.range_m[closer] = t[closer]
+        b.intensity[closer] = self.replaced_intensity * np.abs(np.einsum('ij,ij->i', nrm[closer], dw[closer]))
+        b.paths[closer] = np.array([h + RAYCAST_SUFFIX for h in hit[closer]], dtype=object)
+        b.keep[closer] = True
+        self.returns[b.side] = self.returns.get(b.side, 0) + len(closer)
+
+    def diagnostics(self) -> dict:
+        occ = self.bodies.occluders.summary() if self.bodies is not None else {}
+        note = ('other LiDARs: housing = placeholder box (sensors.yaml size_xyz, approximate shape) + OS0 asset model mesh'
+                if self.mode == 'only_self' else 'no LiDAR housing or OS0 model visible to any LiDAR')
+        return dict(mode=self.mode, body_returns=dict(sorted(self.returns.items())), occluders=occ, note=note)
+
+
 class GaussianReturns:
     """gs_returns step. Collects the counters recorded in manifest capture_diagnostics.gs_returns."""
     name = 'gs_returns'
@@ -132,9 +194,9 @@ class RangeNoise:
         b.range_m = np.maximum(r + self.rngs[b.side].normal(0.0, 1.0, len(r)) * sig, MIN_NOISY_RANGE_M)
 
 
-STEPS = ('gs_returns', 'range_noise')
-# gs_returns applies capture.lidar.gs_returns and feeds manifest capture_diagnostics.gs_returns (evaluation reads it).
-REQUIRED_STEPS = ('gs_returns',)
+STEPS = ('gs_returns', 'lidar_bodies', 'range_noise')
+# gs_returns / lidar_bodies apply capture.lidar.gs_returns / lidar_bodies and feed manifest capture_diagnostics.
+REQUIRED_STEPS = ('gs_returns', 'lidar_bodies')
 
 
 def side_rngs(seed: int, sides: Sequence[str]) -> dict[str, np.random.Generator]:
@@ -153,13 +215,15 @@ class ReturnProcessor:
 
     @classmethod
     def from_config(cls, order: Sequence[str], capture_lidar: Mapping, lidar: Mapping, *, seed: int,
-                    raycast: RaycastContext | None) -> ReturnProcessor:
+                    raycast: RaycastContext | None, bodies: BodyContext | None = None) -> ReturnProcessor:
         """order: capture.lidar.return_processing; capture_lidar / lidar: resolved capture.lidar and sensors.lidar."""
         make = {
             'gs_returns': lambda: GaussianReturns(capture_lidar['gs_returns'], raycast=raycast,
                                                   replaced_intensity=capture_lidar['replaced_intensity'],
                                                   validation_scans=capture_lidar['validation_scans'],
                                                   validation_rays=capture_lidar['validation_rays']),
+            'lidar_bodies': lambda: LidarBodies(capture_lidar['lidar_bodies'], bodies=bodies,
+                                                replaced_intensity=capture_lidar['replaced_intensity']),
             'range_noise': lambda: RangeNoise(lidar['range_noise'], side_rngs(seed, capture_lidar['sides'])),
         }
         unknown = [n for n in order if n not in make]
@@ -168,6 +232,9 @@ class ReturnProcessor:
         missing = [n for n in REQUIRED_STEPS if n not in order]
         if missing:
             raise ValueError(f'capture.lidar.return_processing must include {missing}')
+        if [n for n in STEPS if n in order] != list(order):
+            raise ValueError(f'capture.lidar.return_processing {list(order)} must keep the order {STEPS} '
+                             '(bodies are intersected on noise-free ranges, after the 3DGS re-cast)')
         return cls([make[n]() for n in order])
 
     def step(self, name: str):
