@@ -102,7 +102,7 @@ class _Mesh:
 class SceneRaycaster:
     """Static meshes in the portal frame plus the cart in its own frame (translation along X only)."""
 
-    def __init__(self, stage, static_roots: list[str], cart_root: str | None, cart_x_now: float, device: str = 'cuda:0'):
+    def __init__(self, stage, static_roots: list[str], cart_root: str | None, cart_x_now: float, device: str):
         self.device = device
         tris, self.static_paths, self.static_owner = collect(stage, static_roots)
         self.static = _Mesh(tris, device)

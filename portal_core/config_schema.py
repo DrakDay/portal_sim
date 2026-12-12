@@ -1,0 +1,757 @@
+"""Typed source configuration for the rail cart portal.
+
+All fields are required unless a default is declared here. Optional feature
+sections use null to disable the feature. Metadata is recorded in the resolved
+configuration for reproducibility, including device specs not yet used by M1.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Annotated, Literal
+
+
+@dataclass(frozen=True)
+class Bounds:
+    minimum: float = float('-inf')
+    maximum: float = float('inf')
+    strict_minimum: bool = False
+
+
+Positive = Annotated[float, Bounds(0, strict_minimum=True)]
+Nonnegative = Annotated[float, Bounds(0)]
+PositiveInt = Annotated[int, Bounds(1)]
+Unsigned = Annotated[int, Bounds(0)]
+Segments = Annotated[int, Bounds(3)]
+Fraction = Annotated[float, Bounds(0, 1)]
+Angle = Annotated[float, Bounds(0, 180, strict_minimum=True)]
+Vec2 = tuple[float, float]
+Vec3 = tuple[float, float, float]
+Interval = Annotated[Vec2, 'increasing']
+Clip = Annotated[tuple[Positive, Positive], 'increasing']
+Resolution = tuple[PositiveInt, PositiveInt]
+Size3 = tuple[Positive, Positive, Positive]
+Color = tuple[Fraction, Fraction, Fraction]
+Side = Literal['left', 'right']
+Loopback = Literal['127.0.0.1', 'localhost', '::1']
+ISAAC_PYTHON_SERVER_PORT = 8226
+DEFAULT_RUNS_ROOT = 'runs'
+
+
+@dataclass(frozen=True)
+class Sides:
+    left: float
+    right: float
+
+
+@dataclass(frozen=True)
+class RailMaterial:
+    diffuseColor: Color
+    metallic: Fraction
+    roughness: Fraction
+
+
+@dataclass(frozen=True)
+class RailProfile:
+    head_thickness: Positive
+    web_width: Positive
+    foot_width: Positive
+    foot_thickness: Positive
+    material: RailMaterial
+
+
+@dataclass(frozen=True)
+class Rail:
+    gauge: Positive
+    head_width: Positive
+    height: Positive
+    x_range: Interval
+    profile: RailProfile | None  # explicit null selects the rectangular rail proxy
+    superelevation: Nonnegative
+
+
+@dataclass(frozen=True)
+class Motion:
+    speed: Positive
+    start_x: float
+
+
+@dataclass(frozen=True)
+class Cart:
+    model: Literal['config/cart_model.yaml']
+    asset: str
+    width_y: Positive
+    length_x: Positive
+    length_x_with_wheels: Positive
+    height: Positive
+    motion: Motion
+
+
+@dataclass(frozen=True)
+class Arch:
+    radius: Positive
+    center_offset_y: Nonnegative
+    center_z: float
+    thickness_x: Positive
+    segments: Segments
+
+
+@dataclass(frozen=True)
+class PortalFrame:
+    post_inner_y: Sides
+    post_size_x: Positive
+    post_size_y: Positive
+    beam_underside_z: Positive
+    beam_size_z: Positive
+    beam_size_x: Positive
+    arch: Arch
+
+
+@dataclass(frozen=True)
+class Envelope:
+    lateral_tolerance: Nonnegative
+    vertical_tolerance: Nonnegative
+
+
+@dataclass(frozen=True)
+class RoomLight:
+    radius: Positive
+    intensity: Nonnegative
+    position: Vec3
+
+
+@dataclass(frozen=True)
+class RoomBox:
+    x: Interval
+    y: Interval
+    ceiling_z: float
+    wall_thickness: Positive
+    light: RoomLight | None = None  # no separate light in the optional room box
+
+
+@dataclass(frozen=True)
+class Scene:
+    output: str
+    room_splat: bool
+    architecture: Literal['single_pass']
+    time_codes_per_second: Positive
+    max_duration_s: Positive
+    ground: bool
+    ground_size_xy: tuple[Positive, Positive]
+    ground_thickness: Positive
+    camera_hidden_paths: tuple[str, ...]
+    dome_light_intensity: Nonnegative
+    sun_light_intensity: Nonnegative
+    sun_light_rpy_deg: Vec3
+    room_box: RoomBox | None = None  # measured splat supplies the room by default
+
+
+@dataclass(frozen=True)
+class RequestedMeasurements:
+    frame_length: Positive
+    overall_length: Positive
+    wheel_diameter_approx: Positive
+    axle_spacing_approx: Positive
+
+
+@dataclass(frozen=True)
+class PortalConfig:
+    ground_z: float
+    rail: Rail
+    cart: Cart
+    portal: PortalFrame
+    envelope: Envelope
+    scene: Scene
+    requested_measurements: RequestedMeasurements
+
+
+@dataclass(frozen=True)
+class Frames:
+    parent: Literal['world']
+    prefix: str
+
+
+@dataclass(frozen=True)
+class CameraDefaults:
+    horizontal_aperture_mm: Positive
+    clipping_range_m: Clip
+
+
+@dataclass(frozen=True)
+class SideMount:
+    standoff: Nonnegative
+
+
+@dataclass(frozen=True)
+class Coverage:
+    across_y: Positive
+    along_x: Positive
+
+
+@dataclass(frozen=True)
+class Rgb:
+    frame: str
+    model: str
+    purpose: str
+    mount: Literal['beam_underside']
+    frame_origin: Literal['front_face']
+    mount_y: float
+    body_length: Nonnegative
+    rpy_deg: Vec3
+    size_xyz: Size3
+    resolution: Resolution
+    fps: Positive
+    pixel_format: str
+    hfov_deg: Angle
+    distortion: tuple[float, ...] | None
+    coverage_requirement: Coverage
+    body_length_sweep: tuple[Nonnegative, ...]
+
+
+@dataclass(frozen=True)
+class SideSensor:
+    sides: tuple[Side, ...]
+    model: str
+    purpose: str
+    frame_fmt: str
+    mount_z: float | Sides
+    rpy_deg: Vec3
+    size_xyz: Size3
+
+
+@dataclass(frozen=True)
+class Thermal(SideSensor):
+    frame_origin: Literal['front_face']
+    spectral_band_um: Clip
+    resolution: Resolution
+    fov_deg: tuple[Angle, Angle]
+    fps: Positive
+    netd_mk: Positive
+    ifov_mrad: Positive
+    bit_depth: PositiveInt
+    min_focus_m: Positive
+    distortion: tuple[float, ...] | None
+    bracket_offset_xyz: Vec3 = (0, 0, 0)  # direct mount
+
+
+@dataclass(frozen=True)
+class RangeNoise:
+    sigma_near_m: Nonnegative
+    sigma_far_m: Nonnegative
+    knee_m: Nonnegative
+    far_m: Positive
+
+
+Revision = Literal['REV7', 'REV8']
+
+
+@dataclass(frozen=True)
+class Lidar(SideSensor):
+    frame_origin: Literal['center']
+    usd_asset: str
+    sim_variant: str
+    hardware_revision: Revision
+    channels: PositiveInt
+    beam_spacing: Literal['uniform']
+    vertical_fov_deg: Angle
+    horizontal_resolution: PositiveInt
+    rotation_hz: PositiveInt
+    min_range_m: Nonnegative
+    range_precision_m: dict[Revision, Clip]
+    range_accuracy_m: dict[Revision, Positive]
+    range_noise: RangeNoise | None
+    sim_min_range_m: Positive
+    aux_output_level: Literal['FULL']
+    bracket_offset_xyz: Vec3 = (0, 0, 0)  # direct mount
+
+
+@dataclass(frozen=True)
+class ArrayGeometry:
+    type: Literal['grid']
+    rows: PositiveInt
+    cols: PositiveInt
+    pitch_m: Positive
+
+
+@dataclass(frozen=True)
+class Acoustic(SideSensor):
+    frame_origin: Literal['front_face']
+    bracket_offset_xyz: Vec3
+    channels: PositiveInt
+    sample_rate_hz: PositiveInt
+    bit_depth: PositiveInt
+    array_geometry: ArrayGeometry
+
+
+@dataclass(frozen=True)
+class SensorsConfig:
+    frames: Frames
+    camera_defaults: CameraDefaults
+    side_mount: SideMount
+    rgb_top: Rgb
+    thermal: Thermal
+    lidar: Lidar
+    acoustic: Acoustic
+
+
+@dataclass(frozen=True)
+class PassPlan:
+    cart_present: bool
+    speed_mps: Positive
+    x_start: float
+    x_end: float
+    warmup_s: Nonnegative
+    tail_s: Nonnegative
+
+
+@dataclass(frozen=True)
+class Timeline:
+    updates_hz: Positive
+
+
+@dataclass(frozen=True)
+class LidarCapture:
+    sides: tuple[Side, ...]
+    prim_name: Annotated[str, 'identifier']
+    hide_own_housing: bool
+    hide_own_model: bool
+    gs_returns: Literal['keep', 'replace']
+    replace_static_roots: tuple[str, ...]
+    replaced_intensity: Fraction
+    validation_scans: Unsigned
+
+
+@dataclass(frozen=True)
+class CaptureConfig:
+    pass_: PassPlan
+    timeline: Timeline
+    lidar: LidarCapture
+
+
+@dataclass(frozen=True)
+class Online:
+    background_voxel_m: Positive
+    background_dilate_voxels: Unsigned
+    corridor_x_m: Interval
+    corridor_z_floor_m: float
+    motion_bin_m: Positive
+    motion_bin_z_m: Positive
+    max_speed_mps: Positive
+    velocity_window_scans: PositiveInt
+    min_foreground_points: PositiveInt
+    accumulate_voxel_m: Positive
+    register_search_m: Nonnegative
+    register_step_m: Positive
+    register_min_hits: PositiveInt
+    min_observations: PositiveInt
+    latency_budget_s: Positive
+
+
+@dataclass(frozen=True)
+class FusionConfig:
+    lidar_online: Online
+
+
+@dataclass(frozen=True)
+class Semantic:
+    wheel: str
+    axle: str
+    bearing: str
+    frame: str
+    bolster: str
+    electronics_box: str
+
+
+@dataclass(frozen=True)
+class Wheel:
+    tread_radius: Positive
+    width: Positive
+    flange_radius: Positive
+    flange_thickness: Positive
+    segments: Segments
+
+
+@dataclass(frozen=True)
+class Axle:
+    x: Interval
+    radius: Positive
+    segments: Segments
+    half_length: Positive
+
+
+@dataclass(frozen=True)
+class Bearing:
+    radius: Positive
+    y_range: Interval
+    segments: Segments
+
+
+@dataclass(frozen=True)
+class SideFrame:
+    center_y: Positive
+    thickness: Positive
+    x_range: Interval
+    window_x: Interval
+    top_profile: Annotated[tuple[Vec2, ...], 'profile']
+    bottom_profile: Annotated[tuple[Vec2, ...], 'profile']
+    window_z: Interval
+
+
+@dataclass(frozen=True)
+class Plate:
+    x: Interval
+    z: Interval
+
+
+@dataclass(frozen=True)
+class Bolster:
+    top_plate: Plate
+    web_x: Interval
+    web_thickness: Positive
+    web_z: Interval
+    half_span_y: Positive
+
+
+@dataclass(frozen=True)
+class ElectronicsBox:
+    x: Interval
+    y: Interval
+    z: Interval
+
+
+@dataclass(frozen=True)
+class BearingHardware:
+    radius: Positive
+    center_y: Positive
+    length: Positive
+    segments: Segments
+
+
+@dataclass(frozen=True)
+class AxleCollar:
+    radius: Positive
+    length: Positive
+    gap: Nonnegative
+    segments: Segments
+
+
+@dataclass(frozen=True)
+class FrameFasteners(BearingHardware):
+    x: Interval
+    z: Interval
+
+
+@dataclass(frozen=True)
+class Wing:
+    span: Positive
+    thickness: Positive
+    height: Positive
+
+
+@dataclass(frozen=True)
+class TopFasteners:
+    x: Interval
+    y: Interval
+    radius: Positive
+    height: Positive
+    segments: Segments
+    wing: Wing | None = None  # plain fastener
+
+
+@dataclass(frozen=True)
+class TopKnob:
+    x: float
+    y: float
+    radius: Positive
+    height: Positive
+    segments: Segments
+
+
+@dataclass(frozen=True)
+class TopButton(TopKnob):
+    base_radius: Positive
+    base_height: Positive
+
+
+MaterialName = Literal['paint', 'cover', 'wheel', 'tread', 'steel', 'nut', 'green', 'fastener', 'button']
+
+
+@dataclass(frozen=True)
+class Bake:
+    texel_size: Positive
+    max_texture_size: PositiveInt
+    padding_px: Unsigned
+    query_neighbors: PositiveInt
+    query_radius: Positive
+    extra_sigma: Nonnegative
+    back_tolerance: Nonnegative
+    coverage_full: Positive
+    reference_min_confidence: Fraction
+    luminance_ratio_categories: tuple[MaterialName, ...]
+    luminance_weights: Color
+    ratio_range: Clip
+    strength: Fraction
+    detail_margin: Nonnegative
+
+
+@dataclass(frozen=True)
+class Material:
+    color: Color
+    metallic: Fraction
+    roughness: Fraction
+
+
+@dataclass(frozen=True)
+class Appearance:
+    bake: Bake
+    materials: dict[MaterialName, Material]
+    textured_categories: tuple[MaterialName, ...] = ()  # uniform PBR materials
+
+
+@dataclass(frozen=True)
+class Reconstruction:
+    enabled: bool
+    truss_opening_positive_x: tuple[Vec2, Vec2, Vec2]
+    wheel_profile: Annotated[tuple[Vec2, ...], 'nonempty']
+    tread_profile_segment: Unsigned
+    wheel_crease_deg: Angle
+    bearing_fastener: BearingHardware
+    bearing_washer: BearingHardware
+    axle_collar: AxleCollar
+    frame_fasteners: FrameFasteners
+    top_fasteners: TopFasteners
+    appearance: Appearance
+    top_button: TopButton | None = None  # omit the button assembly
+    top_knob: TopKnob | None = None  # omit the knob
+
+
+@dataclass(frozen=True)
+class CartModelConfig:
+    semantic: Semantic
+    wheel: Wheel
+    axle: Axle
+    bearing: Bearing
+    side_frame: SideFrame
+    bolster: Bolster
+    electronics_box: ElectronicsBox
+    reconstruction: Reconstruction
+
+
+@dataclass(frozen=True)
+class ScanSource:
+    dir: str
+    scene: str
+    gaussians: str
+    cameras: str
+    collision_proxy: str
+    scale_check: str
+
+
+@dataclass(frozen=True)
+class MeasuredRail:
+    center_y: float
+    top_z: float
+    width: Positive
+    x: Interval
+
+
+@dataclass(frozen=True)
+class PillarSides:
+    plus_y: float
+    minus_y: float
+
+
+@dataclass(frozen=True)
+class ArchCorner:
+    radius: Positive
+    center_minus_y_side: Vec2
+    meets_pillar_z: float
+
+
+@dataclass(frozen=True)
+class PillarAttachments:
+    inner_y: PillarSides
+    z: Interval
+
+
+@dataclass(frozen=True)
+class CenterDevice:
+    y: float
+    bottom_z: float
+
+
+@dataclass(frozen=True)
+class MeasuredPortal:
+    x: float
+    pillar_inner_y: PillarSides
+    inner_width: Positive
+    beam_underside_z: float
+    beam_top_z: float
+    arch_corner: ArchCorner
+    pillar_attachments: PillarAttachments
+    center_device: CenterDevice
+
+
+@dataclass(frozen=True)
+class MeasuredCart:
+    top_z: float
+    x: Interval
+    y: Interval
+
+
+@dataclass(frozen=True)
+class MeasuredRoom:
+    floor_z: float
+    rail_plus_y: MeasuredRail
+    rail_minus_y: MeasuredRail
+    rail_top_z: float
+    gauge_center_to_center: Positive
+    track_center_y: float
+    usable_rail_x: Interval
+    portal: MeasuredPortal
+    cart: MeasuredCart
+
+
+@dataclass(frozen=True)
+class Registration:
+    origin_in_room: Vec3
+    yaw_deg: float
+    cart_x_in_portal_frame: float
+
+
+@dataclass(frozen=True)
+class DerivedAsset:
+    output: str
+
+
+@dataclass(frozen=True)
+class Box:
+    name: str
+    min: Vec3
+    max: Vec3
+    only_color: str | None = None  # select every colour
+    keep_y_bands: tuple[Interval, ...] = ()  # preserve no y bands within the box
+
+
+@dataclass(frozen=True)
+class RedFilter:
+    r_min: Fraction
+    g_max: Fraction
+    b_max: Fraction
+
+
+@dataclass(frozen=True)
+class GaussianEdit(DerivedAsset):
+    colors: dict[Literal['red'], RedFilter]
+    boxes: tuple[Box, ...]
+
+
+@dataclass(frozen=True)
+class HollowCart(GaussianEdit):
+    margin: Nonnegative
+
+
+@dataclass(frozen=True)
+class BackgroundEdit(GaussianEdit):
+    restored_for_display: tuple[Box, ...]
+
+
+@dataclass(frozen=True)
+class LidarRoomProxy(DerivedAsset):
+    voxel_m: Positive
+    min_opacity: Fraction
+    max_scale_m: Positive
+    smooth_sigma_voxels: Nonnegative
+    iso_density: Positive
+    min_component_voxels: PositiveInt
+    shell_percentiles: Annotated[tuple[Annotated[float, Bounds(0, 100)], Annotated[float, Bounds(0, 100)]], 'increasing']
+    exclude_boxes: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class LabRoomConfig:
+    source: ScanSource
+    measured: MeasuredRoom
+    registration: Registration
+    cart_display: DerivedAsset
+    hollow_cart: HollowCart
+    lidar_room_proxy: LidarRoomProxy | None  # explicit null disables the room proxy
+    background_cleanup: BackgroundEdit
+
+
+@dataclass(frozen=True)
+class PresentationPreset:
+    label: str
+    eye: Vec3
+    target: Vec3
+    focal_mm: Positive
+    follow_cart: bool = False  # stationary camera
+
+
+@dataclass(frozen=True)
+class PresentationConfig:
+    camera_path: str
+    resolution: Resolution
+    horizontal_aperture_mm: Positive
+    clipping_range_m: Clip
+    jpeg_quality: Annotated[int, Bounds(1, 100)]
+    default_preset: str
+    presets: dict[str, PresentationPreset]
+
+
+@dataclass(frozen=True)
+class ValidationView:
+    eye: Vec3
+    target: Vec3
+    held_out: bool = False  # ordinary comparison view
+    focal_mm: Positive | None = None  # inherit cart_validation.focal_mm
+
+
+@dataclass(frozen=True)
+class ReferenceDebris:
+    enabled: bool
+    below_flange_tolerance: Nonnegative
+    low_zone_tolerance: Nonnegative
+    wheel_tolerance: Nonnegative
+
+
+@dataclass(frozen=True)
+class CartValidationConfig:
+    resolution: Resolution
+    horizontal_aperture_mm: Positive
+    focal_mm: Positive
+    clipping_range: Clip
+    warmup_frames: Unsigned
+    subframes: PositiveInt
+    mask_source: Literal['depth', 'difference']
+    mask_threshold: Annotated[int, Bounds(0, 255)]
+    reference_debris: ReferenceDebris
+    views: dict[str, ValidationView]
+
+
+@dataclass(frozen=True)
+class LiveConfig:
+    """Loopback transport defaults (seconds). The fusion CLI can wait longer for Isaac startup."""
+
+    host: Loopback = '127.0.0.1'
+    port: Annotated[int, Bounds(1, 65535)] = 8765
+    queue_scans: PositiveInt = 8
+    wait_subscriber_s: Nonnegative = 30.0
+    subscriber_poll_s: Positive = 0.05
+    connect_poll_s: Positive = 0.2
+    connect_timeout_s: Positive = 60.0
+    fusion_connect_timeout_s: Positive = 300.0
+    connect_attempt_timeout_s: Positive = 5.0
+    drain_timeout_s: Positive = 5.0
+
+
+@dataclass(frozen=True)
+class RuntimeConfig:
+    """Paths are relative to the checkout unless absolute. Seed controls capture noise."""
+
+    gpu_device: Annotated[str, 'warp_device'] = 'cuda:0'
+    runs_root: str = DEFAULT_RUNS_ROOT
+    output_root: str = DEFAULT_RUNS_ROOT
+    lab_assets_root: str = 'assets/lab'
+    source_scan_root: str = 'assets/source'
+    seed: Unsigned = 42
+    live: LiveConfig = LiveConfig()

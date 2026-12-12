@@ -10,11 +10,11 @@ import unittest
 from pathlib import Path
 
 import numpy as np
-import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from portal_core import LIDAR_DTYPE, LidarProfile, LivePublisher, LiveSource, Run, RunWriter, select_points  # noqa: E402
+from portal_core.config import load_config  # noqa: E402
 from fusion.online import OnlineLidarFusion  # noqa: E402
 
 NATIVE_EL = list(np.linspace(44.5, -44.5, 128))
@@ -133,10 +133,9 @@ class OnlineFusion(unittest.TestCase):
                 scans[side].append((t0, points(xyz[vis], t[vis], ring=0)))
         with tempfile.TemporaryDirectory() as d:
             run = synthetic_run(Path(d), scans)
-            cfg = yaml.safe_load((ROOT / 'config/fusion.yaml').read_text(encoding='utf-8'))
-            portal = yaml.safe_load((ROOT / 'config/portal.yaml').read_text(encoding='utf-8'))
+            cfg = load_config().as_dict()
             lidar = dict(channels=128, min_range_m=0.0, rotation_hz=10)
-            f = OnlineLidarFusion(run.manifest, lidar, cfg, portal, background=None)
+            f = OnlineLidarFusion(run.manifest, lidar, cfg['fusion'], cfg['portal'], background=None)
             for s in run.iter_scans():
                 f.process(s)
             vs = [r['v_est'] for r in f.results[10:] if r['v_est'] is not None]

@@ -8,15 +8,21 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'sim'))
+sys.path.insert(0, str(ROOT))
+from portal_core.config import load_config
 ap =argparse.ArgumentParser()
-ap.add_argument('--scene', default='assets/portal_scene.usd')
-ap.add_argument('--output', default='preview/comparison')
+ap.add_argument('--scene', help='override portal.scene.output')
+ap.add_argument('--output', help='override preview/comparison output location')
 ap.add_argument('--views', nargs='*')
 args = ap.parse_args()
+APP_CONFIG = load_config()
+CFG = APP_CONFIG.as_dict()
+RESOURCES = APP_CONFIG.resources
+SCENE = ROOT / (args.scene if args.scene is not None else CFG['portal']['scene']['output'])
+OUT = RESOURCES.writable(args.output) if args.output is not None else RESOURCES.project_output('preview/comparison')
 from isaacsim import SimulationApp
 app = SimulationApp({'headless': True})
 import numpy as np
-import yaml
 from PIL import Image, ImageDraw
 from pxr import Usd, UsdGeom, UsdLux, Sdf, Gf, Vt
 import omni.usd
@@ -39,12 +45,10 @@ def debris_mask(pos, cart, rule):
     return below, low & ~below
 
 def run():
-    cfg = yaml.safe_load((ROOT/'config/cart_validation.yaml').read_text(encoding='utf-8'))
-    pc = yaml.safe_load((ROOT/'config/presentation.yaml').read_text(encoding='utf-8'))
-    portal = yaml.safe_load((ROOT/'config/portal.yaml').read_text(encoding='utf-8'))
-    out = ROOT/args.output
+    cfg, pc, portal = CFG['cart_validation'], CFG['presentation'], CFG['portal']
+    out = OUT
     out.mkdir(parents=True, exist_ok=True)
-    source = Usd.Stage.Open(str(ROOT/args.scene))
+    source = Usd.Stage.Open(str(SCENE))
     flat = source.Flatten()
     omni.usd.get_context().new_stage()
     stage = omni.usd.get_context().get_stage()
@@ -54,11 +58,11 @@ def run():
     Sdf.CopySpec(flat, '/World/Cart/test', stage.GetRootLayer(), '/World/Mesh')
     UsdGeom.Imageable(stage.GetPrimAtPath('/World/Mesh')).MakeVisible()
     ref = UsdGeom.Xform.Define(stage, '/World/Reference')
-    ref.GetPrim().GetReferences().AddReference(str(ROOT/'assets/lab/projectroom_gs_cart_only.usdc'))
+    ref.GetPrim().GetReferences().AddReference(str(ROOT / CFG['lab_room']['cart_display']['output']))
     debris = {'enabled': False}
-    rule = cfg.get('reference_debris', {})
-    if rule.get('enabled'):
-        cart = yaml.safe_load((ROOT/'config/cart_model.yaml').read_text(encoding='utf-8'))
+    rule = cfg['reference_debris']
+    if rule['enabled']:
+        cart = CFG['cart_model']
         splats = stage.GetPrimAtPath('/World/Reference/Splats')
         pos = np.asarray(splats.GetAttribute('positions').Get(), float)
         below, low = debris_mask(pos, cart, rule)
@@ -78,10 +82,10 @@ def run():
     cam.CreateClippingRangeAttr(Gf.Vec2f(*cfg['clipping_range']))
     views = dict(cfg['views'])
     for name,p in pc['presets'].items():
-        views['presentation_'+name] = dict(eye=p['eye'],target=p['target'],focal_mm=p['focal_mm'])
+        views['presentation_'+name] = dict(eye=p['eye'], target=p['target'], focal_mm=p['focal_mm'], held_out=False)
     sensor = source.GetPrimAtPath('/World/Portal/sensors/rgb_top/camera')
     views['rgb_top'] = {'matrix': np.asarray(UsdGeom.Xformable(sensor).ComputeLocalToWorldTransform(Usd.TimeCode.Default())).tolist(),
-                        'focal_mm': UsdGeom.Camera(sensor).GetFocalLengthAttr().Get()}
+                        'focal_mm': UsdGeom.Camera(sensor).GetFocalLengthAttr().Get(), 'held_out': False}
     if args.views:
         views = {k:views[k] for k in args.views}
     for _ in range(60): app.update()
@@ -91,7 +95,7 @@ def run():
     depth = rep.AnnotatorRegistry.get_annotator('distance_to_image_plane')
     depth.attach(rp)
     for _ in range(10): app.update()
-    result = {'scene':args.scene,'scene_sha256':hashlib.sha256((ROOT/args.scene).read_bytes()).hexdigest(),
+    result = {'scene':args.scene or portal['scene']['output'],'scene_sha256':hashlib.sha256(SCENE.read_bytes()).hexdigest(),
               'config':cfg,'method':('foreground = finite distance_to_image_plane per render' if cfg['mask_source']=='depth'
                                      else 'difference from matched empty-stage render > configured threshold')+'; union foreground metrics; '
                        +('reference GS debris (below flange / low zone outside wheels) hidden via opacity override' if debris['enabled'] else 'raw GS includes selection debris'),
@@ -101,7 +105,7 @@ def run():
     for name,v in views.items():
         mat = Gf.Matrix4d(*np.array(v['matrix']).reshape(-1).tolist()) if 'matrix' in v else presentation.look_at_matrix(v['eye'],v['target'])
         cam.GetOrderedXformOps()[0].Set(mat)
-        focal = v.get('focal_mm', cfg['focal_mm'])
+        focal = v['focal_mm'] if v['focal_mm'] is not None else cfg['focal_mm']
         cam.GetFocalLengthAttr().Set(focal)
         for path in ('/World/Reference','/World/Mesh'):
             UsdGeom.Imageable(stage.GetPrimAtPath(path)).GetVisibilityAttr().Set('invisible')
@@ -116,7 +120,7 @@ def run():
             rep.orchestrator.step(rt_subframes=cfg['subframes'])
             img=np.asarray(annot.get_data())[...,:3].astype(np.uint8)
             dz=np.asarray(depth.get_data(),float)
-            Image.fromarray(img).save(out/f'{name}_{mode}.png')
+            Image.fromarray(img).save(RESOURCES.writable(out / f'{name}_{mode}.png'))
             imgs.append(img); depths.append(np.isfinite(dz)&(dz>0)&(dz<cfg['clipping_range'][1]))
         a,b=imgs
         if cfg['mask_source']=='depth':      # geometry coverage; independent of lighting and background colour
@@ -124,14 +128,14 @@ def run():
         else:
             ma=np.abs(a.astype(np.int16)-bg).max(2)>cfg['mask_threshold']
             mb=np.abs(b.astype(np.int16)-bg).max(2)>cfg['mask_threshold']
-        Image.fromarray((ma*255).astype('uint8')).save(out/f'{name}_reference_mask.png')
-        Image.fromarray((mb*255).astype('uint8')).save(out/f'{name}_mesh_mask.png')
+        Image.fromarray((ma*255).astype('uint8')).save(RESOURCES.writable(out / f'{name}_reference_mask.png'))
+        Image.fromarray((mb*255).astype('uint8')).save(RESOURCES.writable(out / f'{name}_mesh_mask.png'))
         union=ma|mb; inter=ma&mb
         diff=np.abs(a.astype(float)-b.astype(float))
         mse=float(np.mean((a[union].astype(float)-b[union].astype(float))**2)) if union.any() else None
         metrics={'iou':float(inter.sum()/max(1,union.sum())), 'mae_union':float(diff[union].mean()) if union.any() else None,
                  'psnr_union':float(10*np.log10(255**2/max(mse,1e-12))) if mse is not None else None,
-                 'reference_pixels':int(ma.sum()),'mesh_pixels':int(mb.sum()),'held_out':v.get('held_out',False)}
+                 'reference_pixels':int(ma.sum()),'mesh_pixels':int(mb.sum()),'held_out':v['held_out']}
         try:
             from scipy.ndimage import binary_erosion, distance_transform_edt
             ca=ma^binary_erosion(ma); cb=mb^binary_erosion(mb)
@@ -151,15 +155,15 @@ def run():
         for im,xy in zip([a,b,np.clip(diff*3,0,255).astype('uint8'),sil],[(0,40),(w,40),(0,h+40),(w,h+40)]):
             canvas.paste(Image.fromarray(im),xy)
         ImageDraw.Draw(canvas).text((10,10),f'{name} | GS / mesh | 3x difference / silhouette | IoU {metrics["iou"]:.3f}',fill='white')
-        canvas.save(out/f'{name}_comparison.png')
+        canvas.save(RESOURCES.writable(out / f'{name}_comparison.png'))
         result['views'][name]={'metrics':metrics,'camera_to_world_row_matrix':np.asarray(mat).tolist(),
                                'K':[[w*focal/ha,0,w/2],[0,w*focal/ha,h/2],[0,0,1]],'resolution':[w,h],
                                'cart_position':[0,0,0], 'focal_mm':focal}
         print(name,metrics,flush=True)
-        (out/'metrics.json').write_text(json.dumps(result,indent=2))
+        RESOURCES.writable(out / 'metrics.json').write_text(json.dumps(result, indent=2), encoding='utf-8')
     result['mean_iou']=float(np.mean([v['metrics']['iou'] for v in result['views'].values()]))
     result['elapsed_s']=time.perf_counter()-start
-    (out/'metrics.json').write_text(json.dumps(result,indent=2))
+    RESOURCES.writable(out / 'metrics.json').write_text(json.dumps(result, indent=2), encoding='utf-8')
     annot.detach(); rp.destroy()
     print('Seven sensor streams: NOT CAPTURED. Static offline comparison only.',flush=True)
 

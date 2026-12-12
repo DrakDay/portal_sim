@@ -15,7 +15,6 @@ semantic:                    # 语义标签（CLAUDE.md）
 wheel:
   tread_radius: 0.114        # [SPLAT] 轮心离轨面 0.114（红色漆面 R 0.097，钢踏面到轨面）；代理 0.117
   width: 0.070               # [SPLAT] y 0.36..0.43
-  center_y: 0.4035           # = rail.gauge / 2（轮心对准轨道中心线，实测 0.395–0.40）
   flange_radius: 0.126       # [PLACEHOLDER] 踏面 + 12 mm
   flange_thickness: 0.012    # [PLACEHOLDER] 轮缘在内侧（朝轨道中心）
   segments: 96

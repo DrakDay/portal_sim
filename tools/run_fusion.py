@@ -3,7 +3,7 @@
   live:    python tools/run_fusion.py --live --background runs/pass_0002      (start before sim/capture.py --live)
   replay:  python tools/run_fusion.py --replay runs/pass_0003 --rate 1.0 --background runs/pass_0002
            --rate: 1.0 = deliver scans at simulation pace (real-time test), 0 = as fast as possible
-Writes runs/<pass_id>/fusion_online_<live|replay>/results.json and cart_cloud.npy.
+Writes <output root>/<pass_id>/fusion_online_<live|replay>/results.json and cart_cloud.npy.
 """
 from __future__ import annotations
 
@@ -14,11 +14,12 @@ import time
 from pathlib import Path
 
 import numpy as np
-import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from portal_core import LiveSource, Run  # noqa: E402
+from portal_core.config import load_config  # noqa: E402
+from portal_core.lidar import lidar_provenance  # noqa: E402
 from fusion.background import Background  # noqa: E402
 from fusion.online import OnlineLidarFusion  # noqa: E402
 
@@ -31,21 +32,35 @@ def main():
     ap.add_argument('--rate', type=float, default=1.0)
     ap.add_argument('--background', help='empty-track pass for static background removal')
     ap.add_argument('--quiet', action='store_true')
-    ap.add_argument('--connect-timeout', type=float, default=300.0, help='live: seconds to wait for sim/capture.py --live')
+    ap.add_argument('--connect-timeout', type=float, help='live: seconds to wait for sim/capture.py --live')
+    ap.add_argument('--output-root', help='override runtime.output_root')
+    ap.add_argument('--use-current-lidar-config', action='store_true', help='override recorded LiDAR hardware with the resolved sensors config')
     a = ap.parse_args()
-    cfg = {k: yaml.safe_load((ROOT / 'config' / f'{k}.yaml').read_text(encoding='utf-8')) for k in ('sensors', 'fusion', 'portal', 'capture')}
+    runtime = {}
+    if a.output_root is not None:
+        runtime['output_root'] = a.output_root
+    if a.connect_timeout is not None:
+        runtime['live'] = {'fusion_connect_timeout_s': a.connect_timeout}
+    app_cfg = load_config(overrides={'runtime': runtime} if runtime else None)
+    cfg, resources = app_cfg.as_dict(), app_cfg.resources
     lidar_cfg, fc = cfg['sensors']['lidar'], cfg['fusion']['lidar_online']
-    bg = Background.from_empty_run(Run(ROOT / a.background), lidar_cfg, fc['background_voxel_m'], fc['background_dilate_voxels']) \
+    cart, envelope = cfg['portal']['cart'], cfg['portal']['envelope']
+    fusion_config = dict(fusion=cfg['fusion'], portal=dict(cart=dict(width_y=cart['width_y'], height=cart['height']),
+                                                         envelope=envelope))
+    bg = Background.from_empty_run(Run(resources.run_input(a.background)), lidar_cfg, fc['background_voxel_m'],
+                                   fc['background_dilate_voxels'], resources=resources,
+                                   override_lidar=a.use_current_lidar_config) \
         if a.background else None
     if a.live:
-        live = cfg['capture']['live']
-        source = LiveSource(live['host'], live['port'], connect_timeout_s=a.connect_timeout)
+        live = app_cfg.runtime.live
+        source = LiveSource(live.host, live.port, connect_timeout_s=live.fusion_connect_timeout_s, settings=live)
         manifest, scans, mode = source.manifest, source.iter_scans(), 'live'
-        print(f"[fusion] connected to {live['host']}:{live['port']} ({manifest['pass_id']})", flush=True)
+        print(f"[fusion] connected to {live.host}:{live.port} ({manifest['pass_id']})", flush=True)
     else:
-        run = Run(ROOT / a.replay)
+        run = Run(resources.run_input(a.replay))
         manifest, scans, mode = run.manifest, run.iter_scans(rate=a.rate or None), f'replay_x{a.rate:g}'
-    fusion = OnlineLidarFusion(manifest, lidar_cfg, cfg['fusion'], cfg['portal'], bg)
+    fusion = OnlineLidarFusion(manifest, lidar_cfg, fusion_config['fusion'], fusion_config['portal'], bg,
+                               override_lidar=a.use_current_lidar_config)
     wall0 = time.perf_counter()
     for scan in scans:
         r = fusion.process(scan)
@@ -68,11 +83,13 @@ def main():
                    per_period_ms_p95=round(float(np.percentile(pp, 95)) * 1e3, 2), per_period_ms_max=round(float(pp.max()) * 1e3, 2),
                    budget_ms=budget * 1e3, periods_over_budget=int((pp > budget).sum()),
                    latency_ms_p50=round(float(np.median(lat)) * 1e3, 1), latency_ms_p95=round(float(np.percentile(lat, 95)) * 1e3, 1),
-                   v_est_final=fusion.v_est, accumulated_points=len(fusion.acc_keys))
-    out = ROOT / cfg['capture']['output_root'] / manifest['pass_id'] / f'fusion_online_{mode}'
+                   v_est_final=fusion.v_est, accumulated_points=len(fusion.acc_keys),
+                   lidar_devices=lidar_provenance(fusion.devices), lidar_config_override=a.use_current_lidar_config)
+    out = resources.result_dir(manifest['pass_id'], f'fusion_online_{mode}')
     out.mkdir(parents=True, exist_ok=True)
-    (out / 'results.json').write_text(json.dumps(dict(summary=summary, scans=res), indent=1), encoding='utf-8')
-    np.save(out / 'cart_cloud.npy', fusion.cart_cloud())
+    resources.writable(out / 'results.json').write_text(
+        json.dumps(dict(summary=summary, scans=res, resolved_config=fusion_config), indent=1), encoding='utf-8')
+    np.save(resources.writable(out / 'cart_cloud.npy'), fusion.cart_cloud())
     print('[fusion] summary', json.dumps(summary), flush=True)
 
 

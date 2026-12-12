@@ -22,15 +22,30 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 ap.add_argument('--empty', action='store_true', help='empty-track pass: cart invisible to every sensor')
-ap.add_argument('--live', action='store_true', help='also publish each scan to the live channel (capture.yaml live)')
+ap.add_argument('--live', action='store_true', help='also publish each scan to the live channel (runtime.yaml live)')
+ap.add_argument('--gpu-device', help='override runtime.gpu_device')
+ap.add_argument('--output-root', help='override runtime.output_root')
 args, _ = ap.parse_known_args()
+
+sys.path.insert(0, str(ROOT))
+from portal_core.config import display_path, load_config  # noqa: E402
+from sim.lidar_settings import rtx_range_attributes  # noqa: E402
+
+runtime = {k: v for k, v in dict(gpu_device=args.gpu_device, output_root=args.output_root).items() if v is not None}
+overrides = {'runtime': runtime} if runtime else {}
+if args.empty:
+    overrides['capture'] = {'pass': {'cart_present': False}}
+APP_CONFIG = load_config(overrides=overrides)
+CFG = APP_CONFIG.as_dict()
+CAP, LIDAR = CFG['capture'], CFG['sensors']['lidar']
+LIDAR['sim_attribute_overrides'] = rtx_range_attributes(LIDAR['sim_min_range_m'])
+RESOURCES = APP_CONFIG.resources
 
 from isaacsim import SimulationApp  # noqa: E402
 
 app = SimulationApp({'headless': True})
 
 import numpy as np  # noqa: E402
-import yaml  # noqa: E402
 import omni.timeline  # noqa: E402
 import omni.replicator.core as rep  # noqa: E402
 from pxr import Gf, Usd, UsdGeom  # noqa: E402
@@ -38,18 +53,14 @@ from isaacsim.core.experimental.utils import stage as su  # noqa: E402
 from isaacsim.sensors.experimental.rtx import (Lidar, LidarSensor, parse_generic_model_output_data,  # noqa: E402
                                                parse_object_ids, parse_stable_id_map_data)
 
-sys.path.insert(0, str(ROOT))
 from portal_core import LIDAR_DTYPE, LivePublisher, RunWriter  # noqa: E402
 
-CFG_FILES = {k: ROOT / 'config' / f'{k}.yaml' for k in ('capture', 'sensors', 'portal')}
-CFG = {k: yaml.safe_load(p.read_text(encoding='utf-8')) for k, p in CFG_FILES.items()}
-CAP, LIDAR = CFG['capture'], CFG['sensors']['lidar']
 GS_LABEL = '<unmapped: 3DGS or non-prim>'
 REPLACED = ' [raycast]'          # truth suffix for 3DGS returns re-cast against meshes
 # Set in run(); used from the writer callback (live) and from post-processing.
 LIVE = dict(publisher=None, window=None, period_ns=None, raycaster=None, sensor_pose={}, cart_x=None, far_m=None,
             validation=[], replaced=0, replace_missed=0, gs_kept=0,
-            rng={s: np.random.default_rng([int(CAP['seed']), k]) for k, s in enumerate(CAP['lidar']['sides'])})
+            rng={s: np.random.default_rng([int(APP_CONFIG.runtime.seed), k]) for k, s in enumerate(CAP['lidar']['sides'])})
 
 
 def finalize(sc: dict, side: str, stable_ids: dict) -> tuple[np.ndarray, np.ndarray]:
@@ -88,7 +99,7 @@ def finalize(sc: dict, side: str, stable_ids: dict) -> tuple[np.ndarray, np.ndar
                                            abs_dr_p95_m=float(np.percentile(np.abs(vr[same] - r[mi][same]), 95)) if same.any() else None))
     else:
         LIVE['gs_kept'] += int((paths == GS_LABEL).sum())
-    nz = LIDAR.get('range_noise')
+    nz = LIDAR['range_noise']
     if nz:                                          # device range noise (REV8 datasheet precision), seeded per LiDAR
         sig = nz['sigma_near_m'] + (nz['sigma_far_m'] - nz['sigma_near_m']) * \
             np.clip((r - nz['knee_m']) / (nz['far_m'] - nz['knee_m']), 0, None) ** 2
@@ -186,7 +197,7 @@ def run():
         # Pose is set explicitly before every update (default value, session layer). USD time samples authored
         # after stage load are not picked up by the renderer (2026-12-11: LiDAR saw the cart frozen at x_start).
         tr.Set(Gf.Vec3d(cart_x(0.0), 0, 0))
-        if args.empty or not p['cart_present']:
+        if not p['cart_present']:
             UsdGeom.Imageable(cart).MakeInvisible()
         hidden = []
         if CAP['lidar']['hide_own_housing']:
@@ -212,7 +223,7 @@ def run():
         sensors[side] = dict(prim=lidar.prims[0], runtime=runtime, writer=runtime.attach_writer('ScanWriter', side=side))
 
     # Observation metadata known before acquisition (also the live channel's meta message).
-    writer = RunWriter(ROOT / CAP['output_root'])
+    writer = RunWriter(RESOURCES.output, reserved_root=RESOURCES.runs)
     devices, calibration = {}, {}
     for side, s in sensors.items():
         stream, prim = f'lidar_{side}', s['prim']
@@ -226,7 +237,7 @@ def run():
                                  if 'emitterState' not in k},
             hardware=dict(revision=LIDAR['hardware_revision'], channels=LIDAR['channels'], beam_spacing=LIDAR['beam_spacing'],
                           min_range_m=LIDAR['min_range_m'], horizontal_resolution=LIDAR['horizontal_resolution'],
-                          rotation_hz=LIDAR['rotation_hz'], range_noise=LIDAR.get('range_noise')))
+                          rotation_hz=LIDAR['rotation_hz'], range_noise=LIDAR['range_noise']))
         calibration[stream] = dict(frame_id=LIDAR['frame_fmt'].format(side=side), sensor_to_portal=matrix_col(prim),
                                    source='USD world transform of the simulated sensor prim (ideal mount)')
     time_base = dict(unit='s', dtype='float64', origin='timeline start (t = 0)', lidar_clock='GMO timestampNs + timeOffsetNs, same origin',
@@ -234,9 +245,10 @@ def run():
     LIVE.update(window=(t_move0, t_total), period_ns=next(iter(devices.values()))['scan_period_ns'])
     if CAP['lidar']['gs_returns'] == 'replace':
         import lidar_raycast
-        cart_on = not (args.empty or not p['cart_present'])
+        cart_on = p['cart_present']
         LIVE['raycaster'] = lidar_raycast.SceneRaycaster(stage, CAP['lidar']['replace_static_roots'],
-                                                         '/World/Cart/test' if cart_on else None, cart_x(0.0))
+                                                         '/World/Cart/test' if cart_on else None, cart_x(0.0),
+                                                         device=APP_CONFIG.runtime.gpu_device)
         LIVE['cart_x'] = (lambda tt: p['x_start'] + p['speed_mps'] * np.clip(np.asarray(tt) - t_move0, 0.0, duration_move)) \
             if cart_on else None
         LIVE['far_m'] = float(next(iter(sensors.values()))['attrs']['omni:sensor:Core:farRangeM'])
@@ -248,12 +260,12 @@ def run():
               f"({len(rc.static_paths)} static prims)", flush=True)
     publisher = None
     if args.live:
-        lv = CAP['live']
-        publisher = LivePublisher(lv['host'], lv['port'], lv['queue_scans'])
+        lv = APP_CONFIG.runtime.live
+        publisher = LivePublisher(lv.host, lv.port, lv.queue_scans, settings=lv)
         publisher.set_meta(dict(pass_id=writer.pass_id, time_base=time_base, calibration=calibration, devices=devices,
                                 streams={k: dict(kind='lidar') for k in devices}))
-        print(f"[capture] live channel {lv['host']}:{lv['port']} ({writer.pass_id}); waiting up to {lv['wait_subscriber_s']} s", flush=True)
-        print(f"[capture] subscriber connected: {publisher.wait_for_subscriber(lv['wait_subscriber_s'])}", flush=True)
+        print(f"[capture] live channel {lv.host}:{lv.port} ({writer.pass_id}); waiting up to {lv.wait_subscriber_s} s", flush=True)
+        print(f"[capture] subscriber connected: {publisher.wait_for_subscriber(lv.wait_subscriber_s)}", flush=True)
         LIVE['publisher'] = publisher
 
     tl = omni.timeline.get_timeline_interface()
@@ -324,11 +336,12 @@ def run():
         created_utc=datetime.now(timezone.utc).isoformat(timespec='seconds'),
         time_base=time_base,
         streams=streams, calibration=calibration, devices=devices,
-        scene=dict(usd=str(scene.relative_to(ROOT)), sha16=sha16(scene), cart_asset=CFG['portal']['cart']['asset'],
-                   cart_asset_sha16=sha16(ROOT / CFG['portal']['cart']['asset']), mode='single_pass',
-                   session_overrides=dict(hidden_prims=hidden + (['/World/Cart'] if (args.empty or not p['cart_present']) else []),
+        scene=dict(usd=str(scene.relative_to(ROOT) if scene.is_relative_to(ROOT) else scene),
+                   sha16=sha16(scene), cart_asset=CFG['portal']['cart']['asset'],
+                   cart_asset_sha16=sha16(ROOT / CFG['portal']['cart']['asset']), mode=CFG['portal']['scene']['architecture'],
+                   session_overrides=dict(hidden_prims=hidden + ([] if p['cart_present'] else ['/World/Cart']),
                                           cart_translate='/World/Cart xformOp:translate set before each update to the planned x at the next timeline step')),
-        software=dict(isaac_sim=version, generator='sim/capture.py', config_sha16={k: sha16(v) for k, v in CFG_FILES.items()}),
+        software=dict(isaac_sim=version, generator='sim/capture.py', config_sha16=APP_CONFIG.hashes('capture', 'sensors', 'portal', 'runtime', length=16)),
         capture_diagnostics=dict(diagnostics, live_published=args.live, live_dropped=live_dropped,
                                  gs_returns=dict(mode=CAP['lidar']['gs_returns'], replaced=LIVE['replaced'],
                                                  dropped_no_mesh_hit=LIVE['replace_missed'], kept_unreplaced=LIVE['gs_kept'],
@@ -336,13 +349,14 @@ def run():
                                  wall_time_s=round(wall, 2), sim_time_s=round(traj[-1, 0], 4),
                                  realtime_factor=round(traj[-1, 0] / wall, 3), updates=n_updates),
         # Generation-only (outside OBSERVATION_MANIFEST_KEYS): never read by fusion.
-        plan=dict(seed=CAP['seed'], cart_present=not (args.empty or not p['cart_present']), speed_mps=p['speed_mps'],
+        plan=dict(seed=APP_CONFIG.runtime.seed, cart_present=p['cart_present'], speed_mps=p['speed_mps'],
                   x_start=p['x_start'], x_end=p['x_end'], warmup_s=p['warmup_s'], tail_s=p['tail_s'],
                   motion_window_s=[t_move0, t_move1], defects=[]),
+        resolved_config=CFG,
         truth_files=sorted(f.name for f in (writer.dir / 'truth').glob('*'))[:5] + ['...'],
     )
     path = writer.finish(manifest)
-    print(f'[capture] {writer.pass_id}: wrote {path.relative_to(ROOT)}', flush=True)
+    print(f'[capture] {writer.pass_id}: wrote {display_path(path, ROOT)}', flush=True)
     for stream, dgn in diagnostics.items():
         scans = writer.index.get(stream, [])
         pts = [s['points'] for s in scans]

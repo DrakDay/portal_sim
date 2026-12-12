@@ -1,11 +1,19 @@
 """Offline static GS-on/off LiDAR diagnostic, not a production traversal or capture pipeline."""
 from pathlib import Path
 import json
+import sys
 ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from portal_core.config import load_config
+from sim.lidar_settings import rtx_range_attributes
+
+APP_CONFIG = load_config()
+CFG = APP_CONFIG.as_dict()
+RESOURCES = APP_CONFIG.resources
+OUT = RESOURCES.project_output('reports/lidar_background')
 from isaacsim import SimulationApp
 app=SimulationApp({'headless':True})
 import numpy as np
-import yaml
 from PIL import Image
 import omni.timeline
 import omni.replicator.core as rep
@@ -33,18 +41,18 @@ class BackgroundProbeWriter(rep.Writer):
             self.clouds.append(np.c_[np.asarray(g.x),np.asarray(g.y),ranges])
 
 def run():
-    cfg=yaml.safe_load((ROOT/'config/sensors.yaml').read_text(encoding='utf-8'))['lidar']
-    ok,stage=su.open_stage(str(ROOT/'assets/portal_scene.usd'))
+    cfg = CFG['sensors']['lidar']
+    ok,stage=su.open_stage(str(ROOT / CFG['portal']['scene']['output']))
     if not ok: raise RuntimeError('stage open failed')
     # Keep the GS streamed by an existing presentation camera, and retain visual evidence.
-    pc=yaml.safe_load((ROOT/'config/presentation.yaml').read_text(encoding='utf-8'))
+    pc = CFG['presentation']
     rp=rep.create.render_product(pc['camera_path'],tuple(pc['resolution']))
     rgb=rep.AnnotatorRegistry.get_annotator('rgb'); rgb.attach(rp)
     rep.WriterRegistry.register(BackgroundProbeWriter)
     writers=[]; sensor_metadata={}
     for side in cfg['sides']:
         lidar=Lidar.create(path=f'/World/Portal/sensors/lidar_{side}/probe',config='OS0',variant=cfg['sim_variant'],
-                           aux_output_level=cfg['aux_output_level'],attributes=cfg['sim_attribute_overrides'])
+                           aux_output_level=cfg['aux_output_level'],attributes=rtx_range_attributes(cfg['sim_min_range_m']))
         runtime=LidarSensor(lidar,annotators=['generic-model-output'])
         writer=runtime.attach_writer('BackgroundProbeWriter'); writers.append((side,runtime,writer))
         sensor_metadata[side]={'prim':str(lidar.prims[0].GetPath()),
@@ -52,7 +60,8 @@ def run():
     timeline=omni.timeline.get_timeline_interface(); timeline.play()
     def step():
         rep.orchestrator.step(rt_subframes=1,delta_time=1/60,pause_timeline=False)
-    out=ROOT/'reports/lidar_background'; out.mkdir(parents=True,exist_ok=True)
+    out = OUT
+    out.mkdir(parents=True, exist_ok=True)
     results={'scope':'static offline diagnostic; no moving acquisition','variant':cfg['sim_variant'],
              'channels':'native 128; no 64-ring filtering applied','sensors':sensor_metadata,'cases':{}}
     # Empty corridor first, then stationary cart, with same sensor poses.
@@ -67,12 +76,12 @@ def run():
             results['cases'][case]={}
             img=np.asarray(rgb.get_data())[...,:3]
             if not img.size: raise RuntimeError('presentation render empty; GS loading not verified')
-            Image.fromarray(img.astype('uint8')).save(out/f'{case}.png')
+            Image.fromarray(img.astype('uint8')).save(RESOURCES.writable(out / f'{case}.png'))
             for side,_,writer in writers:
                 results['cases'][case][side]={'frames':len(writer.rows),'samples':writer.rows}
-                if writer.clouds: np.save(out/f'{case}_{side}_spherical.npy',writer.clouds[-1])
+                if writer.clouds: np.save(RESOURCES.writable(out / f'{case}_{side}_spherical.npy'),writer.clouds[-1])
                 print(case,side,'frames',len(writer.rows),'last',writer.rows[-1:] ,flush=True)
-            (out/'results.json').write_text(json.dumps(results,indent=2))
+            RESOURCES.writable(out / 'results.json').write_text(json.dumps(results, indent=2), encoding='utf-8')
     valid=True
     for side in cfg['sides']:
         prior=-1
@@ -82,7 +91,7 @@ def run():
             if samples: prior=samples[-1]['timestamp_ns']
     results['timestamp_validation_passed']=valid
     results['visual_background_validation']='Inspect saved GS-on images; nonempty RGB alone does not prove streamed GS.'
-    (out/'results.json').write_text(json.dumps(results,indent=2))
+    RESOURCES.writable(out / 'results.json').write_text(json.dumps(results, indent=2), encoding='utf-8')
     if not valid: raise RuntimeError('LiDAR cases empty or timestamps stale; no background conclusion is valid')
     timeline.stop()
     rgb.detach(); rp.destroy()
