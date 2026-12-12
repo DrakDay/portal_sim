@@ -27,6 +27,8 @@ def parse_args(argv=None) -> argparse.Namespace:
     ap.add_argument('--live', action='store_true', help='also publish each scan to the live channel (runtime.yaml live)')
     ap.add_argument('--gpu-device', help='override runtime.gpu_device')
     ap.add_argument('--output-root', help='override runtime.output_root')
+    ap.add_argument('--lidar-bodies', choices=['only_self', 'all_lidar_bodies'],
+                    help='override capture.lidar.lidar_bodies (A9; all_lidar_bodies = pre-A9 behaviour)')
     args, _ = ap.parse_known_args(argv)
     return args
 
@@ -34,8 +36,13 @@ def parse_args(argv=None) -> argparse.Namespace:
 def config_overrides(args: argparse.Namespace) -> dict:
     runtime = {k: v for k, v in dict(gpu_device=args.gpu_device, output_root=args.output_root).items() if v is not None}
     overrides = {'runtime': runtime} if runtime else {}
+    capture = {}
     if args.empty:
-        overrides['capture'] = {'pass': {'cart_present': False}}
+        capture['pass'] = {'cart_present': False}
+    if args.lidar_bodies is not None:
+        capture['lidar'] = {'lidar_bodies': args.lidar_bodies}
+    if capture:
+        overrides['capture'] = capture
     return overrides
 
 

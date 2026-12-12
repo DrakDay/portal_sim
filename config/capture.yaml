@@ -17,8 +17,16 @@ timeline:
 lidar:
   sides: [left, right]       # 设备参数见 sensors.yaml lidar
   prim_name: os0             # 创建于 /World/Portal/sensors/lidar_<side>/<prim_name>（仅本次会话，不写回场景文件）
-  hide_own_housing: true     # 占位外壳包住传感器，会挡掉约 2/3 光线（2026-12-11 实测 8162 vs 2939 个车体点）；真机看不到自身外壳
-  hide_own_model: true       # OS0 资产自带的 os0_mesh：近距离 0.02 m 时每圈约 1.5 万个点打在 5 cm 处（2026-12-11 实测）
+  # 传感器外壳对 LiDAR 的可见性（审计 A9，用户 2026-12-12 批准）。外壳 body 是占位方盒（sensors.yaml size_xyz），回波只近似
+  # 其形状；os0_mesh 是采集时创建的 OS0 资产模型网格。按场景中装配的全部 LiDAR 实例处理，与本次采集哪几侧无关。
+  # RTX 渲染时所有 LiDAR 外壳与 OS0 资产自带的 os0_mesh 一律在会话层隐藏（两台 LiDAR 在同一 stage 同时渲染，RTX 不能按 LiDAR
+  # 区分可见集合）：外壳包住传感器会挡掉约 2/3 光线（2026-12-11 实测 8162 vs 2939 个车体点）；os0_mesh 近距离 0.02 m 时
+  # 每圈约 1.5 万个点打在 5 cm 处（2026-12-11 实测）。
+  # lidar_bodies：only_self = 每台 LiDAR 看不见自己的外壳与 os0_mesh，能看见其他 LiDAR 的（由回波处理 lidar_bodies 步骤按每台
+  #   LiDAR 单独求交补回）；all_lidar_bodies = P3 及之前：所有 LiDAR 外壳对所有 LiDAR 都不可见（对比 / 回退用）。
+  lidar_bodies: only_self
+  # 对 LiDAR 可见的非 LiDAR 传感器外壳类型（RTX 直接渲染）；未列出的类型在会话层对所有 LiDAR 隐藏。全部列出 = P3 行为。
+  other_sensor_bodies: [rgb, thermal, acoustic]
   # 3DGS 回波：replace = 沿原光线对 LiDAR 可见 mesh（房间代理、钢轨、门架、外壳、小车）重新求交（sim/lidar_raycast.py）；
   # keep = 保留 RTX 的 3DGS 回波（逐圈抖动大，见 lab_room.yaml lidar_room_proxy）
   gs_returns: replace
@@ -27,6 +35,8 @@ lidar:
   validation_scans: 10       # 前若干圈把 RTX 的 mesh 回波也重算一遍，记录 |Δr| 以验证求交与 RTX 一致
   validation_rays: 2000      # 上述验证每圈抽样约这么多条 mesh 光线（等间隔）；P3 前为代码常量，取值不变
   # 每圈回波处理步骤（sim/lidar_returns.py），按此顺序执行；解码在最前、转 LIDAR_DTYPE 并按时间排序在最后，固定。
-  # gs_returns = 上面的 3DGS 回波处理；range_noise = sensors.yaml lidar.range_noise（每个 LiDAR 独立随机种子）。
-  # 2026-12-12 P3（审计 A5）由 capture.py finalize() 拆出，顺序与随机数消耗与之前一致。
-  return_processing: [gs_returns, range_noise]
+  # gs_returns = 上面的 3DGS 回波处理；lidar_bodies = 上面的 LiDAR 外壳可见性（all_lidar_bodies 时不做事）；
+  # range_noise = sensors.yaml lidar.range_noise（每个 LiDAR 独立随机种子）。gs_returns、lidar_bodies 必须有；相对顺序固定为
+  # gs_returns → lidar_bodies → range_noise（机身求交比较的是加噪前的真值距离，配置层强制）。
+  # 2026-12-12 P3（审计 A5）由 capture.py finalize() 拆出，顺序与随机数消耗与之前一致；A9 加入 lidar_bodies，不改变随机数消耗。
+  return_processing: [gs_returns, lidar_bodies, range_noise]

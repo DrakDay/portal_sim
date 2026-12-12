@@ -297,15 +297,15 @@ class Timeline:
 class LidarCapture:
     sides: tuple[Side, ...]
     prim_name: Annotated[str, 'identifier']
-    hide_own_housing: bool
-    hide_own_model: bool
+    lidar_bodies: Literal['only_self', 'all_lidar_bodies']
+    other_sensor_bodies: tuple[Literal['rgb', 'thermal', 'acoustic'], ...]
     gs_returns: Literal['keep', 'replace']
     replace_static_roots: tuple[str, ...]
     replaced_intensity: Fraction
     validation_scans: Unsigned
     validation_rays: PositiveInt
     # Return processing steps after decoding, in order (sim/lidar_returns.py STEPS); each at most once.
-    return_processing: tuple[Literal['gs_returns', 'range_noise'], ...]
+    return_processing: tuple[Literal['gs_returns', 'lidar_bodies', 'range_noise'], ...]
 
 
 @dataclass(frozen=True)
@@ -372,6 +372,10 @@ class HitClass:
 @dataclass(frozen=True)
 class PrefixedHitClass(HitClass):
     scene_path: Annotated[str, 'identifier']   # key of scene.paths; its prim path is the class prefix
+    # Instead: one prefix <scene path>/<id>/ per recorded instance of this sensor type (ids from the run's calibration).
+    sensor_type: Literal['lidar'] | None = None
+    # With sensor_type: only this child prim of each instance (e.g. the scene's housing 'body'); None = whole subtree.
+    sensor_child: Annotated[str, 'identifier'] | None = None
 
 
 @dataclass(frozen=True)

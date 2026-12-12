@@ -68,38 +68,78 @@ def recorded_scene_paths(run_dir: Path, legacy: Mapping[str, str]) -> tuple[dict
     return dict(legacy), 'hit_classes.legacy_scene_paths (manifest records no scene.paths)'
 
 
+def recorded_sensor_ids(run_dir: Path) -> dict[str, list[str]]:
+    """Sensor instance ids per stream kind, from the run's calibration frame ids (<frames.prefix>/<id>).
+
+    Streams whose calibration records no frame_id (older recordings) contribute no id: classes bound to a sensor type
+    then match nothing for them and their hits fall through to the generic classes (e.g. sensor housings)."""
+    manifest = json.loads((Path(run_dir) / MANIFEST_FILE).read_text(encoding='utf-8'))
+    calibration = manifest['calibration'] if 'calibration' in manifest else {}
+    ids: dict[str, list[str]] = {}
+    for stream, info in (manifest['streams'] if 'streams' in manifest else {}).items():
+        entry = calibration[stream] if stream in calibration else {}
+        if 'frame_id' in entry and 'kind' in info:
+            ids.setdefault(info['kind'], []).append(entry['frame_id'].rsplit('/', 1)[-1])
+    return ids
+
+
+def sensor_ids_from_instances(instances) -> dict[str, list[str]]:
+    """Same mapping from the resolved sensors.instances config (for stages built from the working tree)."""
+    ids: dict[str, list[str]] = {}
+    for inst in instances:
+        ids.setdefault(inst['type'], []).append(inst['id'])
+    return ids
+
+
 class HitClasses:
     """config/hit_classes.yaml resolved against the scene path conventions (config/scene.yaml paths)."""
 
-    def __init__(self, config, scene_paths: Mapping[str, str], source: str = 'given scene paths'):
-        """config: Config.hit_classes; scene_paths: scene.paths mapping the hit labels were recorded with.
+    def __init__(self, config, scene_paths: Mapping[str, str], source: str = 'given scene paths', *,
+                 sensor_ids: Mapping[str, list[str]] | None = None):
+        """config: Config.hit_classes; scene_paths: scene.paths mapping the hit labels were recorded with;
+        sensor_ids: instance ids per sensor type, needed by classes with sensor_type.
 
-        For recorded runs use HitClasses.for_run(), which reads that convention from the run."""
+        For recorded runs use HitClasses.for_run(), which reads both from the run."""
         missing = [c.scene_path for c in config.prefixed if c.scene_path not in scene_paths]
         if missing:
             raise KeyError(f'hit_classes.prefixed scene paths {missing} not defined by {source}')
+        typed = [c.sensor_type for c in config.prefixed if c.sensor_type is not None]
+        if typed and sensor_ids is None:
+            raise KeyError(f'hit_classes.prefixed sensor types {typed} need sensor instance ids ({source})')
         self.unmapped, self.other, self.source = config.unmapped, config.other, source
-        self.prefixed = tuple((scene_paths[c.scene_path], c) for c in config.prefixed)
+        self.prefixed = tuple((self._prefixes(scene_paths[c.scene_path], c, sensor_ids), c) for c in config.prefixed)
         self.palette = [(v.name, tuple(v.rgb)) for v in config.viewer_palette]
         self._viewer_index = {name: i for i, (name, _) in enumerate(self.palette)}
 
+    @staticmethod
+    def _prefixes(root: str, cls, sensor_ids) -> tuple[str, ...]:
+        if cls.sensor_type is None:
+            return (root,)
+        # One sensor subtree (or one child of it) per instance. The separators keep lidar_left from matching
+        # lidar_left2 and body from matching body2; hit labels are '<path>' or '<path> [raycast]'.
+        out = []
+        for i in sensor_ids.get(cls.sensor_type, []):
+            base = f'{root}/{i}/'
+            out += [base] if cls.sensor_child is None else [f'{base}{cls.sensor_child}/', f'{base}{cls.sensor_child} ']
+        return tuple(out)
+
     @classmethod
     def for_run(cls, config, run_dir: Path) -> HitClasses:
-        """Classes for one recorded run, resolved with the path convention it was recorded with."""
+        """Classes for one recorded run, resolved with the path convention and sensor ids it was recorded with."""
         paths, source = recorded_scene_paths(run_dir, config.legacy_scene_paths)
-        return cls(config, paths, f'{source} of {Path(run_dir).name}')
+        return cls(config, paths, f'{source} of {Path(run_dir).name}', sensor_ids=recorded_sensor_ids(run_dir))
 
     def _bound(self, scene_path: str):
         for _, cls in self.prefixed:
-            if cls.scene_path == scene_path:
+            if cls.scene_path == scene_path and cls.sensor_type is None:
                 return cls
         raise KeyError(f"hit_classes.prefixed has no class with scene_path {scene_path!r}")
 
     def of(self, label: str):
         if label.startswith(UNMAPPED_MARKER):
             return self.unmapped
-        for prefix, cls in self.prefixed:
-            if label.startswith(prefix):
+        for prefixes, cls in self.prefixed:
+            if label.startswith(prefixes) or (cls.sensor_child is not None and f'{label} '.startswith(prefixes)):
                 return cls
         return self.other
 

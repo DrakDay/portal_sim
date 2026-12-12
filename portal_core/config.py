@@ -419,8 +419,15 @@ def _validate(cfg: Config) -> None:
     steps = c.lidar.return_processing
     _require(len(set(steps)) == len(steps), 'capture.lidar.return_processing', 'duplicate step')
     # capture.lidar.gs_returns (replace / keep) is applied by this step and recorded in capture_diagnostics.gs_returns.
-    _require('gs_returns' in steps, 'capture.lidar.return_processing',
-             'must include gs_returns (capture.lidar.gs_returns selects replace or keep; manifest diagnostics need it)')
+    for step, key in (('gs_returns', 'gs_returns'), ('lidar_bodies', 'lidar_bodies')):
+        # The step applies capture.lidar.<key> and records manifest capture_diagnostics.<step>.
+        _require(step in steps, 'capture.lidar.return_processing', f'must include {step} (applies capture.lidar.{key}; manifest diagnostics need it)')
+    # Bodies occlude the re-cast 3DGS returns, and must be compared with the noise-free truth ranges: noise comes last.
+    canonical = ('gs_returns', 'lidar_bodies', 'range_noise')
+    present = [s for s in canonical if s in steps]
+    _require([s for s in steps if s in canonical] == present, 'capture.lidar.return_processing',
+             f'steps must keep the order {" -> ".join(present)} (lidar_bodies after gs_returns and before range_noise)')
+    _require(len(set(c.lidar.other_sensor_bodies)) == len(c.lidar.other_sensor_bodies), 'capture.lidar.other_sensor_bodies', 'duplicate type')
     _validate_hit_classes(cfg)
     if c.lidar.gs_returns == 'replace':
         _require(cfg.scene.room_splat and lab.lidar_room_proxy is not None, 'capture.lidar.gs_returns',
@@ -443,7 +450,10 @@ def _validate_hit_classes(cfg: Config) -> None:
         _require(cls.scene_path in scene_keys, f'hit_classes.prefixed.{i}.scene_path',
                  f'unknown scene path {cls.scene_path!r} (expected one of {sorted(scene_keys)})')
         _require(cls.scene_path in hc.legacy_scene_paths, 'hit_classes.legacy_scene_paths', f'missing {cls.scene_path!r}')
-    _require(any(c.scene_path == 'cart' for c in hc.prefixed), 'hit_classes.prefixed',
+    for i, cls in enumerate(hc.prefixed):
+        _require(cls.sensor_child is None or cls.sensor_type is not None, f'hit_classes.prefixed.{i}.sensor_child',
+                 'needs sensor_type')
+    _require(any(c.scene_path == 'cart' and c.sensor_type is None for c in hc.prefixed), 'hit_classes.prefixed',
              "needs a class with scene_path 'cart' (evaluation cart metrics, viewer cart cloud)")
     for key, path in hc.legacy_scene_paths.items():
         _require(key in scene_keys, f'hit_classes.legacy_scene_paths.{key}', f'unknown scene path (expected one of {sorted(scene_keys)})')

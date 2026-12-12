@@ -17,9 +17,11 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from portal_core import LIDAR_DTYPE, RunWriter  # noqa: E402
 from portal_core.config import ConfigError, load_config  # noqa: E402
-from portal_core.truth import HitClasses, hit_prim_table, hits_name, load_hits, recorded_scene_paths  # noqa: E402
+from portal_core.truth import (HitClasses, hit_prim_table, hits_name, load_hits, recorded_scene_paths,  # noqa: E402
+                               recorded_sensor_ids, sensor_ids_from_instances)
 from sim.capture_plan import FLUSH_UPDATES, PassPlan, drive_pass  # noqa: E402
-from sim.lidar_returns import RaycastContext, ReturnProcessor  # noqa: E402
+from sim.lidar_returns import (BodyContext, RaycastContext, ReturnProcessor, body_occluder_ids,  # noqa: E402
+                               rtx_hidden_body_ids)
 
 # ---- frozen pre-P3 references -------------------------------------------------------------------------------------
 GS_LABEL = '<unmapped: 3DGS or non-prim>'
@@ -144,7 +146,9 @@ class ReturnProcessingEquivalence(unittest.TestCase):
         self.pose = {s: (rot[s], np.array([0.0, 0.79 * (1 - 2 * k), 0.34])) for k, s in enumerate(self.sides)}
 
     def run_both(self, *, replace: bool, cart: bool, noise: bool, with_obj: bool = True):
-        cap = dict(self.cap, lidar=dict(self.cap['lidar'], gs_returns='replace' if replace else 'keep', validation_scans=3))
+        # Pre-P3 reference = no LiDAR body visible to any LiDAR (all_lidar_bodies, the A9 fallback value).
+        cap = dict(self.cap, lidar=dict(self.cap['lidar'], gs_returns='replace' if replace else 'keep', validation_scans=3,
+                                        lidar_bodies='all_lidar_bodies'))
         lidar = dict(self.lidar, range_noise=self.lidar['range_noise'] if noise else None)
         seed = 42
         rc_old, rc_new = FakeRaycaster(), FakeRaycaster()
@@ -170,7 +174,8 @@ class ReturnProcessingEquivalence(unittest.TestCase):
         return gs
 
     def test_default_chain_replace_with_cart(self):
-        self.assertEqual(tuple(self.cap['lidar']['return_processing']), ('gs_returns', 'range_noise'))
+        self.assertEqual(tuple(self.cap['lidar']['return_processing']), ('gs_returns', 'lidar_bodies', 'range_noise'))
+        self.assertEqual(self.cap['lidar']['lidar_bodies'], 'only_self')
         self.assertEqual(self.cap['lidar']['validation_rays'], 2000)
         gs = self.run_both(replace=True, cart=True, noise=True)
         self.assertGreater(gs['replaced'], 0)
@@ -189,24 +194,157 @@ class ReturnProcessingEquivalence(unittest.TestCase):
         outputs = []
         for _ in range(2):
             proc = ReturnProcessor.from_config(cap['return_processing'], cap, lidar, seed=7, raycast=RaycastContext(
-                raycaster=FakeRaycaster(), sensor_pose=self.pose, cart_x=None, far_m=50.0))
+                raycaster=FakeRaycaster(), sensor_pose=self.pose, cart_x=None, far_m=50.0),
+                bodies=BodyContext(occluders=FakeOccluders(), sensor_pose=self.pose, far_m=50.0))
             pts, _ = proc(make_scan(1, 1_000_000_000), self.sides[0], STABLE_IDS)
             outputs.append((pts.tobytes(), proc.step('gs_returns').diagnostics()))
         self.assertEqual(outputs[0], outputs[1])
 
     def test_step_order_and_names_come_from_config(self):
-        cap, lidar = dict(self.cap['lidar'], gs_returns='keep'), self.lidar
-        proc = ReturnProcessor.from_config(['range_noise', 'gs_returns'], cap, lidar, seed=1, raycast=None)
-        self.assertEqual([s.name for s in proc.steps], ['range_noise', 'gs_returns'])
-        # gs_returns feeds manifest capture_diagnostics.gs_returns: never silently absent (review P3-1).
-        with self.assertRaisesRegex(ValueError, r"must include \['gs_returns'\]"):
+        cap, lidar = dict(self.cap['lidar'], gs_returns='keep', lidar_bodies='all_lidar_bodies'), self.lidar
+        proc = ReturnProcessor.from_config(['gs_returns', 'lidar_bodies'], cap, lidar, seed=1, raycast=None)
+        self.assertEqual([s.name for s in proc.steps], ['gs_returns', 'lidar_bodies'])
+        # Review A9-1: bodies before noise, after the 3DGS re-cast.
+        for order in (['gs_returns', 'range_noise', 'lidar_bodies'], ['range_noise', 'gs_returns', 'lidar_bodies'],
+                      ['lidar_bodies', 'gs_returns']):
+            with self.assertRaisesRegex(ValueError, 'must keep the order'):
+                ReturnProcessor.from_config(order, cap, lidar, seed=1, raycast=None)
+        # gs_returns / lidar_bodies feed manifest capture_diagnostics: never silently absent (review P3-1, A9).
+        with self.assertRaisesRegex(ValueError, r"must include \['gs_returns', 'lidar_bodies'\]"):
             ReturnProcessor.from_config(['range_noise'], cap, lidar, seed=1, raycast=None)
         with self.assertRaisesRegex(KeyError, 'not configured'):
-            ReturnProcessor.from_config(['gs_returns'], cap, lidar, seed=1, raycast=None).step('range_noise')
+            ReturnProcessor.from_config(['gs_returns', 'lidar_bodies'], cap, lidar, seed=1, raycast=None).step('range_noise')
         with self.assertRaisesRegex(ValueError, 'unknown return processing steps'):
             ReturnProcessor.from_config(['self_exclusion'], cap, lidar, seed=1, raycast=None)
         with self.assertRaisesRegex(ValueError, 'raycast context'):
-            ReturnProcessor.from_config(['gs_returns'], dict(cap, gs_returns='replace'), lidar, seed=1, raycast=None)
+            ReturnProcessor.from_config(['gs_returns', 'lidar_bodies'], dict(cap, gs_returns='replace'), lidar, seed=1, raycast=None)
+        with self.assertRaisesRegex(ValueError, 'body occluders'):
+            ReturnProcessor.from_config(['gs_returns', 'lidar_bodies'], dict(cap, lidar_bodies='only_self'), lidar, seed=1, raycast=None)
+
+
+OTHER_BODY = {'left': '/World/Portal/sensors/lidar_right/body', 'right': '/World/Portal/sensors/lidar_left/body'}
+BODY_RANGE = 1.6
+
+
+class FakeOccluders:
+    """Each side sees the other LiDAR's housing as a wall at BODY_RANGE m for rays pointing across the track."""
+
+    def __init__(self):
+        self.sides = []
+
+    def cast(self, side, origin, dirs, max_t):
+        self.sides.append(side)
+        across = dirs[:, 1] * (-1 if side == 'left' else 1) > 0.6
+        t = np.where(across, BODY_RANGE, -1.0)
+        nrm = np.tile([0.0, 1.0 if side == 'left' else -1.0, 0.0], (len(dirs), 1))
+        path = np.where(across, OTHER_BODY[side], '').astype(object)
+        return t, nrm, path
+
+    def summary(self):
+        return {s: dict(prims=[OTHER_BODY[s]], triangles=12) for s in OTHER_BODY}
+
+
+class LidarBodiesStep(unittest.TestCase):
+    """A9: only_self adds the other LiDARs' bodies where they are closer, touches nothing else, keeps RNG use."""
+
+    def setUp(self):
+        base = ReturnProcessingEquivalence()
+        base.setUp()
+        self.cap, self.lidar, self.pose, self.sides = base.cap, base.lidar, base.pose, base.sides
+
+    def chains(self, gs_mode: str):
+        procs = {}
+        for mode in ('all_lidar_bodies', 'only_self'):
+            cap = dict(self.cap['lidar'], gs_returns=gs_mode, lidar_bodies=mode)
+            raycast = RaycastContext(raycaster=FakeRaycaster(), sensor_pose=self.pose, cart_x=None, far_m=50.0) \
+                if gs_mode == 'replace' else None
+            bodies = BodyContext(occluders=FakeOccluders(), sensor_pose=self.pose, far_m=50.0) if mode == 'only_self' else None
+            procs[mode] = ReturnProcessor.from_config(cap['return_processing'], cap, self.lidar, seed=42, raycast=raycast, bodies=bodies)
+        return procs
+
+    def test_only_self_changes_only_closer_body_rays(self):
+        procs = self.chains('keep')                   # keep: no dropped rays, so both outputs align point by point
+        total = {s: 0 for s in self.sides}
+        for k in range(6):
+            side = self.sides[k % 2]
+            sc = make_scan(200 + k, ts_ns=1_000_000_000 + 100_000_000 * (k // 2))
+            (old, old_paths), (new, new_paths) = (procs[m](sc, side, STABLE_IDS) for m in ('all_lidar_bodies', 'only_self'))
+            self.assertEqual(len(old), len(new))
+            body = np.array([p == OTHER_BODY[side] + ' [raycast]' for p in new_paths])
+            self.assertTrue(body.any())
+            total[side] += int(body.sum())
+            same = ~body
+            self.assertEqual(new[same].tobytes(), old[same].tobytes())          # untouched rays and their noise identical
+            self.assertEqual(new_paths[same].tolist(), old_paths[same].tolist())
+            r = lambda p: np.sqrt(p['x'].astype(float) ** 2 + p['y'] ** 2 + p['z'] ** 2)  # noqa: E731
+            self.assertTrue(np.all(np.abs(r(new[body]) - BODY_RANGE) < 0.02))      # body range + device noise
+            self.assertTrue(np.all(r(old[body]) > BODY_RANGE - 0.02))              # only returns behind the body
+        diag = procs['only_self'].step('lidar_bodies').diagnostics()
+        self.assertEqual(diag['mode'], 'only_self')
+        self.assertEqual(diag['body_returns'], total)
+        self.assertEqual(procs['all_lidar_bodies'].step('lidar_bodies').diagnostics()['body_returns'], {})
+
+    def test_foreground_just_in_front_of_a_body_stays_foreground(self):
+        """Review A9-1 repro: a 1.5999 m return in front of a 1.6 m body must not be replaced (noise comes after bodies)."""
+        cap = dict(self.cap['lidar'], gs_returns='keep', lidar_bodies='only_self')
+        noisy = dict(self.lidar, range_noise=dict(self.lidar['range_noise'], sigma_near_m=0.05, sigma_far_m=0.05))
+        proc = ReturnProcessor.from_config(cap['return_processing'], cap, noisy, seed=3, raycast=None,
+                                           bodies=BodyContext(occluders=FakeOccluders(), sensor_pose=self.pose, far_m=50.0))
+        n = 400
+        # Left LiDAR (test pose): sensor -x maps to portal -y, i.e. azimuth 180 deg points across the track at the right body.
+        scan = dict(ts_ns=1_000_000_000, az=np.full(n, 180.0), el=np.zeros(n), r=np.r_[np.full(n // 2, BODY_RANGE - 1e-4), np.full(n // 2, 3.0)],
+                    intensity=np.ones(n, np.float32), ring=np.zeros(n, np.uint16), off_ns=np.arange(n, dtype=np.int64),
+                    obj=np.array([3] * n, dtype=object))
+        pts, paths = proc(scan, 'left', STABLE_IDS)
+        body = np.array([p.startswith(OTHER_BODY['left']) for p in paths])
+        order = np.argsort(pts['t'])
+        self.assertFalse(body[order][:n // 2].any())            # 1.5999 m foreground kept as the cart prim
+        self.assertTrue(body[order][n // 2:].all())             # 3 m returns behind the body replaced
+        self.assertEqual(paths[order][0], STABLE_IDS[3])
+
+    def test_body_restores_rays_without_mesh_hit(self):
+        procs = self.chains('replace')
+        sc = make_scan(300, 1_000_000_000)
+        (old, _), (new, new_paths) = (procs[m](sc, 'left', STABLE_IDS) for m in ('all_lidar_bodies', 'only_self'))
+        self.assertGreater(procs['all_lidar_bodies'].step('gs_returns').diagnostics()['dropped_no_mesh_hit'], 0)
+        self.assertGreaterEqual(len(new), len(old))
+        self.assertTrue(any(p.startswith(OTHER_BODY['left']) for p in new_paths))
+
+    def test_capture_cli_overrides(self):
+        from sim import capture
+        self.assertEqual(capture.config_overrides(capture.parse_args(['--empty', '--lidar-bodies', 'all_lidar_bodies'])),
+                         {'capture': {'pass': {'cart_present': False}, 'lidar': {'lidar_bodies': 'all_lidar_bodies'}}})
+        self.assertEqual(capture.config_overrides(capture.parse_args([])), {})
+        cfg = load_config(environ={}, overrides=capture.config_overrides(capture.parse_args(['--lidar-bodies', 'all_lidar_bodies'])))
+        self.assertEqual(cfg.capture.lidar.lidar_bodies, 'all_lidar_bodies')
+
+    def test_each_lidar_sees_other_lidars_never_itself(self):
+        ids = {'left': 'lidar_left', 'right': 'lidar_right'}
+        assembled = list(ids.values())
+        self.assertEqual(body_occluder_ids(ids, assembled, 'only_self'), {'left': ['lidar_right'], 'right': ['lidar_left']})
+        three = dict(ids, top='lidar_top')
+        for side, others in body_occluder_ids(three, list(three.values()), 'only_self').items():
+            self.assertNotIn(three[side], others)
+            self.assertEqual(len(others), 2)
+        self.assertEqual(body_occluder_ids(ids, assembled, 'all_lidar_bodies'), {'left': [], 'right': []})
+        with self.assertRaises(ValueError):
+            body_occluder_ids(ids, assembled, 'none')
+
+    def test_single_side_capture_uses_every_assembled_body(self):
+        """Review A9-2: capture.lidar.sides: [left] still hides and sees the right LiDAR, which stays assembled."""
+        instances = load_config(environ={}, overrides={'capture': {'lidar': {'sides': ['left']}}}).as_dict()['sensors']['instances']
+        assembled = [i['id'] for i in instances if i['type'] == 'lidar']
+        self.assertEqual(assembled, ['lidar_left', 'lidar_right'])
+        self.assertEqual(body_occluder_ids({'left': 'lidar_left'}, assembled, 'only_self'), {'left': ['lidar_right']})
+        self.assertEqual(body_occluder_ids({'left': 'lidar_left'}, assembled, 'all_lidar_bodies'), {'left': []})
+        self.assertEqual(rtx_hidden_body_ids(instances, ['rgb', 'thermal', 'acoustic'])[:2], ['lidar_left', 'lidar_right'])
+
+    def test_rtx_hides_all_lidar_bodies_and_unlisted_types(self):
+        instances = load_config(environ={}).as_dict()['sensors']['instances']
+        lidar = ['lidar_left', 'lidar_right']
+        self.assertEqual(rtx_hidden_body_ids(instances, ['rgb', 'thermal', 'acoustic']), lidar)
+        self.assertEqual(rtx_hidden_body_ids(instances, ['rgb']),
+                         lidar + ['thermal_left', 'thermal_right', 'acoustic_left', 'acoustic_right'])
 
 
 class PassPlanEquivalence(unittest.TestCase):
@@ -331,10 +469,22 @@ class TruthModule(unittest.TestCase):
 
     def setUp(self):
         config = load_config(environ={})
-        self.classes = HitClasses(config.hit_classes, config.as_dict()['scene']['paths'])
+        self.ids = sensor_ids_from_instances(config.as_dict()['sensors']['instances'])
+        self.classes = HitClasses(config.hit_classes, config.as_dict()['scene']['paths'], sensor_ids=self.ids)
 
     def test_hit_classes_reproduce_both_pre_p3_tables(self):
-        self.assertEqual([self.classes.label(p) for p in self.PATHS], [reference_class_of(p) for p in self.PATHS])
+        # A9 splits the LiDAR housings out of 'sensor housings'; pre-A9 recordings never contain LiDAR body hits.
+        lidar_housing = ('/World/Portal/sensors/lidar_left/', '/World/Portal/sensors/lidar_right/')
+        self.assertEqual([self.classes.label(p) for p in self.PATHS],
+                         ['LiDAR housings (placeholder boxes)' if p.startswith(lidar_housing) else reference_class_of(p)
+                          for p in self.PATHS])
+        # Review A9-4: placeholder housing box vs the OS0 asset model mesh.
+        for label, want in (('/World/Portal/sensors/lidar_right/body [raycast]', 'LiDAR housings (placeholder boxes)'),
+                            ('/World/Portal/sensors/lidar_right/body', 'LiDAR housings (placeholder boxes)'),
+                            ('/World/Portal/sensors/lidar_right/os0/os0_mesh [raycast]', 'LiDAR OS0 model meshes'),
+                            ('/World/Portal/sensors/lidar_right/bodyX', 'LiDAR OS0 model meshes'),
+                            ('/World/Portal/sensors/thermal_right/body', 'sensor housings')):
+            self.assertEqual(self.classes.label(label), want, label)
         self.assertEqual(self.classes.viewer_indices(self.PATHS).tolist(), [reference_hit_class(p) for p in self.PATHS])
         self.assertEqual(self.classes.palette, REFERENCE_VIEWER_CLASSES)
         self.assertEqual(self.classes.viewer_index_of_scene_path('cart'), 1)
@@ -342,7 +492,7 @@ class TruthModule(unittest.TestCase):
 
     def test_prefixes_follow_scene_paths(self):
         config = load_config(environ={}, overrides={'scene': {'paths': {'cart': '/World/Wagon', 'cart_component': '/World/Wagon/test'}}})
-        classes = HitClasses(config.hit_classes, config.as_dict()['scene']['paths'])
+        classes = HitClasses(config.hit_classes, config.as_dict()['scene']['paths'], sensor_ids=self.ids)
         self.assertEqual(classes.label('/World/Wagon/test/body'), 'cart')
         self.assertEqual(classes.label('/World/Cart/test/body'), 'other')
 
@@ -367,9 +517,49 @@ class TruthModule(unittest.TestCase):
             self.assertIn('legacy', recorded_scene_paths(legacy, renamed.hit_classes.legacy_scene_paths)[1])
             self.assertIn('manifest', recorded_scene_paths(wagon, renamed.hit_classes.legacy_scene_paths)[1])
             # The working tree's convention would have lost the cart in the legacy recording.
-            self.assertEqual(HitClasses(renamed.hit_classes, renamed.as_dict()['scene']['paths']).label('/World/Cart/test/body'), 'other')
+            self.assertEqual(HitClasses(renamed.hit_classes, renamed.as_dict()['scene']['paths'], sensor_ids=self.ids)
+                             .label('/World/Cart/test/body'), 'other')
             with self.assertRaisesRegex(KeyError, r"\['cart'\] not defined by"):
-                HitClasses(renamed.hit_classes, {k: v for k, v in recorded.items() if k != 'cart'})
+                HitClasses(renamed.hit_classes, {k: v for k, v in recorded.items() if k != 'cart'}, sensor_ids=self.ids)
+
+    def test_lidar_housing_class_uses_the_recorded_lidar_ids(self):
+        config = load_config(environ={})
+        with tempfile.TemporaryDirectory() as tmp:
+            writer = RunWriter(Path(tmp))
+            writer.write_hit_prims({'0': '/World/Portal/sensors/lidar_b/body [raycast]', '1': '/World/Portal/sensors/lidar_left/body',
+                                    '2': '/World/Portal/sensors/lidar_b2/body', '3': '/World/Portal/sensors/thermal_left/body'})
+            writer.finish(dict(streams={'lidar_a': dict(kind='lidar'), 'lidar_b': dict(kind='lidar')},
+                               calibration={'lidar_a': dict(frame_id='portal/lidar_a'), 'lidar_b': dict(frame_id='portal/lidar_b')}))
+            self.assertEqual(recorded_sensor_ids(writer.dir), {'lidar': ['lidar_a', 'lidar_b']})
+            classes = HitClasses.for_run(config.hit_classes, writer.dir)
+            self.assertEqual(classes.labels(hit_prim_table(writer.dir)).tolist(),
+                             ['LiDAR housings (placeholder boxes)', 'sensor housings', 'sensor housings', 'sensor housings'])
+            self.assertEqual(classes.viewer_indices(hit_prim_table(writer.dir)).tolist(), [4, 4, 4, 4])
+        with self.assertRaisesRegex(KeyError, 'need sensor instance ids'):
+            HitClasses(config.hit_classes, config.as_dict()['scene']['paths'])
+
+    def test_recordings_without_frame_ids_use_generic_classes(self):
+        """Review A9-3: older manifests without calibration frame_id evaluate without errors."""
+        config = load_config(environ={})
+        with tempfile.TemporaryDirectory() as tmp:
+            writer = RunWriter(Path(tmp))
+            writer.write_hit_prims({'0': '/World/Portal/sensors/lidar_right/body', '1': '/World/Cart/test/x'})
+            writer.finish(dict(streams={'lidar_left': dict(kind='lidar')}, calibration={'lidar_left': dict(sensor_to_portal=np.eye(4).tolist())}))
+            self.assertEqual(recorded_sensor_ids(writer.dir), {})
+            classes = HitClasses.for_run(config.hit_classes, writer.dir)
+            self.assertEqual(classes.labels(hit_prim_table(writer.dir)).tolist(), ['sensor housings', 'cart'])
+            bare = RunWriter(Path(tmp))
+            bare.write_hit_prims({'0': '/World/Cart/test/x'})
+            bare.finish(dict())                                   # neither streams nor calibration
+            self.assertEqual(HitClasses.for_run(config.hit_classes, bare.dir).label('/World/Cart/test/x'), 'cart')
+
+    def test_m1_body_visibility_wording_follows_mode(self):
+        from evaluation.m1_lidar import body_visibility_line
+        own = body_visibility_line(dict(mode='only_self', body_returns={'left': 3}))
+        self.assertIn('never its own', own); self.assertIn('placeholder boxes', own); self.assertIn('OS0 model', own)
+        legacy = body_visibility_line(dict(mode='all_lidar_bodies', body_returns={}))
+        self.assertIn('no LiDAR housing or OS0 model is visible', legacy)
+        self.assertNotIn('sees the other', legacy)
 
     def test_hits_file_name_is_shared_by_writer_and_readers(self):
         for t in (0.0, 1.0, 1.1, 7.6000000001, 123.4567894):
@@ -406,6 +596,18 @@ class CaptureConfigValidation(unittest.TestCase):
         # Review P3-1: the gs_returns setting must be applied and recorded.
         self.expect({'capture': {'lidar': {'return_processing': ['range_noise']}}},
                     r'capture\.lidar\.return_processing: must include gs_returns')
+        # A9: the body step is always configured, after gs_returns; only non-LiDAR types in other_sensor_bodies.
+        self.expect({'capture': {'lidar': {'return_processing': ['gs_returns', 'range_noise']}}},
+                    r'capture\.lidar\.return_processing: must include lidar_bodies')
+        self.expect({'capture': {'lidar': {'return_processing': ['lidar_bodies', 'gs_returns', 'range_noise']}}},
+                    r'lidar_bodies after gs_returns and before range_noise')
+        self.expect({'capture': {'lidar': {'return_processing': ['gs_returns', 'range_noise', 'lidar_bodies']}}},
+                    r'capture\.lidar\.return_processing: steps must keep the order')
+        self.expect({'hit_classes': {'prefixed': [{'label': 'cart', 'scene_path': 'cart', 'viewer': 'cart', 'sensor_child': 'body'}]}},
+                    r'hit_classes\.prefixed\.0\.sensor_child: needs sensor_type')
+        self.expect({'capture': {'lidar': {'lidar_bodies': 'none'}}}, r'capture\.lidar\.lidar_bodies')
+        self.expect({'capture': {'lidar': {'other_sensor_bodies': ['lidar']}}}, r'capture\.lidar\.other_sensor_bodies')
+        self.expect({'capture': {'lidar': {'other_sensor_bodies': ['rgb', 'rgb']}}}, r'other_sensor_bodies: duplicate type')
         # Review P3-2: cart metrics need a cart class; old recordings need every prefix in the legacy convention.
         self.expect({'hit_classes': {'prefixed': [{'label': 'rails', 'scene_path': 'rails', 'viewer': 'rail proxy'}]}},
                     r"hit_classes\.prefixed: needs a class with scene_path 'cart'")

@@ -4,6 +4,8 @@ RTX LiDAR returns from the 3DGS particle field jitter by centimetres to decimetr
 hidden from the LiDAR alone. Capture (sim/lidar_returns.py gs_returns step) keeps RTX returns from meshes and re-casts the rays that hit the 3DGS
 against: static meshes (room proxy, rails, portal, housings; world frame) and the cart (cart frame, translated by
 the planned cart x at each ray's own time). Needs Isaac Sim (pxr, warp).
+BodyOccluders (audit A9): per LiDAR, the housings and os0 meshes of the other LiDARs, which RTX cannot show to one
+LiDAR while hiding them from another; the lidar_bodies return step casts every ray against them.
 """
 from __future__ import annotations
 
@@ -42,15 +44,19 @@ def _triangles(prim, xform: np.ndarray) -> np.ndarray:
     return ((np.c_[flat, np.ones(len(flat))] @ xform)[:, :3]).reshape(-1, 3, 3)
 
 
-def collect(stage, roots: list[str], to_frame: np.ndarray | None = None) -> tuple[np.ndarray, list[str], np.ndarray]:
-    """Visible Mesh/Cube Gprims under roots -> triangles (T,3,3), prim path table, per-triangle path index."""
+def collect(stage, roots: list[str], to_frame: np.ndarray | None = None, *,
+            include_invisible: bool = False) -> tuple[np.ndarray, list[str], np.ndarray]:
+    """Visible (or, with include_invisible, all) Mesh/Cube Gprims under roots -> triangles (T,3,3), prim path table,
+    per-triangle path index."""
     tris, paths, owner = [], [], []
     for root in roots:
         r = stage.GetPrimAtPath(root)
         if not r.IsValid():
             continue
         for prim in Usd.PrimRange(r):
-            if not prim.IsA(UsdGeom.Gprim) or UsdGeom.Imageable(prim).ComputeVisibility() == UsdGeom.Tokens.invisible:
+            if not prim.IsA(UsdGeom.Gprim):
+                continue
+            if not include_invisible and UsdGeom.Imageable(prim).ComputeVisibility() == UsdGeom.Tokens.invisible:
                 continue
             m = np.asarray(UsdGeom.Xformable(prim).ComputeLocalToWorldTransform(Usd.TimeCode.Default()), float)
             if to_frame is not None:
@@ -129,3 +135,26 @@ class SceneRaycaster:
             cp = np.array(self.cart_paths, dtype=object)
             path[better] = cp[self.cart_owner[fc[better]]]
         return rng, nrm, path
+
+
+class BodyOccluders:
+    """Per LiDAR side: sensor bodies (housing + os0 mesh) hidden from RTX that this LiDAR must still see (portal frame)."""
+
+    def __init__(self, stage, roots_by_side: dict[str, list[str]], device: str):
+        self.device = device
+        self.meshes, self.paths, self.owner, self.roots = {}, {}, {}, dict(roots_by_side)
+        for side, roots in roots_by_side.items():
+            tris, self.paths[side], self.owner[side] = collect(stage, roots, include_invisible=True)
+            self.meshes[side] = _Mesh(tris, device)
+
+    def summary(self) -> dict:
+        return {side: dict(roots=self.roots[side], prims=self.paths[side], triangles=self.meshes[side].n) for side in self.meshes}
+
+    def cast(self, side: str, origin: np.ndarray, dirs: np.ndarray, max_t: float):
+        """Closest body hit per ray for that LiDAR. Returns range (-1 = no hit), unit normal, prim path ('' = no hit)."""
+        o = np.broadcast_to(origin, dirs.shape)
+        t, f, nrm = self.meshes[side].cast(o, dirs, max_t, self.device)
+        path = np.full(len(t), '', dtype=object)
+        hit = f >= 0
+        path[hit] = np.array(self.paths[side], dtype=object)[self.owner[side][f[hit]]]
+        return t, nrm, path

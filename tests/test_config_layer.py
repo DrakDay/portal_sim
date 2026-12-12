@@ -364,7 +364,8 @@ class OfflineProcessingTests(unittest.TestCase):
                 writer.finish(dict(
                     streams={stream: dict(kind='lidar')}, devices={stream: dict(device, rings_without_returns=[])},
                     capture_diagnostics=dict(wall_time_s=1, sim_time_s=1, realtime_factor=1, **{
-                        stream: dict(scans_dropped_warmup_or_boundary=0, times_monotonic=True, empty_outputs=0)}),
+                        stream: dict(scans_dropped_warmup_or_boundary=0, times_monotonic=True, empty_outputs=0)},
+                        lidar_bodies=dict(mode='only_self', body_returns={'left': 3}, occluders={}, note='placeholder boxes')),
                     calibration={stream: dict(sensor_to_portal=np.eye(4).tolist())}))
             inputs = {p: p.read_bytes() for p in read_root.rglob('*') if p.is_file()}
             for override, count in ((False, 1), (True, 2)):
@@ -392,6 +393,11 @@ class OfflineProcessingTests(unittest.TestCase):
                     pointcloud_view.main()
             report = json.loads((out / 'pass_0002/evaluation_m1/report.json').read_text(encoding='utf-8'))
             self.assertEqual(report['rings_and_classes'][stream]['profile_rings'], 32)
+            self.assertEqual(report['capture']['body_visibility']['body_returns'], {'left': 3})
+            markdown = (out / 'pass_0002/evaluation_m1/report.md').read_text(encoding='utf-8')
+            self.assertIn('LiDAR bodies: only_self', markdown)
+            self.assertIn('placeholder boxes', markdown)
+            self.assertIn('OS0 model', markdown)
             html = (out / 'pass_0002/viewer_hw/pointcloud.html').read_text(encoding='utf-8')
             self.assertIn('"lidar_config_override": true', html)
             self.assertIn('"channels": "config_override"', html)
