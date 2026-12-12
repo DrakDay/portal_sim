@@ -1,0 +1,33 @@
+# Rail Cart Inspection Portal | Shared instructions
+
+Claude Code and Codex use this file as their common project workflow. Claude Code can import it through the root CLAUDE.md. Codex reads it directly. Do not import CLAUDE.md from here. All paths below are relative to the repository root.
+
+## Start a task
+
+1. Read [Project specification](docs/PROJECT_SPEC.md) for scope, measured geometry, environment and constraints.
+2. Read [Project state](docs/FUSION_STATE.md) for verified work, gaps and the next checkpoint.
+3. Read the relevant sections of [Architecture](docs/SENSOR_FUSION.md) for design, interfaces, experiments and acceptance criteria. Review all three documents before implementing changes across modules.
+4. Before adding code or directories, check [Repository structure](docs/PROJECT_STRUCTURE.md) for where each stage's code lives and which layers may import Isaac Sim or read truth.
+5. Inspect the current working tree, relevant YAML, scripts and assets. Reconcile the handoff with actual files. Preserve unrelated changes. A plan, a prior model's summary or a preview alone cannot establish that a feature works.
+
+## Work within the current request
+
+- Follow the user's latest scope. For documentation-only or review tasks, do not regenerate assets or launch simulations.
+- Preserve the V4 Single Pass decision, cleaned 3DGS background, one editable mesh cart and seven configured instruments. Keep the presentation view separate. Use the specification for all details.
+- Confirm local runtime access before claiming Isaac Sim or GPU results. Follow the PowerShell and reproducibility rules in the specification. Keep original scan data intact.
+- For visual changes inspect actual renders when available. For unavailable checks report what remains unverified. Distinguish synthetic fixtures, replay, simulation and hardware results.
+
+## Maintain one shared record
+
+| Change | Edit |
+|---|---|
+| Project scope, lasting constraints or confirmed hardware decisions | docs/PROJECT_SPEC.md |
+| Architecture, interfaces, experiment design or acceptance criteria | docs/SENSOR_FUSION.md |
+| Repository layout, module boundaries, stage order and version-control policy | docs/PROJECT_STRUCTURE.md |
+| Implementation status, evidence, blockers and next action | docs/FUSION_STATE.md |
+| Shared workflow or document routing | AGENTS.md |
+| Claude-specific compatibility only | CLAUDE.md |
+
+Update only affected documents. After development, refresh the handoff with changed paths, observed results and a concrete next step. For read-only tasks, report findings without editing. Before writing a handoff, recheck the current file and preserve newer entries. Record unresolved conflicts rather than silently changing measurements or promoting plans to completed work.
+
+Both tools must access the same current files. Separate clones and branches require the relevant code, configuration and documentation changes to be transferred together. Do not rely on private chat memory. Do not commit, push or publish unless requested.

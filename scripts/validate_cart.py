@@ -1,0 +1,174 @@
+"""Offline matched-camera reference/mesh renders. Never used by production simulation."""
+from pathlib import Path
+import argparse
+import json
+import time
+import hashlib
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+ap = argparse.ArgumentParser()
+ap.add_argument('--scene', default='assets/portal_scene.usd')
+ap.add_argument('--output', default='preview/comparison')
+ap.add_argument('--views', nargs='*')
+args = ap.parse_args()
+from isaacsim import SimulationApp
+app = SimulationApp({'headless': True})
+import numpy as np
+import yaml
+from PIL import Image, ImageDraw
+from pxr import Usd, UsdGeom, UsdLux, Sdf, Gf, Vt
+import omni.usd
+import omni.replicator.core as rep
+import presentation
+
+def debris_mask(pos, cart, rule):
+    """Reference splats that cannot belong to the cart, from the configured cart envelope only."""
+    w = cart['wheel']
+    r_max = max(p[1] for p in cart['reconstruction']['wheel_profile']) * w['tread_radius']
+    flange_bottom = w['tread_radius'] - r_max
+    below = pos[:, 2] < flange_bottom - rule['below_flange_tolerance']
+    in_wheel = np.zeros(len(pos), bool)
+    half = w['width'] / 2 + w['flange_thickness'] + rule['wheel_tolerance']
+    for xa in cart['axle']['x']:
+        for sgn in (1, -1):
+            radial = np.hypot(pos[:, 0] - xa, pos[:, 2] - w['tread_radius'])
+            in_wheel |= (np.abs(pos[:, 1] - sgn * w['center_y']) <= half) & (radial <= r_max + rule['wheel_tolerance'])
+    low = (pos[:, 2] < cart['bolster']['web_z'][0] - rule['low_zone_tolerance']) & ~in_wheel
+    return below, low & ~below
+
+def run():
+    cfg = yaml.safe_load((ROOT/'config/cart_validation.yaml').read_text(encoding='utf-8'))
+    pc = yaml.safe_load((ROOT/'config/presentation.yaml').read_text(encoding='utf-8'))
+    portal = yaml.safe_load((ROOT/'config/portal.yaml').read_text(encoding='utf-8'))
+    out = ROOT/args.output
+    out.mkdir(parents=True, exist_ok=True)
+    source = Usd.Stage.Open(str(ROOT/args.scene))
+    flat = source.Flatten()
+    omni.usd.get_context().new_stage()
+    stage = omni.usd.get_context().get_stage()
+    UsdGeom.SetStageUpAxis(stage, 'Z')
+    UsdGeom.SetStageMetersPerUnit(stage, 1)
+    UsdGeom.Xform.Define(stage, '/World')
+    Sdf.CopySpec(flat, '/World/Cart/test', stage.GetRootLayer(), '/World/Mesh')
+    UsdGeom.Imageable(stage.GetPrimAtPath('/World/Mesh')).MakeVisible()
+    ref = UsdGeom.Xform.Define(stage, '/World/Reference')
+    ref.GetPrim().GetReferences().AddReference(str(ROOT/'assets/lab/projectroom_gs_cart_only.usdc'))
+    debris = {'enabled': False}
+    rule = cfg.get('reference_debris', {})
+    if rule.get('enabled'):
+        cart = yaml.safe_load((ROOT/'config/cart_model.yaml').read_text(encoding='utf-8'))
+        splats = stage.GetPrimAtPath('/World/Reference/Splats')
+        pos = np.asarray(splats.GetAttribute('positions').Get(), float)
+        below, low = debris_mask(pos, cart, rule)
+        opacity = np.asarray(splats.GetAttribute('opacities').Get(), np.float32).copy()
+        opacity[below | low] = 0          # session-layer override; source file untouched
+        splats.GetAttribute('opacities').Set(Vt.FloatArray.FromNumpy(opacity))
+        debris = {'enabled': True, 'rule': rule, 'total_splats': int(len(pos)),
+                  'removed_below_flange': int(below.sum()), 'removed_low_outside_wheels': int(low.sum())}
+        print('reference debris removed:', debris, flush=True)
+    Sdf.CopySpec(flat, '/World/Lights', stage.GetRootLayer(), '/World/Lights')
+    cam = UsdGeom.Camera.Define(stage, '/World/Camera')
+    cam.AddTransformOp()
+    w,h = cfg['resolution']
+    ha = cfg['horizontal_aperture_mm']
+    cam.CreateHorizontalApertureAttr(ha)
+    cam.CreateVerticalApertureAttr(ha*h/w)
+    cam.CreateClippingRangeAttr(Gf.Vec2f(*cfg['clipping_range']))
+    views = dict(cfg['views'])
+    for name,p in pc['presets'].items():
+        views['presentation_'+name] = dict(eye=p['eye'],target=p['target'],focal_mm=p['focal_mm'])
+    sensor = source.GetPrimAtPath('/World/Portal/sensors/rgb_top/camera')
+    views['rgb_top'] = {'matrix': np.asarray(UsdGeom.Xformable(sensor).ComputeLocalToWorldTransform(Usd.TimeCode.Default())).tolist(),
+                        'focal_mm': UsdGeom.Camera(sensor).GetFocalLengthAttr().Get()}
+    if args.views:
+        views = {k:views[k] for k in args.views}
+    for _ in range(60): app.update()
+    rp = rep.create.render_product('/World/Camera', (w,h))
+    annot = rep.AnnotatorRegistry.get_annotator('rgb')
+    annot.attach(rp)
+    depth = rep.AnnotatorRegistry.get_annotator('distance_to_image_plane')
+    depth.attach(rp)
+    for _ in range(10): app.update()
+    result = {'scene':args.scene,'scene_sha256':hashlib.sha256((ROOT/args.scene).read_bytes()).hexdigest(),
+              'config':cfg,'method':('foreground = finite distance_to_image_plane per render' if cfg['mask_source']=='depth'
+                                     else 'difference from matched empty-stage render > configured threshold')+'; union foreground metrics; '
+                       +('reference GS debris (below flange / low zone outside wheels) hidden via opacity override' if debris['enabled'] else 'raw GS includes selection debris'),
+              'reference_debris':debris,
+              'sensor_capture':'none; static offline renders', 'views':{}}
+    start = time.perf_counter()
+    for name,v in views.items():
+        mat = Gf.Matrix4d(*np.array(v['matrix']).reshape(-1).tolist()) if 'matrix' in v else presentation.look_at_matrix(v['eye'],v['target'])
+        cam.GetOrderedXformOps()[0].Set(mat)
+        focal = v.get('focal_mm', cfg['focal_mm'])
+        cam.GetFocalLengthAttr().Set(focal)
+        for path in ('/World/Reference','/World/Mesh'):
+            UsdGeom.Imageable(stage.GetPrimAtPath(path)).GetVisibilityAttr().Set('invisible')
+        for _ in range(8): rep.orchestrator.step(rt_subframes=1)
+        bg=np.asarray(annot.get_data())[...,:3].astype(np.int16)
+        imgs = []; depths = []
+        for mode in ('reference','mesh'):
+            for path,visible in (('/World/Reference',mode=='reference'),('/World/Mesh',mode=='mesh')):
+                UsdGeom.Imageable(stage.GetPrimAtPath(path)).GetVisibilityAttr().Set('inherited' if visible else 'invisible')
+            for _ in range(cfg['warmup_frames']):
+                rep.orchestrator.step(rt_subframes=1)
+            rep.orchestrator.step(rt_subframes=cfg['subframes'])
+            img=np.asarray(annot.get_data())[...,:3].astype(np.uint8)
+            dz=np.asarray(depth.get_data(),float)
+            Image.fromarray(img).save(out/f'{name}_{mode}.png')
+            imgs.append(img); depths.append(np.isfinite(dz)&(dz>0)&(dz<cfg['clipping_range'][1]))
+        a,b=imgs
+        if cfg['mask_source']=='depth':      # geometry coverage; independent of lighting and background colour
+            ma,mb=depths
+        else:
+            ma=np.abs(a.astype(np.int16)-bg).max(2)>cfg['mask_threshold']
+            mb=np.abs(b.astype(np.int16)-bg).max(2)>cfg['mask_threshold']
+        Image.fromarray((ma*255).astype('uint8')).save(out/f'{name}_reference_mask.png')
+        Image.fromarray((mb*255).astype('uint8')).save(out/f'{name}_mesh_mask.png')
+        union=ma|mb; inter=ma&mb
+        diff=np.abs(a.astype(float)-b.astype(float))
+        mse=float(np.mean((a[union].astype(float)-b[union].astype(float))**2)) if union.any() else None
+        metrics={'iou':float(inter.sum()/max(1,union.sum())), 'mae_union':float(diff[union].mean()) if union.any() else None,
+                 'psnr_union':float(10*np.log10(255**2/max(mse,1e-12))) if mse is not None else None,
+                 'reference_pixels':int(ma.sum()),'mesh_pixels':int(mb.sum()),'held_out':v.get('held_out',False)}
+        try:
+            from scipy.ndimage import binary_erosion, distance_transform_edt
+            ca=ma^binary_erosion(ma); cb=mb^binary_erosion(mb)
+            metrics['contour_error_px']=float((distance_transform_edt(~ca)[cb].mean()+distance_transform_edt(~cb)[ca].mean())/2)
+            from scipy.ndimage import gaussian_filter
+            af=a.astype(float); bf=b.astype(float)
+            mu_a=gaussian_filter(af,(1.5,1.5,0)); mu_b=gaussian_filter(bf,(1.5,1.5,0))
+            va=gaussian_filter(af*af,(1.5,1.5,0))-mu_a*mu_a
+            vb=gaussian_filter(bf*bf,(1.5,1.5,0))-mu_b*mu_b
+            cov=gaussian_filter(af*bf,(1.5,1.5,0))-mu_a*mu_b
+            ss=((2*mu_a*mu_b+6.5025)*(2*cov+58.5225))/((mu_a**2+mu_b**2+6.5025)*(va+vb+58.5225))
+            metrics['ssim_union']=float(ss[union].mean())
+        except ImportError as e:
+            metrics['optional_metrics_unavailable']=str(e)
+        sil=np.zeros_like(a); sil[inter]=[220,220,220]; sil[ma&~mb]=[255,70,70]; sil[mb&~ma]=[40,180,255]
+        canvas=Image.new('RGB',(w*2,h*2+40))
+        for im,xy in zip([a,b,np.clip(diff*3,0,255).astype('uint8'),sil],[(0,40),(w,40),(0,h+40),(w,h+40)]):
+            canvas.paste(Image.fromarray(im),xy)
+        ImageDraw.Draw(canvas).text((10,10),f'{name} | GS / mesh | 3x difference / silhouette | IoU {metrics["iou"]:.3f}',fill='white')
+        canvas.save(out/f'{name}_comparison.png')
+        result['views'][name]={'metrics':metrics,'camera_to_world_row_matrix':np.asarray(mat).tolist(),
+                               'K':[[w*focal/ha,0,w/2],[0,w*focal/ha,h/2],[0,0,1]],'resolution':[w,h],
+                               'cart_position':[0,0,0], 'focal_mm':focal}
+        print(name,metrics,flush=True)
+        (out/'metrics.json').write_text(json.dumps(result,indent=2))
+    result['mean_iou']=float(np.mean([v['metrics']['iou'] for v in result['views'].values()]))
+    result['elapsed_s']=time.perf_counter()-start
+    (out/'metrics.json').write_text(json.dumps(result,indent=2))
+    annot.detach(); rp.destroy()
+    print('Seven sensor streams: NOT CAPTURED. Static offline comparison only.',flush=True)
+
+status=0
+try:
+    run()
+except Exception:
+    import traceback
+    traceback.print_exc()
+    sys.stdout.flush()
+    status=1
+finally:
+    app.close(exit_code=status)

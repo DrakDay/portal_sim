@@ -1,10 +1,10 @@
 # Rail Cart Inspection Portal | Viewer and Fusion Lab architecture
 
-Revision 3 · 2026-12-11 · Seven instruments, four modalities, file-backed acquisition and interactive analysis
+Revision 5 · 2026-12-11 · Seven instruments, four modalities, file-backed acquisition and interactive analysis
 
 ## 1. Project contract
 
-Read the repository CLAUDE.md and docs/FUSION_STATE.md before working. This design supersedes the earlier generic fusion brief. Follow the latest user decisions and preserve the existing scene. Treat the pipeline below as planned until a run or test proves otherwise. Implement only the requested stage.
+Shared workflow lives in [AGENTS.md](../AGENTS.md). Use [PROJECT_SPEC.md](PROJECT_SPEC.md) for requirements and [FUSION_STATE.md](FUSION_STATE.md) for implementation evidence. The V4 Single Pass design remains in force. Follow the latest user decisions and preserve the existing scene. Treat the pipeline below as planned until a run or test proves otherwise. Implement only the requested stage.
 
 The goal is to identify which component of a moving cart exhibits an anomaly, when it was observed and which measurements support it. Use the same data readers and fusion algorithms for simulated runs and future lab recordings. Keep Isaac Sim imports inside generation and capture code.
 
@@ -21,14 +21,15 @@ The presentation camera is for demonstrations only. The two LiDARs provide measu
 
 ```mermaid
 flowchart TD
-    C[Measured configuration and pass plan] --> D[Display pass]
-    C --> T[Test pass]
-    D --> R[Overhead RGB]
-    D --> P[Presentation view]
-    T --> L[Left and right LiDAR]
-    T --> H[Temperature synthesis]
-    T --> A[Waveform synthesis]
-    T --> G[Restricted evaluation truth]
+    C[Measured rig and seed] --> S0[Single Pass USD stage]
+    BG[Static 3DGS lab] --> S0
+    MC[One segmented mesh cart] --> S0
+    S0 --> R[Overhead RGB]
+    S0 --> P[Presentation view]
+    S0 --> L[Left and right LiDAR]
+    S0 --> H[Thermal synthesis]
+    S0 --> A[Waveform synthesis]
+    S0 --> G[Restricted evaluation truth]
     R --> B[Seven recorded streams]
     L --> B
     H --> B
@@ -57,13 +58,42 @@ flowchart TD
 - Compute swept cart geometry over its usable path with configurable tolerances. Report minimum signed clearance, closest cart surface distance, occluded area, observable components and blind zones per instrument. Separate nominal results from tolerance-qualified results until tolerances are approved.
 - Verify overhead coverage across the configured lens-body sweep. Check the project target of 1.10 m across and 0.73 m along the track at roof height. For opposing LiDARs, check valid point coverage by side, elevation ring and distance. Record the limits of simulated crosstalk. Check thermal focus and field coverage. Include the upstream acoustic brackets in collision checks.
 
-### Two passes, one trajectory
+### Single Pass acquisition
 
-1. Persist a pass plan with seed, speed, initial position, time grid, scenario settings and configuration hashes. Use the existing /World/Cart parent and /World render_pass variants. Warm up before establishing each acquisition origin.
-2. Run display with the splat cart and room. Wait for display_cart to appear before saving RGB. Keep /World/Presentation/camera separate from rgb_top. Do not use the overlay variant for acquisition.
-3. Run test separately with mesh cart, portal and simplified room. Record both LiDAR streams, thermal synthesis inputs and moving acoustic sources. Use separate scans or processes. Avoid per-frame variant changes.
-4. Match the runs by pass ID, plan hash and local simulation time. Verify shared trajectory samples before combining outputs. Report frame gaps and differences between mesh and splat silhouettes. Reject mismatched passes. Do not silently interpolate across reset boundaries.
-5. Track the observed project-specific 6.2 issues in FUSION_STATE.md. Record actual sensor rates, time ranges, invalid frames and anomalies in each run summary.
+One run_id covers one complete traversal in one Isaac Sim process, stage and continuous simulation timeline. Keep the existing pass_id for the physical crossing. One traversal can require several render products, sensor ticks and GPU operations. Never rerender the traversal to acquire another modality.
+
+1. Compose the cleaned, registered stationary lab from assets/lab/projectroom_gs_cart_removed.usdc and the measured mesh rig. Mount only the articulated-by-part mesh under /World/Cart. Keep the cart-only splat outside the production stage. Preserve existing transforms, IDs and source assets. Avoid overlapping full-room meshes or duplicate splat copies of the rails, portal and retired instruments.
+2. Bind RGB, both scanners, both thermal label cameras, microphone source transforms and the separate presentation camera. Hold the cart at its start pose while the background settles. Inspect stable frames, expected visible geometry and valid writer output. Discard warm-up samples and scans spanning the boundary. Establish a common time origin without rewinding.
+3. Advance the stage from one owner. Compute cart pose once per simulation step. Stamp each observation at acquisition rather than receipt. Keep scan bounds and per-return times. Sample source transforms for audio interpolation. Log every sequence gap and never substitute a frame from another run.
+4. Record enough intermediate data to synthesize thermal and acoustic signals asynchronously without loading the scene again. Keep masks and ideal trajectories in generation-only storage. The Viewer distinguishes pending, synthesized, missing and observed streams. Close the manifest after workers flush or mark the run incomplete.
+5. Use the same recording for live previews, replay and Fusion Lab comparisons. Different speeds, seeds or physically changed defects are distinct experiments. Diagnostic stills and controlled validation runs never supply missing production samples.
+
+### Visual matching protocol
+
+The visual target is the photographed cart as represented by its original 3DGS, including the open frame and material cues. A mesh can closely match selected views. Missing surfaces, view-dependent highlights and reconstruction artifacts prevent a guaranteed pixel match from every angle.
+
+| Step | Work | Evidence |
+|---|---|---|
+| Reference | Preserve assets/lab/projectroom_gs_cart_only.usdc, source photos when available and ReferenceCameras. Save reference stills offline with camera transforms, lens, exposure and cart pose | Matched reference set plus held-out viewpoints |
+| Shape | Replace solid side panels with open triangular trusses. Fit wheel flanges, tread, hubs, bearings, axles, crossbeam and electronics enclosure. Keep axle and side IDs stable | Measured dimensional residuals, aperture silhouettes and per-part registration |
+| Appearance | Unwrap UVs per part. Project visible, unoccluded reference colors from multiple views, blend seams and remove baked highlights. Tune base color, metallic response, roughness and normals separately | Close-ups of red wheels, dark tread and metal under matched lighting |
+| Review | Compare top, both sides, front and rear oblique views and presentation close-ups at matched poses. Include a held-out view and a moving playback | Side-by-side images, masked error maps, edge alignment, temporal flicker review and a list of unresolved differences |
+
+Compute silhouette IoU per view as intersection area divided by union area. Report the worst view and mean. Compare to the historical 0.88 only with matching masks, cameras and cropping. On valid shared foreground, report mean absolute RGB error in a specified common color space. Show holes and geometric misses separately. Treat unknown surfaces and missing dark tread in the scan as uncertain. Prioritize measured dimensions over agreement with artifacts. Keep visual textures separate from simulated temperature, acoustic and LiDAR response parameters. No numerical acceptance threshold has been approved. Since 2026-12-11 the foreground of each render is its finite distance_to_image_plane (config/cart_validation.yaml mask_source: depth), not the difference from an empty render, whose background is the dome colour and changes with lighting. Reference splats that the configured cart envelope cannot contain (below the flange bottom, or below the bolster web outside the wheel solids) are hidden by a session-layer opacity override; the count is recorded in metrics.json. Numbers from the earlier difference masks with raw GS debris are not comparable.
+
+### Background and performance checks
+
+- Inspect the lab without the cart at its original parked location. Remove residual tread, floating points, old sensors and duplicated edges in a derived asset. Preserve the original registration and hash every edit recipe.
+- Compare each scanner against a controlled background-disabled diagnostic using the same static poses. Classify expected wall returns separately from ghost points in the track corridor. Check nearest surface distances, per-ring coverage, occlusion and cart-hit loss. Inspect thermal masks for invalid background classes. Do not assume device-specific visibility filtering.
+- If contamination persists, trim the offending region or replace only that region with measured geometry. Repeat the check. Mark affected outputs unvalidated until resolved. Post-filtering cannot recover returns lost to occlusion.
+- On the RTX 5080 16 GB, benchmark warm-up separately from steady operation. Report wall time per traversal, simulated time divided by wall time, peak VRAM, actual sensor rates, lost frames and p95 preview latency. Compare only like-for-like captures. No speedup is assumed.
+
+| Proposed profile | Overhead RGB | Presentation | Other channels |
+|---|---|---|---|
+| Live Viewer | 1080p at 30 Hz | One active preset at 720p, 15 Hz | Both scanners at configured rates, thermal preview up to 15 Hz, asynchronous audio |
+| Dataset | 3840 × 2160 at 30 Hz | Optional | Configured full rates, loss accounting, deferred audio from recorded source samples |
+
+Treat these as initial settings. Resolve calibration at the actual image dimensions. Reduce preview load first. Record any changes in capture resolution or cadence. Never silently alter the dataset profile to meet a display frame budget.
 
 ### Signal models
 
@@ -74,7 +104,7 @@ flowchart TD
 | Acoustic | Placeholder 64 microphones per side, 200 kHz. Generate delayed and attenuated signals plus noise using moving sources | Store float32 Pa. Use spherical propagation delays for near-field delay-and-sum. Test direct path first. Report reflections only when modeled |
 | RGB | Overhead 3840 × 2160 at 30 Hz, nominal 90° horizontal field | Check orientation, black frames, blur and cart visibility. Record ideal optics assumptions |
 
-The acoustic system is passive. Never estimate range by an assumed transmitted pulse. The current splat appearance does not automatically reflect mesh edits. Mark affected RGB defect evidence unavailable until a corresponding visual change is implemented.
+The acoustic system is passive. A structural defect edits the shared mesh once. Verify that its visible silhouette, eligible LiDAR returns, semantic masks and attached sources reflect the same change. A temperature-only or audio-only anomaly does not imply a visible defect.
 
 ## 4. Recording and timing
 
@@ -82,7 +112,7 @@ Keep the existing runs/pass_XXXX/ layout. All acquisition times use float64 simu
 
 | Relative path | Contents |
 |---|---|
-| manifest.json | Seed, speed, defect settings, geometry, sensor profiles, version, config hashes, clock origins, pass mapping and capture diagnostics |
+| manifest.json | Seed, speed, defect settings, geometry, sensor profiles, version, config hashes, clock origins, single-pass scene mode, background and mesh hashes, active profile, warm-up bounds and capture diagnostics |
 | rgb/ | PNG by simulation time |
 | lidar_left/, lidar_right/ | NPY points with x, y, z, intensity, ring, t. Document coordinate frame and dtype |
 | thermal_left/, thermal_right/ | NPY temperature matrices with timestamped false-color PNG previews |
@@ -122,13 +152,13 @@ Example payload for interface tests only:
 
 ## 6. Verification roadmap
 
-These are candidate milestones. The current scope preserves the scene-only repository. Begin implementation only when requested.
+These are candidate milestones. The current scope preserves the scene-only repository. Begin implementation only when requested. Directory placement, import boundaries and the interleaved M/V order are in [PROJECT_STRUCTURE.md](PROJECT_STRUCTURE.md).
 
 | Stage | Evidence required |
 |---|---|
-| M0 Scene audit | Confirm config hashes, variants, frame names, visibility, housing clearances and unresolved dimensions |
+| M0 Scene audit | Confirm cleaned 3DGS background, one mesh cart, config hashes, frame names, visibility, housing clearances and unresolved dimensions |
 | M1 Dual LiDAR | Empty and moving passes, independent and merged clouds, per-ring hit plots, near-field coverage and monotonic times |
-| M2 Two-pass alignment | Pair RGB and mesh observations with matched trajectory and recorded residuals. Inspect shared visible regions and exclusions |
+| M2 Single Pass alignment | Verify one run ID, monotonic clock, RGB projection on visible geometry, mesh reference comparison and a shared structural defect. Record timing residuals |
 | M3 Thermal and acoustic | Healthy and single-fault runs on both sides. Validate temperature maps and sound localization independently |
 | M4 Seven-stream fusion | Recover the correct axle and side, test clean cases, missing streams and conflicting evidence. Validate alert schema and truth isolation |
 | M5 Robustness | Sweep offsets, jitter, drift, speed and noise. Report per-defect precision, recall, false alerts per pass, component attribution accuracy and abstention rate |
@@ -141,7 +171,7 @@ The Viewer and Fusion Lab are core deliverables. Reuse the existing stage and pr
 
 ```mermaid
 flowchart TD
-    A[Headless capture workers] --> B[Recorded pass and index]
+    A[Single headless simulation owner] --> B[Recorded pass and index]
     A --> C[Live preview buffers]
     B --> D[Replay reader]
     D --> E[Session controller]
@@ -180,7 +210,7 @@ Open a pass, choose a source and inspect a cart crossing. Pause at a wheel, open
 
 - **Replay.** Use a single float64 pass-relative cursor. Seek by index, step by a selected reference stream and freeze sample IDs on pause. Show the actual nearest time and offset for each channel. Reject out-of-tolerance samples and crossing run boundaries. Reset seeks to the beginning. Camera selection is limited to recorded viewpoints.
 - **Live.** Use actual Headless Isaac Sim frames. Acknowledge commands after worker state changes. Reset starts a new acquisition epoch with clean queues and a new origin. Never rewind a running LiDAR clock. Distinguish requested simulation speed from achieved sim seconds per wall second.
-- **Two-pass constraint.** A display-only worker can supply the presentation view and overhead RGB. A test-only worker can supply the complementary measurements. Start with sequential recording and synchronized replay. Enable joint live fusion only after separate workers demonstrate a shared plan, aligned timestamps and sustainable GPU memory usage. Otherwise show unavailable channels or separately labeled replay. Never pair live and prerecorded inputs as one live observation.
+- **Single Pass constraint.** Keep the stage fixed. Changing a presentation preset affects only its camera. Display each stream’s acquisition offset and age. Buffer delayed synthesis by timestamp and never pass replay off as live. Run comparisons from cached observations. A new physical scenario requires a new run ID.
 - **Failure behavior.** Show loading, warm-up, stale, disconnected, incomplete and unsupported states. Clear obsolete results after seeking, reset or changing input. Bound preview queues and drop old previews before starving acquisition. Count recording loss separately. A browser disconnect must not silently destroy the run.
 
 ## 8. Fusion Lab
@@ -208,7 +238,7 @@ Extend the pass layout additively. Keep existing runs readable. Prefer a sidecar
 | Path under runs/pass_XXXX/ | Purpose |
 |---|---|
 | presentation/<preset>/ | Isaac Sim rendered frames or video with timestamp mapping. Independent of the seven instruments |
-| viewer/index.json | Stream IDs, units, frame IDs, sample times, relative payload references, source type, render pass and missing ranges |
+| viewer/index.json | Stream IDs, units, frame IDs, sample times, relative payload references, source type, scene revision, acquisition epoch and missing ranges |
 | experiments/<experiment_id>/selection.json | Frozen A/B recipes, source references, calibration and software revisions |
 | experiments/<experiment_id>/results/ | Derived clouds, measurements, alerts, quality diagnostics, metrics and report |
 
@@ -247,3 +277,14 @@ The saved run must also resolve the exact sample IDs, tolerances, units and para
 | V4 | Run headless controls, reset and reconnect. Repeat a seeded clock or dropout experiment | New run isolation, measured capture and preview rates, GPU usage, before/after errors, replay reproducibility and explicit limits on live modes |
 
 Treat numerical thresholds as configurable until accepted. Test an empty pass, a clean cart, a known single defect and conflicting observations. Report precision, recall, F1, localization error, coverage, dropped samples and processing latency where meaningful. Rendering performance and algorithm accuracy are separate outcomes.
+
+
+## Implemented scene boundary ? 2026-12-11
+
+The production builder now implements the fixed Single Pass composition. `/World/Cart/test` is the sole cart subtree; its historical name is retained for attachment compatibility. Wheel roots now contain editable profile meshes and tread material subsets. Arm roots contain closed ribs around triangular apertures. Existing axle and bearing roots remain addressable. `portal_sim:component_id` supplies explicit part identities. There is no production `render_pass` variant or cart GS reference.
+
+`gs_edit.py` preserves the original and cart-only assets and generates `projectroom_gs_cleaned.usdc` with config-defined exclusions for replaced rails, portal and retired sensors. Reference cameras and registration remain unchanged. The builder checks all seven frame IDs, origins and RPY values against the preserved baseline. `scene_preview.py` checks fixed-scene RGB and semantic output. Thermal previews are ordinary RGB/semantic checks, not temperatures.
+
+`validate_cart.py` is strictly offline and changes reference/mesh visibility for matched static comparisons. config/rendering.yaml keeps the live/dataset workload targets; the scene-only camera benchmark script was removed on 2026-12-11 and no current benchmark exists. `check_lidar_background.py` is a static diagnostic, not a production acquisition mode. No seven-stream synchronization claim follows from these scene tests.
+
+Evidence, measured dimensions/conflicts, visual limitations, per-view metrics, benchmark results and exact PowerShell commands were written to reports/ (cart_reconstruction.md, cart_metrics.md, scene_performance.md). Since 2026-12-11 reports/ is local only (git-ignored) and those files predate the texture bake, lighting and mask changes; current metrics are in preview/comparison/metrics.json and the FUSION_STATE session log. The requested overall length remains inconsistent with wheel diameter plus axle spacing; do not silently rescale it in future capture code. Gaussian DC color maps are radiance approximations, not calibrated albedo.

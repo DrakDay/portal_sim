@@ -1,4 +1,4 @@
-# Test cart mesh model (the "test layer"; RGB uses the splat cart = "display layer")
+# Production mesh cart; legacy /World/Cart/test path retained for component bindings.
 # 小车局部坐标：x 沿轨（车头 +X），y 横向（+Y = left），z = 0 轨面；原点 = 两轴中点 × 轨道中心线。
 # 来源：splat 小车点云拟合（拟合用的探索脚本已删除；拟合对象为 assets/lab/projectroom_gs_cart_only.usdc），
 #   [SPLAT] 拟合值，约 ±5 mm（车轮、侧架边缘）到 ±1 cm（内部结构）；[PROXY] 同事碰撞代理；[PLACEHOLDER] 看不到，按常见结构给
@@ -18,7 +18,7 @@ wheel:
   center_y: 0.4035           # = rail.gauge / 2（轮心对准轨道中心线，实测 0.395–0.40）
   flange_radius: 0.126       # [PLACEHOLDER] 踏面 + 12 mm
   flange_thickness: 0.012    # [PLACEHOLDER] 轮缘在内侧（朝轨道中心）
-  segments: 48
+  segments: 96
 
 axle:
   x: [-0.266, 0.266]         # [SPLAT] 轴距 0.532（代理 0.533）
@@ -28,22 +28,22 @@ axle:
 
 bearing:                     # 轴承座/轮毂盖，在侧架外侧、轴端
   radius: 0.030              # [SPLAT 近似] 白色轮毂 Ø ~0.06
-  y_range: [0.456, 0.464]    # [SPLAT] 白色轮毂 y 0.44..0.475（扣掉侧架）；整车 y 实测 -0.451..+0.463，盖厚取 8 mm
+  y_range: [0.449, 0.456]    # [SPLAT] 白色轮毂 y 0.44..0.475（扣掉侧架）；整车 y 实测 -0.451..+0.463，盖厚取 8 mm
   segments: 32
 
 side_frame:                  # 弓形侧架板，车轮外侧；按 4 段建（左臂、右臂、中间上梁、中间下梁），中间留窗口（能看到电子盒）
   center_y: 0.450            # [SPLAT] y 0.438..0.462
   thickness: 0.012           # [PLACEHOLDER] 板厚
-  x_range: [-0.305, 0.305]   # [SPLAT] 总长 0.61（doc 0.610 ✓）
-  window_x: [-0.085, 0.085]  # [SPLAT] 中间窗口（横梁两侧板之间）
+  x_range: [-0.2935, 0.2935]   # [SPLAT] 总长 0.61（doc 0.610 ✓）
+  window_x: [-0.050, 0.050]  # [SPLAT] +Y 侧架 1 cm 占据网格中的空洞 x -0.05..+0.05（照片：带白边小窗口，2026-12-11）；旧值 ±0.085
   # 上沿轮廓 (x, z)，[SPLAT] +Y 侧架每 2 cm 的 p95 z，左右对称化
-  top_profile: [[-0.305, 0.118], [-0.27, 0.136], [-0.23, 0.150], [-0.19, 0.174], [-0.15, 0.190],
-                [-0.11, 0.222], [-0.085, 0.232], [0.085, 0.232], [0.11, 0.222], [0.15, 0.190],
-                [0.19, 0.174], [0.23, 0.150], [0.27, 0.136], [0.305, 0.118]]
+  top_profile: [[-0.2935, 0.118], [-0.27, 0.136], [-0.23, 0.150], [-0.19, 0.174], [-0.15, 0.190],
+                [-0.11, 0.222], [-0.085, 0.246], [0.085, 0.246], [0.11, 0.222], [0.15, 0.190],
+                [0.19, 0.174], [0.23, 0.150], [0.27, 0.136], [0.2935, 0.118]]
   # 下沿轮廓 (x, z)，[SPLAT] p5 z
-  bottom_profile: [[-0.305, 0.096], [-0.25, 0.100], [-0.20, 0.086], [-0.15, 0.072], [-0.085, 0.066],
-                   [0.085, 0.066], [0.15, 0.072], [0.20, 0.086], [0.25, 0.100], [0.305, 0.096]]
-  window_z: [0.090, 0.215]   # [SPLAT 近似] 窗口上下沿（中间上梁 0.215–0.232，下梁 0.066–0.090）
+  bottom_profile: [[-0.2935, 0.096], [-0.25, 0.100], [-0.20, 0.086], [-0.15, 0.072], [-0.085, 0.066],
+                   [0.085, 0.066], [0.15, 0.072], [0.20, 0.086], [0.25, 0.100], [0.2935, 0.096]]
+  window_z: [0.100, 0.180]   # [SPLAT] 占据网格空洞 z 0.10..0.18；旧值 0.090..0.184
 
 bolster:                     # 中央横梁：两块竖板 + 顶板，横跨两侧架之间
   top_plate: {x: [-0.085, 0.086], z: [0.246, 0.262]}       # [SPLAT] z>0.235 的 x 范围；顶面 0.262（含螺栓最高 0.266）
@@ -54,5 +54,79 @@ bolster:                     # 中央横梁：两块竖板 + 顶板，横跨两�
 
 electronics_box:             # +Y 侧架内侧的绿色盒子
   x: [-0.074, 0.073]         # [SPLAT]
-  y: [0.380, 0.427]          # [SPLAT]
+  y: [0.380, 0.442]          # [SPLAT] 绿色点 y 到 0.449，照片中电路板贴着侧架窗口；外表面停在侧架内侧 0.444 前
   z: [0.093, 0.201]          # [SPLAT]
+
+# Reconstruction choices supported by matched GS views; no invented rust/damage.
+reconstruction:
+  enabled: true
+  # 三角开口 (x, z)：尖端、内下角、内上角。内侧竖柱 [SPLAT] 占据网格 x 0.05..0.09
+  truss_opening_positive_x: [[0.263, 0.114], [0.092, 0.094], [0.092, 0.177]]
+  # (axial fraction of width, radial fraction of tread radius), inside to outside.
+  # Recessed web, raised rim, tapered tread and hub. Flange is provisional.
+  wheel_profile: [[-0.57, 0.0], [-0.57, 0.24], [-0.48, 0.30], [-0.48, 0.84],
+                  [-0.53, 1.04], [-0.36, 1.04], [-0.30, 1.0], [0.35, 1.0],
+                  [0.48, 0.94], [0.49, 0.85], [0.30, 0.78], [0.28, 0.29],
+                  [0.50, 0.24], [0.50, 0.0]]
+  tread_profile_segment: 6
+  # Profile corners sharper than this keep split normals (smooth only gentle curvature).
+  wheel_crease_deg: 30
+  # 轴端：照片为镀锌垫圈 + 六角螺母，凸出侧架外侧（[PHOTO] 目测尺寸）
+  bearing_fastener: {radius: 0.012, center_y: 0.4655, length: 0.010, segments: 6}   # 六角螺母，对角半径
+  bearing_washer: {radius: 0.017, center_y: 0.4585, length: 0.004, segments: 32}
+  axle_collar: {radius: 0.020, length: 0.014, gap: 0.002, segments: 32}          # [PHOTO] 车轮内侧轴套
+  frame_fasteners:
+    x: [-0.066, 0.066]       # [SPLAT 2026-12-11] +Y 外侧面 (y≈0.457) 深色团簇 x -0.062/-0.063, +0.069/+0.071；旧值 ±0.075
+    z: [0.085, 0.234]        # [SPLAT 2026-12-11] 团簇 z 0.084/0.086, 0.234/0.234；旧值 0.083/0.225（上排低 9 mm，烘焙贴图出现光晕）
+    center_y: 0.4565
+    radius: 0.0035
+    length: 0.001
+    segments: 12
+  # [SPLAT] 车顶 4 个深色团簇 (±0.072, ±0.34)，最高 0.275 = 顶面上 13 mm；照片为黑色蝶形螺母
+  top_fasteners:
+    x: [-0.070, 0.070]
+    y: [-0.340, 0.340]
+    radius: 0.007
+    height: 0.006
+    segments: 6
+    wing: {span: 0.026, thickness: 0.003, height: 0.008}
+  # [SPLAT] 车顶红色团簇中心 (-0.005, +0.119)，x -0.023..0.014；照片为红色急停按钮
+  top_button: {x: -0.005, y: 0.119, radius: 0.017, height: 0.006, base_radius: 0.020, base_height: 0.003, segments: 32}
+  # [PHOTO] 盖板上黑色旋钮，GS 仅 1 个点 (0.004, -0.238)，位置低置信度
+  top_knob: {x: 0.004, y: -0.238, radius: 0.011, height: 0.010, segments: 24}
+  # previous values: bearing cap r 0.009 x 1 mm (black); top bolts (±0.065, ±0.40) h 4 mm; window ±0.085
+  appearance:
+    # 获得 3DGS 烘焙贴图的材质类别。贴图 = 照片标定的基色 × (局部 GS 颜色 / 该类别 GS 中位色)，
+    # 因此整体亮度仍由下方 materials 决定，GS 只提供污渍、拉丝、窗内线缆等空间变化。
+    textured_categories: [paint, cover, wheel, green]
+    bake:
+      texel_size: 0.002              # m/texel，盒投影 UV 图集；超出 max_texture_size 时自动放大
+      max_texture_size: 2048
+      padding_px: 3                  # 图集分块间留白（颜色外扩填充，防止 mip 渗色）
+      query_neighbors: 32            # 每个 texel 评估的最近高斯数
+      query_radius: 0.05             # m，高斯中心搜索半径（cart-only 高斯尺度约 1–2 cm）
+      extra_sigma: 0.003             # m，每个高斯额外加的各向同性模糊，补偿 mesh 与 GS 表面的毫米级偏差
+      back_tolerance: 0.003          # m，中心位于外表面之后超过此距离的高斯不参与（避免薄板两面串色）
+      coverage_full: 0.5             # 不透明度加权密度达到此值时置信度为 1；低置信 texel 退回基色
+      reference_min_confidence: 0.5  # 参与类别中位色 / covered_fraction 统计的最低置信度
+      # 这些类别只传递明暗（单一亮度比）；其余逐通道。红轮 G/B≈0，逐通道比值不稳定；
+      # 车身逐通道保留 GS 的暖色污渍（2026-12-11 对比：车身改亮度比后 top/rgb_top MAE 变差）
+      luminance_ratio_categories: [wheel]
+      luminance_weights: [0.2126, 0.7152, 0.0722]   # Rec.709 线性亮度
+      ratio_range: [0.35, 1.6]       # GS/中位色 比值裁剪，抑制高光与漂浮点
+      strength: 1.0                  # 0 = 纯基色，1 = 完整 GS 变化
+      detail_margin: 0.006           # m，已建模小件（螺钉、螺母、按钮、轴）包围盒外扩；其内 texel 用基色，避免 GS 颜色重复烘焙成光晕
+    # Linear-RGB UsdPreviewSurface values. [PHOTO 2026-12-11] unless noted.
+    # [RENDER 2026-12-11] paint/cover/wheel 在场景灯光 dome 600 / sun 300 下按 17 个对比视角重标：
+    # 反照率 × GS/mesh 线性亮度比中位数（wip/explore/light_calib.py；铝板 0.904，车轮 0.833）。改灯光须重标。
+    materials:
+      paint: {color: [0.78, 0.78, 0.78], metallic: 0.30, roughness: 0.42}     # 侧架/横梁：裸铝板（dome300/sun1200 下为 0.86）
+      cover: {color: [0.72, 0.72, 0.73], metallic: 0.20, roughness: 0.55}     # 顶盖板：铝板 + 保护膜，较哑（旧 0.80）
+      # GS 红轮渲染中位 sRGB ≈ (92,15,11)；G/B 由 0.025 降到 ~0.005 去掉偏粉。roughness 0.30 试过，无净改善（GS 高光为烘焙的灯光）
+      wheel: {color: [0.167, 0.005, 0.004], metallic: 0.05, roughness: 0.50}  # 暗红漆，整轮含踏面（dome300/sun1200 下为 0.20）
+      tread: {color: [0.14, 0.006, 0.005], metallic: 0.15, roughness: 0.45}   # 仅在车轮未烘焙时使用；烘焙后踏面沿用车轮材质
+      steel: {color: [0.32, 0.32, 0.32], metallic: 0.80, roughness: 0.40}     # 轴：深色钢
+      nut: {color: [0.75, 0.75, 0.73], metallic: 0.90, roughness: 0.30}       # 轴端镀锌螺母/垫圈、轴套
+      green: {color: [0.03, 0.33, 0.06], metallic: 0.0, roughness: 0.45}      # 电路板/绿色外壳
+      fastener: {color: [0.035, 0.035, 0.035], metallic: 0.3, roughness: 0.55} # 黑色螺钉、蝶形螺母、旋钮
+      button: {color: [0.60, 0.03, 0.03], metallic: 0.0, roughness: 0.35}     # 红色急停按钮

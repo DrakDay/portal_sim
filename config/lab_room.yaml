@@ -55,3 +55,20 @@ hollow_cart:                  # [CHOICE] 挖空小车用的包围盒（房间坐
        only_color: red}     # 轨面附近只取红色（车轮）Gaussian，钢轨/枕木/道砟碎片留在房间（v1 用整块 + 保留轨头带，会把轨面碎片带进小车）
   colors:                   # DC 颜色 = clip(0.5 + 0.28209479 * SH_0)
     red: {r_min: 0.40, g_max: 0.28, b_max: 0.28}
+
+# Reproducible removal of replaced scanned rig only. Original/hollow/reference preserved.
+background_cleanup:
+  output: assets/lab/projectroom_gs_cleaned.usdc
+  colors: {}
+  # 2026-12-11：钢轨与门架改回由 GS 显示（mesh 对相机隐藏，只给 LiDAR / 间隙检查，见 portal.yaml scene.camera_hidden_paths）。
+  # 只移除旧传感器；盒子 y 收到立柱内侧面以内（立柱内侧 -0.710 / -2.426，GS 黑色立柱精度约 ±3 cm），避免挖掉立柱。
+  boxes:
+    - {name: retired_left_sensors, min: [-0.42, -1.03, 0.20], max: [0.42, -0.725, 0.90]}
+    - {name: retired_right_sensors, min: [-0.42, -2.411, 0.20], max: [0.42, -2.05, 0.90]}
+  # 以前同时删除的区域（GS 显示用时不再删除）：
+  restored_for_display:
+    - {name: rail_left, min: [-1.27, -1.205, 0.185], max: [1.35, -1.075, 0.350]}
+    - {name: rail_right, min: [-1.27, -2.015, 0.185], max: [1.35, -1.875, 0.350]}
+    - {name: scanned_portal, min: [-0.075, -2.52, 0.0], max: [0.095, -0.60, 1.49]}
+    - {name: retired_left_sensors_prev, min: [-0.42, -1.03, 0.20], max: [0.42, -0.56, 0.90]}
+    - {name: retired_right_sensors_prev, min: [-0.42, -2.70, 0.20], max: [0.42, -2.05, 0.90]}

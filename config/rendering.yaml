@@ -1,0 +1,22 @@
+default_profile: live
+seed: 42
+profiles:
+  live:
+    presentation: {enabled: true, resolution: [1280, 720], fps: 15}
+    rgb_top: {resolution: [1920, 1080], fps: 30}
+    lidar: {horizontal_resolution: 1024, hz: 10}
+    thermal: {resolution: [640, 480], fps: 15}
+    acoustic: {processing: asynchronous}
+    rt_subframes: 1
+  dataset:
+    presentation: {enabled: false, resolution: [1280, 720], fps: 15}
+    rgb_top: {resolution: [3840, 2160], fps: 30}
+    lidar: {horizontal_resolution: configured, hz: configured}
+    thermal: {resolution: [640, 480], fps: 30}
+    acoustic: {processing: full_configured_rate}
+    rt_subframes: 8
+benchmark:
+  warmup_frames: 60
+  frames: 90
+  dt: 0.03333333333333333
+  preview_interval: 30

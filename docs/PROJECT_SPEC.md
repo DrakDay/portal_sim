@@ -1,0 +1,215 @@
+# Rail Cart Inspection Portal — Multi-Sensor Fusion Simulation & Visualization Platform
+
+## 项目目标
+
+在 Isaac Sim 6.2 中复现实验室轨道小车检测门架。以 **Web Viewer** 为主要操作入口，以 **Fusion Lab** 为多传感器融合实验工作区。让使用者能跟随一次小车过门过程，查看原始观测、选择传感器组合、对比融合结果、定位异常部件并追溯告警证据。
+
+固定实验台共有 **7 台传感器、4 种模态**，即 2 × LiDAR、2 × 热像、2 × 被动声学相机、1 × 顶部 RGB。演示相机独立，不计入七路。仿真先行，真机正在采购。未来真机沿用相同的配置结构、坐标约定、处理算法和可视化模块，按实物更新标定。
+
+## 当前架构决定（V4 · 2026-12-11）
+
+**Single Pass = 一次过车、一个 Isaac Sim 进程、一个 USD Stage、一条连续时间轴。** 实验室背景保留挖空原车的 3DGS，唯一运动主体是高保真、可分件的 Mesh 小车。RGB、演示相机、双 LiDAR、热像生成和声源轨迹共享这一辆车。不同相机和扫描器仍可有独立 render product 和采样频率。禁止为补齐传感器重复跑车、逐帧切换场景或拼接不同运行冒充同步数据。
+
+目标是在常用演示视角和顶部 RGB 下尽量匹配原车外观，保留真实几何和可编辑部件。逐像素一致不作为承诺。先完成环境清理和车体几何，再做材质与多视角验收。当前为设计决定，具体进度见状态文件。
+
+## 文档分工与迁移说明（V5）
+
+V5 将原 V4 的 CLAUDE.md 正文移至本文件，沿用 V4 的 Single Pass 决定。项目根目录下的 CLAUDE.md 将 Claude Code 引向 AGENTS.md。Codex 直接读取 AGENTS.md。两个工具共用同一套规则和三份正文，无需在两个入口间复制项目内容。
+
+| 文档 | 负责回答的问题 |
+|---|---|
+| [PROJECT_SPEC.md](PROJECT_SPEC.md) | 要做什么，哪些实测数据和约束必须遵守？ |
+| [SENSOR_FUSION.md](SENSOR_FUSION.md) | 怎么实现，各模块如何协作，怎样验收？ |
+| [FUSION_STATE.md](FUSION_STATE.md) | 哪些已经验证，还有哪些问题，下一步做什么？ |
+| [PROJECT_STRUCTURE.md](PROJECT_STRUCTURE.md) | 各阶段代码放在哪个目录，模块间的依赖边界，按什么顺序实现？ |
+
+实际运行参数由仓库 YAML 提供。本文保留决策及测量依据。发现配置和记录不一致时先核对来源。更新硬件参数时同步相关配置和依据；进度变化只记录在状态文件中。
+
+## 最终产出
+
+1. **可复现场景**。对齐实验室实测几何、采购型号与实际标定，提供可配置的速度、随机种子、安装姿态、采样率和缺陷场景。
+2. **Interactive Web Viewer**。查看 Headless Isaac Sim 演示画面，切换总览、轨旁、门架近景和跟随小车视角。支持启动、暂停、继续、重置、调速、录制、按时间轴回放和逐帧检查。清晰区分 Live、Replay 与离线分析。
+3. **Sensors**。查看七路原始输出、标定、FOV、型号、实际帧率、时间、数据吞吐、丢帧和异常。支持 RGB、交互点云、热图、温度读数、波形、频谱、声源图。
+4. **Fusion Lab**。从配置发现七路输入，动态勾选传感器，分别设置算法和显示层。在同一过车、同一时刻做 A/B 对比，查看双 LiDAR、RGB 着色、温度映射、声源定位和部件级联合证据。保存、复现和导出实验配置与结果。
+5. **3D Reconstruction 与 Tracking**。多帧运动补偿、三维点云累积、旋转缩放平移、尺寸测量、覆盖率、3D 框、俯视图、位置、速度、轨迹和部件定位。
+6. **Calibration 与安装几何验证**。显示视场、重叠、遮挡、近场盲区、工作距离和通过包络，支持安装参数扫参与空间标定检查。
+7. **同步测试**。注入时钟偏移、抖动和漂移，展示对齐前后误差及对融合的影响。与真机 PTP 或硬件触发实验复用分析方法。
+8. **鲁棒性实验**。配置传感器失效、噪声、外参漂移、通信延迟、遮挡、光照变化和部件缺陷。保留无故障对照组。
+9. **Defect Analysis**。定位异常部件，显示证据和置信度，输出标准 Alert JSON 供下游 Agent、工单与复检工作流使用。
+10. **Experiments 与数据集**。录制带 sim time 的多模态数据及独立缺陷真值，复现算法对比，导出质量、时延、轨迹误差、重建误差、覆盖率及检测 Precision / Recall / F1 报告。
+
+## Viewer 与 Fusion Lab 开发约束
+
+- 八个工作区为 Overview、Sensors、Fusion Lab、3D Reconstruction、Tracking、Calibration、Defect Analysis、Experiments。共享过车选择、时钟、数据来源和健康状态。
+- 仿真画面必须来自 Isaac Sim 实际渲染或其录制帧。浏览器可交互绘制真实数据派生的点云、曲线及标注。缺失、过期、合成和不可用数据必须标明。禁止用静态预览冒充实时流。
+- 必须区分“选择计算输入”和“隐藏显示层”。更换输入时生成可复现的新实验结果；仅隐藏图层不得改变算法输出。缺少必需输入时说明原因。
+- 仿真、采集、数据读取、融合、评估、Web 后端和前端分离。融合核心不依赖 Isaac Sim。按配置发现设备，不在 UI 和算法里写死传感器数量、型号或位姿。
+- 真值只能用于生成模拟信号及独立评估。推理不得读取真实轨迹、语义标签、缺陷注入表或真值位姿。热像、声学必须标明合成方法与局限。
+- Viewer 的 Live 与 Replay 共用单次采集数据契约。切换视角只改演示相机。Fusion Lab 切换算法时复用原始记录，不重跑场景。异步生成的热像和声音要标明采集时间与就绪状态。显存紧张时先降预览负载，报告实际性能，不自动切回双遍。
+
+## 几何依据
+
+参考文档为 `docs/Inspection_Portal_Architecture_Generic.docx`（物理布局、几何、网络带宽、安装方案）。
+
+**几何以实验室测试台实测为准（2026-12-11 决定）**。实验室轨道、拱形门架和转向架小车是真实模型。实测来自同事的 3DGS 重建 `assets/source/projectroom/`，尺度已用吊顶板校验，误差约 0.1%。房间坐标与配准见 `config/lab_room.yaml`，门架坐标见 `config/portal.yaml`。文档与实测冲突时用实测，在 YAML 注释里保留文档值。未实测的参数按文档或标记占位，仍有冲突时问用户。
+
+## 环境
+
+- Windows 11，RTX 5080（16 GB）
+- Isaac Sim 6.2 Windows 版，安装在 `E:\App\isaacsim`，环境变量 `ISAAC_SIM_DIR`
+- 项目目录 `E:\work\portal_sim`
+- 暂时不使用 ROS 2，数据直接写文件。Viewer 可通过本地后端读取文件和预览流。未来可能经局域网接 Ubuntu 边缘机 ROS 2，frame 和话题名按 ROS 习惯命名。
+- PowerShell 运行脚本用 `& "$env:ISAAC_SIM_DIR\python.bat" <script>`。Python 用 pathlib，不写死路径分隔符。
+- 带实时控制启动 GUI 用 `& "$env:ISAAC_SIM_DIR\isaac-sim.bat" --enable isaacsim.code_editor.python_server`。
+
+## 工作规矩（必须遵守）
+
+1. 交互模式只用来探索。通过 python_server（127.0.0.1:8226）在 GUI 调好的内容必须固化成 scripts/ 下的 standalone 脚本或 assets/ 下的 USD。
+2. 所有实验必须可一键复现。随机种子、车速、缺陷注入参数写入每次运行的 manifest.json。
+3. 先查 API 再写代码。Isaac Sim 6.x 传感器优先核对 `isaacsim.sensors.experimental.rtx`，旧的 `isaacsim.sensors.rtx` 已弃用。不确定时先用 Isaac Sim skills 或对应版本文档核实，避免套用 4.x/5.x 示例。
+4. 从 config/portal.yaml、config/sensors.yaml 及对应专项配置读取几何和传感器参数，脚本中不写魔法数字。
+5. 每个脚本跑完打印各路传感器帧数、时间戳范围和异常（黑帧、空点云、全零温度图等）。未采集时明确标记。
+6. 不要把 python_server 的 host 改成 0.0.0.0。浏览器不得直连代码执行服务。
+
+## 坐标系与单位
+
+世界坐标等于门架坐标。+X 沿轨道行进，Y 横跨轨道，Z 向上，单位米。原点在门架截面与轨道中心线交点，轨面 z = 0。left 在 +Y，right 在 −Y。时间统一用 sim time（秒，float64），每路均有时间戳。
+
+- `portal/rgb_top`
+- `portal/lidar_left`、`portal/lidar_right`
+- `portal/thermal_left`、`portal/thermal_right`
+- `portal/acoustic_left`、`portal/acoustic_right`
+
+## 几何（实验室实测，来源见 config/portal.yaml）
+
+- 地面 z = −0.317 m。开放式转向架小车有 4 个红轮。横向 0.914 m，车架长 0.587 m（文档 0.610），含车轮 0.737 m。车顶离轨面 0.266 m，轮径约 0.234 m，轴距约 0.533 m。
+- 两轨中心距 0.807 m。可用轨道 2.38 m，小车中心可行程约 1.6 m。
+- 拱形门架立柱内侧 y = +0.833 / −0.883 m，中心偏 −Y 2.5 cm。内宽 1.716 m，横梁底离轨面 1.084 m。内角 R 0.505 m 圆弧板，离轨面 0.81 m 以上收窄。
+- 侧柱到最近钢轨中心线 0.430 / 0.480 m，外缘 0.392 / 0.442 m（文档 0.40–0.50 m）。实际侧向工作距离从传感器到最近车体表面计算。
+- 顶部 RGB 镜头到车顶 0.669 m（文档 1.0–1.5 m，实验室达不到）。参数应可扫参。
+
+## 门架布局
+
+顶梁中央 RGB 朝下。每侧从上到下依次为 LiDAR、热像仪、声学相机，按原设备位置替换（2026-12-11）。左右安装高度独立，splat 近景读数精度 ±2–3 cm，见 config/sensors.yaml。
+
+| 设备 | 原安装位 | +Y / −Y 离轨面高度 |
+|---|---|---|
+| LiDAR | Intel RealSense | 0.338 / 0.298 m |
+| 热像 | FLIR AX8 | 0.173 / 0.193 m |
+| 声学，朝车轮 | miniDSP UMA-16 | 0.093 / 0.093 m |
+
+A70 和 64 通道阵列较大，按原高度直接替换会重叠。两侧声学阵列采用外伸支架沿 −X 上游错开 0.16 m，保留 `acoustic.bracket_offset_xyz` 参数。
+
+## 传感器规格与仿真映射
+
+### 2 × Ouster OS0-64
+
+- 项目规格为 64 线，垂直 90°（±45°），水平 360°，512/1024/2048 可选，10 或 20 Hz，最近约 0.3 m。默认试用 1024 @ 10 Hz。
+- 检查 `Ouster/OS0/OS0.usd` 与 `SUPPORTED_LIDAR_CONFIGS`。若只有 128 线，则隔行取 ring 到 64 线并记入 manifest。尝试 `aux_output_level="BASIC"`，核验逐点时间戳和 ring。
+- 重点检查近场 0.3 m 以内车体丢点。两台面对面安装，结果注明仿真无法真实复现 crosstalk。
+
+### 2 × FLIR A70 Image Streaming，95° 镜头
+
+- 640×480，95°×74°，30 Hz，长波红外 7.5–14 µm，NETD < 60 mK，IFOV 2.9 mrad，16-bit 输出。
+- 项目用普通相机的 semantic segmentation 和 config/temperatures.yaml 部件温度表生成伪热像。加入高斯模糊、基于 NETD 假设的高斯噪声和 16-bit 量化，记录模型参数。保存 float32 °C 矩阵 .npy 和伪彩色 PNG。
+- 先用无畸变模型，真机标定后补广角畸变。检查近距离覆盖与对焦（项目参考最近对焦约 0.1 m）。
+
+### 2 × 被动式声学相机，型号待定
+
+- 预算每侧 64 麦克风，200 kHz，32-bit。被动接收并波束成形，禁止按主动超声测距建模。config/sensors.yaml 内阵列几何先用规则网格。
+- 在仿真外合成。声源绑定车轮/轴承 prim，每帧读世界坐标，计算到每个麦克风的传播延迟和衰减，叠加正常或异常信号及背景噪声。
+- 保存 64 通道波形和起始 sim time。用 delay-and-sum 生成近场声源定位图，验证异常车轮、反射与运动声源跟踪。未模拟反射时注明限制。
+
+### 1 × 顶部 RGB
+
+- 文档预算约 8 MP @ 30 FPS，Bayer8。仿真默认 3840×2160 @ 30 fps。C 口直接装在横梁底中央，镜头离轨面 0.935 m，到车顶 0.669 m。
+- 车顶覆盖目标 ≥ 1.10 m（横跨）× 0.73 m（沿轨），已含 20% 余量。项目参考最小 FOV 78.9° × 57.2°。16:9 长边横跨轨道，受垂直约束，HFOV ≥ 88.3°。仿真先用 90°（VFOV 约 58.7°），真机标定后补畸变。
+- 覆盖脚本按 `body_length_sweep` 0.149 / 0.10 / 0 m（对应工作距离 0.669 / 0.718 / 0.818 m）输出所需最小 FOV。
+
+## 场景与资产
+
+### 场景组合
+
+- **保留静态实验室**。从 `assets/lab/projectroom_gs_cart_removed.usdc` 派生可复现背景。检查原停车位置残留的深色踏面、阴影和漂浮点。轨道、拱形门架和传感器外壳的实测 Mesh 只用于 LiDAR、遮挡和间隙检查，对相机隐藏（`primvars:hideForCamera`，列表在 portal.yaml `scene.camera_hidden_paths`）；画面中的钢轨和门架由 GS 显示。背景只清理旧传感器 Gaussian（2026-12-11 用户决定）。GS 钢轨/门架与 Mesh 对 LiDAR 是否产生重复回波尚未验证。保留原始采集和选择参数。
+- **唯一小车**。2026-12-11 定型并冻结为 `assets/cart/rail_cart.usd`（portal.yaml `cart.asset`），场景直接引用、构建时不再生成。改车时编辑 config/cart_model.yaml 或 scripts/cart_refinement.py 后运行 `scene.py --rebuild-cart` 覆盖该资产；缺陷用每次运行的 USD override 叠加，不改冻结资产。以 config/cart_model.yaml 和既有网格为起点，使用 body、wheel、axle、bearing 标签，轨道为 rail。生成外观、检测、伪热像、声源、部件真值和包络时共用同一组变换及部件 ID。原车 `assets/lab/projectroom_gs_cart_only.usdc` 仅供离线参考，禁止挂入正式采集场景。
+- **外观复刻**。历史平均轮廓 IoU 约 0.88，不能代表材质相似度。优先把实心侧架改成开口三角桁架，补齐轮缘、深色踏面、车轴、轴承座、横梁和电子盒。保持实测轮径、轴距、车宽和车高。采用多视角参考投影、UV 贴图和 PBR 材质，还原红色轮漆、金属、橡胶与磨损，避免把固定阴影、高光或背景烘焙进基础色。
+- **外观验收**。固定内外参、车位、曝光、裁剪范围，比较顶部、左右、斜前后和近景。保留未参与贴图的验证视角。输出参考、渲染、轮廓差异、颜色误差和遮挡说明。缺失的踏面用实物照片或测量补充。原 3DGS 缺口不应复制到结构件。细则见架构文档第 3 节。
+
+### 运行与资源
+- 小车用 kinematic 匀速穿过，初始 0.5 m/s，不做动力学仿真。建模门架、侧柱与顶梁以检查遮挡和包络。
+- 用 `& "$env:ISAAC_SIM_DIR\python.bat" scripts\scene.py` 生成 assets/portal_scene.usd。加 --rebuild-gs 强制重新生成 splat，加 --rebuild-cart 按 cart_model.yaml 重新生成并覆盖冻结小车，加 --no-preview 跳过预览。assets/portal_scene.json 记录配置哈希、版本、间隙报告和预览检查。
+- scripts/gs_edit.py 输出至 assets/lab/，不改源文件。旁边 JSON 记录源 sha256 和选择参数，配置变化自动重新生成。
+- `/World/Environment` 按 config/lab_room.yaml 的 registration 放置静态房间并保留 ReferenceCameras。`/World/Cart` 改 translate x 移动。优先复用原 test 网格子树，旧 display 小车不激活。保留旧路径映射，避免破坏部件绑定。
+- `/World/Portal/sensors/<name>` 属性 `portal_sim:frame_id` 记录 frame。body 为外壳占位，rgb_top 与 thermal 另有朝 body +X 的 camera。
+- 旧 render_pass 仅用于历史资产兼容。构建时一次选定混合场景，不使用 overlay 采集。原 `/World/Room` 的 room_box 可用于离线对照或必要的局部补洞，避免与 3DGS 整屋叠放。不得假定 3DGS 对 LiDAR 不可见。
+- `/World/Presentation/camera` 读取 config/presentation.yaml 和 scripts/presentation.py。preview/scene/ 输出同一场景的 RGB、热像检查及演示预览。检查黑帧、类别、背景残影和两侧点云。
+
+## 安装几何验证
+
+计算外轮廓加可配置运动容差的 swept envelope。检查所有传感器和支架包围盒，逐个输出最小间隙和到车体最近表面的实际工作距离。外壳占位、运动容差未定时标记初步结果。
+
+## 数据格式
+
+每次过车一个文件夹。以下为既有数据约定，Viewer 扩展见架构文档。
+
+```text
+runs/pass_XXXX/
+  manifest.json
+  rgb/
+  lidar_left/       lidar_right/
+  thermal_left/     thermal_right/
+  acoustic_left/    acoustic_right/
+  labels.json
+  truth/
+```
+
+- manifest.json 保存车速、随机种子、缺陷注入、传感器和几何参数、Isaac Sim 版本。RGB PNG 用 sim time 命名。LiDAR .npy 含 x, y, z, intensity, ring, t。热像 .npy 温度矩阵和伪彩 PNG。
+- 声学 waveform.npy 为通道 × 采样、float32 Pa。meta.json 保存起始时间、采样率、麦克风坐标。labels.json 记录缺陷类型、部件、位置、时间。truth/ 内 cart_trajectory.csv（t, cart_x）、sound_sources.npz（各声源逐帧世界坐标）。
+
+## Isaac Sim 6.2 既往经验
+
+2026-12-11 曾按要求仅保留 scene.py 相关内容，旧采集、实时仿真和查看工具已删除。新版 Viewer 和 Fusion Lab 已纳入目标，需按阶段重新实现。以下是项目既往观察，需在实际环境复验。
+
+- USD 需要 startTimeCode < endTimeCode，否则时间轴单帧循环，LiDAR 不出数据。scene.py 已设置。
+- RTX LiDAR 用 Writer 收 GenericModelOutput，使用 simulation_app.update() 推进。rep.orchestrator.step(delta_time=dt) 下 writer 曾无输出，之后每次 update() 曾推进 2 个 dt。
+- 无 writer 的进程中，相机 annotator 曾只在 orchestrator.step 下出数据。挂 LiDAR writer 后 update() 也可取相机数据。
+- LiDAR 时钟不随时间轴复位。多次运行不回绕，保存每次起点并减去。Viewer 的 Reset 应创建新运行上下文。
+- OS0 资产 nearRangeM 默认 0.5，minDistBetweenEchosM 默认 0.4，后者也会截断近距离点。项目在 sensors.yaml 的 sim_attribute_overrides 中均改为 0.3。
+- 仰角低于 −26° 的 11/64 条激光线没有回波，原因未明。
+- 旧版逐帧切换曾耗时约 0.7 s/帧并引入背景回波。新版固定场景，在采集前检查静态背景加载稳定、相机有效、网格部件和 LiDAR writer 正常。不可再等待旧的 display_cart 标签。用空轨与移动小车检查近场遮挡，必要时修正背景裁剪并重验。
+
+## 同步测试与缺陷注入
+
+每路注入固定偏移、随机抖动和慢漂移。报告注入误差与校正残差曲线，后续同图对比真机 PTP / 触发。批量随机化缺陷类型、左右侧、位置、车速和光照。
+
+| 缺陷 | 生成方法 |
+|---|---|
+| 轴承过热 | 提升 bearing 温度 |
+| 部件缺失或变形 | 修改唯一 Mesh 部件，核对 RGB、LiDAR 与语义的一致变化。同步更新附着声源和温度映射，按可见性判定证据 |
+| 车轮或轴承异响 | 指定声源切换异常信号 |
+
+## 告警输出（下游 Agent 的输入）
+
+```json
+{
+  "pass_id": "pass_0001",
+  "cart_id": "SIM-0001",
+  "timestamp": 1.245,
+  "defects": [
+    {"type": "bearing_overheat", "component": "bearing", "location": "axle_1_left",
+     "confidence": 0.91, "evidence": ["thermal_left", "lidar_left"]}
+  ]
+}
+```
+
+仅为接口示例。证据列出实际参与判断的设备，正常过车的 defects 为空数组。
+
+## 待定事项
+
+- [x] 轨距 0.807 m、车高 0.266 m
+- [x] 旧设备位安装高度与声学阵列 −X 偏移 0.16 m
+- [ ] RGB 镜头型号与畸变参数
+- [ ] 声学相机型号与阵列几何
+- [ ] OS0 10 或 20 Hz 及水平分辨率
+- [ ] 正常与过热温度表
+- [ ] 通过包络运动容差

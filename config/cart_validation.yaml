@@ -1,0 +1,35 @@
+resolution: [640, 480]
+horizontal_aperture_mm: 20.955
+focal_mm: 24.0
+clipping_range: [0.01, 60.0]
+warmup_frames: 48
+subframes: 8
+# 前景掩码来源：depth = distance_to_image_plane 有限值（GS 与 mesh 都写深度，2026-12-11 实测）；
+# difference = 与空场景渲染差 > mask_threshold（背景是穹顶光颜色，浅色板面与背景同色时会漏，随灯光变化）
+mask_source: depth
+mask_threshold: 8
+seed: 42
+# 参考 3DGS 中的非小车残留（cart-only 选区带进来的钢轨锈色点等），对比时在会话层把其不透明度覆盖为 0；
+# 源文件不改。判据只用 cart_model.yaml 的几何包络，不用"离 mesh 的距离"（否则未建模的真实部件也会被删，IoU 虚高）。
+reference_debris:
+  enabled: true
+  # 规则 1：中心低于轮缘最低点（轮心 z − 轮廓最大半径）再减此容差 → 轨顶以下，非小车
+  below_flange_tolerance: 0.010
+  # 规则 2：低于横梁竖板底边 (bolster.web_z[0]) − low_zone_tolerance 的区域内，只保留车轮实体
+  #（轴向 |y − center_y| ≤ 半宽 + 轮缘厚 + wheel_tolerance，径向 ≤ 轮廓最大半径 + wheel_tolerance）
+  low_zone_tolerance: 0.010
+  wheel_tolerance: 0.020
+# Offline cameras in cart coordinates. Rear views are held out from appearance fitting.
+views:
+  front: {eye: [1.8, 0, 0.18], target: [0, 0, 0.14]}
+  rear: {eye: [-1.8, 0, 0.18], target: [0, 0, 0.14], held_out: true}
+  left: {eye: [0, 1.8, 0.18], target: [0, 0, 0.14]}
+  right: {eye: [0, -1.8, 0.18], target: [0, 0, 0.14]}
+  top: {eye: [0, 0, 2.0], target: [0, 0, 0.14]}
+  front_left: {eye: [1.4, 1.4, 0.9], target: [0, 0, 0.14]}
+  front_right: {eye: [1.4, -1.4, 0.9], target: [0, 0, 0.14]}
+  rear_left: {eye: [-1.4, 1.4, 0.9], target: [0, 0, 0.14], held_out: true}
+  rear_right: {eye: [-1.4, -1.4, 0.9], target: [0, 0, 0.14], held_out: true}
+  wheel_low: {eye: [0.65, 1.0, 0.06], target: [0.266, 0.4035, 0.114], focal_mm: 32.0}
+  bearing: {eye: [0.266, 0.95, 0.19], target: [0.266, 0.45, 0.114], focal_mm: 38.0}
+  frame: {eye: [0, 1.15, 0.29], target: [0, 0.45, 0.16], focal_mm: 24.0}

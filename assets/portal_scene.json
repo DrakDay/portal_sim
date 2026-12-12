@@ -1,4 +1,5 @@
 {
+  "architecture": "single_pass",
   "sensors": {
     "rgb_top": {
       "kind": "rgb",
@@ -163,155 +164,142 @@
       ]
     }
   },
-  "render_pass_hidden": {
-    "display": [
-      "/World/Rails",
-      "/World/Portal/frame",
-      "/World/Cart/test",
-      "/World/Portal/sensors/rgb_top/body",
-      "/World/Portal/sensors/lidar_left/body",
-      "/World/Portal/sensors/lidar_right/body",
-      "/World/Portal/sensors/thermal_left/body",
-      "/World/Portal/sensors/thermal_right/body",
-      "/World/Portal/sensors/acoustic_left/body",
-      "/World/Portal/sensors/acoustic_right/body",
-      "/World/Ground",
-      "/World/Room"
-    ],
-    "test": [
-      "/World/Cart/display",
-      "/World/Environment"
-    ],
-    "overlay": [
-      "/World/Ground",
-      "/World/Room"
-    ]
-  },
   "clearance": {
     "cart_bbox": [
       [
-        -0.392,
-        -0.464,
-        -0.012
+        -0.3846,
+        -0.4705,
+        -0.0046
       ],
       [
-        0.392,
-        0.464,
-        0.262
+        0.3846,
+        0.4705,
+        0.276
       ]
     ],
     "envelope": [
       [
         -1000.0,
-        -0.514,
-        -0.012
+        -0.5205,
+        -0.0046
       ],
       [
         1000.0,
-        0.514,
-        0.316
+        0.5205,
+        0.326
       ]
     ],
     "rows": [
       {
         "item": "rgb_top",
-        "gap_envelope": 0.619,
-        "housing_to_cart": 0.673,
-        "origin_to_cart": 0.673,
-        "nearest_part": "bolster_top",
-        "origin_to_nearest": 0.673
+        "gap_envelope": 0.609,
+        "housing_to_cart": 0.659,
+        "origin_to_cart": 0.659,
+        "nearest_part": "top_button",
+        "origin_to_nearest": 0.6718
       },
       {
         "item": "lidar_left",
-        "gap_envelope": 0.232,
-        "housing_to_cart": 0.2839,
-        "origin_to_cart": 0.3343,
+        "gap_envelope": 0.2255,
+        "housing_to_cart": 0.2761,
+        "origin_to_cart": 0.325,
         "nearest_part": "side_frame_left_top_bar",
-        "origin_to_nearest": 0.3499
+        "origin_to_nearest": 0.346
       },
       {
         "item": "lidar_right",
-        "gap_envelope": 0.282,
-        "housing_to_cart": 0.332,
-        "origin_to_cart": 0.3772,
+        "gap_envelope": 0.2755,
+        "housing_to_cart": 0.3255,
+        "origin_to_cart": 0.3697,
         "nearest_part": "side_frame_right_top_bar",
-        "origin_to_nearest": 0.3891
+        "origin_to_nearest": 0.387
       },
       {
         "item": "thermal_left",
-        "gap_envelope": 0.199,
-        "housing_to_cart": 0.249,
-        "origin_to_cart": 0.249,
+        "gap_envelope": 0.1925,
+        "housing_to_cart": 0.2425,
+        "origin_to_cart": 0.2425,
         "nearest_part": "side_frame_left_top_bar",
-        "origin_to_nearest": 0.2604
+        "origin_to_nearest": 0.2571
       },
       {
         "item": "thermal_right",
-        "gap_envelope": 0.249,
-        "housing_to_cart": 0.299,
-        "origin_to_cart": 0.299,
+        "gap_envelope": 0.2425,
+        "housing_to_cart": 0.2925,
+        "origin_to_cart": 0.2925,
         "nearest_part": "side_frame_right_top_bar",
-        "origin_to_nearest": 0.3078
+        "origin_to_nearest": 0.307
       },
       {
         "item": "acoustic_left",
-        "gap_envelope": 0.279,
-        "housing_to_cart": 0.329,
-        "origin_to_cart": 0.329,
-        "nearest_part": "side_frame_left_arm_rear",
-        "origin_to_nearest": 0.337
+        "gap_envelope": 0.2725,
+        "housing_to_cart": 0.3225,
+        "origin_to_cart": 0.3225,
+        "nearest_part": "bearing_1_left_fastener",
+        "origin_to_nearest": 0.3361
       },
       {
         "item": "acoustic_right",
-        "gap_envelope": 0.329,
-        "housing_to_cart": 0.379,
-        "origin_to_cart": 0.379,
-        "nearest_part": "bearing_1_right",
-        "origin_to_nearest": 0.3865
+        "gap_envelope": 0.3225,
+        "housing_to_cart": 0.3725,
+        "origin_to_cart": 0.3725,
+        "nearest_part": "bearing_1_right_fastener",
+        "origin_to_nearest": 0.3843
       },
       {
         "item": "post_left",
-        "gap_envelope": 0.319,
-        "housing_to_cart": 0.369,
-        "origin_to_cart": 0.4202,
+        "gap_envelope": 0.3125,
+        "housing_to_cart": 0.3625,
+        "origin_to_cart": 0.4094,
         "nearest_part": "side_frame_left_top_bar",
-        "origin_to_nearest": 0.4388
+        "origin_to_nearest": 0.4334
       },
       {
         "item": "post_right",
-        "gap_envelope": 0.369,
-        "housing_to_cart": 0.419,
-        "origin_to_cart": 0.4674,
+        "gap_envelope": 0.3625,
+        "housing_to_cart": 0.4125,
+        "origin_to_cart": 0.457,
         "nearest_part": "side_frame_right_top_bar",
-        "origin_to_nearest": 0.4851
+        "origin_to_nearest": 0.4802
       },
       {
         "item": "top_beam",
-        "gap_envelope": 0.768,
-        "housing_to_cart": 0.822,
-        "origin_to_cart": 0.8465,
+        "gap_envelope": 0.758,
+        "housing_to_cart": 0.808,
+        "origin_to_cart": 0.8325,
         "nearest_part": "bolster_top",
         "origin_to_nearest": 0.8465
       },
       {
         "item": "arch_left",
-        "gap_envelope": 0.4946,
-        "housing_to_cart": 0.5512,
-        "origin_to_cart": 0.7172,
+        "gap_envelope": 0.4846,
+        "housing_to_cart": 0.5367,
+        "origin_to_cart": 0.7019,
         "nearest_part": "bolster_top",
         "origin_to_nearest": 0.7234
       },
       {
         "item": "arch_right",
-        "gap_envelope": 0.4975,
-        "housing_to_cart": 0.5584,
-        "origin_to_cart": 0.7335,
+        "gap_envelope": 0.4869,
+        "housing_to_cart": 0.5434,
+        "origin_to_cart": 0.7181,
         "nearest_part": "bolster_top",
         "origin_to_nearest": 0.7409
       }
     ],
     "intrusions": [],
-    "overlaps": []
+    "overlaps": [],
+    "requested_dimensions": {
+      "frame_length": 0.587,
+      "overall_length": 0.737,
+      "wheel_diameter_approx": 0.234,
+      "axle_spacing_approx": 0.533
+    },
+    "dimension_error_m": {
+      "width": 0.026999999999999913,
+      "top_above_rail": 0.010000000000000009,
+      "overall_vs_requested": 0.032200000000000006
+    }
   },
   "gs": {
     "hollow": {
@@ -431,6 +419,163 @@
           0.2809000015258789
         ]
       ]
+    },
+    "cleaned": {
+      "source": "assets/source/projectroom/gs.usdc",
+      "source_sha256": "224d1b42b6823ac68282914e66fbf6957a7c94d6c06be08d370e9ed88746b8fb",
+      "kind": "cleaned",
+      "hollow_cart": [
+        {
+          "name": "above_rails",
+          "min": [
+            -1.052,
+            -2.024,
+            0.334
+          ],
+          "max": [
+            -0.254,
+            -1.05,
+            0.7
+          ]
+        },
+        {
+          "name": "wheel_contact",
+          "min": [
+            -1.052,
+            -2.024,
+            0.2
+          ],
+          "max": [
+            -0.254,
+            -1.05,
+            0.334
+          ],
+          "only_color": "red"
+        }
+      ],
+      "colors": {
+        "red": {
+          "r_min": 0.4,
+          "g_max": 0.28,
+          "b_max": 0.28
+        }
+      },
+      "cart_origin_in_room": null,
+      "background_cleanup": {
+        "output": "assets/lab/projectroom_gs_cleaned.usdc",
+        "colors": {},
+        "boxes": [
+          {
+            "name": "retired_left_sensors",
+            "min": [
+              -0.42,
+              -1.03,
+              0.2
+            ],
+            "max": [
+              0.42,
+              -0.725,
+              0.9
+            ]
+          },
+          {
+            "name": "retired_right_sensors",
+            "min": [
+              -0.42,
+              -2.411,
+              0.2
+            ],
+            "max": [
+              0.42,
+              -2.05,
+              0.9
+            ]
+          }
+        ],
+        "restored_for_display": [
+          {
+            "name": "rail_left",
+            "min": [
+              -1.27,
+              -1.205,
+              0.185
+            ],
+            "max": [
+              1.35,
+              -1.075,
+              0.35
+            ]
+          },
+          {
+            "name": "rail_right",
+            "min": [
+              -1.27,
+              -2.015,
+              0.185
+            ],
+            "max": [
+              1.35,
+              -1.875,
+              0.35
+            ]
+          },
+          {
+            "name": "scanned_portal",
+            "min": [
+              -0.075,
+              -2.52,
+              0.0
+            ],
+            "max": [
+              0.095,
+              -0.6,
+              1.49
+            ]
+          },
+          {
+            "name": "retired_left_sensors_prev",
+            "min": [
+              -0.42,
+              -1.03,
+              0.2
+            ],
+            "max": [
+              0.42,
+              -0.56,
+              0.9
+            ]
+          },
+          {
+            "name": "retired_right_sensors_prev",
+            "min": [
+              -0.42,
+              -2.7,
+              0.2
+            ],
+            "max": [
+              0.42,
+              -2.05,
+              0.9
+            ]
+          }
+        ]
+      },
+      "cleanup_algorithm_version": 1,
+      "output": "assets/lab/projectroom_gs_cleaned.usdc",
+      "count": 994957,
+      "source_count": 1008803,
+      "extent": [
+        [
+          -5.315000057220459,
+          -3.588099956512451,
+          -0.25360000133514404
+        ],
+        [
+          5.5929999351501465,
+          3.5648999214172363,
+          3.0350000858306885
+        ]
+      ]
     }
   },
   "arch": {
@@ -442,6 +587,10 @@
       "meets_post_z": 0.8106,
       "meets_beam_y": -0.5681
     }
+  },
+  "cart": {
+    "mode": "frozen",
+    "asset": "assets/cart/rail_cart.usd"
   },
   "isaac_sim_version": [
     "6.2.0",
@@ -461,196 +610,179 @@
     "presentation": "config/presentation.yaml"
   },
   "config_sha256": {
-    "portal": "259fd11a17acda71dcb686a6bb5509cf83d84efe8819c96fb3c34edd8163bb92",
+    "portal": "30537f5ab9858cc23c9c514b36b613fae9adc4701788692d5727e8645093397c",
     "sensors": "c3a2df0ca3954bc4dd3dd73500f7c99df65ddd279a9c210b06a015d8eca13858",
-    "cart_model": "a7e8c7423f47dc3a64f17bfb15f7f823bd50f1c37d1cfb9566e0a9a275239ac1",
-    "lab_room": "40141c38de1112972d468e8a715685ff4bb23125792004450ac7f3239d28c1da",
+    "cart_model": "c5f4fe5ebd29642ab1d5974f2876e1d29082b6317686c004a74858465536510a",
+    "lab_room": "9b83fd6aa3e39bfc7d03c3a132b131a6986b33970a0ae13b8a147fbf051771e5",
     "presentation": "756db18687207ff2413d3c887d7841b054f16ebb569e607b407c0c40de074368"
   },
   "preview": [
     {
-      "pass_": "display",
       "camera": "rgb_top",
       "frames": 1,
-      "render_attempts": 40,
       "sim_time": [
-        0.0,
-        0.0
+        0,
+        0
       ],
       "resolution": [
         1920,
         1080
       ],
-      "mean": 158.9,
       "classes": {
-        "BACKGROUND": 0.0772,
-        "UNLABELLED": 0.6318,
-        "display_cart": 0.291
+        "{'class': 'BACKGROUND'}": 0.073125,
+        "{'class': 'UNLABELLED'}": 0.5871272183641976,
+        "{'class': 'portal'}": 0.00457079475308642,
+        "{'class': 'rail'}": 0.04583719135802469,
+        "{'class': 'axle'}": 0.031398533950617286,
+        "{'class': 'body'}": 0.16388310185185184,
+        "{'class': 'wheel'}": 0.09405815972222223
       },
       "anomalies": [],
-      "png": "preview\\scene\\display_rgb_top.png"
+      "png": "preview\\final_scene\\rgb_top.png"
     },
     {
-      "pass_": "test",
-      "camera": "rgb_top",
-      "frames": 1,
-      "render_attempts": 1,
-      "sim_time": [
-        0.0,
-        0.0
-      ],
-      "resolution": [
-        1920,
-        1080
-      ],
-      "mean": 193.7,
-      "classes": {
-        "BACKGROUND": 0.0,
-        "UNLABELLED": 0.6316,
-        "body": 0.1661,
-        "rail": 0.0526,
-        "portal": 0.0103,
-        "wheel": 0.1092,
-        "axle": 0.0302
-      },
-      "anomalies": [],
-      "png": "preview\\scene\\test_rgb_top.png"
-    },
-    {
-      "pass_": "test",
       "camera": "thermal_left",
       "frames": 1,
-      "render_attempts": 1,
       "sim_time": [
-        0.0,
-        0.0
+        0,
+        0
       ],
       "resolution": [
         320,
         240
       ],
-      "mean": 195.1,
       "classes": {
-        "BACKGROUND": 0.0,
-        "UNLABELLED": 0.0285,
-        "body": 0.2783,
-        "rail": 0.172,
-        "room": 0.3577,
-        "portal": 0.0047,
-        "wheel": 0.1392,
-        "bearing": 0.0194,
-        "axle": 0.0001
+        "{'class': 'BACKGROUND'}": 0.0025130208333333333,
+        "{'class': 'UNLABELLED'}": 0.4363020833333333,
+        "{'class': 'portal'}": 0.0017838541666666667,
+        "{'class': 'rail'}": 0.13768229166666668,
+        "{'class': 'axle'}": 0.001953125,
+        "{'class': 'bearing'}": 0.015260416666666667,
+        "{'class': 'body'}": 0.2374609375,
+        "{'class': 'wheel'}": 0.16704427083333334
       },
       "anomalies": [],
-      "png": "preview\\scene\\test_thermal_left.png"
+      "png": "preview\\final_scene\\thermal_left.png"
     },
     {
-      "pass_": "test",
       "camera": "thermal_right",
       "frames": 1,
-      "render_attempts": 1,
       "sim_time": [
-        0.0,
-        0.0
+        0,
+        0
       ],
       "resolution": [
         320,
         240
       ],
-      "mean": 155.4,
       "classes": {
-        "BACKGROUND": 0.0,
-        "UNLABELLED": 0.0242,
-        "body": 0.1831,
-        "rail": 0.1916,
-        "room": 0.4227,
-        "portal": 0.0062,
-        "wheel": 0.1524,
-        "bearing": 0.0197,
-        "axle": 0.0001
+        "{'class': 'BACKGROUND'}": 0.0048046875,
+        "{'class': 'UNLABELLED'}": 0.5558333333333333,
+        "{'class': 'portal'}": 0.003411458333333333,
+        "{'class': 'rail'}": 0.096640625,
+        "{'class': 'axle'}": 0.001875,
+        "{'class': 'bearing'}": 0.013541666666666667,
+        "{'class': 'body'}": 0.15569010416666668,
+        "{'class': 'wheel'}": 0.168203125
       },
       "anomalies": [],
-      "png": "preview\\scene\\test_thermal_right.png"
+      "png": "preview\\final_scene\\thermal_right.png"
     },
     {
-      "pass_": "display",
-      "camera": "presentation:overview",
+      "camera": "presentation_overview",
       "frames": 1,
       "sim_time": [
-        0.0,
-        0.0
+        0,
+        0
       ],
       "resolution": [
         640,
         360
       ],
-      "mean": 166.7,
       "classes": {
-        "display_cart": 0.0216
+        "{'class': 'BACKGROUND'}": 0.05558159722222222,
+        "{'class': 'UNLABELLED'}": 0.8805598958333334,
+        "{'class': 'portal'}": 0.01840277777777778,
+        "{'class': 'rail'}": 0.022834201388888888,
+        "{'class': 'axle'}": 0.0011284722222222221,
+        "{'class': 'bearing'}": 0.00022569444444444443,
+        "{'class': 'body'}": 0.014118923611111112,
+        "{'class': 'wheel'}": 0.0071484375
       },
       "anomalies": [],
-      "render_attempts": 1,
-      "png": "preview\\scene\\presentation_overview.png"
+      "png": "preview\\final_scene\\presentation_overview.png"
     },
     {
-      "pass_": "display",
-      "camera": "presentation:trackside",
+      "camera": "presentation_trackside",
       "frames": 1,
       "sim_time": [
-        0.0,
-        0.0
+        0,
+        0
       ],
       "resolution": [
         640,
         360
       ],
-      "mean": 158.3,
       "classes": {
-        "display_cart": 0.0411
+        "{'class': 'BACKGROUND'}": 0.0110546875,
+        "{'class': 'UNLABELLED'}": 0.8819574652777777,
+        "{'class': 'portal'}": 0.02293402777777778,
+        "{'class': 'rail'}": 0.0441015625,
+        "{'class': 'axle'}": 0.0009027777777777777,
+        "{'class': 'bearing'}": 0.0005685763888888889,
+        "{'class': 'body'}": 0.021419270833333334,
+        "{'class': 'wheel'}": 0.017061631944444444
       },
       "anomalies": [],
-      "render_attempts": 1,
-      "png": "preview\\scene\\presentation_trackside.png"
+      "png": "preview\\final_scene\\presentation_trackside.png"
     },
     {
-      "pass_": "display",
-      "camera": "presentation:portal_closeup",
+      "camera": "presentation_portal_closeup",
       "frames": 1,
       "sim_time": [
-        0.0,
-        0.0
+        0,
+        0
       ],
       "resolution": [
         640,
         360
       ],
-      "mean": 153.8,
       "classes": {
-        "display_cart": 0.1055
+        "{'class': 'BACKGROUND'}": 0.0233984375,
+        "{'class': 'UNLABELLED'}": 0.8118185763888889,
+        "{'class': 'portal'}": 0.04269097222222222,
+        "{'class': 'rail'}": 0.012647569444444444,
+        "{'class': 'axle'}": 0.009978298611111111,
+        "{'class': 'bearing'}": 0.0006032986111111111,
+        "{'class': 'body'}": 0.07491319444444444,
+        "{'class': 'wheel'}": 0.023949652777777778
       },
       "anomalies": [],
-      "render_attempts": 1,
-      "png": "preview\\scene\\presentation_portal_closeup.png"
+      "png": "preview\\final_scene\\presentation_portal_closeup.png"
     },
     {
-      "pass_": "display",
-      "camera": "presentation:cart_follow",
+      "camera": "presentation_cart_follow",
       "frames": 1,
       "sim_time": [
-        0.0,
-        0.0
+        0,
+        0
       ],
       "resolution": [
         640,
         360
       ],
-      "mean": 146.8,
       "classes": {
-        "display_cart": 0.1273
+        "{'class': 'BACKGROUND'}": 0.02529079861111111,
+        "{'class': 'UNLABELLED'}": 0.7326432291666667,
+        "{'class': 'portal'}": 0.045013020833333334,
+        "{'class': 'rail'}": 0.06660590277777778,
+        "{'class': 'axle'}": 0.0070182291666666665,
+        "{'class': 'bearing'}": 0.001662326388888889,
+        "{'class': 'body'}": 0.07182291666666667,
+        "{'class': 'wheel'}": 0.04994357638888889
       },
       "anomalies": [],
-      "render_attempts": 1,
-      "png": "preview\\scene\\presentation_cart_follow.png"
+      "png": "preview\\final_scene\\presentation_cart_follow.png"
     }
   ]
 }

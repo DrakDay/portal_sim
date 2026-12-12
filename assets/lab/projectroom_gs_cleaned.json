@@ -1,0 +1,157 @@
+{
+  "source": "assets/source/projectroom/gs.usdc",
+  "source_sha256": "224d1b42b6823ac68282914e66fbf6957a7c94d6c06be08d370e9ed88746b8fb",
+  "kind": "cleaned",
+  "hollow_cart": [
+    {
+      "name": "above_rails",
+      "min": [
+        -1.052,
+        -2.024,
+        0.334
+      ],
+      "max": [
+        -0.254,
+        -1.05,
+        0.7
+      ]
+    },
+    {
+      "name": "wheel_contact",
+      "min": [
+        -1.052,
+        -2.024,
+        0.2
+      ],
+      "max": [
+        -0.254,
+        -1.05,
+        0.334
+      ],
+      "only_color": "red"
+    }
+  ],
+  "colors": {
+    "red": {
+      "r_min": 0.4,
+      "g_max": 0.28,
+      "b_max": 0.28
+    }
+  },
+  "cart_origin_in_room": null,
+  "background_cleanup": {
+    "output": "assets/lab/projectroom_gs_cleaned.usdc",
+    "colors": {},
+    "boxes": [
+      {
+        "name": "retired_left_sensors",
+        "min": [
+          -0.42,
+          -1.03,
+          0.2
+        ],
+        "max": [
+          0.42,
+          -0.725,
+          0.9
+        ]
+      },
+      {
+        "name": "retired_right_sensors",
+        "min": [
+          -0.42,
+          -2.411,
+          0.2
+        ],
+        "max": [
+          0.42,
+          -2.05,
+          0.9
+        ]
+      }
+    ],
+    "restored_for_display": [
+      {
+        "name": "rail_left",
+        "min": [
+          -1.27,
+          -1.205,
+          0.185
+        ],
+        "max": [
+          1.35,
+          -1.075,
+          0.35
+        ]
+      },
+      {
+        "name": "rail_right",
+        "min": [
+          -1.27,
+          -2.015,
+          0.185
+        ],
+        "max": [
+          1.35,
+          -1.875,
+          0.35
+        ]
+      },
+      {
+        "name": "scanned_portal",
+        "min": [
+          -0.075,
+          -2.52,
+          0.0
+        ],
+        "max": [
+          0.095,
+          -0.6,
+          1.49
+        ]
+      },
+      {
+        "name": "retired_left_sensors_prev",
+        "min": [
+          -0.42,
+          -1.03,
+          0.2
+        ],
+        "max": [
+          0.42,
+          -0.56,
+          0.9
+        ]
+      },
+      {
+        "name": "retired_right_sensors_prev",
+        "min": [
+          -0.42,
+          -2.7,
+          0.2
+        ],
+        "max": [
+          0.42,
+          -2.05,
+          0.9
+        ]
+      }
+    ]
+  },
+  "cleanup_algorithm_version": 1,
+  "output": "assets/lab/projectroom_gs_cleaned.usdc",
+  "count": 994957,
+  "source_count": 1008803,
+  "extent": [
+    [
+      -5.315000057220459,
+      -3.588099956512451,
+      -0.25360000133514404
+    ],
+    [
+      5.5929999351501465,
+      3.5648999214172363,
+      3.0350000858306885
+    ]
+  ]
+}

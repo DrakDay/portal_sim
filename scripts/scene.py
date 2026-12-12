@@ -11,16 +11,17 @@ Contents (everything from config/*.yaml):
         body                         placeholder housing (occluder / clearance checks)
         camera                       USD Camera for rgb_top / thermal_* (looks along body +X)
   /World/Cart                        cart Xform (kinematic; translate x = cart position)
-        test/...                     mesh cart from config/cart_model.yaml (wheel/axle/bearing/body)
-        display                      splat cart (config/lab_room.yaml cart_display), semantic "display_cart"
+        test/...                     reference to the frozen cart asset (portal.yaml cart.asset);
+                                     --rebuild-cart regenerates it from config/cart_model.yaml + cart_refinement.py
+        # Legacy test path retained for stable component bindings; mesh is the only cart.
   /World/Environment                 lab-room splat with the cart hollowed out, moved into the portal frame
         room, ReferenceCameras       (the colleague's capture cameras, for validation renders)
   /World/Presentation/camera         audience camera for the live dashboard (config/presentation.yaml), not a sensor
-  variant set /World{render_pass = display | test | overlay}  - see config/portal.yaml scene
+  Fixed single-pass composition; cart-only GS is an offline reference.
 
-Run:  & E:\\App\\isaacsim\\python.bat scripts\\scene.py [--rebuild-gs] [--no-preview]
-The preview renders rgb_top in both passes and the thermal cameras in the test pass to preview/scene/,
-and prints per-camera frame counts / sim time / anomalies (black frames, missing semantic classes).
+Run:  & E:\\App\\isaacsim\\python.bat scripts\\scene.py [--rebuild-gs] [--rebuild-cart] [--no-preview]
+The preview renders the fixed scene from RGB, thermal and presentation cameras to preview/final_scene/.
+These are static RGB/semantic checks, not temperature synthesis or seven-stream acquisition.
 """
 from __future__ import annotations
 
@@ -36,13 +37,13 @@ ROOT = Path(__file__).resolve().parents[1]
 
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 ap.add_argument("--rebuild-gs", action="store_true", help="force regeneration of the derived splat files")
+ap.add_argument("--rebuild-cart", action="store_true",
+                help="regenerate the cart from config/cart_model.yaml + cart_refinement.py and overwrite the frozen "
+                     "asset (portal.yaml cart.asset); default: reference the frozen asset unchanged")
 ap.add_argument("--no-preview", action="store_true", help="skip the smoke-test renders")
 ap.add_argument("--preview-scale", type=float, default=0.5, help="preview resolution = sensor resolution x this")
 ap.add_argument("--rt-subframes", type=int, default=16)
 ap.add_argument("--warmup-updates", type=int, default=60, help="app updates after opening the stage")
-ap.add_argument("--max-render-attempts", type=int, default=8, help="re-render until expected classes appear")
-ap.add_argument("--splat-max-renders", type=int, default=200,
-                help="display pass: cheap renders allowed for the splat to stream in before giving up (observed ~30-40)")
 args, _unknown = ap.parse_known_args()
 
 from isaacsim import SimulationApp  # noqa: E402
@@ -51,7 +52,7 @@ simulation_app = SimulationApp({"headless": True})
 
 import numpy as np  # noqa: E402
 import yaml  # noqa: E402
-from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdSemantics, Vt  # noqa: E402
+from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdSemantics, UsdShade, Vt  # noqa: E402
 
 sys.path.insert(0, str(ROOT / "scripts"))
 import gs_edit  # noqa: E402
@@ -243,8 +244,23 @@ def build_ground_and_rails(stage):
             sl.AddTranslateOp().Set(Gf.Vec3d(*map(float, lt["position"])))
     x0, x1 = r["x_range"]
     for side, sgn in SIDES:
-        cube(stage, f"/World/Rails/rail_{side}", ((x0 + x1) / 2, sgn * r["gauge"] / 2, -r["height"] / 2),
-             (x1 - x0, r["head_width"], r["height"]), RAIL_COL, "rail")
+        profile=r.get('profile')
+        if profile:
+            head=r['head_width']/2; foot=profile['foot_width']/2; web=profile['web_width']/2
+            h=r['height']; ht=profile['head_thickness']; ft=profile['foot_thickness']; yc=sgn*r['gauge']/2
+            outline=[(-head,0),(head,0),(head,-ht),(web,-ht),(web,-h+ft),(foot,-h+ft),
+                     (foot,-h),(-foot,-h),(-foot,-h+ft),(-web,-h+ft),(-web,-ht),(-head,-ht)]
+            rail=extrude(stage,f'/World/Rails/rail_{side}',[(y+yc,z) for y,z in outline],
+                         'x',(x0+x1)/2,x1-x0,RAIL_COL,'rail')
+            mat=UsdShade.Material.Define(stage,f'/World/Rails/steel_{side}')
+            shader=UsdShade.Shader.Define(stage,str(mat.GetPath())+'/Shader'); shader.CreateIdAttr('UsdPreviewSurface')
+            for key,value in profile['material'].items():
+                shader.CreateInput(key,Sdf.ValueTypeNames.Color3f if isinstance(value,list) else Sdf.ValueTypeNames.Float).Set(Gf.Vec3f(*value) if isinstance(value,list) else value)
+            mat.CreateSurfaceOutput().ConnectToSource(shader.ConnectableAPI(),'surface')
+            UsdShade.MaterialBindingAPI.Apply(rail.GetPrim()).Bind(mat)
+        else:
+            cube(stage, f"/World/Rails/rail_{side}", ((x0 + x1) / 2, sgn * r["gauge"] / 2, -r["height"] / 2),
+                 (x1 - x0, r["head_width"], r["height"]), RAIL_COL, "rail")
 
 
 def build_portal_frame(stage):
@@ -327,14 +343,43 @@ def build_test_cart(stage, root="/World/Cart/test"):
     box_rng(stage, f"{root}/electronics_box", EB["x"], EB["y"], EB["z"], GREEN, sem["electronics_box"])
 
 
+def cart_source_hashes() -> dict:
+    """Inputs that define the generated cart; stored in the frozen asset to detect drift."""
+    files = {"cart_model.yaml": CFG_FILES["cart_model"], "cart_refinement.py": ROOT / "scripts/cart_refinement.py"}
+    return {k: hashlib.sha256(p.read_bytes()).hexdigest()[:16] for k, p in files.items()}
+
+
 def build_cart(stage):
     c = P["cart"]
     cart = xform(stage, "/World/Cart", (c["motion"]["start_x"], 0, 0))
     cart.GetPrim().SetCustomDataByKey("portal_sim:note", "kinematic cart; move by setting xformOp:translate x")
-    build_test_cart(stage)
-    disp = stage.DefinePrim("/World/Cart/display", "Xform")
-    disp.GetReferences().AddReference(rel(ROOT / LAB["cart_display"]["output"]))
-    label(disp, "display_cart")
+    if args.rebuild_cart:
+        build_test_cart(stage)
+        if CM.get('reconstruction', {}).get('enabled'):
+            import cart_refinement
+            cart_refinement.refine(stage, sys.modules[__name__], CM)
+        return "generated"
+    asset = ROOT / c["asset"]
+    if not asset.exists():
+        raise FileNotFoundError(f"{asset} missing: run scene.py --rebuild-cart once to create the frozen cart")
+    frozen = Sdf.Layer.FindOrOpen(str(asset)).customLayerData.get("portal_sim:cart_sources", {})
+    if frozen and frozen != cart_source_hashes():
+        print(f"[cart] WARNING: cart_model.yaml / cart_refinement.py changed since {c['asset']} was frozen; "
+              "the scene keeps the frozen cart. Run --rebuild-cart to apply the changes.")
+    stage.DefinePrim("/World/Cart/test").GetReferences().AddReference(rel(asset), "/World/Cart/test")
+    return "frozen"
+
+
+
+def hide_for_camera(stage, roots):
+    """Invisible to primary (camera) rays, still present for RTX LiDAR, shadows and clearance checks."""
+    count = 0
+    for root in roots:
+        for prim in Usd.PrimRange(stage.GetPrimAtPath(root)):
+            if prim.IsA(UsdGeom.Gprim):
+                UsdGeom.PrimvarsAPI(prim).CreatePrimvar("hideForCamera", Sdf.ValueTypeNames.Bool).Set(True)
+                count += 1
+    return count
 
 
 def build_environment(stage):
@@ -344,7 +389,7 @@ def build_environment(stage):
     env.AddRotateZOp().Set(-float(reg["yaw_deg"]))
     env.AddTranslateOp().Set(Gf.Vec3d(*(-np.array(reg["origin_in_room"], float)).tolist()))
     room = stage.DefinePrim("/World/Environment/room", "Xform")
-    room.GetReferences().AddReference(rel(ROOT / LAB["hollow_cart"]["output"]))
+    room.GetReferences().AddReference(rel(ROOT / LAB.get("background_cleanup", LAB["hollow_cart"])["output"]))
     src = ROOT / LAB["source"]["dir"]
     cams = stage.DefinePrim("/World/Environment/ReferenceCameras", "Scope")
     cams.GetReferences().AddReference(rel(src / LAB["source"]["cameras"]))
@@ -422,28 +467,6 @@ def build_sensors(stage):
                 add_camera(stage, f, w, h, cfg["fov_deg"][0])
                 out[name].update(camera=f"{f}/camera", resolution=[w, h])
     return out
-
-
-def build_variants(stage, sensors):
-    sensor_bodies = [f"{s['path']}/body" for s in sensors.values()]
-    has_env = bool(stage.GetPrimAtPath("/World/Environment"))
-    has_ground = bool(stage.GetPrimAtPath("/World/Ground"))
-    has_room = bool(stage.GetPrimAtPath("/World/Room"))
-    hide = {
-        "display": ["/World/Rails", "/World/Portal/frame", "/World/Cart/test"] + sensor_bodies
-                   + (["/World/Ground"] if has_ground else []) + (["/World/Room"] if has_room else []),
-        "test": ["/World/Cart/display"] + (["/World/Environment"] if has_env else []),
-        "overlay": (["/World/Ground"] if (has_ground and has_env) else []) + (["/World/Room"] if (has_room and has_env) else []),
-    }
-    vs = stage.GetPrimAtPath("/World").GetVariantSets().AddVariantSet("render_pass")
-    for name, paths in hide.items():
-        vs.AddVariant(name)
-        vs.SetVariantSelection(name)
-        with vs.GetVariantEditContext():
-            for p in paths:
-                UsdGeom.Imageable(stage.OverridePrim(p)).CreateVisibilityAttr().Set(UsdGeom.Tokens.invisible)
-    vs.SetVariantSelection(P["scene"]["default_pass"])
-    return hide
 
 
 # ============================================================ checks
@@ -530,146 +553,70 @@ def build():
     build_ground_and_rails(stage)
     arch = build_portal_frame(stage)
     sensors = build_sensors(stage)
-    build_cart(stage)
+    cart_mode = build_cart(stage)
+    print(f"[cart] {cart_mode}: {P['cart']['asset'] if cart_mode == 'frozen' else 'config/cart_model.yaml'}")
     if P["scene"]["room_splat"]:
         build_environment(stage)
+    hidden = hide_for_camera(stage, P["scene"].get("camera_hidden_paths", []))
+    print(f"[scene] camera-hidden (LiDAR/collision only) Gprims: {hidden}")
     # audience camera for the live dashboard; not a sensor, visible in every render pass
     presentation.define_camera(stage, CFG["presentation"])
-    hide = build_variants(stage, sensors)
     print(f"[portal] arch meets posts/beam: {arch}")
     report = clearance_report(stage, sensors)
+    baseline = ROOT / 'preview/baseline/scene_metadata.json'
+    if baseline.exists():
+        prior = json.loads(baseline.read_text(encoding='utf-8'))['sensors']
+        for name, sensor in sensors.items():
+            for key in ('frame_id', 'origin', 'rpy_deg'):
+                assert sensor[key] == prior[name][key], (name, key, 'calibration changed')
+    assert len(sensors) == 7
+    assert [p.GetName() for p in stage.GetPrimAtPath('/World/Cart').GetChildren()] == ['test']
+    assert not any('Gaussian' in p.GetTypeName() for p in Usd.PrimRange(stage.GetPrimAtPath('/World/Cart')))
+    report['requested_dimensions'] = P.get('requested_measurements', {})
+    bbox = np.asarray(report['cart_bbox'])
+    report['dimension_error_m'] = {'width': float(bbox[1,1]-bbox[0,1]-P['cart']['width_y']),
+        'top_above_rail': float(bbox[1,2]-P['cart']['height']),
+        'overall_vs_requested': float(bbox[1,0]-bbox[0,0]-P.get('requested_measurements',{}).get('overall_length',P['cart']['length_x_with_wheels']))}
 
+    cart_out = ROOT / P["cart"]["asset"]
     layer.customLayerData = {"portal_sim:generator": "scripts/scene.py",
                              "portal_sim:config_sha256": {k: hashlib.sha256(p.read_bytes()).hexdigest()[:16]
-                                                          for k, p in CFG_FILES.items()}}
+                                                          for k, p in CFG_FILES.items()},
+                             "portal_sim:cart": cart_mode}
+    if cart_mode == "generated":
+        # Overwrite the frozen cart asset: same component paths and materials as production.
+        cart_out.parent.mkdir(parents=True, exist_ok=True)
+        cart_layer = Sdf.Layer.CreateAnonymous()
+        cart_stage = Usd.Stage.Open(cart_layer)
+        UsdGeom.SetStageMetersPerUnit(cart_stage, 1.0)
+        UsdGeom.SetStageUpAxis(cart_stage, 'Z')
+        UsdGeom.Xform.Define(cart_stage, '/World')
+        Sdf.CopySpec(layer, '/World/Cart', cart_layer, '/World/Cart')
+        cart_stage.SetDefaultPrim(cart_stage.GetPrimAtPath('/World'))
+        for prim in cart_stage.Traverse():
+            attr = prim.GetAttribute('inputs:file')
+            if attr and attr.Get():
+                attr.Set(Sdf.AssetPath(attr.Get().path.replace('./cart/textures/', './textures/')))
+        cart_layer.customLayerData = {"portal_sim:generator": "scripts/scene.py --rebuild-cart",
+                                      "portal_sim:cart_sources": cart_source_hashes()}
+        cart_layer.Export(str(cart_out))
+        print(f"[cart] froze generated cart -> {cart_out.relative_to(ROOT)}")
+        # The scene references the frozen asset like a normal build, so both modes compose identically.
+        stage.RemovePrim("/World/Cart/test")
+        stage.DefinePrim("/World/Cart/test").GetReferences().AddReference(rel(cart_out), "/World/Cart/test")
+    layer.customLayerData = dict(layer.customLayerData, **{"portal_sim:cart_asset_sha256":
+                                                             hashlib.sha256(cart_out.read_bytes()).hexdigest()[:16]})
     layer.Save()
-    print(f"\n[scene] saved {OUT.relative_to(ROOT)}  (default render_pass = {P['scene']['default_pass']})")
-    return stage, dict(sensors=sensors, render_pass_hidden=hide, clearance=report, gs=gs_summary, arch=arch)
+    print(f"\n[scene] saved {OUT.relative_to(ROOT)}  (single-pass mesh cart + GS laboratory)")
+    return stage, dict(architecture="single_pass", sensors=sensors, clearance=report, gs=gs_summary, arch=arch,
+                       cart=dict(mode=cart_mode, asset=P["cart"]["asset"]))
 
 
 # ============================================================ preview / smoke test
 def preview(sensors):
-    import omni.replicator.core as rep
-    import isaacsim.core.experimental.utils.stage as stage_utils
-    from PIL import Image
-
-    out_dir = ROOT / "preview" / "scene"
-    out_dir.mkdir(parents=True, exist_ok=True)
-    ok, stage = stage_utils.open_stage(str(OUT))
-    if not ok:
-        raise RuntimeError(f"cannot open {OUT}")
-    for _ in range(args.warmup_updates):
-        simulation_app.update()
-    while stage_utils.is_stage_loading():
-        simulation_app.update()
-    world = stage.GetPrimAtPath("/World")
-    jobs = [("display", "rgb_top"), ("test", "rgb_top"), ("test", "thermal_left"), ("test", "thermal_right")]
-    # display_cart in the display pass doubles as a "splat has finished streaming in" check.
-    # (The display pass is for RGB only; its semantic AOV also counts the hidden mesh rails - ignore those.)
-    expect = {("display", "rgb_top"): {"display_cart"}, ("test", "rgb_top"): {"body", "wheel"},
-              ("test", "thermal_left"): {"wheel", "body"}, ("test", "thermal_right"): {"wheel", "body"}}
-    results = []
-    for pass_name, cam in jobs:
-        world.GetVariantSet("render_pass").SetVariantSelection(pass_name)
-        w, h = sensors[cam]["resolution"]
-        res = (max(64, int(w * args.preview_scale)), max(64, int(h * args.preview_scale)))
-        rp = rep.create.render_product(sensors[cam]["camera"], res)
-        a_rgb = rep.AnnotatorRegistry.get_annotator("rgb")
-        a_sem = rep.AnnotatorRegistry.get_annotator("semantic_segmentation", init_params={"colorize": False})
-        a_rgb.attach(rp)
-        a_sem.attach(rp)
-        for _ in range(10):
-            simulation_app.update()
-
-        def grab(subframes):
-            rep.orchestrator.step(rt_subframes=subframes)
-            img = np.asarray(a_rgb.get_data())[..., :3].astype(np.uint8)
-            sem = a_sem.get_data()
-            ids, lab = np.asarray(sem["data"]), sem["info"]["idToLabels"]
-            frac = {}
-            for k, v in lab.items():
-                name = v.get("class", str(v)) if isinstance(v, dict) else str(v)
-                frac[name] = round(float((ids == int(k)).mean()), 4)
-            return img, frac
-
-        # splats stream in asynchronously after a pass switch: cheap renders until the expected classes appear,
-        # then one full-quality render for the saved preview
-        budget = args.splat_max_renders if pass_name == "display" else args.max_render_attempts
-        for attempt in range(1, budget + 1):
-            img, frac = grab(1 if pass_name == "display" else args.rt_subframes)
-            if all(frac.get(c, 0) > 0 for c in expect[(pass_name, cam)]):
-                break
-        if pass_name == "display":
-            img, frac = grab(args.rt_subframes)
-        fn = out_dir / f"{pass_name}_{cam}.png"
-        Image.fromarray(img).save(fn)
-        anomalies = []
-        if img.mean() < 3:
-            anomalies.append("black frame")
-        if img.std() < 1:
-            anomalies.append("uniform frame")
-        missing = sorted(c for c in expect[(pass_name, cam)] if frac.get(c, 0) == 0)
-        if missing:
-            anomalies.append(f"missing classes {missing}")
-        results.append(dict(pass_=pass_name, camera=cam, frames=1, render_attempts=attempt, sim_time=[0.0, 0.0], resolution=list(res),
-                            mean=round(float(img.mean()), 1), classes=frac, anomalies=anomalies, png=str(fn.relative_to(ROOT))))
-        a_rgb.detach()
-        a_sem.detach()
-        rp.destroy()
-    # presentation camera presets (display pass, cart at the portal) -> preview/scene/presentation_<preset>.png
-    pc = CFG["presentation"]
-    world.GetVariantSet("render_pass").SetVariantSelection("display")
-    cam = UsdGeom.Camera(stage.GetPrimAtPath(pc["camera_path"]))
-    pw, ph = pc["resolution"]
-    rp = rep.create.render_product(pc["camera_path"], (pw // 2, ph // 2))
-    a_rgb = rep.AnnotatorRegistry.get_annotator("rgb")
-    a_sem = rep.AnnotatorRegistry.get_annotator("semantic_segmentation", init_params={"colorize": False})
-    a_rgb.attach(rp)
-    a_sem.attach(rp)
-    # warm-up: after the pass switch the splat streams in over several renders; wait for it with a preset that sees the cart
-    warm = min(pc["presets"], key=lambda n: np.linalg.norm(np.subtract(pc["presets"][n]["eye"], pc["presets"][n]["target"])))
-    presentation.set_pose(cam, pc, warm, P["cart"]["motion"]["start_x"])
-    for warm_n in range(1, args.splat_max_renders + 1):
-        rep.orchestrator.step(rt_subframes=1)
-        sem = a_sem.get_data()
-        lab = {int(k): (v.get("class") if isinstance(v, dict) else str(v)) for k, v in sem["info"]["idToLabels"].items()}
-        if np.isin(np.asarray(sem["data"]), [k for k, v in lab.items() if v == "display_cart"]).any():
-            break
-    print(f"[preview] presentation warm-up: splat visible after {warm_n} renders")
-    for name in pc["presets"]:
-        presentation.set_pose(cam, pc, name, P["cart"]["motion"]["start_x"])
-        for _ in range(5):
-            simulation_app.update()
-        def grab_p(subframes):
-            rep.orchestrator.step(rt_subframes=subframes)
-            img = np.asarray(a_rgb.get_data())[..., :3].astype(np.uint8)
-            sem = a_sem.get_data()
-            lab = {int(k): (v.get("class") if isinstance(v, dict) else str(v)) for k, v in sem["info"]["idToLabels"].items()}
-            return img, float(np.isin(np.asarray(sem["data"]), [k for k, v in lab.items() if v == "display_cart"]).mean())
-
-        for attempt in range(1, args.splat_max_renders + 1):     # the splat re-streams after a camera move
-            img, frac = grab_p(1)
-            if frac > 0:                                           # loaded; the < 1 % check below is a framing check
-                break
-        img, frac = grab_p(args.rt_subframes)
-        fn = out_dir / f"presentation_{name}.png"
-        Image.fromarray(img).save(fn)
-        anomalies = ([] if frac > 0.01 else ["cart (display_cart) < 1 % of the frame"]) + (["black frame"] if img.mean() < 3 else [])
-        results.append(dict(pass_="display", camera=f"presentation:{name}", frames=1, sim_time=[0.0, 0.0], resolution=[pw // 2, ph // 2],
-                            mean=round(float(img.mean()), 1), classes={"display_cart": round(frac, 4)}, anomalies=anomalies,
-                            render_attempts=attempt, png=str(fn.relative_to(ROOT))))
-    presentation.set_pose(cam, pc, pc["default_preset"], P["cart"]["motion"]["start_x"])
-    a_rgb.detach()
-    a_sem.detach()
-    rp.destroy()
-    world.GetVariantSet("render_pass").SetVariantSelection(P["scene"]["default_pass"])
-    print("\n[preview] static scene, sim time 0.0 s for every frame")
-    print(f"{'pass':<9}{'camera':<15}{'frames':>7}{'sim time':>14}{'mean':>7}  classes / anomalies")
-    for r in results:
-        cls = ", ".join(f"{k} {v:.1%}" for k, v in sorted(r["classes"].items(), key=lambda kv: -kv[1]) if v > 0)
-        print(f"{r['pass_']:<9}{r['camera']:<15}{r['frames']:>7}{str(r['sim_time']):>14}{r['mean']:>7}  {cls}")
-        print(f"{'':<31}anomalies: {r['anomalies'] or 'none'}   render attempts {r['render_attempts']}   -> {r['png']}")
-    return results
+    import scene_preview
+    return scene_preview.render(simulation_app, ROOT, OUT, sensors, CFG["presentation"],
+                                args.preview_scale, args.rt_subframes, args.warmup_updates)
 
 
 def main():
@@ -682,6 +629,7 @@ def main():
     info["config_files"] = {k: str(p.relative_to(ROOT)).replace("\\", "/") for k, p in CFG_FILES.items()}
     info["config_sha256"] = {k: hashlib.sha256(p.read_bytes()).hexdigest() for k, p in CFG_FILES.items()}
     if not args.no_preview:
+        stage = None
         info["preview"] = preview(info["sensors"])
     side = OUT.with_suffix(".json")
     side.write_text(json.dumps(info, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
@@ -697,5 +645,5 @@ if __name__ == "__main__":
         traceback.print_exc()
         sys.stdout.flush()
         status = 1
-    simulation_app.close()
+    simulation_app.close(exit_code=status)
     sys.exit(status)

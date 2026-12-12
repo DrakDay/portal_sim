@@ -111,10 +111,15 @@ def ensure_derived(root: Path, lab: dict, force: bool = False) -> dict:
         "hollow": dict(dst=root / lab["hollow_cart"]["output"], offset=None),
         "cart_only": dict(dst=root / lab["cart_display"]["output"], offset=origin),
     }
+    if lab.get('background_cleanup'):
+        jobs['cleaned'] = dict(dst=root / lab['background_cleanup']['output'], offset=None)
     expected = {k: dict(source=str(src.relative_to(root)).replace("\\", "/"), source_sha256=src_hash,
                         kind=k, hollow_cart=lab["hollow_cart"]["boxes"], colors=lab["hollow_cart"]["colors"],
                         cart_origin_in_room=(origin.round(6).tolist() if k == "cart_only" else None))
                 for k in jobs}
+    if 'cleaned' in jobs:
+        expected['cleaned']['background_cleanup'] = lab['background_cleanup']
+        expected['cleaned']['cleanup_algorithm_version'] = 1
     summary = {}
     for kind, job in jobs.items():
         dst, side = job["dst"], job["dst"].with_suffix(".json")
@@ -129,11 +134,14 @@ def ensure_derived(root: Path, lab: dict, force: bool = False) -> dict:
         layer, _stage, prim = _open_copy(src, dst)   # keep the stage alive while editing prim
         pos, sh = _read(prim)
         cart = select_cart(pos, sh, lab["hollow_cart"])
-        keep = ~cart if kind == "hollow" else cart
+        keep = ~cart if kind in ('hollow', 'cleaned') else cart
+        if kind == 'cleaned':
+            keep &= ~select_cart(pos, sh, lab['background_cleanup'])
         newpos = _filter_particles(prim, keep, job["offset"])
         layer.customLayerData = {
             "portal_sim:derived_from": expected[kind]["source"],
-            "portal_sim:edit": ("cart Gaussians removed (config/lab_room.yaml hollow_cart)" if kind == "hollow"
+            "portal_sim:edit": ("cart and replaced rig Gaussians removed (config/lab_room.yaml)" if kind == "cleaned"
+                                else "cart Gaussians removed (config/lab_room.yaml hollow_cart)" if kind == "hollow"
                                 else "cart-only Gaussians, positions relative to the cart-local origin"),
             "portal_sim:generator": "scripts/gs_edit.py",
         }

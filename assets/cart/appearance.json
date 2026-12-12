@@ -1,0 +1,495 @@
+{
+  "method": "photo-calibrated base albedo per category (2026-12-11); for appearance.textured_categories the base is modulated by 3DGS DC colour relative to the category median, sampled as opacity-weighted anisotropic Gaussians on a box-projection UV atlas (face-varying st). DC radiance is a colour proxy, not reflectance.",
+  "reference_linear": {
+    "paint": [
+      0.4338,
+      0.3953,
+      0.3975
+    ],
+    "green": [
+      0.1247,
+      0.1815,
+      0.1239
+    ],
+    "wheel": [
+      0.1292,
+      0.0006,
+      0.0003
+    ],
+    "cover": [
+      0.5794,
+      0.5252,
+      0.4933
+    ]
+  },
+  "parts": {
+    "/World/Cart/test/axle_1": {
+      "category": "steel",
+      "texture": null
+    },
+    "/World/Cart/test/axle_2": {
+      "category": "steel",
+      "texture": null
+    },
+    "/World/Cart/test/bearing_1_left_washer": {
+      "category": "nut",
+      "texture": null
+    },
+    "/World/Cart/test/bearing_1_left_fastener": {
+      "category": "nut",
+      "texture": null
+    },
+    "/World/Cart/test/axle_1_collar_left": {
+      "category": "nut",
+      "texture": null
+    },
+    "/World/Cart/test/bearing_1_right_washer": {
+      "category": "nut",
+      "texture": null
+    },
+    "/World/Cart/test/bearing_1_right_fastener": {
+      "category": "nut",
+      "texture": null
+    },
+    "/World/Cart/test/axle_1_collar_right": {
+      "category": "nut",
+      "texture": null
+    },
+    "/World/Cart/test/bearing_2_left_washer": {
+      "category": "nut",
+      "texture": null
+    },
+    "/World/Cart/test/bearing_2_left_fastener": {
+      "category": "nut",
+      "texture": null
+    },
+    "/World/Cart/test/axle_2_collar_left": {
+      "category": "nut",
+      "texture": null
+    },
+    "/World/Cart/test/bearing_2_right_washer": {
+      "category": "nut",
+      "texture": null
+    },
+    "/World/Cart/test/bearing_2_right_fastener": {
+      "category": "nut",
+      "texture": null
+    },
+    "/World/Cart/test/axle_2_collar_right": {
+      "category": "nut",
+      "texture": null
+    },
+    "/World/Cart/test/frame_fastener_left_0_0": {
+      "category": "fastener",
+      "texture": null
+    },
+    "/World/Cart/test/frame_fastener_left_0_1": {
+      "category": "fastener",
+      "texture": null
+    },
+    "/World/Cart/test/frame_fastener_left_1_0": {
+      "category": "fastener",
+      "texture": null
+    },
+    "/World/Cart/test/frame_fastener_left_1_1": {
+      "category": "fastener",
+      "texture": null
+    },
+    "/World/Cart/test/frame_fastener_right_0_0": {
+      "category": "fastener",
+      "texture": null
+    },
+    "/World/Cart/test/frame_fastener_right_0_1": {
+      "category": "fastener",
+      "texture": null
+    },
+    "/World/Cart/test/frame_fastener_right_1_0": {
+      "category": "fastener",
+      "texture": null
+    },
+    "/World/Cart/test/frame_fastener_right_1_1": {
+      "category": "fastener",
+      "texture": null
+    },
+    "/World/Cart/test/top_fastener_0_0": {
+      "category": "fastener",
+      "texture": null
+    },
+    "/World/Cart/test/top_fastener_0_0_wing": {
+      "category": "fastener",
+      "texture": null
+    },
+    "/World/Cart/test/top_fastener_0_1": {
+      "category": "fastener",
+      "texture": null
+    },
+    "/World/Cart/test/top_fastener_0_1_wing": {
+      "category": "fastener",
+      "texture": null
+    },
+    "/World/Cart/test/top_fastener_1_0": {
+      "category": "fastener",
+      "texture": null
+    },
+    "/World/Cart/test/top_fastener_1_0_wing": {
+      "category": "fastener",
+      "texture": null
+    },
+    "/World/Cart/test/top_fastener_1_1": {
+      "category": "fastener",
+      "texture": null
+    },
+    "/World/Cart/test/top_fastener_1_1_wing": {
+      "category": "fastener",
+      "texture": null
+    },
+    "/World/Cart/test/top_button_base": {
+      "category": "nut",
+      "texture": null
+    },
+    "/World/Cart/test/top_button": {
+      "category": "button",
+      "texture": null
+    },
+    "/World/Cart/test/top_knob": {
+      "category": "fastener",
+      "texture": null
+    },
+    "/World/Cart/test/bearing_1_left": {
+      "category": "paint",
+      "texture": "bearing_1_left.png",
+      "texel_size": 0.002,
+      "charts": 6,
+      "size": [
+        128,
+        64
+      ],
+      "texels": 1752,
+      "covered_fraction": 0.2705479452054795
+    },
+    "/World/Cart/test/bearing_1_right": {
+      "category": "paint",
+      "texture": "bearing_1_right.png",
+      "texel_size": 0.002,
+      "charts": 6,
+      "size": [
+        128,
+        64
+      ],
+      "texels": 1752,
+      "covered_fraction": 0.19748858447488585
+    },
+    "/World/Cart/test/bearing_2_left": {
+      "category": "paint",
+      "texture": "bearing_2_left.png",
+      "texel_size": 0.002,
+      "charts": 6,
+      "size": [
+        128,
+        64
+      ],
+      "texels": 1752,
+      "covered_fraction": 0.24315068493150685
+    },
+    "/World/Cart/test/bearing_2_right": {
+      "category": "paint",
+      "texture": "bearing_2_right.png",
+      "texel_size": 0.002,
+      "charts": 6,
+      "size": [
+        128,
+        64
+      ],
+      "texels": 1752,
+      "covered_fraction": 0.12385844748858447
+    },
+    "/World/Cart/test/side_frame_left_top_bar": {
+      "category": "paint",
+      "texture": "side_frame_left_top_bar.png",
+      "texel_size": 0.002,
+      "charts": 6,
+      "size": [
+        128,
+        128
+      ],
+      "texels": 4296,
+      "covered_fraction": 0.8133147113594041
+    },
+    "/World/Cart/test/side_frame_left_bottom_bar": {
+      "category": "paint",
+      "texture": "side_frame_left_bottom_bar.png",
+      "texel_size": 0.002,
+      "charts": 6,
+      "size": [
+        128,
+        64
+      ],
+      "texels": 2504,
+      "covered_fraction": 0.7855431309904153
+    },
+    "/World/Cart/test/side_frame_right_top_bar": {
+      "category": "paint",
+      "texture": "side_frame_right_top_bar.png",
+      "texel_size": 0.002,
+      "charts": 6,
+      "size": [
+        128,
+        128
+      ],
+      "texels": 4296,
+      "covered_fraction": 0.5386405959031657
+    },
+    "/World/Cart/test/side_frame_right_bottom_bar": {
+      "category": "paint",
+      "texture": "side_frame_right_bottom_bar.png",
+      "texel_size": 0.002,
+      "charts": 6,
+      "size": [
+        128,
+        64
+      ],
+      "texels": 2504,
+      "covered_fraction": 0.30670926517571884
+    },
+    "/World/Cart/test/bolster_top": {
+      "category": "cover",
+      "texture": "bolster_top.png",
+      "texel_size": 0.002,
+      "charts": 6,
+      "size": [
+        512,
+        512
+      ],
+      "texels": 84848,
+      "covered_fraction": 0.36690316801810297
+    },
+    "/World/Cart/test/bolster_web_0": {
+      "category": "paint",
+      "texture": "bolster_web_0.png",
+      "texel_size": 0.002,
+      "charts": 6,
+      "size": [
+        512,
+        1024
+      ],
+      "texels": 87228,
+      "covered_fraction": 0.3338377585179071
+    },
+    "/World/Cart/test/bolster_web_1": {
+      "category": "paint",
+      "texture": "bolster_web_1.png",
+      "texel_size": 0.002,
+      "charts": 6,
+      "size": [
+        512,
+        1024
+      ],
+      "texels": 87228,
+      "covered_fraction": 0.3931191819140643
+    },
+    "/World/Cart/test/electronics_box": {
+      "category": "green",
+      "texture": "electronics_box.png",
+      "texel_size": 0.002,
+      "charts": 6,
+      "size": [
+        256,
+        128
+      ],
+      "texels": 15928,
+      "covered_fraction": 0.5593294826720241
+    },
+    "/World/Cart/test/side_frame_left_arm_front/rib_0": {
+      "category": "paint",
+      "texture": "side_frame_left_arm_front_rib_0.png",
+      "texel_size": 0.002,
+      "charts": 9,
+      "size": [
+        256,
+        256
+      ],
+      "texels": 5484,
+      "covered_fraction": 0.6063092633114515
+    },
+    "/World/Cart/test/side_frame_left_arm_front/rib_1": {
+      "category": "paint",
+      "texture": "side_frame_left_arm_front_rib_1.png",
+      "texel_size": 0.002,
+      "charts": 4,
+      "size": [
+        256,
+        128
+      ],
+      "texels": 3682,
+      "covered_fraction": 0.5798479087452472
+    },
+    "/World/Cart/test/side_frame_left_arm_front/rib_2": {
+      "category": "paint",
+      "texture": "side_frame_left_arm_front_rib_2.png",
+      "texel_size": 0.002,
+      "charts": 5,
+      "size": [
+        128,
+        128
+      ],
+      "texels": 3884,
+      "covered_fraction": 0.690010298661174
+    },
+    "/World/Cart/test/side_frame_left_arm_rear/rib_0": {
+      "category": "paint",
+      "texture": "side_frame_left_arm_rear_rib_0.png",
+      "texel_size": 0.002,
+      "charts": 9,
+      "size": [
+        256,
+        256
+      ],
+      "texels": 5486,
+      "covered_fraction": 0.5989792198323004
+    },
+    "/World/Cart/test/side_frame_left_arm_rear/rib_1": {
+      "category": "paint",
+      "texture": "side_frame_left_arm_rear_rib_1.png",
+      "texel_size": 0.002,
+      "charts": 4,
+      "size": [
+        256,
+        128
+      ],
+      "texels": 3680,
+      "covered_fraction": 0.4951086956521739
+    },
+    "/World/Cart/test/side_frame_left_arm_rear/rib_2": {
+      "category": "paint",
+      "texture": "side_frame_left_arm_rear_rib_2.png",
+      "texel_size": 0.002,
+      "charts": 5,
+      "size": [
+        128,
+        128
+      ],
+      "texels": 3884,
+      "covered_fraction": 0.6791967044284243
+    },
+    "/World/Cart/test/side_frame_right_arm_front/rib_0": {
+      "category": "paint",
+      "texture": "side_frame_right_arm_front_rib_0.png",
+      "texel_size": 0.002,
+      "charts": 9,
+      "size": [
+        256,
+        256
+      ],
+      "texels": 5484,
+      "covered_fraction": 0.4959883296863603
+    },
+    "/World/Cart/test/side_frame_right_arm_front/rib_1": {
+      "category": "paint",
+      "texture": "side_frame_right_arm_front_rib_1.png",
+      "texel_size": 0.002,
+      "charts": 4,
+      "size": [
+        256,
+        128
+      ],
+      "texels": 3682,
+      "covered_fraction": 0.3481803367734927
+    },
+    "/World/Cart/test/side_frame_right_arm_front/rib_2": {
+      "category": "paint",
+      "texture": "side_frame_right_arm_front_rib_2.png",
+      "texel_size": 0.002,
+      "charts": 5,
+      "size": [
+        128,
+        128
+      ],
+      "texels": 3884,
+      "covered_fraction": 0.5440267765190525
+    },
+    "/World/Cart/test/side_frame_right_arm_rear/rib_0": {
+      "category": "paint",
+      "texture": "side_frame_right_arm_rear_rib_0.png",
+      "texel_size": 0.002,
+      "charts": 9,
+      "size": [
+        256,
+        256
+      ],
+      "texels": 5486,
+      "covered_fraction": 0.41596791833758656
+    },
+    "/World/Cart/test/side_frame_right_arm_rear/rib_1": {
+      "category": "paint",
+      "texture": "side_frame_right_arm_rear_rib_1.png",
+      "texel_size": 0.002,
+      "charts": 4,
+      "size": [
+        256,
+        128
+      ],
+      "texels": 3680,
+      "covered_fraction": 0.47581521739130433
+    },
+    "/World/Cart/test/side_frame_right_arm_rear/rib_2": {
+      "category": "paint",
+      "texture": "side_frame_right_arm_rear_rib_2.png",
+      "texel_size": 0.002,
+      "charts": 5,
+      "size": [
+        128,
+        128
+      ],
+      "texels": 3884,
+      "covered_fraction": 0.513903192584964
+    },
+    "/World/Cart/test/wheel_1_left/profile": {
+      "category": "wheel",
+      "texture": "wheel_1_left_profile.png",
+      "texel_size": 0.002,
+      "charts": 21,
+      "size": [
+        512,
+        256
+      ],
+      "texels": 32714,
+      "covered_fraction": 0.3469768294919606
+    },
+    "/World/Cart/test/wheel_1_right/profile": {
+      "category": "wheel",
+      "texture": "wheel_1_right_profile.png",
+      "texel_size": 0.002,
+      "charts": 21,
+      "size": [
+        512,
+        256
+      ],
+      "texels": 32678,
+      "covered_fraction": 0.27152824530265013
+    },
+    "/World/Cart/test/wheel_2_left/profile": {
+      "category": "wheel",
+      "texture": "wheel_2_left_profile.png",
+      "texel_size": 0.002,
+      "charts": 21,
+      "size": [
+        512,
+        256
+      ],
+      "texels": 32714,
+      "covered_fraction": 0.38078498502170327
+    },
+    "/World/Cart/test/wheel_2_right/profile": {
+      "category": "wheel",
+      "texture": "wheel_2_right_profile.png",
+      "texel_size": 0.002,
+      "charts": 21,
+      "size": [
+        512,
+        256
+      ],
+      "texels": 32678,
+      "covered_fraction": 0.31072893077911745
+    }
+  }
+}
