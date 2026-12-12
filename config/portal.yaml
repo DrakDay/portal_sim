@@ -62,27 +62,7 @@ envelope:                   # 车辆通过包络 = 车体外轮廓 + 运动容�
   lateral_tolerance: 0.05   # [PLACEHOLDER]
   vertical_tolerance: 0.05  # [PLACEHOLDER]
 
-scene:
-  output: assets/portal_scene.usd   # sim/scene.py 输出（旁边写同名 .json 记录配置哈希和版本）
-  room_splat: true
-  architecture: single_pass
-  time_codes_per_second: 30.0  # 构建时写入 USD，采集读取该值并记录；采集步长由 capture.yaml 的 timeline.updates_hz 决定
-  max_duration_s: 3600.0    # 写进 endTimeCode。没有时间范围时时间轴只在一帧里循环，LiDAR 不出数据
-  ground: false              # 可选几何地面（z = ground_z）；默认使用实验室 GS
-  ground_size_xy: [8.0, 8.0]
-  ground_thickness: 0.02
-  room_box: null  # Original GS room supplies the environment.
-  # 这些 mesh 只给 LiDAR、遮挡与间隙检查用，对相机隐藏（primvars:hideForCamera，逐个 Gprim 写入）；
-  # 画面里的钢轨和门架来自 GS。2026-12-11 实测 Isaac Sim 6.2：hideForCamera 的墙相机不可见，OS0 RTX LiDAR 仍有回波。
-  # 相机隐藏不移除语义标签；语义输出仍需独立检查。
-  # /World/LidarProxy：LiDAR 专用房间代理 mesh（lab_room.yaml lidar_room_proxy），同样对相机隐藏
-  camera_hidden_paths: [/World/Rails, /World/Portal/frame, /World/Portal/sensors, /World/LidarProxy]
-  # 2026-12-11 实验室为室内顶灯柔光，GS 辐射与视角无关。旧值 dome 300 / sun 1200 使 mesh 背光面过暗：
-  # 17 个对比视角的 GS/mesh 亮度比离散度（log std）铝板 0.30、车轮 0.48；600/300 降到 0.14 / 0.25。
-  # 750/0（纯穹顶）铝板 0.11、车轮 0.26，但失去方向感，未采用。改灯光后需按对比结果重标 cart 反照率。
-  dome_light_intensity: 600.0
-  sun_light_intensity: 300.0
-  sun_light_rpy_deg: [0.0, 50.0, 30.0]
+# 场景组装（输出、路径约定、灯光、相机隐藏、预览）：config/scene.yaml
 
 # User-requested overall length conflicts with axle spacing + wheel diameter.
 # Retain round wheels and measured spacing; report this discrepancy, never scale per view.

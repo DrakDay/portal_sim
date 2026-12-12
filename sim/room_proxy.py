@@ -12,9 +12,11 @@ from pathlib import Path
 import numpy as np
 from scipy.ndimage import gaussian_filter, label
 if __package__:
-    from .asset_signatures import room_proxy_signature
+    from .asset_signatures import room_proxy_signature, room_proxy_source
+    from .usd_paths import is_splat_type
 else:
-    from asset_signatures import room_proxy_signature
+    from asset_signatures import room_proxy_signature, room_proxy_source
+    from usd_paths import is_splat_type
 
 
 def surface_nets(field: np.ndarray, iso: float, origin: np.ndarray, voxel: float):
@@ -64,8 +66,10 @@ def surface_nets(field: np.ndarray, iso: float, origin: np.ndarray, voxel: float
     return verts, np.vstack(quads)
 
 
-def build(root: Path, lab: dict, *, resources=None) -> dict:
+def build(root: Path, lab: dict, *, resources=None, signature_lab: dict | None = None) -> dict:
+    """lab: resolved paths for file IO; signature_lab: YAML paths for the cache tag (see gs_edit.ensure_derived)."""
     from pxr import Gf, Sdf, Usd, UsdGeom, Vt
+    sig_lab = lab if signature_lab is None else signature_lab
     cfg = lab['lidar_room_proxy']
     src = root / lab['background_cleanup']['output']
     dst = root / cfg['output']
@@ -74,15 +78,15 @@ def build(root: Path, lab: dict, *, resources=None) -> dict:
         resources.writable(dst)
         resources.writable(side)
     boxes = {b['name']: b for b in lab['background_cleanup']['restored_for_display']}
-    source = str(src.relative_to(root) if src.is_relative_to(root) else src)
+    source = room_proxy_source(root, sig_lab)
     stat = src.stat()
-    sig, tag = room_proxy_signature(lab, source, stat.st_size, int(stat.st_mtime))
+    sig, tag = room_proxy_signature(sig_lab, source, stat.st_size, int(stat.st_mtime))
     if dst.exists() and side.exists() and json.loads(side.read_text(encoding='utf-8')).get('tag') == tag:
         info = json.loads(side.read_text(encoding='utf-8'))
         print(f"  lidar room proxy: up to date ({(dst.relative_to(root) if dst.is_relative_to(root) else dst)}, {info['triangles']} triangles)")
         return info
     stage = Usd.Stage.Open(str(src))
-    prim = next(p for p in stage.Traverse() if 'Gaussian' in p.GetTypeName())
+    prim = next(p for p in stage.Traverse() if is_splat_type(p.GetTypeName()))
     pos = np.asarray(prim.GetAttribute('positions').Get(), float)       # room frame
     op = np.asarray(prim.GetAttribute('opacities').Get(), float)
     sc = np.asarray(prim.GetAttribute('scales').Get(), float).max(1)
@@ -91,7 +95,8 @@ def build(root: Path, lab: dict, *, resources=None) -> dict:
         b = boxes[n]
         keep &= ~np.all((pos >= np.array(b['min'])) & (pos <= np.array(b['max'])), 1)
     p = pos[keep] - np.array(lab['registration']['origin_in_room'], float)  # portal frame (yaw 0, checked below)
-    assert float(lab['registration']['yaw_deg']) == 0.0, 'room proxy assumes yaw 0 registration'
+    if float(lab['registration']['yaw_deg']) != 0.0:
+        raise ValueError(f"lab_room.registration.yaw_deg: room proxy assumes 0, got {lab['registration']['yaw_deg']}")
     v = cfg['voxel_m']
     lo = np.percentile(p, 0.1, axis=0) - 4 * v
     hi = np.percentile(p, 99.9, axis=0) + 4 * v

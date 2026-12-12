@@ -18,12 +18,13 @@ from pathlib import Path
 import numpy as np
 from pxr import Gf, Sdf, Usd, Vt
 if __package__:
-    from .asset_signatures import gaussian_signatures
+    from .asset_signatures import gaussian_signatures, gaussian_source
+    from .usd_paths import SPLAT_CHILD
 else:
-    from asset_signatures import gaussian_signatures
+    from asset_signatures import gaussian_signatures, gaussian_source
+    from usd_paths import SPLAT_CHILD
 
 SH_C0 = 0.28209479177387814          # SH band-0 constant: DC colour = 0.5 + SH_C0 * coeff
-SPLAT_CHILD = "Splats"               # child of the default prim that holds the particle arrays (NuRec export)
 SH_ATTR = "radiance:sphericalHarmonicsCoefficients"
 
 
@@ -106,8 +107,13 @@ def cart_origin_in_room(lab: dict) -> np.ndarray:
     return np.array(reg["origin_in_room"], float) + np.array([reg["cart_x_in_portal_frame"], 0.0, 0.0])
 
 
-def ensure_derived(root: Path, lab: dict, force: bool = False, *, resources=None) -> dict:
-    """Make sure both derived gs files exist and match config/lab_room.yaml. Returns a summary dict."""
+def ensure_derived(root: Path, lab: dict, force: bool = False, *, resources=None, signature_lab: dict | None = None) -> dict:
+    """Make sure both derived gs files exist and match config/lab_room.yaml. Returns a summary dict.
+
+    lab holds resolved paths for file IO; signature_lab (Config.as_dict(resolve_paths=False)) holds the paths as
+    written in YAML, so the cache signature does not depend on the configured asset roots.
+    """
+    sig_lab = lab if signature_lab is None else signature_lab
     src = root / lab["source"]["dir"] / lab["source"]["gaussians"]
     src_hash = sha256(src)
     origin = cart_origin_in_room(lab)
@@ -116,8 +122,8 @@ def ensure_derived(root: Path, lab: dict, force: bool = False, *, resources=None
         "cart_only": dict(dst=root / lab["cart_display"]["output"], offset=origin),
     }
     jobs['cleaned'] = dict(dst=root / lab['background_cleanup']['output'], offset=None)
-    source = (src.relative_to(root) if src.is_relative_to(root) else src).as_posix()
-    expected = gaussian_signatures(lab, source, src_hash, origin.round(6).tolist())
+    source = gaussian_source(root, sig_lab)
+    expected = gaussian_signatures(sig_lab, source, src_hash, origin.round(6).tolist())
     summary = {}
     for kind, job in jobs.items():
         dst, side = job["dst"], job["dst"].with_suffix(".json")
@@ -130,7 +136,8 @@ def ensure_derived(root: Path, lab: dict, force: bool = False, *, resources=None
                 print(f"  gs {kind}: up to date ({(dst.relative_to(root) if dst.is_relative_to(root) else dst)}, {old['count']} Gaussians)")
                 summary[kind] = old
                 continue
-        assert src.resolve() != dst.resolve(), "refusing to overwrite the source splat"
+        if src.resolve() == dst.resolve():
+            raise ValueError(f"refusing to overwrite the source splat {src} (lab_room {kind} output)")
         print(f"  gs {kind}: building {(dst.relative_to(root) if dst.is_relative_to(root) else dst)}")
         layer, _stage, prim = _open_copy(src, dst)   # keep the stage alive while editing prim
         pos, sh = _read(prim)

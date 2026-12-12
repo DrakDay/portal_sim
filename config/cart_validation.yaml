@@ -4,6 +4,10 @@ focal_mm: 24.0
 clipping_range: [0.01, 60.0]
 warmup_frames: 48
 subframes: 8
+# 运行时等待（sim/runtime.py；原 validate_cart.py 写死 60 / 10 / 8）
+stage_warmup_updates: 60     # 新建对比 stage 后、创建 render product 前的 app.update() 次数
+annotator_warmup_updates: 10 # 挂上 rgb / depth 标注器后的 app.update() 次数
+background_steps: 8          # 每个视角渲染空场景背景前的 replicator 步数
 # 前景掩码来源：depth = distance_to_image_plane 有限值（GS 与 mesh 都写深度，2026-12-11 实测）；
 # difference = 与空场景渲染差 > mask_threshold（背景是穹顶光颜色，浅色板面与背景同色时会漏，随灯光变化）
 mask_source: depth

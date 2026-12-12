@@ -24,7 +24,8 @@ import yaml
 
 from .config_schema import (
     DEFAULT_RUNS_ROOT, ISAAC_PYTHON_SERVER_PORT, Bounds, CaptureConfig, CartModelConfig, CartValidationConfig, FusionConfig,
-    LabRoomConfig, MaterialName, PortalConfig, PresentationConfig, RuntimeConfig, SensorsConfig,
+    SUPPORTED_MOUNTS, LabRoomConfig, MaterialName, PortalConfig, PresentationConfig, RuntimeConfig, SceneConfig,
+    SensorsConfig,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -145,8 +146,9 @@ def relative_asset_path(path: Path, parent: Path) -> str:
 def load_scene_calibration(root: Path = ROOT) -> dict:
     path = root / 'config' / 'scene_calibration.json'
     data = read_json(path)
-    _require(isinstance(data, dict) and isinstance(data.get('sensors'), dict) and len(data['sensors']) == 7,
-             str(path), 'expected calibration for seven sensors')
+    # The instrument set comes from sensors.instances; check_scene_calibration compares names after the build.
+    _require(isinstance(data, dict) and isinstance(data.get('sensors'), dict) and bool(data['sensors']),
+             str(path), 'expected a non-empty sensors mapping')
     for name, sensor in data['sensors'].items():
         key = f'{path}.sensors.{name}'
         _require(isinstance(sensor, dict) and set(sensor) == {'frame_id', 'origin', 'rpy_deg'}, key,
@@ -301,6 +303,7 @@ class ResourceRoots:
 @dataclass(frozen=True)
 class Config:
     portal: PortalConfig
+    scene: SceneConfig
     sensors: SensorsConfig
     capture: CaptureConfig
     fusion: FusionConfig
@@ -312,10 +315,19 @@ class Config:
     resources: ResourceRoots
     files: Mapping[str, Path]
 
-    def as_dict(self) -> dict:
-        """Resolved, JSON-ready config for existing mapping consumers and manifests."""
+    def as_dict(self, *, resolve_paths: bool = True) -> dict:
+        """Resolved, JSON-ready config for existing mapping consumers and manifests.
+
+        resolve_paths=False keeps asset paths as written in YAML. Cache signatures of derived assets use that form,
+        so they do not depend on where PORTAL_SIM_LAB_ASSETS_ROOT / PORTAL_SIM_SOURCE_SCAN_ROOT point.
+        """
         cfg = {name: _plain(getattr(self, name)) for name in _sections()}
         cfg['cart_model']['wheel']['center_y'] = self.portal.rail.gauge / 2
+        # Compatibility view for consumers outside the scene layer that still read portal.scene (evaluation/m1_lidar.py);
+        # remove with their P3 migration. config/portal.yaml itself has no scene key.
+        cfg['portal']['scene'] = cfg['scene']
+        if not resolve_paths:
+            return cfg
         for name in ('runs', 'output', 'lab_assets', 'source_scan'):
             cfg['runtime'][f'{name}_root'] = display_path(getattr(self.resources, name), self.resources.repo)
         lab = cfg['lab_room']
@@ -353,13 +365,11 @@ def _validate(cfg: Config) -> None:
         _require(noise.knee_m < noise.far_m, 'sensors.lidar.range_noise.far_m', 'must exceed knee_m')
         _require(noise.sigma_near_m <= noise.sigma_far_m, 'sensors.lidar.range_noise.sigma_far_m', 'must be at least sigma_near_m')
 
-    _require(s.rgb_top.frame == f'{s.frames.prefix}/rgb_top', 'sensors.rgb_top.frame', 'inconsistent with sensors.frames.prefix')
-    for name in ('lidar', 'thermal', 'acoustic'):
-        sensor = getattr(s, name)
-        _require(len(sensor.sides) == 2 and set(sensor.sides) == {'left', 'right'}, f'sensors.{name}.sides', 'expected both portal sides')
-        _require(sensor.frame_fmt == f'{s.frames.prefix}/{name}_{{side}}', f'sensors.{name}.frame_fmt', 'inconsistent with sensor name and frame prefix')
+    _validate_instances(s)
+    lidar_sides = {i.side for i in s.instances if i.type == 'lidar'}
     _require(bool(c.lidar.sides) and len(set(c.lidar.sides)) == len(c.lidar.sides)
-             and set(c.lidar.sides) <= set(lidar.sides), 'capture.lidar.sides', 'expected unique configured LiDAR sides')
+             and set(c.lidar.sides) <= lidar_sides, 'capture.lidar.sides', 'expected unique configured LiDAR sides')
+    _validate_scene_paths(cfg)
     _require(c.pass_.x_start < c.pass_.x_end, 'capture.pass.x_end', 'must exceed x_start')
     array = s.acoustic.array_geometry
     _require(s.acoustic.channels == array.rows * array.cols, 'sensors.acoustic.channels', 'must equal rows × cols')
@@ -400,13 +410,8 @@ def _validate(cfg: Config) -> None:
                  'lab_room.lidar_room_proxy.exclude_boxes', 'unknown restored box')
 
     if c.lidar.gs_returns == 'replace':
-        _require(p.scene.room_splat and lab.lidar_room_proxy is not None, 'capture.lidar.gs_returns',
-                 'replacement requires portal.scene.room_splat and lab_room.lidar_room_proxy')
-    for key, paths in (('portal.scene.camera_hidden_paths', p.scene.camera_hidden_paths),
-                       ('capture.lidar.replace_static_roots', c.lidar.replace_static_roots),
-                       ('presentation.camera_path', (cfg.presentation.camera_path,))):
-        for path in paths:
-            _require(re.fullmatch(r'(/[A-Za-z_][A-Za-z0-9_]*)+', path) is not None, key, f'invalid USD prim path {path!r}')
+        _require(cfg.scene.room_splat and lab.lidar_room_proxy is not None, 'capture.lidar.gs_returns',
+                 'replacement requires scene.room_splat and lab_room.lidar_room_proxy')
 
     source = cfg.resources.source_path(lab.source.dir, 'lab_room.source.dir')
     for name in ('scene', 'gaussians', 'cameras', 'collision_proxy'):
@@ -416,6 +421,58 @@ def _validate(cfg: Config) -> None:
         asset = getattr(lab, name)
         if asset is not None:
             cfg.resources.lab_path(asset.output, f'lab_room.{name}.output')
+
+
+_PRIM_PATH = re.compile(r'(/[A-Za-z_][A-Za-z0-9_]*)+')
+
+
+def _under_prim(path: str, parent: str) -> bool:
+    return path.startswith(parent + '/')
+
+
+def _validate_instances(s: SensorsConfig) -> None:
+    ids = [i.id for i in s.instances]
+    _require(len(set(ids)) == len(ids), 'sensors.instances', 'duplicate instrument id')
+    for k, inst in enumerate(s.instances):
+        key = f'sensors.instances.{k}'
+        _require(inst.frame == f'{s.frames.prefix}/{inst.id}', f'{key}.frame', f'expected {s.frames.prefix}/{inst.id}')
+        supported = sorted(t for t in SUPPORTED_MOUNTS[inst.mount])
+        _require(inst.type in SUPPORTED_MOUNTS[inst.mount], f'{key}.mount',
+                 f'{inst.mount} cannot place type {inst.type!r} (supported: {supported})')
+        if inst.mount == 'post_inner_face':
+            _require(inst.side is not None, f'{key}.side', 'required for post_inner_face')
+        else:
+            _require(inst.side is None, f'{key}.side', f'not used by mount {inst.mount}')
+    # Same type, mount and side read the same parameter block, i.e. the same pose and housing.
+    seen = {}
+    for k, inst in enumerate(s.instances):
+        pose = (inst.type, inst.mount, inst.side)
+        _require(pose not in seen, f'sensors.instances.{k}', f'same type, mount and side as sensors.instances.{seen.get(pose)}')
+        seen[pose] = k
+
+
+def _validate_scene_paths(cfg: Config) -> None:
+    paths = cfg.scene.paths
+    for name in fields(paths):
+        value = getattr(paths, name.name)
+        _require(_PRIM_PATH.fullmatch(value) is not None, f'scene.paths.{name.name}', f'invalid USD prim path {value!r}')
+    _require(paths.world.count('/') == 1, 'scene.paths.world', 'expected a single root prim')
+    for name in fields(paths):
+        if name.name != 'world':
+            _require(_under_prim(getattr(paths, name.name), paths.world), f'scene.paths.{name.name}', f'must be under {paths.world}')
+    for child, parent in (('portal_frame', 'portal'), ('sensors', 'portal')):
+        _require(_under_prim(getattr(paths, child), getattr(paths, parent)), f'scene.paths.{child}', f'must be under scene.paths.{parent}')
+    # The cart Xform holds exactly one child, the component (sim/scene/checks.py check_single_mesh_cart).
+    _require(paths.cart_component.rsplit('/', 1)[0] == paths.cart, 'scene.paths.cart_component',
+             f'must be a direct child of scene.paths.cart ({paths.cart}/<name>)')
+    for key, values in (('scene.camera_hidden_paths', cfg.scene.camera_hidden_paths),
+                        ('capture.lidar.replace_static_roots', cfg.capture.lidar.replace_static_roots),
+                        ('presentation.camera_path', (cfg.presentation.camera_path,))):
+        for path in values:
+            _require(_PRIM_PATH.fullmatch(path) is not None, key, f'invalid USD prim path {path!r}')
+            _require(_under_prim(path, paths.world), key, f'{path!r} must be under {paths.world}')
+    missing = {i.type for i in cfg.sensors.instances} - set(cfg.scene.display_colors.sensor)
+    _require(not missing, 'scene.display_colors.sensor', f'missing colours for {sorted(missing)}')
 
 
 def load_config(root: Path = ROOT, *, environ: Mapping[str, str] | None = None, overrides: dict | None = None) -> Config:

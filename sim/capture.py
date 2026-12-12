@@ -29,7 +29,9 @@ args, _ = ap.parse_known_args()
 
 sys.path.insert(0, str(ROOT))
 from portal_core.config import display_path, load_config  # noqa: E402
+from sim import runtime as sim_runtime  # noqa: E402  (capture already uses the name runtime)
 from sim.lidar_settings import rtx_range_attributes  # noqa: E402
+from sim.usd_paths import ScenePaths  # noqa: E402
 
 runtime = {k: v for k, v in dict(gpu_device=args.gpu_device, output_root=args.output_root).items() if v is not None}
 overrides = {'runtime': runtime} if runtime else {}
@@ -40,16 +42,16 @@ CFG = APP_CONFIG.as_dict()
 CAP, LIDAR = CFG['capture'], CFG['sensors']['lidar']
 LIDAR['sim_attribute_overrides'] = rtx_range_attributes(LIDAR['sim_min_range_m'])
 RESOURCES = APP_CONFIG.resources
+SCENE, PATHS = CFG['scene'], ScenePaths.from_config(CFG['scene']['paths'])
+# LiDAR instrument per capture side (sensors.yaml instances): prim id and frame_id.
+LIDAR_IDS = {i['side']: i for i in CFG['sensors']['instances'] if i['type'] == 'lidar'}
 
-from isaacsim import SimulationApp  # noqa: E402
-
-app = SimulationApp({'headless': True})
+app = sim_runtime.start_app()
 
 import numpy as np  # noqa: E402
 import omni.timeline  # noqa: E402
 import omni.replicator.core as rep  # noqa: E402
 from pxr import Gf, Usd, UsdGeom  # noqa: E402
-from isaacsim.core.experimental.utils import stage as su  # noqa: E402
 from isaacsim.sensors.experimental.rtx import (Lidar, LidarSensor, parse_generic_model_output_data,  # noqa: E402
                                                parse_object_ids, parse_stable_id_map_data)
 
@@ -176,13 +178,8 @@ def run():
     t_total = t_move1 + p['tail_s']
     dt = 1.0 / CAP['timeline']['updates_hz']
 
-    ok, stage = su.open_stage(str(ROOT / CFG['portal']['scene']['output']))
-    if not ok:
-        raise RuntimeError('stage open failed')
-    for _ in range(60):
-        app.update()
-    while su.is_stage_loading():
-        app.update()
+    stage = sim_runtime.open_stage(app, ROOT / SCENE['output'], warmup_updates=SCENE['stage_load']['warmup_updates'],
+                                   timeout_s=SCENE['stage_load']['timeout_s'])
     tcps = stage.GetTimeCodesPerSecond()
 
     session = stage.GetSessionLayer()
@@ -192,7 +189,7 @@ def run():
         return p['x_start'] + p['speed_mps'] * min(max(t - t_move0, 0.0), duration_move)
 
     with Usd.EditContext(stage, session):
-        cart = stage.GetPrimAtPath('/World/Cart')
+        cart = stage.GetPrimAtPath(PATHS.cart)
         tr = cart.GetAttribute('xformOp:translate')
         # Pose is set explicitly before every update (default value, session layer). USD time samples authored
         # after stage load are not picked up by the renderer (2026-12-11: LiDAR saw the cart frozen at x_start).
@@ -202,14 +199,14 @@ def run():
         hidden = []
         if CAP['lidar']['hide_own_housing']:
             for side in CAP['lidar']['sides']:
-                body = f'/World/Portal/sensors/lidar_{side}/body'
+                body = PATHS.sensor_body(LIDAR_IDS[side]['id'])
                 UsdGeom.Imageable(stage.GetPrimAtPath(body)).MakeInvisible()
                 hidden.append(body)
 
     rep.WriterRegistry.register(ScanWriter)
     sensors = {}
     for side in CAP['lidar']['sides']:
-        lidar = Lidar.create(path=f"/World/Portal/sensors/lidar_{side}/{CAP['lidar']['prim_name']}", config='OS0',
+        lidar = Lidar.create(path=PATHS.sensor_child(LIDAR_IDS[side]['id'], CAP['lidar']['prim_name']), config=LIDAR['sim_config'],
                              variant=LIDAR['sim_variant'], aux_output_level=LIDAR['aux_output_level'],
                              attributes=LIDAR['sim_attribute_overrides'])
         if CAP['lidar']['hide_own_model']:          # the sensor's own visual mesh (os0_mesh) is hit at 5 cm otherwise
@@ -238,7 +235,7 @@ def run():
             hardware=dict(revision=LIDAR['hardware_revision'], channels=LIDAR['channels'], beam_spacing=LIDAR['beam_spacing'],
                           min_range_m=LIDAR['min_range_m'], horizontal_resolution=LIDAR['horizontal_resolution'],
                           rotation_hz=LIDAR['rotation_hz'], range_noise=LIDAR['range_noise']))
-        calibration[stream] = dict(frame_id=LIDAR['frame_fmt'].format(side=side), sensor_to_portal=matrix_col(prim),
+        calibration[stream] = dict(frame_id=LIDAR_IDS[side]['frame'], sensor_to_portal=matrix_col(prim),
                                    source='USD world transform of the simulated sensor prim (ideal mount)')
     time_base = dict(unit='s', dtype='float64', origin='timeline start (t = 0)', lidar_clock='GMO timestampNs + timeOffsetNs, same origin',
                      timeline_update_s=dt, timecodes_per_second=tcps)
@@ -247,7 +244,7 @@ def run():
         import lidar_raycast
         cart_on = p['cart_present']
         LIVE['raycaster'] = lidar_raycast.SceneRaycaster(stage, CAP['lidar']['replace_static_roots'],
-                                                         '/World/Cart/test' if cart_on else None, cart_x(0.0),
+                                                         PATHS.cart_component if cart_on else None, cart_x(0.0),
                                                          device=APP_CONFIG.runtime.gpu_device)
         LIVE['cart_x'] = (lambda tt: p['x_start'] + p['speed_mps'] * np.clip(np.asarray(tt) - t_move0, 0.0, duration_move)) \
             if cart_on else None
@@ -331,17 +328,17 @@ def run():
         version = [str(v) for v in get_version()]
     except Exception as e:  # noqa: BLE001
         version = f'unavailable: {e}'
-    scene = ROOT / CFG['portal']['scene']['output']
+    scene = ROOT / SCENE['output']
     manifest = dict(
         created_utc=datetime.now(timezone.utc).isoformat(timespec='seconds'),
         time_base=time_base,
         streams=streams, calibration=calibration, devices=devices,
         scene=dict(usd=str(scene.relative_to(ROOT) if scene.is_relative_to(ROOT) else scene),
                    sha16=sha16(scene), cart_asset=CFG['portal']['cart']['asset'],
-                   cart_asset_sha16=sha16(ROOT / CFG['portal']['cart']['asset']), mode=CFG['portal']['scene']['architecture'],
-                   session_overrides=dict(hidden_prims=hidden + ([] if p['cart_present'] else ['/World/Cart']),
-                                          cart_translate='/World/Cart xformOp:translate set before each update to the planned x at the next timeline step')),
-        software=dict(isaac_sim=version, generator='sim/capture.py', config_sha16=APP_CONFIG.hashes('capture', 'sensors', 'portal', 'runtime', length=16)),
+                   cart_asset_sha16=sha16(ROOT / CFG['portal']['cart']['asset']), mode=SCENE['architecture'],
+                   session_overrides=dict(hidden_prims=hidden + ([] if p['cart_present'] else [PATHS.cart]),
+                                          cart_translate=f'{PATHS.cart} xformOp:translate set before each update to the planned x at the next timeline step')),
+        software=dict(isaac_sim=version, generator='sim/capture.py', config_sha16=APP_CONFIG.hashes('capture', 'sensors', 'portal', 'scene', 'runtime', length=16)),
         capture_diagnostics=dict(diagnostics, live_published=args.live, live_dropped=live_dropped,
                                  gs_returns=dict(mode=CAP['lidar']['gs_returns'], replaced=LIVE['replaced'],
                                                  dropped_no_mesh_hit=LIVE['replace_missed'], kept_unreplaced=LIVE['gs_kept'],
@@ -367,13 +364,4 @@ def run():
     print(f'[capture] sim {traj[-1, 0]:.2f} s in {wall:.1f} s wall. RGB, thermal, acoustic, presentation: NOT CAPTURED (M1).', flush=True)
 
 
-status = 0
-try:
-    run()
-except Exception:  # noqa: BLE001
-    import traceback
-    traceback.print_exc()
-    sys.stdout.flush()
-    status = 1
-app.close(exit_code=status)
-sys.exit(status)
+sys.exit(sim_runtime.run_and_close(app, run))

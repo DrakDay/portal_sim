@@ -1,0 +1,88 @@
+"""Sensor frames, placeholder housings and cameras for the configured instruments (audit B1). Needs pxr.
+
+Builders are registered per sensor type; instances and their order come from sensors.instances. Placement maths is
+in sim/scene/placement.py.
+"""
+from __future__ import annotations
+
+import math
+from collections.abc import Callable
+
+from pxr import Gf, Sdf, UsdGeom
+
+from sim import usd_paths
+from sim.scene.placement import place_all
+from sim.usd_geom import cube, quat_rpy_deg, xform
+
+TypeBuilder = Callable[..., dict]
+TYPE_BUILDERS: dict[str, TypeBuilder] = {}
+
+
+def sensor_type(name: str):
+    def register(fn: TypeBuilder) -> TypeBuilder:
+        TYPE_BUILDERS[name] = fn
+        return fn
+    return register
+
+
+def camera_frame_matrix() -> Gf.Matrix4d:
+    """USD camera looks -Z with +Y up; put it in a body frame (x forward, y left, z up). Rows = images of cam axes."""
+    return Gf.Matrix4d(0, -1, 0, 0,   # cam +X (image right) = body -Y
+                       0, 0, 1, 0,    # cam +Y (image up)    = body +Z
+                       -1, 0, 0, 0,   # cam +Z (backwards)   = body -X
+                       0, 0, 0, 1)
+
+
+def add_camera(stage, camera_path, width, height, hfov_deg, camera_defaults):
+    cam = UsdGeom.Camera.Define(stage, camera_path)
+    cam.AddTransformOp().Set(camera_frame_matrix())
+    ha = camera_defaults["horizontal_aperture_mm"]
+    cam.CreateHorizontalApertureAttr(ha)
+    cam.CreateVerticalApertureAttr(ha * height / width)
+    cam.CreateFocalLengthAttr(ha / 2 / math.tan(math.radians(hfov_deg) / 2))
+    cam.CreateClippingRangeAttr(Gf.Vec2f(*camera_defaults["clipping_range_m"]))
+    cam.CreateProjectionAttr(UsdGeom.Tokens.perspective)
+    return cam
+
+
+def _camera(stage, ctx, sensor_id, prm, hfov_deg) -> dict:
+    w, h = prm["resolution"]
+    path = ctx.paths.sensor_camera(sensor_id)
+    add_camera(stage, path, w, h, hfov_deg, ctx.sensors["camera_defaults"])
+    return dict(camera=path, resolution=[w, h])
+
+
+@sensor_type("rgb")
+def _rgb(stage, ctx, sensor_id, prm) -> dict:
+    return _camera(stage, ctx, sensor_id, prm, prm["hfov_deg"])
+
+
+@sensor_type("thermal")
+def _thermal(stage, ctx, sensor_id, prm) -> dict:
+    return _camera(stage, ctx, sensor_id, prm, prm["fov_deg"][0])
+
+
+@sensor_type("lidar")
+@sensor_type("acoustic")
+def _housing_only(stage, ctx, sensor_id, prm) -> dict:
+    return {}       # LiDAR sensors are created per capture session; acoustic is synthesised offline
+
+
+def build_sensors(stage, ctx) -> dict:
+    """Sensor frames + housings + cameras. Returns {id: dict(kind, side, path, frame_id, origin, rpy_deg, ...)}."""
+    S, paths = ctx.sensors, ctx.paths
+    xform(stage, paths.sensors)
+    out = {}
+    for p in place_all(ctx.portal, S):
+        if p.type not in TYPE_BUILDERS:
+            raise KeyError(f"sensors.instances.{p.id}.type: no scene builder registered for {p.type!r}; "
+                           f"known: {sorted(TYPE_BUILDERS)}")
+        fpath = paths.sensor(p.id)
+        fr = xform(stage, fpath, p.origin, quat_rpy_deg(*p.rpy_deg))
+        fr.GetPrim().CreateAttribute("portal_sim:frame_id", Sdf.ValueTypeNames.String).Set(p.frame_id)
+        fr.GetPrim().CreateAttribute("portal_sim:kind", Sdf.ValueTypeNames.String).Set(p.type)
+        cube(stage, usd_paths.child(fpath, usd_paths.SENSOR_BODY), -p.body_offset, p.size_xyz, ctx.colors["sensor"][p.type])
+        out[p.id] = dict(kind=p.type, side=p.side, path=fpath, frame_id=p.frame_id, origin=p.origin.round(4).tolist(),
+                         rpy_deg=list(map(float, p.rpy_deg)), body_center=p.center.round(4).tolist())
+        out[p.id].update(TYPE_BUILDERS[p.type](stage, ctx, p.id, S[p.type]))
+    return out

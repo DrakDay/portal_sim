@@ -65,7 +65,7 @@ class Rail:
     head_width: Positive
     height: Positive
     x_range: Interval
-    profile: RailProfile | None  # explicit null selects the rectangular rail proxy
+    profile: RailProfile
     superelevation: Nonnegative
 
 
@@ -113,39 +113,6 @@ class Envelope:
 
 
 @dataclass(frozen=True)
-class RoomLight:
-    radius: Positive
-    intensity: Nonnegative
-    position: Vec3
-
-
-@dataclass(frozen=True)
-class RoomBox:
-    x: Interval
-    y: Interval
-    ceiling_z: float
-    wall_thickness: Positive
-    light: RoomLight | None = None  # no separate light in the optional room box
-
-
-@dataclass(frozen=True)
-class Scene:
-    output: str
-    room_splat: bool
-    architecture: Literal['single_pass']
-    time_codes_per_second: Positive
-    max_duration_s: Positive
-    ground: bool
-    ground_size_xy: tuple[Positive, Positive]
-    ground_thickness: Positive
-    camera_hidden_paths: tuple[str, ...]
-    dome_light_intensity: Nonnegative
-    sun_light_intensity: Nonnegative
-    sun_light_rpy_deg: Vec3
-    room_box: RoomBox | None = None  # measured splat supplies the room by default
-
-
-@dataclass(frozen=True)
 class RequestedMeasurements:
     frame_length: Positive
     overall_length: Positive
@@ -160,7 +127,6 @@ class PortalConfig:
     cart: Cart
     portal: PortalFrame
     envelope: Envelope
-    scene: Scene
     requested_measurements: RequestedMeasurements
 
 
@@ -187,12 +153,31 @@ class Coverage:
     along_x: Positive
 
 
+SensorType = Literal['rgb', 'thermal', 'lidar', 'acoustic']
+Mount = Literal['beam_underside', 'post_inner_face']
+# Sensor types each mount can place (sim/scene/placement.py): the beam mount reads the rgb block's body_length/mount_y,
+# the post mount reads mount_z/bracket_offset_xyz of the side-sensor blocks.
+SUPPORTED_MOUNTS: dict[str, frozenset[str]] = {
+    'beam_underside': frozenset({'rgb'}),
+    'post_inner_face': frozenset({'thermal', 'lidar', 'acoustic'}),
+}
+
+
+@dataclass(frozen=True)
+class SensorInstance:
+    """One configured instrument. Parameters come from the SensorsConfig block named by type."""
+
+    id: Annotated[str, 'identifier']
+    type: SensorType
+    mount: Mount
+    frame: str
+    side: Side | None = None  # beam-mounted instruments have no side
+
+
 @dataclass(frozen=True)
 class Rgb:
-    frame: str
     model: str
     purpose: str
-    mount: Literal['beam_underside']
     frame_origin: Literal['front_face']
     mount_y: float
     body_length: Nonnegative
@@ -209,10 +194,8 @@ class Rgb:
 
 @dataclass(frozen=True)
 class SideSensor:
-    sides: tuple[Side, ...]
     model: str
     purpose: str
-    frame_fmt: str
     mount_z: float | Sides
     rpy_deg: Vec3
     size_xyz: Size3
@@ -248,6 +231,7 @@ Revision = Literal['REV7', 'REV8']
 class Lidar(SideSensor):
     frame_origin: Literal['center']
     usd_asset: str
+    sim_config: str
     sim_variant: str
     hardware_revision: Revision
     channels: PositiveInt
@@ -287,7 +271,8 @@ class SensorsConfig:
     frames: Frames
     camera_defaults: CameraDefaults
     side_mount: SideMount
-    rgb_top: Rgb
+    instances: Annotated[tuple[SensorInstance, ...], 'nonempty']
+    rgb: Rgb
     thermal: Thermal
     lidar: Lidar
     acoustic: Acoustic
@@ -679,6 +664,68 @@ class LabRoomConfig:
 
 
 @dataclass(frozen=True)
+class ScenePaths:
+    """USD prim path conventions, resolved only by sim/usd_paths.py."""
+
+    world: str
+    lights: str
+    ground: str
+    rails: str
+    portal: str
+    portal_frame: str
+    sensors: str
+    cart: str
+    cart_component: str
+    environment: str
+    lidar_proxy: str
+
+
+@dataclass(frozen=True)
+class DisplayColors:
+    white: Color
+    red: Color
+    steel: Color
+    green: Color
+    frame: Color
+    rail: Color
+    floor: Color
+    sensor: dict[SensorType, Color]
+
+
+@dataclass(frozen=True)
+class StageLoad:
+    warmup_updates: Unsigned
+    timeout_s: Positive
+
+
+@dataclass(frozen=True)
+class PreviewRender:
+    scale: Positive
+    rt_subframes: PositiveInt
+    warmup_updates: Unsigned
+
+
+@dataclass(frozen=True)
+class SceneConfig:
+    output: str
+    room_splat: bool
+    architecture: Literal['single_pass']
+    time_codes_per_second: Positive
+    max_duration_s: Positive
+    ground: bool
+    ground_size_xy: tuple[Positive, Positive]
+    ground_thickness: Positive
+    camera_hidden_paths: tuple[str, ...]
+    dome_light_intensity: Nonnegative
+    sun_light_intensity: Nonnegative
+    sun_light_rpy_deg: Vec3
+    paths: ScenePaths
+    display_colors: DisplayColors
+    stage_load: StageLoad
+    preview: PreviewRender
+
+
+@dataclass(frozen=True)
 class PresentationPreset:
     label: str
     eye: Vec3
@@ -722,6 +769,9 @@ class CartValidationConfig:
     clipping_range: Clip
     warmup_frames: Unsigned
     subframes: PositiveInt
+    stage_warmup_updates: Unsigned
+    annotator_warmup_updates: Unsigned
+    background_steps: Unsigned
     mask_source: Literal['depth', 'difference']
     mask_threshold: Annotated[int, Bounds(0, 255)]
     reference_debris: ReferenceDebris
