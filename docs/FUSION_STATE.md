@@ -4,7 +4,7 @@
 
 ## Start here
 
-Follow [AGENTS.md](../AGENTS.md). See [PROJECT_SPEC.md](PROJECT_SPEC.md) for scope and [SENSOR_FUSION.md](SENSOR_FUSION.md) for architecture. Check the current working tree and the latest user request. Preserve the user's scope. The capture, real-time simulation and viewing tools were deliberately removed on 2026-12-11. Do not recreate them during documentation or scene-only work. Viewer and Fusion Lab are now core product goals. Rebuild capabilities incrementally when implementation is requested. No prior viewer code is assumed to exist.
+Follow [AGENTS.md](../AGENTS.md). See [PROJECT_SPEC.md](PROJECT_SPEC.md) for scope, [SENSOR_FUSION.md](SENSOR_FUSION.md) for architecture, [PROJECT_STRUCTURE.md](PROJECT_STRUCTURE.md) for repository layout, and [ENGINEERING_STANDARDS.md](ENGINEERING_STANDARDS.md) for shared engineering standards and roles. Check the current working tree and the latest user request. Preserve the user's scope. The capture, real-time simulation and viewing tools were deliberately removed on 2026-12-11. Do not recreate them during documentation or scene-only work. Viewer and Fusion Lab are now core product goals. Rebuild capabilities incrementally when implementation is requested. No prior viewer code is assumed to exist.
 
 ## Decisions to preserve
 
@@ -35,7 +35,7 @@ The user chose this architecture to reduce duplicate work. The existing scene co
 | Scene builder | sim/scene.py generates assets/portal_scene.usd and assets/portal_scene.json |
 | Source handling | sim/gs_edit.py preserves assets/source/projectroom/ and writes derived assets under assets/lab/ |
 | Viewpoints | sim/presentation.py and config/presentation.yaml |
-| Preview | preview/scene/ contains checks for the render variants |
+| Preview | preview/final_scene/ contains fixed-scene RGB, thermal and presentation checks |
 | Cart geometry | config/cart_model.yaml. Reported average silhouette IoU 0.88. Mesh side plate and incomplete splat tread differ |
 | Data pipeline | Future work. No verified seven-stream capture, synchronization results or defect scores supplied |
 
@@ -93,6 +93,15 @@ Copy this block for the next development session. Use actual evidence and leave 
 - Pending checks, blockers and one next action
 
 ## Session log
+
+- 2026-12-12 — **P5 文档跟进（P1 + P5 合入后清理）**。分支 `docs/p5-followup`（基于 `refactor/p0-safety-net` @ `5048182e3610`），仅改文档、未提交。
+  - **已合入基线**：P5 工程规范（`810012f`）与 `AGENTS.md` 协作审查规则（`025419a`）已与 P1 配置层（`b6db768`，合入 `eb5799b`）共同合入 `refactor/p0-safety-net`（合入提交 `5048182`）。独立审查结果：P1 经 Claude Opus 两轮审查通过（approve with nits），P5 经 Codex 审查通过（approve with nits）。
+  - **本次文档清理**：
+    - `docs/SENSOR_FUSION.md`：移除 § Implemented scene boundary 中已删除工作负载配置文件的过时描述，明确当前不存在场景基准或工作负载配置文件（待 M5/V4 定义）；同步 §9 实验契约路径（实验计划放在 `experiments/`，派生结果写入经校验的输出根）。
+    - `docs/PROJECT_STRUCTURE.md`：移除配置列表中过时的工作负载配置引用，补充 P1 新增项（`config/runtime.yaml`、`config/scene_calibration.json`、`portal_core/config.py` + `config_schema.py`、`sim/asset_signatures.py`、`sim/lidar_settings.py`、`tests/test_config_layer.py`），说明 seed 与根目录默认值位于 `RuntimeConfig`（`config/runtime.yaml` 为空覆盖映射），并如实说明默认兼容布局（`runs_root` 与 `output_root` 均为仓库内 `runs/`）+ 通过配置覆盖实现派生输出隔离，共享录制按约定只读。
+    - `docs/FUSION_STATE.md`：将现有工作表中的 `preview/scene/` 修正为实际的 `preview/final_scene/`，在 Start here 中补充指向 `docs/ENGINEERING_STANDARDS.md`（及 `docs/PROJECT_STRUCTURE.md`），并新增本条记录（未改动 `.claude/` 与 `docs/ENGINEERING_STANDARDS.md`）。
+  - **验证**：改动前 readiness 门禁 `READINESS=PASS`（8 项全通过）；改动后在 Isaac Sim 自带 Python（`E:\App\isaacsim\python.bat`，未启动 Kit / Isaac Sim）下复跑全部非 Isaac 单元测试 `28/28 OK`，`git diff --check` 通过。
+  - **未验证与下一步**：P1 在 Isaac Sim 运行时的行为（场景启动、USD 与七路标定校验、跨盘资产引用、GPU raycast、实时采集）仍**未验证**，将在 **P2** 中验证。下一步：合入本次文档清理后进入 P2。
 
 - 2026-12-12 — **重构 P1：配置层**。分支 `refactor/p1-config-layer`，基线 `4b08d5f95a7c`。Readiness 八项通过，原有 13 个测试通过。工作树改动留待本地审查。
   - **C1、C3、C4、C5、D6**：新增 `portal_core/config.py`、`config_schema.py`、`config/runtime.yaml`。集中校验类型、范围、必填项、未知键和跨文件引用。配置优先级为 schema 默认值、仓库 YAML、`PORTAL_SIM_ENV` 选定的覆盖、运行时环境变量、CLI。迁移 `sim/` 与 `tools/` 的配置入口，Isaac 启动前校验。保留传感器分组，轮心从轨距派生，两项 RTX 近距覆盖从同一值派生，随机种子统一到运行时 schema。删除未使用的 `config/rendering.yaml`，更新相关注释并统一文本读取编码。
