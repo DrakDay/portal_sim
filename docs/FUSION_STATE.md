@@ -94,6 +94,13 @@ Copy this block for the next development session. Use actual evidence and leave 
 
 ## Session log
 
+- 2026-12-12 — **A9：每台 LiDAR 只看不见自己（用户批准，改变仿真结果）**。分支 `feature/a9-own-body-only`（基于 `d2f8a36`），提交 `395c755`，在 `refactor/p0-safety-net` 上 `--no-ff` 合并为 `4863c91`（无冲突）。合并后无 Kit 单测 **86/86 OK**（P3 后 76 + 新 10），M1 golden 不变，67/67 个受保护 P0 文件哈希一致，共享资产 15 个文件不变，派生资产 "up to date" 未重建。
+  - **设计**：两台 LiDAR 在同一 stage 同时渲染，RTX 不能按 LiDAR 区分可见集合，所以 RTX 仍在会话层隐藏场景中装配的全部 LiDAR 外壳与 os0_mesh（与本次采集哪几侧无关）。新回波处理步骤 `lidar_bodies`（固定顺序 `gs_returns → lidar_bodies → range_noise`，配置层强制）对每台 LiDAR 的全部射线再与**其他** LiDAR 的外壳 + OS0 模型网格求交（warp，每侧单独 BVH），更近的命中替换回波；自身机身不在自身集合中。`config/capture.yaml`：`lidar_bodies: only_self`（默认），`all_lidar_bodies` = A9 之前的行为（可用 `sim/capture.py --lidar-bodies all_lidar_bodies` 覆盖）；`other_sensor_bodies: [rgb, thermal, acoustic]` 控制非 LiDAR 外壳（默认全部可见，同 A9 之前）；删除 `hide_own_housing` / `hide_own_model`（RTX 隐藏改为固定行为，测量依据保留在注释）。回波类别（`config/hit_classes.yaml`）：`LiDAR housings (placeholder boxes)`（外壳 body 是占位方盒 0.087 m，回波形状只是近似）与 `LiDAR OS0 model meshes`（OS0 资产模型网格），按录制标定 frame_id 解析 LiDAR id。manifest `capture_diagnostics.lidar_bodies` 记录模式、每侧回波数与遮挡 prim；M1 报告按模式如实说明。
+  - **only_self vs all_lidar_bodies（同 seed，空轨 + 过车）**：对面机身回波每侧每圈约 49–50（占位外壳约 35 + OS0 模型约 14），左右对称，落在对面外壳朝向观察者的面（97–98 % 在外壳 ±5 mm 内）与 OS0 模型网格（其超出占位方盒约 2 cm）；自击 0（<0.15 m 的回波是各自安装立柱，两种模式相同，A9 之前即存在）。其他类别变化即被对面外壳挡住的门架 / 房间代理回波（离线方盒遮挡复核每侧约 2350，与外壳命中数一致）；cart、rails、其他传感器外壳在 P3 Stage A 运行间波动内。
+  - **融合影响**：对面机身回波 0 个进入小车走廊（|y| ≤ 0.507 m，外壳在 |y| ≈ 0.75–0.84 m），99.5 % 被背景去除；速度、尺寸、前景纯度、小车点数在运行间波动内（第一轮 only_self 单圈速度最大误差 0.0137 m/s，修复后复跑 0.0075，判为 RTX 波动）。**live**：only_self 过车 + `run_fusion --live` 134/134 圈、0 丢失、0 超预算（p95 延迟 32.7 ms）。
+  - **审查（Codex 一轮，CHANGES REQUESTED，3 中 + 1 低，已修）**：(1) `range_noise` 可排在 `lidar_bodies` 之前会让加噪后的前景被机身错误替换（1.5999 m vs 1.6 m 复现）→ 配置层与处理器强制顺序，单测复现（错误顺序下 200 个前景中 103 个被替换）；(2) 只处理参与采集的一侧 → 按装配实例管理 RTX 隐藏与求交集合，单侧采集两种模式均有单测；(3) 旧录制缺标定 frame_id 时评估 / 查看器报错 → 缺元数据时走通用类别，单测；(4) all_lidar_bodies 模式文案、OS0 网格被标成占位方盒 → 按模式与几何拆分类别与说明。修复后 Isaac 复跑 only_self 空轨 + 过车：对面机身回波 L 3303 / R 3355（上轮 3304 / 3352），自击 0，其他类别在波动内。
+  - **遗留问题**：共享 `runs/pass_0002`–`pass_0006` 均为 A9 之前录制（无对面外壳回波）；新录制默认包含对面外壳回波，两者对比时需注意。`gs_returns.dropped_no_mesh_hit` 是中间计数：被机身补回的射线仍计入（小问题，未修）。上条 P3 遗留 (c) A9 已完成。
+
 - 2026-12-12 — **重构 P3：采集层（A4、A5、B5、B6，仅结构，行为不变）**。分支 `refactor/p3-capture-layer`（基于 `bc61d53`），提交 `cb295a1`，在 `refactor/p0-safety-net` 上 `--no-ff` 合并为 `0798d25`（无冲突）。合并后无 Kit 单测 **76/76 OK**（原 60 + 新 16），M1 golden 不变，67/67 个受保护 P0 文件哈希一致，共享 `assets/lab`、`assets/source` 15 个文件 size/mtime/sha256 不变，派生资产均 "up to date" 未重建。
   - **A4**：`sim/capture.py` 改为无导入副作用的入口（`main()`）；新增 `sim/capture_session.py`（`CaptureSession` 持有舞台、传感器、回波处理器、live 发布端；`ScanWriter(session=..., side=...)`），取消模块级可变字典 `LIVE`；新增纯函数模块 `sim/capture_plan.py`（`PassPlan` 时间计划、`drive_pass` 时间轴循环）。
   - **A5**：新增纯函数模块 `sim/lidar_returns.py`：解码 → `capture.yaml lidar.return_processing` 配置的步骤链（`gs_returns`、`range_noise`）→ 转 `LIDAR_DTYPE` 并按时间排序；丢弃点保留到最后，随机数消耗与原 `finalize()` 相同。`capture.yaml` 新增 `return_processing: [gs_returns, range_noise]` 与 `validation_rays: 2000`（原代码常量）。**A9 未做**：所有 LiDAR 外壳与 os0_mesh 仍全部隐藏（`hide_own_housing` / `hide_own_model` 默认行为不变）；“只隐藏自身”以后可作为新的回波步骤或隐藏范围配置项加入。
@@ -104,7 +111,7 @@ Copy this block for the next development session. Use actual evidence and leave 
   - **遗留问题**（在下方波次 2 清单基础上追加；原清单第 9 项中的 P3 已完成，第 1 项场景重生成见 `bc61d53`，其余未变）：
     - (a) 真值边界的直接读盘检查（`truth/`、`labels.json` 字面量）需覆盖将来的 `gateway/`。
     - (b) 文档需同步：`portal_core/truth.py` 是真值读取的允许例外（仅评估与登记的诊断工具使用；fusion / gateway / 观测读取端不得导入），ENGINEERING_STANDARDS §4/§7 与 PROJECT_STRUCTURE 需写明，并列出新模块与 `config/hit_classes.yaml`。
-    - (c) A9（只隐藏自身外壳）待用户批准；批准后改为配置项即可，默认行为暂不变。
+    - (c) ~~A9（只隐藏自身外壳）待用户批准~~ 已批准并实现（2026-12-12，见上方 A9 记录）。
     - (d) 审计路线图 P0–P5 已全部完成；V1（gateway + viewer）未开始；`refactor/p0-safety-net` 合并到 `main` 等用户决定。
     - 另：`portal_core/config.py` 中注明 P3 移除的 `portal.scene` 兼容视图仍在（`evaluation/m1_lidar.py` 读取场景输出路径）；`capture.yaml replace_static_roots` 仍是 `/World` 字面量（配置允许）；同一进程内连续两次采集未在 Isaac 中实测。
 
