@@ -15,7 +15,8 @@ const S = {
   plannedUserExpanded: null,
   inspectorOpen: false,
   inspectedDevice: null,
-  pure3dCam: { yaw: -2.38, pitch: 0.44, dist: 3.1, target: [0.0, 0.0, 0.22] },
+  pure3dCam: null,
+  userOrbitedPure3d: false,
   hitTargets: [],
   decodedScans: {},      // stream -> {key, xyz, range, intensity}
   decodedBg: {},         // stream -> {key, xyz}
@@ -139,6 +140,22 @@ function activePresentationCamera() {
   if (pres && pres.camera) return pres.camera;
   const cfgCams = S.cfg && S.cfg.presentation && S.cfg.presentation.preset_cameras;
   return (cfgCams && presetName && cfgCams[presetName]) || null;
+}
+
+function syncPure3dOrbitFromPreset() {
+  if (S.userOrbitedPure3d) return;
+  const cam = activePresentationCamera();
+  if (cam && cam.pose && cam.pose.eye && cam.pose.target) {
+    const orb = Projection.orbitFromPose(cam.pose.eye, cam.pose.target);
+    if (orb) { S.pure3dCam = orb; return; }
+  }
+  const presets = S.cfg && S.cfg.presets;
+  const presetName = (S.status && S.status.preset) || (S.cfg && S.cfg.default_preset);
+  const p = presets && presetName && presets[presetName];
+  if (p && p.eye && p.target) {
+    const orb = Projection.orbitFromPose(p.eye, p.target);
+    if (orb) S.pure3dCam = orb;
+  }
 }
 
 // ---------------------------------------------------------------- pages
@@ -619,9 +636,12 @@ function renderStage() {
     drawHatchedBackground(ctx, W, H, 'rgba(143, 160, 181, 0.08)', '#0d1117');
   } else {
     canvas.classList.add('orbit-cursor');
-    camera = Projection.makeOrbitCamera(S.pure3dCam, W, H);
-    rect = { x: 0, y: 0, w: W, h: H };
-    drawPure3DGridAndPortal(ctx, camera, rect);
+    if (!S.pure3dCam) syncPure3dOrbitFromPreset();
+    if (S.pure3dCam) {
+      camera = Projection.makeOrbitCamera(S.pure3dCam, W, H);
+      rect = { x: 0, y: 0, w: W, h: H };
+      drawPure3DGridAndPortal(ctx, camera, rect);
+    }
   }
 
   const disp = displayCfg();
@@ -1205,7 +1225,8 @@ window.addEventListener('mouseup', () => { stageDrag = null; });
 stageCanvas.addEventListener('mousemove', e => {
   const r = stageCanvas.getBoundingClientRect();
   const mx = e.clientX - r.left, my = e.clientY - r.top;
-  if (stageDrag && S.baseMode === 'pure3d') {
+  if (stageDrag && S.baseMode === 'pure3d' && S.pure3dCam) {
+    S.userOrbitedPure3d = true;
     const dx = e.clientX - stageDrag.x, dy = e.clientY - stageDrag.y;
     stageDrag.x = e.clientX; stageDrag.y = e.clientY;
     if (stageDrag.pan) {
@@ -1236,8 +1257,9 @@ stageCanvas.addEventListener('click', e => {
   if (hit) openInspector(hit.device);
 });
 stageCanvas.addEventListener('wheel', e => {
-  if (S.baseMode !== 'pure3d') return;
+  if (S.baseMode !== 'pure3d' || !S.pure3dCam) return;
   e.preventDefault();
+  S.userOrbitedPure3d = true;
   S.pure3dCam.dist = Math.max(0.8, Math.min(12.0, S.pure3dCam.dist * Math.exp(e.deltaY * 0.001)));
   renderStage();
 }, { passive: false });
@@ -1255,6 +1277,7 @@ function applySnapshot(s) {
 }
 
 function renderAll() {
+  syncPure3dOrbitFromPreset();
   applyPaletteTokens();
   renderHeader();
   renderControls();
@@ -1277,6 +1300,7 @@ function connect() {
   });
   es.addEventListener('status', e => {
     S.status = JSON.parse(e.data); S.conn = S.status.sim_connected !== false;
+    syncPure3dOrbitFromPreset();
     renderHeader(); renderControls(); renderFusionChrome();
   });
   es.addEventListener('health', e => {
@@ -1315,6 +1339,7 @@ function connect() {
 
 async function init() {
   S.cfg = await (await fetch('/api/config')).json();
+  syncPure3dOrbitFromPreset();
   applyPaletteTokens();
   const sp = $('speed');
   sp.innerHTML = S.cfg.speed.choices.map(c => `<option value="${c}">≤ ${c}×</option>`).join('')

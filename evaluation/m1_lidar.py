@@ -20,6 +20,7 @@ from portal_core.config import ResourceRoots, load_config  # noqa: E402
 from portal_core.config_schema import NearFieldConfig, StaticJitterConfig  # noqa: E402
 from portal_core.lidar import DeviceParameters, lidar_provenance, resolve_lidar_devices  # noqa: E402
 from portal_core.truth import HitClasses, hit_prim_table, is_raycast, load_hits  # noqa: E402
+from fusion.accumulation import cloud_dimensions  # noqa: E402
 from fusion.background import Background  # noqa: E402
 
 logger = logging.getLogger(__name__)
@@ -150,7 +151,8 @@ def background_section(cart_dir: Path, run: Run, empty: Run, cfg: dict, cls: np.
                 foreground_points=fg_total, foreground_cart_share=round(fg_cart / max(fg_total, 1), 4))
 
 
-def fusion_section(cart_dir: Path, fusion_dir: Path, bbox: list, *, resources: ResourceRoots, motion_margin_s: float) -> dict:
+def fusion_section(cart_dir: Path, fusion_dir: Path, bbox: list, *, resources: ResourceRoots,
+                   motion_margin_s: float, extent_percentiles: tuple[float, float]) -> dict:
     res = json.loads((fusion_dir / 'results.json').read_text(encoding='utf-8'))
     summary = res['summary']
     pass_id = summary['pass_id']
@@ -166,8 +168,9 @@ def fusion_section(cart_dir: Path, fusion_dir: Path, bbox: list, *, resources: R
     v = np.array([r['v_est'] for r in res['scans'] if r['v_est'] is not None and t0 + margin <= r['t_start'] <= t1 - margin])
     err = v - plan['speed_mps']
     c = np.load(fusion_dir / 'cart_cloud.npy')
-    lo, hi = np.percentile(c[:, :3], 0.5, axis=0), np.percentile(c[:, :3], 99.5, axis=0)
-    size, ref = hi - lo, np.asarray(bbox[1]) - np.asarray(bbox[0])
+    dims = cloud_dimensions(c, extent_percentiles)
+    size = np.array([dims['length_m'], dims['width_m'], dims['height_m']]) if dims else np.zeros(3)
+    ref = np.asarray(bbox[1]) - np.asarray(bbox[0])
     s = summary
     return dict(mode=s['mode'], scans=s['scans'], per_period_ms_p95=s['per_period_ms_p95'], per_period_ms_max=s['per_period_ms_max'],
                 periods_over_budget=s['periods_over_budget'], budget_ms=s['budget_ms'], latency_ms_p50=s['latency_ms_p50'],
@@ -304,7 +307,8 @@ def main():
                   static_jitter=static_jitter(empty, recorded_empty_devices, evaluation.static_jitter),
                   background=background_section(cart_dir, run, empty, cfg, cls, evaluation.cart_height_bins_m, cart_label=cart_label,
                                                 resources=resources, override_lidar=override),
-                  fusion=[fusion_section(cart_dir, ROOT / f, bbox, resources=resources, motion_margin_s=evaluation.motion_margin_s)
+                  fusion=[fusion_section(cart_dir, ROOT / f, bbox, resources=resources, motion_margin_s=evaluation.motion_margin_s,
+                                         extent_percentiles=app_cfg.fusion.lidar_online.extent_percentiles)
                           for f in a.fusion])
     out = resources.result_dir(run.pass_id, 'evaluation_m1')
     out.mkdir(parents=True, exist_ok=True)

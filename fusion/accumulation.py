@@ -36,3 +36,42 @@ class CartAccumulator:
         minimum = self.min_observations if min_observations is None else min_observations
         rows = [row for row, count in self._voxels.values() if count >= minimum]
         return np.asarray(rows, float) if rows else np.zeros((0, 4))
+
+
+def cloud_dimensions(cloud: np.ndarray, percentiles: tuple[float, float] | list[float]) -> dict | None:
+    """Robust extent of the accumulated cart-frame cloud along x (length), y (width), z (height), metres.
+
+    Single shared implementation used by OnlineLidarFusion (live/replay) and evaluation/m1_lidar.py (offline M1),
+    with bounds taken from config/fusion.yaml (lidar_online.extent_percentiles).
+    """
+    if len(cloud) == 0:
+        return None
+    p_lo, p_hi = float(percentiles[0]), float(percentiles[1])
+    if not (0.0 <= p_lo < p_hi <= 100.0):
+        raise ValueError(f'extent_percentiles must satisfy 0 <= lo < hi <= 100, got {(p_lo, p_hi)!r}')
+    lo = np.percentile(cloud[:, :3], p_lo, axis=0)
+    hi = np.percentile(cloud[:, :3], p_hi, axis=0)
+    ext = hi - lo
+    return dict(
+        length_m=float(ext[0]), width_m=float(ext[1]), height_m=float(ext[2]),
+        min=[float(v) for v in lo], max=[float(v) for v in hi],
+        percentiles=[p_lo, p_hi],
+        definition=f'p{p_lo:g}..p{p_hi:g} extent of accumulated cart-frame voxels',
+    )
+
+
+def cart_bbox_portal(dimensions: dict | None, displacement: float | None, *, v_est: float | None,
+                     v_scan: float | None, t: float) -> dict | None:
+    """Estimated cart 3D bounding box in the portal frame, derived strictly from online fusion output (never truth)."""
+    if dimensions is None or displacement is None:
+        return None
+    lo = dimensions['min']
+    hi = dimensions['max']
+    dx = float(displacement)
+    min_p = [float(lo[0]) + dx, float(lo[1]), float(lo[2])]
+    max_p = [float(hi[0]) + dx, float(hi[1]), float(hi[2])]
+    center_p = [0.5 * (min_p[i] + max_p[i]) for i in range(3)]
+    return dict(frame='portal', min=min_p, max=max_p, center=center_p,
+                length_m=float(dimensions['length_m']), width_m=float(dimensions['width_m']),
+                height_m=float(dimensions['height_m']), v_est=v_est, v_scan=v_scan,
+                t=float(t), source='fusion_estimate')

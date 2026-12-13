@@ -535,7 +535,8 @@ class GatewayEndToEndTests(unittest.TestCase):
 
 class FusionWorkerTests(unittest.TestCase):
     def test_every_scan_is_fused_and_epochs_reset(self):
-        from gateway.fusion_worker import FusionWorker, cloud_dimensions
+        from fusion.accumulation import cloud_dimensions
+        from gateway.fusion_worker import FusionWorker
         cfg = CFG.as_dict()
         portal = dict(cart=dict(width_y=cfg['portal']['cart']['width_y'], height=cfg['portal']['cart']['height']),
                       envelope=cfg['portal']['envelope'])
@@ -552,8 +553,8 @@ class FusionWorkerTests(unittest.TestCase):
         self.assertEqual(w.errors, 0)
         self.assertEqual([r['t_start'] for r, _ in results], [0.1 * k for k in range(8)])   # stale-epoch scan ignored
         self.assertEqual(sum(c is not None for _, c in results), 2)
-        self.assertEqual(cloud_dimensions(np.array([[0, 0, 0, 0], [1, 2, 3, 1]], float))['height_m'], 3.0)
-        self.assertIsNone(cloud_dimensions(np.zeros((0, 4))))
+        self.assertAlmostEqual(cloud_dimensions(np.array([[0, 0, 0, 0], [1, 2, 3, 1]], float), (0.0, 100.0))['height_m'], 3.0)
+        self.assertIsNone(cloud_dimensions(np.zeros((0, 4)), (0.5, 99.5)))
 
 
 # ---- replay through the same message format ---------------------------------------------------------------------------

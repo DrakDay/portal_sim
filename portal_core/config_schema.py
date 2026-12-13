@@ -23,6 +23,7 @@ PositiveInt = Annotated[int, Bounds(1)]
 Unsigned = Annotated[int, Bounds(0)]
 Segments = Annotated[int, Bounds(3)]
 Fraction = Annotated[float, Bounds(0, 1)]
+Percent = Annotated[float, Bounds(0, 100)]
 Angle = Annotated[float, Bounds(0, 180, strict_minimum=True)]
 Vec2 = tuple[float, float]
 Vec3 = tuple[float, float, float]
@@ -331,6 +332,7 @@ class Online:
     register_step_m: Positive
     register_min_hits: PositiveInt
     min_observations: PositiveInt
+    extent_percentiles: Annotated[tuple[Percent, Percent], 'increasing']
     latency_budget_s: Positive
 
 

@@ -11,7 +11,7 @@ import numpy as np
 
 from portal_core.lidar import resolve_lidar_devices
 
-from .accumulation import CartAccumulator
+from .accumulation import CartAccumulator, cart_bbox_portal, cloud_dimensions
 from .background import Background
 from .motion import MotionEstimator
 from .preprocessing import ScanPreprocessor
@@ -30,6 +30,12 @@ class OnlineLidarFusion:
                                        self._preprocessor.z_range,
                                        {s: d.values['rotation_hz'] for s, d in self.devices.items()})
         self._accumulator = CartAccumulator(c['accumulate_voxel_m'], c['min_observations'])
+        self._extent_percentiles = tuple(c['extent_percentiles'])
+        self._expected_streams = max(1, len(profiles))
+        self._win_t_end: float | None = None
+        self._win_s_end: dict[str, float] = {}
+        self._window_displacement: float | None = None
+        self._last_dims: dict | None = None
         self.results: list[dict] = []
 
     @property
@@ -40,9 +46,49 @@ class OnlineLidarFusion:
     def acc_keys(self) -> set[int]:
         return self._accumulator.keys
 
+    def _update_window_displacement(self, stream: str, t_end: float, track: tuple[float, float] | None,
+                                    v_est: float | None) -> float | None:
+        """Align single-sensor track_t estimates to the common scan-window t_end and coalesce across streams.
+
+        No monotonic clamp: a genuine cart direction reversal updates immediately on the next scan window.
+        """
+        if track is None:
+            return self._window_displacement
+        track_t, track_s = float(track[0]), float(track[1])
+        s_end = track_s + float(v_est) * (float(t_end) - track_t) if v_est is not None else track_s
+        wk = round(float(t_end), 6)
+        if self._win_t_end is None or wk > self._win_t_end:
+            if self._win_s_end and len(self._win_s_end) < self._expected_streams:
+                self._window_displacement = float(np.mean(list(self._win_s_end.values())))
+            self._win_t_end = wk
+            self._win_s_end = {stream: s_end}
+        elif wk == self._win_t_end:
+            self._win_s_end[stream] = s_end
+        else:
+            return self._window_displacement if self._window_displacement is not None else s_end
+        if len(self._win_s_end) >= self._expected_streams:
+            self._window_displacement = float(np.mean(list(self._win_s_end.values())))
+        return self._window_displacement
+
+    def cart_dimensions(self, cloud: np.ndarray | None = None) -> dict | None:
+        """Robust cart-frame dimensions (p_lo..p_hi from config/fusion.yaml) and cache for portal bbox."""
+        c = self.cart_cloud() if cloud is None else cloud
+        dims = cloud_dimensions(c, self._extent_percentiles)
+        if dims is not None:
+            self._last_dims = dims
+        return dims
+
+    def cart_bbox_portal(self, *, t: float, v_scan: float | None = None,
+                         refresh_dimensions: bool = False) -> dict | None:
+        """Portal-frame 3D cart bounding box from fusion's robust dimensions and window-aligned displacement."""
+        if refresh_dimensions or self._last_dims is None:
+            self.cart_dimensions()
+        return cart_bbox_portal(self._last_dims, self._window_displacement, v_est=self.v_est, v_scan=v_scan, t=t)
+
     def process(self, scan: dict) -> dict:
         t0 = time.perf_counter()
         stream, points = scan['stream'], scan['points']
+        t_end = scan['entry']['t_end']
         foreground, times, profile_points = self._preprocessor.process(stream, points)
         v_scan, displacement = self._motion.estimate(stream, foreground, times, self._accumulator.model_keys)
         new_points = 0
@@ -50,10 +96,16 @@ class OnlineLidarFusion:
             new_points = self._accumulator.add(foreground, displacement, self._source_index[stream])
         proc = time.perf_counter() - t0
         track = self._motion.track
-        result = dict(stream=stream, t_start=scan['entry']['t_start'], t_end=scan['entry']['t_end'], points=int(len(points)),
+        win_disp = self._update_window_displacement(stream, t_end, track, self.v_est)
+        if self._last_dims is None and len(self.acc_keys) > 0:
+            self.cart_dimensions()
+        bbox = cart_bbox_portal(self._last_dims, win_disp, v_est=self.v_est, v_scan=v_scan, t=t_end)
+        result = dict(stream=stream, t_start=scan['entry']['t_start'], t_end=t_end, points=int(len(points)),
                       profile_points=int(profile_points), foreground=int(len(foreground)), v_scan=v_scan, v_est=self.v_est,
-                      displacement=None if track is None else float(track[1]),
+                      displacement=win_disp,
+                      track_displacement=None if track is None else float(track[1]),
                       track_t=None if track is None else float(track[0]),
+                      bbox_portal=bbox,
                       accumulated=len(self.acc_keys),
                       new_accumulated=new_points, proc_s=proc, latency_s=time.time() - scan['published_wall'])
         self.results.append(result)

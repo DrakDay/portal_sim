@@ -63,6 +63,19 @@ const Projection = (() => {
     return [sx, sy, hit.depth];
   }
 
+  // Derive orbit camera parameters { yaw, pitch, dist, target } matching a given (eye, target) pose.
+  function orbitFromPose(eye, target) {
+    if (!eye || !target || eye.length < 3 || target.length < 3) return null;
+    const dx = eye[0] - target[0];
+    const dy = eye[1] - target[1];
+    const dz = eye[2] - target[2];
+    const dist = Math.hypot(dx, dy, dz);
+    if (dist < 1e-9) return null;
+    const yaw = Math.atan2(dy, dx);
+    const pitch = Math.max(-1.45, Math.min(1.45, Math.asin(Math.max(-1, Math.min(1, dz / dist)))));
+    return { yaw, pitch, dist, target: [target[0], target[1], target[2]] };
+  }
+
   // Orbit camera compatible with projectPoint / projectToCanvas (rect = full canvas).
   function makeOrbitCamera(orbit, canvasW, canvasH) {
     const cy = Math.cos(orbit.yaw), sy = Math.sin(orbit.yaw);
@@ -146,7 +159,7 @@ const Projection = (() => {
   }
 
   return {
-    lookAtPose, projectPoint, fitAspectRect, projectToCanvas, makeOrbitCamera,
+    lookAtPose, projectPoint, fitAspectRect, projectToCanvas, orbitFromPose, makeOrbitCamera,
     rpyToRotationMatrix, sensorFrustumCorners, hexToRgb, colorByRange, colorByIntensity,
   };
 })();

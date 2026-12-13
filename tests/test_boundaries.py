@@ -152,6 +152,26 @@ class GatewayBoundaryTests(unittest.TestCase):
                 self.assertNotRegex(text, r'(src|href)=["\']https?://', p.name)
                 self.assertNotRegex(text, r'fetch\(["\']https?://', p.name)
 
+    def test_gateway_and_viewer_do_not_compute_fusion_dimensions_or_displacement(self):
+        """All fusion quantities (v_est, robust L/W/H, portal bbox, window displacement) come from fusion/."""
+        offenders = []
+        forbidden_defs = {'cloud_dimensions', 'cart_bbox_portal', '_display_displacement'}
+        for p in sorted((ROOT / 'gateway').rglob('*.py')):
+            if '__pycache__' in p.parts:
+                continue
+            tree = ast.parse(p.read_text(encoding='utf-8'))
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in forbidden_defs:
+                    offenders.append(f'{p.relative_to(ROOT).as_posix()}: defines {node.name}')
+                if isinstance(node, ast.Attribute) and node.attr == 'percentile':
+                    offenders.append(f'{p.relative_to(ROOT).as_posix()}: calls .percentile()')
+        for p in sorted((ROOT / 'viewer').rglob('*.js')):
+            text = p.read_text(encoding='utf-8')
+            for needle in ('cloud_dimensions', 'cart_bbox_portal', '_display_displacement', 'percentile'):
+                if needle in text:
+                    offenders.append(f'{p.relative_to(ROOT).as_posix()}: {needle}')
+        self.assertEqual(offenders, [])
+
 
 class SideEffectFreeImportTests(unittest.TestCase):
     def test_importing_scene_layer_starts_no_isaac(self):

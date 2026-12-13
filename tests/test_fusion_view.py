@@ -97,7 +97,7 @@ class CameraCalibrationAndProjectionTests(unittest.TestCase):
 
 class FusionOverlayDataTests(unittest.TestCase):
     def test_cart_bbox_portal_is_derived_from_fusion_estimate_only(self):
-        from gateway.fusion_worker import cart_bbox_portal
+        from fusion.accumulation import cart_bbox_portal
         dims = dict(length_m=0.76, width_m=0.94, height_m=0.27, min=[-0.98, -0.47, 0.0], max=[-0.22, 0.47, 0.27])
         bbox = cart_bbox_portal(dims, displacement=0.60, v_est=0.25, v_scan=0.24, t=2.8)
         self.assertEqual(bbox['source'], 'fusion_estimate')
@@ -107,6 +107,59 @@ class FusionOverlayDataTests(unittest.TestCase):
         np.testing.assert_allclose(bbox['center'], [0.0, 0.0, 0.135])
         self.assertIsNone(cart_bbox_portal(None, 0.6, v_est=0.25, v_scan=0.25, t=1.0))
         self.assertIsNone(cart_bbox_portal(dims, None, v_est=0.25, v_scan=0.25, t=1.0))
+
+    def test_shared_cloud_dimensions_rejects_leaked_rail_voxel_and_matches_m1(self):
+        import tempfile
+        from evaluation.m1_lidar import fusion_section
+        from fusion.accumulation import cart_bbox_portal, cloud_dimensions
+
+        # Dense 0.77 x 0.94 x 0.27 m cart cloud (2000 voxels) + 1 far leaked rail voxel at x = -2.258 m
+        rng = np.random.default_rng(42)
+        cart_pts = np.column_stack([
+            rng.uniform(-1.16, -0.39, 2000),
+            rng.uniform(-0.47, 0.47, 2000),
+            rng.uniform(0.0, 0.27, 2000),
+            np.zeros(2000),
+        ])
+        leaked_rail = np.array([[-2.2585, 0.3939, -0.0022, 0.0]])
+        cloud = np.vstack([cart_pts, leaked_rail])
+
+        pcts = CFG.fusion.lidar_online.extent_percentiles
+        dims = cloud_dimensions(cloud, pcts)
+        self.assertIsNotNone(dims)
+        self.assertAlmostEqual(dims['length_m'], 0.77, delta=0.025)
+        self.assertAlmostEqual(dims['width_m'], 0.94, delta=0.025)
+        self.assertAlmostEqual(dims['height_m'], 0.27, delta=0.015)
+        self.assertGreater(dims['min'][0], -1.20)                    # leaked -2.258m voxel excluded
+        bbox = cart_bbox_portal(dims, displacement=1.20, v_est=0.25, v_scan=0.25, t=6.0)
+        self.assertAlmostEqual(bbox['length_m'], dims['length_m'], places=9)
+        self.assertAlmostEqual(bbox['min'][0], dims['min'][0] + 1.20, places=9)
+        self.assertAlmostEqual(bbox['max'][0], dims['max'][0] + 1.20, places=9)
+
+        with self.assertRaises(ValueError):
+            cloud_dimensions(cloud, (99.5, 0.5))
+        with self.assertRaisesRegex(ConfigError, 'increasing'):
+            load_config(environ={}, overrides={'fusion': {'lidar_online': {'extent_percentiles': [99.5, 0.5]}}})
+
+        # Confirm evaluation/m1_lidar.py::fusion_section uses the exact same shared function
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            cart_dir = tdir / 'pass_fake'
+            fdir = cart_dir / 'fusion_online_replay'
+            fdir.mkdir(parents=True)
+            manifest = dict(pass_id='pass_fake', plan=dict(motion_window_s=[1.0, 7.0], speed_mps=0.25))
+            (cart_dir / 'manifest.json').write_text(json.dumps(manifest), encoding='utf-8')
+            res_json = dict(summary=dict(mode='replay', pass_id='pass_fake', scans=1,
+                                         per_period_ms_p95=10.0, per_period_ms_max=10.0,
+                                         periods_over_budget=0, budget_ms=100.0,
+                                         latency_ms_p50=5.0, latency_ms_p95=5.0),
+                            scans=[dict(t_start=3.0, v_est=0.25)])
+            (fdir / 'results.json').write_text(json.dumps(res_json), encoding='utf-8')
+            np.save(fdir / 'cart_cloud.npy', cloud)
+            sec = fusion_section(cart_dir, fdir, [[-0.38, -0.47, 0.0], [0.39, 0.47, 0.27]],
+                                 resources=CFG.resources, motion_margin_s=0.5, extent_percentiles=pcts)
+            self.assertEqual(sec['cart_cloud']['extent_p0_5_p99_5_m'],
+                             [round(dims['length_m'], 3), round(dims['width_m'], 3), round(dims['height_m'], 3)])
 
     def test_scan_preview_includes_per_point_range_and_intensity(self):
         from gateway.state import scan_preview
@@ -160,7 +213,10 @@ class FusionOverlayDataTests(unittest.TestCase):
 
                 def process(self, scan):
                     return dict(stream=scan['stream'], t_start=1.0, t_end=1.1, points=100, foreground=42,
-                                v_scan=0.25, v_est=0.25, displacement=0.30, track_t=1.05,
+                                v_scan=0.25, v_est=0.25, displacement=0.30, track_displacement=0.30, track_t=1.05,
+                                bbox_portal=dict(frame='portal', min=[0.0, -0.4, 0.0], max=[0.6, 0.4, 0.25],
+                                                 center=[0.3, 0.0, 0.125], length_m=0.6, width_m=0.8, height_m=0.25,
+                                                 v_est=0.25, v_scan=0.25, t=1.1, source='fusion_estimate'),
                                 accumulated=50, proc_s=0.002, latency_s=0.003)
 
                 def cart_cloud(self):
@@ -329,81 +385,67 @@ class FusionOverlayDataTests(unittest.TestCase):
         np.testing.assert_allclose(meta_evt['devices']['lidar_left']['origin'], alt_origin, atol=1e-9)
         np.testing.assert_allclose(meta_evt['devices']['lidar_left']['rpy_deg'], alt_rpy, atol=1e-9)
 
-    def test_display_displacement_monotonic_under_alternating_sweep_times(self):
-        from gateway.fusion_worker import FusionWorker
+    def test_online_fusion_window_displacement_monotonic_and_preserves_reversal(self):
+        from fusion.online import OnlineLidarFusion
 
-        emitted = []
-        worker = FusionWorker(CFG.as_dict()['sensors']['lidar'], CFG.as_dict()['fusion'],
-                              dict(cart=dict(width_y=0.94, height=0.27), envelope=CFG.as_dict()['portal']['envelope']),
-                              background=None, cloud_every_scans=10, cloud_max_points=100,
-                              on_result=lambda res, cloud, acq: emitted.append(res))
-        try:
-            class _AlternatingStub:
-                _source_index = {'lidar_left': 0, 'lidar_right': 1}
+        cdict = CFG.as_dict()
+        lidar_cfg = cdict['sensors']['lidar']
+        portal_cfg = dict(cart=dict(width_y=cdict['portal']['cart']['width_y'],
+                                    height=cdict['portal']['cart']['height']),
+                          envelope=cdict['portal']['envelope'])
+        elev = list(np.linspace(-44.5, 44.5, 64))
+        manifest = {
+            'pass_id': 'pass_win_test',
+            'devices': {
+                s: {'kind': 'lidar', 'scan_period_ns': 100_000_000, 'emitter_elevation_deg_attr': elev,
+                    'hardware': {'channels': 64, 'min_range_m': 0.0, 'rotation_hz': 10.0}}
+                for s in ('lidar_left', 'lidar_right')
+            },
+            'calibration': {
+                s: {'frame_id': f'portal/{s}', 'sensor_to_portal': np.eye(4).tolist()}
+                for s in ('lidar_left', 'lidar_right')
+            },
+        }
+        fusion = OnlineLidarFusion(manifest, lidar_cfg, cdict['fusion'], portal_cfg, None)
 
-                def process(self, scan):
-                    return scan['stub_result']
+        # Forward motion: lidar_left sweeps at t_start+89ms (+4.5mm), lidar_right at t_start+9ms (-4.5mm)
+        v_fwd = 0.25
+        raw_disps, win_disps = [], []
+        for w in range(6):
+            t_start = 6.0 + 0.1 * w
+            t_end = t_start + 0.1
+            for stream, offset_s, bias_m in (('lidar_left', 0.089, +0.0045), ('lidar_right', 0.009, -0.0045)):
+                tt = t_start + offset_s
+                raw_d = v_fwd * (tt - 1.0) + bias_m
+                raw_disps.append(raw_d)
+                win_disps.append(fusion._update_window_displacement(stream, t_end, (tt, raw_d), v_fwd))
 
-                def cart_cloud(self):
-                    return np.array([[-0.38, -0.47, 0.0, 0.0], [0.38, 0.47, 0.27, 1.0]], dtype=np.float64)
+        self.assertLess(float(np.diff(raw_disps).min()), -0.025)         # raw input reproduces A-B-A-B jump
+        pub_fwd = [d for d in win_disps if d is not None]
+        self.assertGreaterEqual(len(pub_fwd), 6)
+        self.assertGreaterEqual(float(np.diff(pub_fwd).min()), -1e-9)    # window-aligned displacement is monotonic
+        # Completed final window matches true s(t_end = 6.6) = 0.25 * 5.6 = 1.400 m to <1mm
+        self.assertAlmostEqual(pub_fwd[-1], v_fwd * (6.6 - 1.0), delta=0.001)
 
-            worker.fusion = _AlternatingStub()
-            acq = dict(generation='g1', epoch=1)
-            worker.acq = acq
-
-            # Reproduce pass_0013 second-half pattern: lidar_left sweeps at t_start+89ms (+4.5mm bias),
-            # lidar_right sweeps the SAME [t_start, t_end] at t_start+9ms (-4.5mm bias) -> -29mm raw backward jumps.
-            v_true = 0.25
-            raw_disps = []
-            for w in range(6):
-                t_start = 6.0 + 0.1 * w
-                t_end = t_start + 0.1
-                for stream, offset_s, bias_m in (('lidar_left', 0.089, +0.0045), ('lidar_right', 0.009, -0.0045)):
-                    tt = t_start + offset_s
-                    raw_d = v_true * (tt - 1.0) + bias_m
-                    raw_disps.append(raw_d)
-                    worker._process(dict(stream=stream, stub_result=dict(
-                        stream=stream, t_start=t_start, t_end=t_end, points=100, foreground=50,
-                        v_scan=v_true, v_est=v_true, displacement=raw_d, track_t=tt,
-                        accumulated=100, proc_s=0.001, latency_s=0.001,
-                    )), acq)
-
-            raw_steps = np.diff(raw_disps)
-            self.assertLess(float(raw_steps.min()), -0.025)          # raw input genuinely reproduces A-B-A-B jump
-
-            disp_seq = [r['displacement'] for r in emitted]
-            bbox_cx_seq = [r['bbox_portal']['center'][0] for r in emitted]
-            self.assertGreaterEqual(float(np.diff(disp_seq).min()), 0.0)
-            self.assertGreaterEqual(float(np.diff(bbox_cx_seq).min()), 0.0)
-            # Net advance across 5 windows (0.5 s at 0.25 m/s = 0.125 m) matches true travel closely
-            self.assertAlmostEqual(disp_seq[-1] - disp_seq[0], 0.125, delta=0.006)
-            # Raw track_displacement and v_est are preserved untouched
-            np.testing.assert_allclose([r['track_displacement'] for r in emitted], raw_disps, atol=1e-12)
-            self.assertTrue(all(r['v_est'] == v_true for r in emitted))
-
-            # Reverse travel (-X) is also monotonic (non-increasing)
-            emitted.clear()
-            worker._window_t_end, worker._window_disps = None, {}
-            worker._last_display_disp, worker._travel_sign = None, None
-            v_neg = -0.25
-            for w in range(4):
-                t_start = 1.0 + 0.1 * w
-                t_end = t_start + 0.1
-                for stream, offset_s, bias_m in (('lidar_left', 0.089, -0.004), ('lidar_right', 0.009, +0.004)):
-                    tt = t_start + offset_s
-                    raw_d = v_neg * (tt - 1.0) + bias_m
-                    worker._process(dict(stream=stream, stub_result=dict(
-                        stream=stream, t_start=t_start, t_end=t_end, points=100, foreground=50,
-                        v_scan=v_neg, v_est=v_neg, displacement=raw_d, track_t=tt,
-                        accumulated=100, proc_s=0.001, latency_s=0.001,
-                    )), acq)
-            self.assertLessEqual(float(np.diff([r['displacement'] for r in emitted]).max()), 0.0)
-        finally:
-            worker.close()
+        # Genuine direction reversal (-0.25 m/s) is NOT hidden by any monotonic clamp!
+        s_turn = pub_fwd[-1]
+        t_turn = 6.6
+        rev_disps = []
+        v_rev = -0.25
+        for w in range(4):
+            t_start = t_turn + 0.1 * w
+            t_end = t_start + 0.1
+            for stream, offset_s, bias_m in (('lidar_left', 0.089, -0.004), ('lidar_right', 0.009, +0.004)):
+                tt = t_start + offset_s
+                raw_d = s_turn + v_rev * (tt - t_turn) + bias_m
+                rev_disps.append(fusion._update_window_displacement(stream, t_end, (tt, raw_d), v_rev))
+        self.assertLess(rev_disps[-1], s_turn - 0.09)
+        self.assertLessEqual(float(np.diff(rev_disps).max()), 1e-9)
 
     def test_fusion_worker_preserves_bit_identical_online_fusion_estimates(self):
+        from fusion.accumulation import cloud_dimensions
         from fusion.online import OnlineLidarFusion
-        from gateway.fusion_worker import FusionWorker, cloud_dimensions
+        from gateway.fusion_worker import FusionWorker
 
         cdict = CFG.as_dict()
         lidar_cfg = cdict['sensors']['lidar']
@@ -423,7 +465,6 @@ class FusionOverlayDataTests(unittest.TestCase):
                 for s in ('lidar_left', 'lidar_right')
             },
         }
-        # Build deterministic moving rigid cart scans (0.8 m long x 0.6 m wide x 0.2 m high at v = 0.25 m/s)
         rng = np.random.default_rng(7)
         body = np.column_stack([rng.uniform(-0.4, 0.4, 240), rng.uniform(-0.3, 0.3, 240), rng.uniform(0.05, 0.25, 240)])
         scans = []
@@ -440,9 +481,10 @@ class FusionOverlayDataTests(unittest.TestCase):
                 pts['intensity'] = 0.4
                 scans.append(dict(stream=stream, entry=dict(t_start=t0, t_end=t0 + 0.1), points=pts, published_wall=0.0))
 
+        pcts = CFG.fusion.lidar_online.extent_percentiles
         direct = OnlineLidarFusion(manifest, lidar_cfg, cdict['fusion'], portal_cfg, None)
         direct_results = [direct.process(sc) for sc in scans]
-        direct_dims = cloud_dimensions(direct.cart_cloud())
+        direct_dims = cloud_dimensions(direct.cart_cloud(), pcts)
 
         emitted = []
         worker = FusionWorker(lidar_cfg, cdict['fusion'], portal_cfg, None, cloud_every_scans=10,
@@ -453,7 +495,7 @@ class FusionOverlayDataTests(unittest.TestCase):
             worker.acq = acq
             for sc in scans:
                 worker._process(sc, acq)
-            worker_dims = cloud_dimensions(worker.fusion.cart_cloud())
+            worker_dims = worker.fusion.cart_dimensions()
         finally:
             worker.close()
 
@@ -463,7 +505,8 @@ class FusionOverlayDataTests(unittest.TestCase):
             self.assertEqual(w_res['v_scan'], d_res['v_scan'])
             self.assertEqual(w_res['foreground'], d_res['foreground'])
             self.assertEqual(w_res['accumulated'], d_res['accumulated'])
-            self.assertEqual(w_res['track_displacement'], d_res['displacement'])
+            self.assertEqual(w_res['displacement'], d_res['displacement'])
+            self.assertEqual(w_res['track_displacement'], d_res['track_displacement'])
             self.assertEqual(w_res['track_t'], d_res['track_t'])
         self.assertEqual(worker_dims, direct_dims)
 
@@ -529,6 +572,44 @@ console.log(JSON.stringify({ out, rect, behind, cornersLen: corners.length }));
         self.assertEqual(res['rect'], dict(x=0, y=0, w=1600, h=900))
         self.assertIsNone(res['behind'])
         self.assertEqual(res['cornersLen'], 4)
+
+    def test_js_orbit_from_pose_matches_presentation_presets_and_handedness(self):
+        pc = CFG.as_dict()['presentation']
+        ov = presentation_camera_calibration(pc, 'overview')
+        script = r"""
+const P = require(process.argv[1]);
+const ov = JSON.parse(process.argv[2]);
+const orb = P.orbitFromPose(ov.pose.eye, ov.pose.target);
+const cam3d = P.makeOrbitCamera(orb, 1280, 720);
+const pts = {
+  cartStart: [-0.8, 0.0, 0.15],
+  cartEnd:   [+0.8, 0.0, 0.15],
+  lidarLeft: [0.0, +0.79, 0.37],
+  lidarRight:[0.0, -0.84, 0.33],
+};
+const projOv = {}, proj3d = {};
+for (const [k, pt] of Object.entries(pts)) {
+  projOv[k] = P.projectPoint(pt, ov);
+  proj3d[k] = P.projectPoint(pt, cam3d);
+}
+const p = cam3d.pose;
+const det = (
+  p.right[0] * (p.up[1] * (-p.forward[2]) - p.up[2] * (-p.forward[1])) -
+  p.right[1] * (p.up[0] * (-p.forward[2]) - p.up[2] * (-p.forward[0])) +
+  p.right[2] * (p.up[0] * (-p.forward[1]) - p.up[1] * (-p.forward[0]))
+);
+console.log(JSON.stringify({ orb, eye3d: p.eye, target3d: p.target, right3d: p.right, det, projOv, proj3d }));
+"""
+        r = run_node(script, str(ROOT / 'viewer' / 'projection.js'), json.dumps(ov))
+        np.testing.assert_allclose(r['eye3d'], ov['pose']['eye'], atol=1e-9)
+        np.testing.assert_allclose(r['target3d'], ov['pose']['target'], atol=1e-9)
+        np.testing.assert_allclose(r['right3d'], ov['pose']['right'], atol=1e-9)
+        self.assertAlmostEqual(r['det'], 1.0, places=9)
+        # Same screen side ordering in both presentation overview and Pure 3D
+        self.assertEqual(r['projOv']['cartStart']['u'] > r['projOv']['cartEnd']['u'],
+                         r['proj3d']['cartStart']['u'] > r['proj3d']['cartEnd']['u'])
+        self.assertEqual(r['projOv']['lidarLeft']['u'] > r['projOv']['lidarRight']['u'],
+                         r['proj3d']['lidarLeft']['u'] > r['proj3d']['lidarRight']['u'])
 
 
 class ViewerFusionLogicJsTests(unittest.TestCase):
