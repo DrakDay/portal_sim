@@ -925,10 +925,25 @@ function dotClassForState(st) {
 
 function renderHealthStrip() {
   const rows = sortedHealthDevices();
-  let html = '<span class="health-label">设备健康 Health</span>';
-  let addedSep = false;
+  const strip = $('health-strip');
+  const sig = rows.map(d => d.stream).join(',');
+  if (strip.dataset.sig !== sig) {
+    strip.dataset.sig = sig;
+    let html = '<span class="health-label">设备健康 Health</span>';
+    let addedSep = false;
+    for (const d of rows) {
+      if (!d.instrument && !addedSep) { html += '<span class="health-sep"></span>'; addedSep = true; }
+      html += `<button class="dev-chip" data-inspect="${d.stream}">` +
+        `<span class="dev-dot"></span><span class="dev-chip-id">${d.stream}</span>` +
+        `${!d.instrument ? '<span style="font-size:9px;color:#fbbf24;">非仪器</span>' : ''}` +
+        `<span class="dev-chip-meta"></span></button>`;
+    }
+    strip.innerHTML = html;
+    strip.querySelectorAll('[data-inspect]').forEach(b => b.addEventListener('click', () => openInspector(b.dataset.inspect)));
+  }
   for (const d of rows) {
-    if (!d.instrument && !addedSep) { html += '<span class="health-sep"></span>'; addedSep = true; }
+    const btn = strip.querySelector(`[data-inspect="${d.stream}"]`);
+    if (!btn) continue;
     const isSel = S.inspectorOpen && S.inspectedDevice === d.stream;
     const dot = dotClassForState(d.state);
     let meta = d.state, metaCls = '';
@@ -937,14 +952,13 @@ function renderHealthStrip() {
     else if (d.state === 'not captured') { meta = '未采集'; }
     else if (d.state === 'no data') { meta = '无数据'; metaCls = 'err'; }
     else if (d.state === 'paused' || d.state === 'completed') { meta = `${d.received} · ${d.state}`; metaCls = 'stale'; }
-    const cls = ['dev-chip', dot === 'notcap' ? 'notcap' : '', !d.instrument ? 'demo' : '', isSel ? 'selected' : ''].filter(Boolean).join(' ');
-    html += `<button class="${cls}" data-inspect="${d.stream}" title="${d.reason || `点击检视 ${d.stream}`}">` +
-      `<span class="dev-dot ${dot}"></span><span class="dev-chip-id">${d.stream}</span>` +
-      `${!d.instrument ? '<span style="font-size:9px;color:#fbbf24;">非仪器</span>' : ''}` +
-      `<span class="dev-chip-meta ${metaCls}">${meta}</span></button>`;
+    btn.className = ['dev-chip', dot === 'notcap' ? 'notcap' : '', !d.instrument ? 'demo' : '', isSel ? 'selected' : ''].filter(Boolean).join(' ');
+    btn.title = d.reason || `点击检视 ${d.stream}`;
+    btn.querySelector('.dev-dot').className = `dev-dot ${dot}`;
+    const mEl = btn.querySelector('.dev-chip-meta');
+    mEl.className = `dev-chip-meta ${metaCls}`;
+    mEl.textContent = meta;
   }
-  $('health-strip').innerHTML = html;
-  $('health-strip').querySelectorAll('[data-inspect]').forEach(b => b.addEventListener('click', () => openInspector(b.dataset.inspect)));
   updateDeviceSelect();
 }
 

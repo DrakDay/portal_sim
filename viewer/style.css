@@ -388,7 +388,7 @@ html, body {
 #pip-canvas { width: 100%; height: 100%; display: block; cursor: grab; }
 #pip-canvas:active { cursor: grabbing; }
 .pip-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; color: var(--text-muted); font-size: var(--text-xs); text-align: center; padding: 12px; }
-.pip-foot { display: flex; align-items: center; justify-content: space-between; padding: 5px 10px; border-top: 1px solid var(--border-subtle); font-size: var(--text-2xs); color: var(--text-secondary); }
+.pip-foot { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 5px 9px; border-top: 1px solid var(--border-subtle); font-size: 10px; color: var(--text-secondary); white-space: nowrap; }
 
 .stage-tooltip {
   position: absolute; z-index: 20; pointer-events: none; padding: 5px 9px; border-radius: var(--radius-sm);
@@ -511,4 +511,13 @@ html, body {
   .kpi-cell { padding: 5px 8px; }
   .dev-chip { padding: 0 7px; gap: 4px; }
   .health-strip { padding: 0 var(--sp-3); gap: 4px; }
+}
+@media (max-width: 1380px) {
+  .brand-en, .rtf-tag { display: none; }
+  .ws-tab.planned { display: none; }
+  .header-telemetry { gap: 8px; }
+  .h-stat { padding-left: 8px; }
+  .dev-chip { padding: 0 5px; font-size: 10px; }
+  .dev-chip-id { font-size: 10px; }
+  .pip-foot { font-size: 9px; padding: 4px 8px; }
 }
