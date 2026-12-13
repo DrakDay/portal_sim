@@ -28,11 +28,16 @@ def downsample_stride(n: int, max_points: int) -> int:
 
 
 def scan_preview(points: np.ndarray, sensor_to_portal: np.ndarray | None, max_points: int) -> dict:
-    """Display copy of one scan: every k-th point (k from the budget) in the portal frame (sensor frame if no
-    calibration), plus full-resolution statistics."""
+    """Display copy of one scan: ring-stratified 1:k subsampling (unbiased across all rings regardless of k) in
+    the portal frame (sensor frame if no calibration), plus full-resolution statistics."""
     n = int(len(points))
     k = downsample_stride(n, max_points)
-    sel = points[::k]
+    if k > 1 and n > 0:
+        # Group stably by ring before striding so power-of-2 strides never alias against ring count.
+        order = np.argsort(points['ring'], kind='stable')
+        sel = points[order[::k]]
+    else:
+        sel = points
     xyz = np.stack([sel['x'], sel['y'], sel['z']], axis=1).astype(np.float64)
     frame = 'sensor'
     if sensor_to_portal is not None:
@@ -108,7 +113,9 @@ class GatewayState:
         self.fusion_cloud: dict | None = None
         self.last_frame: dict | None = None
         self.last_scans: dict[str, dict] = {}
+        self._last_raw_scans: dict[str, dict] = {}
         self.last_removed_bg: dict[str, dict] = {}
+        self.max_points_per_scan: int = int(viewer_cfg.browser.max_points_per_scan)
         self.sim_connected = False
 
     # ---- metadata --------------------------------------------------------------------------------------------------
@@ -122,7 +129,7 @@ class GatewayState:
     def _new_epoch(self, meta: dict, acq: dict) -> None:
         self.meta, self.pass_id = meta, meta.get('pass_id')
         self.generation, self.epoch = acq.get('generation'), acq.get('epoch')
-        self.devices, self.last_scans, self.last_removed_bg = {}, {}, {}
+        self.devices, self.last_scans, self._last_raw_scans, self.last_removed_bg = {}, {}, {}, {}
         self.fusion_last = self.fusion_cloud = self.last_frame = None
         w = self.cfg.rate_window_s
         for stream, dev in sorted((meta.get('devices') or {}).items()):
@@ -157,8 +164,11 @@ class GatewayState:
                     origin = [float(T[0][3]), float(T[1][3]), float(T[2][3])]
                 if rpy_deg is None:
                     rpy_deg = rotmat_to_rpy_deg(T)
+            raw_elev = dev.get('emitter_elevation_deg_attr') or dev.get('ring_elevation_deg') or []
+            elev = [float(v) for v in raw_elev if v is not None]
+            vfov_bounds_deg = [round(min(elev), 2), round(max(elev), 2)] if len(elev) >= 2 else None
             out[stream] = dict(kind=dev.get('kind'), frame_id=cal.get('frame_id'),
-                               origin=origin, rpy_deg=rpy_deg,
+                               origin=origin, rpy_deg=rpy_deg, vfov_bounds_deg=vfov_bounds_deg,
                                native_channels=dev.get('native_channels'), scan_period_ns=dev.get('scan_period_ns'),
                                revision=hw.get('revision'), channels=hw.get('channels'), rotation_hz=hw.get('rotation_hz'),
                                horizontal_resolution=hw.get('horizontal_resolution'), min_range_m=hw.get('min_range_m'))
@@ -177,11 +187,27 @@ class GatewayState:
         dev.sample(sim_t=entry['t_start'], wall=scan['received_wall'], latency_s=latency)
         dev.extra['points'] = int(len(pts))
         calib = (self.meta.get('calibration') or {}).get(stream, {}).get('sensor_to_portal')
-        preview = scan_preview(pts, calib, self.cfg.browser.max_points_per_scan)
+        self._last_raw_scans[stream] = dict(entry=entry, points=pts, calib=calib,
+                                            published_wall=scan.get('published_wall'),
+                                            received_wall=scan['received_wall'])
+        preview = scan_preview(pts, calib, self.max_points_per_scan)
         payload = dict(self.envelope(), stream=stream, t_start=entry['t_start'], t_end=entry['t_end'],
                        published_wall=scan.get('published_wall'), received_wall=scan['received_wall'], **preview)
         self.last_scans[stream] = payload
         return [('scan', payload)]
+
+    def set_max_points_per_scan(self, max_points: int) -> list:
+        """Update display-only scan point budget and re-decimate cached latest scans (never alters fusion)."""
+        self.max_points_per_scan = int(max_points)
+        events = []
+        for stream, raw in sorted(self._last_raw_scans.items()):
+            entry = raw['entry']
+            preview = scan_preview(raw['points'], raw['calib'], self.max_points_per_scan)
+            payload = dict(self.envelope(), stream=stream, t_start=entry['t_start'], t_end=entry['t_end'],
+                           published_wall=raw['published_wall'], received_wall=raw['received_wall'], **preview)
+            self.last_scans[stream] = payload
+            events.append(('scan', payload))
+        return events
 
     def on_frame(self, frame: dict) -> list:
         entry = frame['entry']
@@ -244,4 +270,5 @@ class GatewayState:
                     meta=None if self.meta is None else dict(streams=self.meta.get('streams'), devices=self._device_meta(),
                                                              time_base=self.meta.get('time_base')),
                     health=self.health(), fusion=self.fusion_last, fusion_cloud=self.fusion_cloud,
-                    frame=self.last_frame, scans=self.last_scans, removed_bg=self.last_removed_bg)
+                    frame=self.last_frame, scans=self.last_scans, removed_bg=self.last_removed_bg,
+                    display_options=dict(max_points_per_scan=self.max_points_per_scan))

@@ -129,6 +129,59 @@ const Projection = (() => {
     ]);
   }
 
+  // Compute 3D vertical-FOV blind zone cones (lower floor footprint + upper cone) for a calibrated LiDAR.
+  // All angles and floor plane height come strictly from config/manifest calibration; never fabricates points.
+  function lidarBlindZoneGeometry(opts) {
+    const { origin, rpyDeg, elMinDeg, elMaxDeg, floorZ, upperHeightM, segments } = opts || {};
+    if (!origin || !rpyDeg || !Number.isFinite(elMinDeg) || !Number.isFinite(elMaxDeg) ||
+        !Number.isFinite(floorZ) || !Number.isFinite(upperHeightM)) return null;
+    const nSeg = Math.max(8, Math.round(segments || 36));
+    const R = rpyToRotationMatrix(rpyDeg);
+    const uAxis = [R[0][0], R[1][0], R[2][0]];
+    const vAxis = [R[0][1], R[1][1], R[2][1]];
+    const zAxis = [R[0][2], R[1][2], R[2][2]];
+    const d2r = Math.PI / 180;
+    const mountHeightAboveFloorM = origin[2] - floorZ;
+
+    function intersectHorizontalPlane(elDeg, targetZ) {
+      const ce = Math.cos(elDeg * d2r), se = Math.sin(elDeg * d2r);
+      const dzPlane = targetZ - origin[2];
+      const ring = [];
+      let rSum = 0;
+      for (let i = 0; i < nSeg; i++) {
+        const th = (2 * Math.PI * i) / nSeg;
+        const ct = Math.cos(th), st = Math.sin(th);
+        const dx = ce * (ct * uAxis[0] + st * vAxis[0]) + se * zAxis[0];
+        const dy = ce * (ct * uAxis[1] + st * vAxis[1]) + se * zAxis[1];
+        const dz = ce * (ct * uAxis[2] + st * vAxis[2]) + se * zAxis[2];
+        if (Math.abs(dz) < 1e-6) continue;
+        const t = dzPlane / dz;
+        if (t <= 0) continue;
+        const px = origin[0] + t * dx;
+        const py = origin[1] + t * dy;
+        ring.push([px, py, targetZ]);
+        rSum += Math.hypot(px - origin[0], py - origin[1]);
+      }
+      return { ring, radiusM: ring.length ? (rSum / ring.length) : null };
+    }
+
+    const lower = (elMinDeg < 0 && mountHeightAboveFloorM > 0)
+      ? intersectHorizontalPlane(elMinDeg, floorZ) : { ring: [], radiusM: null };
+    const upper = (elMaxDeg > 0 && upperHeightM > 0)
+      ? intersectHorizontalPlane(elMaxDeg, origin[2] + upperHeightM) : { ring: [], radiusM: null };
+
+    return {
+      lowerRing: lower.ring,
+      upperRing: upper.ring,
+      lowerRadiusM: lower.radiusM,
+      upperRadiusM: upper.radiusM,
+      mountHeightAboveFloorM,
+      elMinDeg,
+      elMaxDeg,
+      floorZ,
+    };
+  }
+
   function hexToRgb(hex) {
     if (typeof hex !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(hex)) return [180, 195, 210];
     return [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16)];
@@ -160,7 +213,7 @@ const Projection = (() => {
 
   return {
     lookAtPose, projectPoint, fitAspectRect, projectToCanvas, orbitFromPose, makeOrbitCamera,
-    rpyToRotationMatrix, sensorFrustumCorners, hexToRgb, colorByRange, colorByIntensity,
+    rpyToRotationMatrix, sensorFrustumCorners, lidarBlindZoneGeometry, hexToRgb, colorByRange, colorByIntensity,
   };
 })();
 

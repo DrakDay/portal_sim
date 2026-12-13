@@ -62,12 +62,29 @@ const FusionLogic = (() => {
         if (typeof sf[k] !== 'number' || !Number.isFinite(sf[k]) || sf[k] <= 0) missing.push(`display.sensor_fov.${k}`);
       }
     }
+    const bud = disp.scan_point_budget;
+    if (!bud || typeof bud !== 'object') {
+      missing.push('display.scan_point_budget');
+    } else {
+      for (const k of ['default', 'min', 'max', 'step']) {
+        if (typeof bud[k] !== 'number' || !Number.isFinite(bud[k]) || bud[k] <= 0) missing.push(`display.scan_point_budget.${k}`);
+      }
+      if (bud.min > bud.default || bud.default > bud.max) missing.push('display.scan_point_budget.bounds');
+    }
+    const cov = disp.coverage;
+    if (!cov || typeof cov !== 'object') {
+      missing.push('display.coverage');
+    } else {
+      if (typeof cov.upper_cone_height_m !== 'number' || cov.upper_cone_height_m <= 0) missing.push('display.coverage.upper_cone_height_m');
+      if (typeof cov.circle_segments !== 'number' || cov.circle_segments < 3) missing.push('display.coverage.circle_segments');
+      if (typeof cov.fill_alpha !== 'number' || cov.fill_alpha < 0 || cov.fill_alpha > 1) missing.push('display.coverage.fill_alpha');
+    }
     const col = disp.colors;
     if (!col || typeof col !== 'object') {
       missing.push('display.colors');
     } else {
       if (!Array.isArray(col.lidar_palette) || col.lidar_palette.length === 0) missing.push('display.colors.lidar_palette');
-      for (const k of ['fusion_accum', 'fusion_bbox', 'rgb', 'thermal', 'acoustic', 'removed_bg', 'alerts', 'presentation']) {
+      for (const k of ['fusion_accum', 'fusion_bbox', 'rgb', 'thermal', 'acoustic', 'removed_bg', 'alerts', 'presentation', 'coverage', 'ref_grid']) {
         if (typeof col[k] !== 'string' || !col[k]) missing.push(`display.colors.${k}`);
       }
     }
@@ -211,6 +228,7 @@ const FusionLogic = (() => {
       alerts:      { on: true,  opacity: 1.00 },
       sensor_fov:  { on: true,  opacity: 0.50 },
       removed_bg:  { on: false, opacity: 0.45 },
+      coverage:    { on: false, opacity: 0.70 },
       thermal:     { on: false, opacity: 0.00, planned: true },
       acoustic:    { on: false, opacity: 0.00, planned: true },
     };

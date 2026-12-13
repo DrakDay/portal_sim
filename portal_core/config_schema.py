@@ -903,6 +903,9 @@ class BrowserQueues:
 @dataclass(frozen=True)
 class ViewerBrowser:
     max_points_per_scan: PositiveInt
+    min_points_per_scan: PositiveInt
+    max_points_per_scan_cap: PositiveInt
+    points_per_scan_step: PositiveInt
     queues: BrowserQueues
     keepalive_s: Positive
 
@@ -937,6 +940,17 @@ class ViewerDisplayColors:
     removed_bg: HexColor
     alerts: HexColor
     presentation: HexColor
+    coverage: HexColor
+    ref_grid: HexColor
+
+
+@dataclass(frozen=True)
+class ViewerCoverage:
+    """Display-only vertical-FOV blind-zone annotation settings (angles/heights come from calibration/portal.yaml)."""
+
+    upper_cone_height_m: Positive
+    circle_segments: Segments
+    fill_alpha: Fraction
 
 
 @dataclass(frozen=True)
@@ -961,6 +975,7 @@ class ViewerDisplay:
     intensity_color_range: Annotated[tuple[Nonnegative, Positive], 'increasing']
     fusion_bbox_fill_alpha: Fraction
     sensor_fov: ViewerSensorFov
+    coverage: ViewerCoverage
     colors: ViewerDisplayColors
 
 

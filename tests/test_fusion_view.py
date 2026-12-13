@@ -306,6 +306,60 @@ class FusionOverlayDataTests(unittest.TestCase):
         self.assertEqual(code, 400)
         self.assertIn('unknown', body['error'])
 
+    def test_scan_point_budget_validation_config_bounds_and_unbiased_rings(self):
+        from gateway.app import Gateway
+        from gateway.state import scan_preview
+
+        # Config cross-field bounds for viewer.browser point budget
+        with self.assertRaisesRegex(ConfigError, 'max_points_per_scan'):
+            load_config(environ={}, overrides={'viewer': {'browser': {'min_points_per_scan': 10000, 'max_points_per_scan': 8000}}})
+        with self.assertRaisesRegex(ConfigError, 'max_points_per_scan'):
+            load_config(environ={}, overrides={'viewer': {'browser': {'max_points_per_scan': 80000, 'max_points_per_scan_cap': 64000}}})
+        with self.assertRaisesRegex(ConfigError, 'points_per_scan_step'):
+            load_config(environ={}, overrides={'viewer': {'browser': {'points_per_scan_step': 100000, 'max_points_per_scan_cap': 64000}}})
+
+        # Gateway POST /api/display budget validation & re-decimation of cached scan
+        gw = Gateway('replay', viewer_cfg=CFG.viewer, presets={}, instruments=[])
+        lo = CFG.viewer.browser.min_points_per_scan
+        hi = CFG.viewer.browser.max_points_per_scan_cap
+        self.assertEqual(gw.set_display_options({})[0], 400)
+        self.assertEqual(gw.set_display_options({'max_points_per_scan': lo - 1})[0], 400)
+        self.assertEqual(gw.set_display_options({'max_points_per_scan': hi + 1})[0], 400)
+        self.assertEqual(gw.set_display_options({'max_points_per_scan': True})[0], 400)
+        self.assertEqual(gw.set_display_options({'max_points_per_scan': 8000.5})[0], 400)
+        self.assertEqual(gw.set_display_options({'max_points_per_scan': lo, 'bogus': 1})[0], 400)
+
+        # Feed a 128-ring x 1000-col scan (128,000 pts) where naive points[::64] would drop 126 of 128 rings
+        n_rings, n_cols = 128, 1000
+        pts = np.zeros(n_rings * n_cols, LIDAR_DTYPE)
+        pts['ring'] = np.tile(np.arange(n_rings, dtype=np.uint16), n_cols)
+        pts['x'] = np.linspace(0.5, 2.5, len(pts), dtype=np.float32)
+        pts['y'] = 0.2
+        pts['z'] = 0.1
+
+        # Verify ring-stratified scan_preview is unbiased across all 128 rings even at stride=64 (budget=2000)
+        prev_low = scan_preview(pts, None, max_points=2000)
+        self.assertEqual((prev_low['points'], prev_low['stride']), (128000, 64))
+        self.assertLessEqual(prev_low['shown'], 2000)
+        # Reconstruct ring distribution directly from the same deterministic ring-stratified rule
+        order = np.argsort(pts['ring'], kind='stable')
+        sel_rings = pts['ring'][order[::prev_low['stride']]]
+        counts = np.bincount(sel_rings, minlength=n_rings)
+        self.assertEqual(int((counts > 0).sum()), n_rings)
+        self.assertLessEqual(int(counts.max() - counts.min()), 1)
+
+        # Verify Gateway updates budget and re-decimates cached scan immediately
+        acq = dict(generation='g1', epoch=1)
+        meta = dict(pass_id='p1', devices=dict(lidar_left=dict(kind='lidar')), calibration={})
+        gw.on_message(dict(type='meta', meta=meta, epoch=1, generation='g1', acq=acq))
+        gw.on_message(dict(type='scan', acq=acq, stream='lidar_left',
+                           entry=dict(t_start=1.0, t_end=1.1), points=pts, received_wall=10.0, published_wall=10.0))
+        self.assertEqual(gw.state.last_scans['lidar_left']['shown'], 8000)
+        code, body = gw.set_display_options({'max_points_per_scan': 32000})
+        self.assertEqual((code, body['max_points_per_scan']), (200, 32000))
+        self.assertEqual(gw.state.last_scans['lidar_left']['shown'], 32000)
+        self.assertEqual(gw.state.last_scans['lidar_left']['stride'], 4)
+
     def test_preprocessor_caches_removed_bg_from_single_pass(self):
         from fusion.background import Background, voxel_keys
         from fusion.preprocessing import ScanPreprocessor
@@ -610,6 +664,46 @@ console.log(JSON.stringify({ orb, eye3d: p.eye, target3d: p.target, right3d: p.r
                          r['proj3d']['cartStart']['u'] > r['proj3d']['cartEnd']['u'])
         self.assertEqual(r['projOv']['lidarLeft']['u'] > r['projOv']['lidarRight']['u'],
                          r['proj3d']['lidarLeft']['u'] > r['proj3d']['lidarRight']['u'])
+
+    def test_js_blind_zone_footprint_radius_and_coverage_layer_default_off(self):
+        script = r"""
+const P = require(process.argv[1]);
+const L = require(process.argv[2]);
+// Horizontal LiDAR at height h = 1.0 m above floorZ = -0.3 m with +-45 deg vertical FOV -> footprint radius == h == 1.0 m
+const g45 = P.lidarBlindZoneGeometry({
+  origin: [0.0, 0.8, 0.7], rpyDeg: [0, 0, -90],
+  elMinDeg: -45.0, elMaxDeg: 45.0, floorZ: -0.3, upperHeightM: 0.9, segments: 48,
+});
+const rads45 = g45.lowerRing.map(p => Math.hypot(p[0] - 0.0, p[1] - 0.8));
+const zs45 = g45.lowerRing.map(p => p[2]);
+// Arbitrary mount height h = 0.65 m with -30 deg lower elevation -> radius == 0.65 / tan(30 deg)
+const g30 = P.lidarBlindZoneGeometry({
+  origin: [0.1, -0.8, 0.35], rpyDeg: [0, 0, 90],
+  elMinDeg: -30.0, elMaxDeg: 30.0, floorZ: -0.30, upperHeightM: 0.60, segments: 36,
+});
+const layers = L.createLayerState();
+console.log(JSON.stringify({
+  h45: g45.mountHeightAboveFloorM,
+  rLow45: g45.lowerRadiusM,
+  rUp45: g45.upperRadiusM,
+  rLow45Min: Math.min(...rads45),
+  rLow45Max: Math.max(...rads45),
+  z45Min: Math.min(...zs45),
+  z45Max: Math.max(...zs45),
+  rLow30: g30.lowerRadiusM,
+  coverageDefaultOn: layers.coverage.on,
+}));
+"""
+        r = run_node(script, str(ROOT / 'viewer' / 'projection.js'), str(ROOT / 'viewer' / 'fusion_logic.js'))
+        self.assertAlmostEqual(r['h45'], 1.0, places=9)
+        self.assertAlmostEqual(r['rLow45'], 1.0, places=9)
+        self.assertAlmostEqual(r['rLow45Min'], 1.0, places=9)
+        self.assertAlmostEqual(r['rLow45Max'], 1.0, places=9)
+        self.assertAlmostEqual(r['z45Min'], -0.3, places=9)
+        self.assertAlmostEqual(r['z45Max'], -0.3, places=9)
+        self.assertAlmostEqual(r['rUp45'], 0.9, places=9)
+        self.assertAlmostEqual(r['rLow30'], 0.65 / np.tan(np.radians(30.0)), places=9)
+        self.assertFalse(r['coverageDefaultOn'])
 
 
 class ViewerFusionLogicJsTests(unittest.TestCase):

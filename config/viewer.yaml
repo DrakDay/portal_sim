@@ -9,8 +9,11 @@ stale_after_s: 2.0           # [CHOICE] 某路数据超过此墙钟时长未更�
 control_ack_timeout_s: 60.0  # [CHOICE] 网关等待仿真确认控制命令的上限（重置时写出已采集的数据可能需数秒）
 
 browser:
-  max_points_per_scan: 8000  # [CHOICE] 每圈发给浏览器的点数上限（等间隔抽稀，仅显示用；融合与记录用全分辨率）
-  queues:                    # 每个浏览器连接的有界队列；慢的浏览器丢最旧消息并计数，不影响采集与融合
+  max_points_per_scan: 8000       # [CHOICE] 每圈发给浏览器的默认点数上限（按线无偏抽稀，仅显示用；融合与记录用全分辨率）
+  min_points_per_scan: 2000       # [CHOICE] 浏览器可调显示点数预算下限
+  max_points_per_scan_cap: 64000  # [CHOICE] 浏览器可调显示点数预算硬上限
+  points_per_scan_step: 2000      # [CHOICE] 浏览器显示点数预算步长
+  queues:                         # 每个浏览器连接的有界队列；慢的浏览器丢最旧消息并计数，不影响采集与融合
     scan: 4
     frame: 2
     fusion: 16
@@ -42,6 +45,10 @@ display:
     max_vfov_deg: 75.0
     default_hfov_deg: 70.0
     default_vfov_deg: 55.0
+  coverage:                  # [CHOICE] 覆盖与盲区标注图层参数（角度与高度均取自标定与 portal.ground_z，不伪造点云）
+    upper_cone_height_m: 0.90
+    circle_segments: 48
+    fill_alpha: 0.12
   colors:                    # [CHOICE] 色盲友好传感器调色板（Okabe-Ito 适配深色监控主题）
     lidar_palette: ['#38bdf8', '#fb923c', '#2dd4bf', '#c084fc']
     fusion_accum: '#2dd4bf'
@@ -52,3 +59,5 @@ display:
     removed_bg: '#64748b'
     alerts: '#f43f5e'
     presentation: '#f59e0b'
+    coverage: '#f472b6'
+    ref_grid: '#94a3b8'

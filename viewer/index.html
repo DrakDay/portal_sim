@@ -137,7 +137,7 @@
 
         <div class="layer-section-hdr">
           <span>实时可用层 · Active Layers</span>
-          <span class="mono" id="active-layer-count">5/6</span>
+          <span class="mono" id="active-layer-count">5/7</span>
         </div>
 
         <!-- Layer 1: LiDAR Current Scan -->
@@ -166,6 +166,14 @@
             <div class="color-ramp" id="lidar-ramp" hidden>
               <div class="ramp-bar" id="lidar-ramp-bar"></div>
               <div class="ramp-labels mono"><span id="ramp-min">0.2 m</span><span id="ramp-mid">测距 Range</span><span id="ramp-max">3.5 m</span></div>
+            </div>
+            <div class="budget-control" title="仅调整浏览器显示抽稀预算，不改变融合与录制全分辨率">
+              <div class="budget-row">
+                <span class="budget-lbl">点预算 Budget</span>
+                <input type="range" class="opacity-slider" id="scan-budget">
+                <span class="budget-val mono" id="scan-budget-val">—</span>
+              </div>
+              <div class="budget-meta mono" id="scan-sampling-info">抽稀 —（仅显示，融合全分辨率）</div>
             </div>
           </div>
         </div>
@@ -257,6 +265,29 @@
             <span class="opacity-lbl">透明度</span>
             <input type="range" class="opacity-slider" data-opacity="removed_bg" min="0" max="100" value="45">
             <span class="opacity-val mono" data-opacity-val="removed_bg">45%</span>
+          </div>
+        </div>
+
+        <!-- Layer 7: Coverage & Blind Zone Annotation (off by default) -->
+        <div class="layer-card" data-layer-card="coverage">
+          <div class="layer-top">
+            <input type="checkbox" class="layer-toggle" id="chk-coverage">
+            <span class="swatch dashed" id="swatch-coverage"></span>
+            <div class="layer-name-wrap">
+              <span class="layer-name">覆盖与盲区标注</span>
+              <span class="layer-sub" id="sub-coverage">Coverage · 垂直视场盲锥 & 轨面参考</span>
+            </div>
+            <span class="status-chip empty" id="chip-coverage">OFF</span>
+          </div>
+          <div class="layer-opacity-row">
+            <span class="opacity-lbl">透明度</span>
+            <input type="range" class="opacity-slider" data-opacity="coverage" min="0" max="100" value="70">
+            <span class="opacity-val mono" data-opacity-val="coverage">70%</span>
+          </div>
+          <div class="cov-legend" id="coverage-legend">
+            <div class="cov-legend-item"><span class="swatch circle" id="leg-obs-dot"></span><span><strong>观测点</strong> 真实回波（缺失不填充）</span></div>
+            <div class="cov-legend-item"><span class="swatch dashed" id="leg-blind-dot"></span><span id="leg-blind-txt"><strong>垂直盲区</strong> FOV 盲锥与地面足迹</span></div>
+            <div class="cov-legend-item"><span class="swatch grid-sw" id="leg-grid-dot"></span><span id="leg-grid-txt"><strong>参考网格</strong> 轨面高度 z=0（非观测地面）</span></div>
           </div>
         </div>
 

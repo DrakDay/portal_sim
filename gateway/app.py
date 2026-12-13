@@ -82,22 +82,33 @@ class Gateway:
             snap['gateway'] = self.stats()
             return snap, self.hub.connect()
 
-    ALLOWED_DISPLAY_KEYS = frozenset({'removed_bg'})
+    ALLOWED_DISPLAY_KEYS = frozenset({'removed_bg', 'max_points_per_scan'})
 
     def set_display_options(self, body: dict) -> tuple[int, dict]:
         """Update display-only gateway preferences (never alters fusion computation)."""
-        if not isinstance(body, dict):
-            return 400, dict(ok=False, error='expected JSON object {"removed_bg": bool}')
+        if not isinstance(body, dict) or not body:
+            return 400, dict(ok=False, error='expected non-empty JSON object with removed_bg and/or max_points_per_scan')
         unknown = sorted(set(body) - self.ALLOWED_DISPLAY_KEYS)
         if unknown:
             return 400, dict(ok=False, error=f'unknown display option(s): {", ".join(unknown)}')
-        if 'removed_bg' not in body or not isinstance(body['removed_bg'], bool):
-            return 400, dict(ok=False, error='expected {"removed_bg": bool}')
+        if 'removed_bg' in body and not isinstance(body['removed_bg'], bool):
+            return 400, dict(ok=False, error='removed_bg must be a boolean')
+        if 'max_points_per_scan' in body:
+            val = body['max_points_per_scan']
+            lo = int(self.cfg.browser.min_points_per_scan)
+            hi = int(self.cfg.browser.max_points_per_scan_cap)
+            if type(val) is not int or not (lo <= val <= hi):
+                return 400, dict(ok=False, error=f'max_points_per_scan must be an integer in [{lo}, {hi}]')
         with self.lock:
-            self.removed_bg_requested = body['removed_bg']
-            if not self.removed_bg_requested:
-                self.state.last_removed_bg.clear()
-        return 200, dict(ok=True, removed_bg=self.removed_bg_requested)
+            if 'removed_bg' in body:
+                self.removed_bg_requested = body['removed_bg']
+                if not self.removed_bg_requested:
+                    self.state.last_removed_bg.clear()
+            if 'max_points_per_scan' in body:
+                events = self.state.set_max_points_per_scan(body['max_points_per_scan'])
+                self._publish(events)
+            cur_budget = self.state.max_points_per_scan
+        return 200, dict(ok=True, removed_bg=self.removed_bg_requested, max_points_per_scan=cur_budget)
 
     def control(self, body: dict) -> tuple[int, dict]:
         """Validate a browser command, forward it, return (HTTP status, ack). Replies only after the source confirms."""

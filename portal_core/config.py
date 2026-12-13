@@ -399,6 +399,13 @@ def _validate(cfg: Config) -> None:
     _require(cfg.fusion.lidar_online.corridor_z_floor_m < p.cart.height + p.envelope.vertical_tolerance,
              'fusion.lidar_online.corridor_z_floor_m', 'must be below the top of the corridor')
     _require(cfg.presentation.default_preset in cfg.presentation.presets, 'presentation.default_preset', 'unknown preset')
+    vb = cfg.viewer.browser
+    _require(vb.min_points_per_scan <= vb.max_points_per_scan <= vb.max_points_per_scan_cap,
+             'viewer.browser.max_points_per_scan',
+             f'must lie in [{vb.min_points_per_scan}, {vb.max_points_per_scan_cap}]')
+    _require(vb.points_per_scan_step <= vb.max_points_per_scan_cap,
+             'viewer.browser.points_per_scan_step',
+             f'must not exceed max_points_per_scan_cap ({vb.max_points_per_scan_cap})')
     _require(bool(cfg.cart_validation.views), 'cart_validation.views', 'expected at least one view')
     for key, views in (('presentation.presets', cfg.presentation.presets), ('cart_validation.views', cfg.cart_validation.views)):
         for name, view in views.items():

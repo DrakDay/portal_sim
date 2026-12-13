@@ -11,6 +11,7 @@ const S = {
   page: 'overview', selected: null,
   baseMode: 'presentation', userChoseBase: false, autoReplayNotice: null,
   layers: FusionLogic.createLayerState(),
+  scanPointBudget: null,
   layerPanelCollapsed: false,
   plannedUserExpanded: null,
   inspectorOpen: false,
@@ -86,6 +87,10 @@ function applyPaletteTokens() {
   setBg('swatch-alerts', c.alerts);
   setCol('swatch-sensor_fov', c.rgb);
   setBg('swatch-removed_bg', c.removed_bg);
+  setCol('swatch-coverage', c.coverage);
+  setBg('leg-obs-dot', c.lidar_palette[0]);
+  setCol('leg-blind-dot', c.coverage);
+  setCol('leg-grid-dot', c.ref_grid);
   setBg('swatch-thermal', c.thermal);
   setBg('swatch-acoustic', c.acoustic);
   const pair = $('swatch-lidar-pair');
@@ -339,8 +344,9 @@ function renderLayerPanel() {
   const dispCheck = displayConfigCheck();
   const disp = dispCheck.ok ? dispCheck.display : null;
   const dispMissing = S.cfg !== null && !dispCheck.ok;
+  const ACTIVE_LAYERS = ['lidar_scan', 'lidar_accum', 'fusion_bbox', 'alerts', 'sensor_fov', 'removed_bg', 'coverage'];
   let onCount = 0;
-  for (const k of ['lidar_scan', 'lidar_accum', 'fusion_bbox', 'alerts', 'sensor_fov', 'removed_bg']) {
+  for (const k of ACTIVE_LAYERS) {
     const active = !dispMissing && L[k].on;
     if (active) onCount++;
     const chk = $('chk-' + k);
@@ -350,7 +356,32 @@ function renderLayerPanel() {
     if (sl) { sl.value = Math.round(L[k].opacity * 100); sl.disabled = dispMissing; }
     const val = document.querySelector(`[data-opacity-val="${k}"]`); if (val) val.textContent = Math.round(L[k].opacity * 100) + '%';
   }
-  $('active-layer-count').textContent = dispMissing ? '配置缺失' : `${onCount}/6`;
+  $('active-layer-count').textContent = dispMissing ? '配置缺失' : `${onCount}/${ACTIVE_LAYERS.length}`;
+
+  // Point budget control (config-driven bounds; live sampling ratio from received scans)
+  const budEl = $('scan-budget'), budVal = $('scan-budget-val'), sampEl = $('scan-sampling-info');
+  if (budEl) {
+    if (disp && disp.scan_point_budget) {
+      const b = disp.scan_point_budget;
+      budEl.min = String(b.min); budEl.max = String(b.max); budEl.step = String(b.step);
+      const cur = S.scanPointBudget ?? b.default;
+      budEl.value = String(cur);
+      budEl.disabled = false;
+      budVal.textContent = cur >= 1000 ? `${(cur / 1000).toFixed(cur % 1000 === 0 ? 0 : 1)}k` : String(cur);
+    } else {
+      budEl.disabled = true;
+      budVal.textContent = '—';
+    }
+    const scanEntries = Object.values(S.scans || {}).filter(s => s && s.points > 0);
+    if (scanEntries.length > 0) {
+      const s0 = scanEntries[0];
+      const shownTot = scanEntries.reduce((a, s) => a + (s.shown || 0), 0);
+      const rawTot = scanEntries.reduce((a, s) => a + (s.points || 0), 0);
+      sampEl.textContent = `实抽 1:${s0.stride} · ${s0.shown.toLocaleString()}/${s0.points.toLocaleString()}/圈 (合 ${shownTot.toLocaleString()}/${rawTot.toLocaleString()})`;
+    } else {
+      sampEl.textContent = '待接收扫描 · 按线无偏抽稀（仅显示）';
+    }
+  }
 
   // Dynamic LiDAR stream toggles (no hardcoded sensor IDs)
   const ids = lidarStreamIds();
@@ -422,10 +453,18 @@ function renderLayerPanel() {
   $('chip-removed_bg').className = 'status-chip ' + (L.removed_bg.on && hasBg ? 'ok' : 'empty');
   $('chip-removed_bg').textContent = !hasBg ? '无基准' : (L.removed_bg.on ? 'ON' : 'OFF');
 
+  const pg = S.cfg && S.cfg.portal;
+  $('chip-coverage').className = 'status-chip ' + (L.coverage.on ? 'ok' : 'empty');
+  $('chip-coverage').textContent = L.coverage.on ? 'ON' : 'OFF';
+  if (pg && pg.ground_z !== undefined) {
+    $('leg-blind-txt').innerHTML = `<strong>垂直盲区</strong> FOV 盲锥 · 地面 z=${(+pg.ground_z).toFixed(3)} m`;
+    $('leg-grid-txt').innerHTML = `<strong>参考网格</strong> 轨面高度 z=${(+pg.rail_top_z || 0).toFixed(2)} m（非观测地面）`;
+  }
+
   // Decision #3: Planned M3/M4 group collapsed by default until data exists
-  const pg = $('planned-group');
+  const plannedEl = $('planned-group');
   const collapsed = FusionLogic.isPlannedGroupCollapsed(S.health && S.health.devices, S.plannedUserExpanded);
-  pg.open = !collapsed;
+  plannedEl.open = !collapsed;
 }
 
 function renderFusionChrome() {
@@ -670,6 +709,11 @@ function renderStage() {
       drawConfiguredSensorFOVs(ctx, project, L.sensor_fov.opacity, disp);
     }
 
+    // 2b. Coverage & Vertical-FOV Blind Zone annotations (off by default; config/manifest only, never fakes points)
+    if (L.coverage.on) {
+      drawCoverageAnnotations(ctx, project, L.coverage.opacity, disp);
+    }
+
     // 3. LiDAR Fused Accumulation (cart-frame voxels shifted into portal frame by fusion displacement)
     if (L.lidar_accum.on && S.cloud && S.cloud.xyz_b64) {
       const dx = (S.fusion && S.fusion.displacement !== null && S.fusion.displacement !== undefined)
@@ -741,41 +785,158 @@ function drawHatchedBackground(ctx, W, H, stroke, fill) {
 
 function drawPure3DGridAndPortal(ctx, camera, rect) {
   const project = (x, y, z) => Projection.projectToCanvas([x, y, z], camera, rect);
+  const disp = displayCfg();
+  const [gr, gg, gb] = disp ? Projection.hexToRgb(disp.colors.ref_grid) : [148, 163, 184];
+  const pg = S.cfg && S.cfg.portal;
+  const railZ = (pg && pg.rail_top_z !== undefined) ? pg.rail_top_z : 0.0;
   ctx.save();
   ctx.lineWidth = 1;
   for (let i = -3; i <= 3; i++) {
     const v = i * 0.5;
-    ctx.strokeStyle = i === 0 ? 'rgba(148, 163, 184, 0.28)' : 'rgba(100, 116, 139, 0.14)';
-    let a = project(-1.5, v, 0), b = project(1.5, v, 0);
+    ctx.strokeStyle = i === 0 ? `rgba(${gr}, ${gg}, ${gb}, 0.32)` : `rgba(${gr}, ${gg}, ${gb}, 0.16)`;
+    let a = project(-1.5, v, railZ), b = project(1.5, v, railZ);
     if (a && b) { ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke(); }
-    a = project(v, -1.5, 0); b = project(v, 1.5, 0);
+    a = project(v, -1.5, railZ); b = project(v, 1.5, railZ);
     if (a && b) { ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke(); }
   }
-  const pg = S.cfg && S.cfg.portal;
+  const gridTagPt = project(-1.45, -1.45, railZ);
+  if (gridTagPt) {
+    const label = S.layers.coverage.on
+      ? `参考网格 z=${railZ.toFixed(2)} m · 轨面高度（非观测地面）`
+      : `参考网格 z=${railZ.toFixed(2)} m · 轨面基准`;
+    ctx.font = '600 10px "JetBrains Mono", Consolas, monospace';
+    const tw = ctx.measureText(label).width + 10;
+    ctx.fillStyle = 'rgba(11, 14, 19, 0.82)';
+    ctx.strokeStyle = `rgba(${gr}, ${gg}, ${gb}, 0.55)`;
+    ctx.lineWidth = 1;
+    roundRect(ctx, gridTagPt[0] - 4, gridTagPt[1] - 14, tw, 17, 3);
+    ctx.fill(); ctx.stroke();
+    ctx.fillStyle = disp ? disp.colors.ref_grid : '#94a3b8';
+    ctx.fillText(label, gridTagPt[0] + 1, gridTagPt[1] - 2);
+  }
   if (pg) {
     // Measured rails from config/portal.yaml
     const hy = pg.rail_gauge / 2;
     const [rx0, rx1] = pg.usable_rail_x || [-1.2, 1.2];
     ctx.strokeStyle = 'rgba(148, 163, 184, 0.55)'; ctx.lineWidth = 2;
     for (const ry of [hy, -hy]) {
-      const a = project(rx0, ry, 0), b = project(rx1, ry, 0);
+      const a = project(rx0, ry, railZ), b = project(rx1, ry, railZ);
       if (a && b) { ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke(); }
     }
-    // Measured portal arch
+    // Measured portal arch (posts descend to configured ground_z)
     const yl = pg.post_inner_y.left, yr = pg.post_inner_y.right, zb = pg.beam_underside_z;
-    const p1 = project(0, yl, -0.18), p2 = project(0, yl, zb), p3 = project(0, yr, zb), p4 = project(0, yr, -0.18);
-    if (p1 && p2 && p3 && p4) {
-      ctx.strokeStyle = 'rgba(203, 213, 225, 0.55)'; ctx.lineWidth = 2.4;
-      ctx.beginPath(); ctx.moveTo(p1[0], p1[1]); ctx.lineTo(p2[0], p2[1]); ctx.lineTo(p3[0], p3[1]); ctx.lineTo(p4[0], p4[1]); ctx.stroke();
+    if (pg.ground_z !== undefined) {
+      const p1 = project(0, yl, pg.ground_z), p2 = project(0, yl, zb), p3 = project(0, yr, zb), p4 = project(0, yr, pg.ground_z);
+      if (p1 && p2 && p3 && p4) {
+        ctx.strokeStyle = 'rgba(203, 213, 225, 0.55)'; ctx.lineWidth = 2.4;
+        ctx.beginPath(); ctx.moveTo(p1[0], p1[1]); ctx.lineTo(p2[0], p2[1]); ctx.lineTo(p3[0], p3[1]); ctx.lineTo(p4[0], p4[1]); ctx.stroke();
+      }
     }
   }
   // Portal XYZ axes
-  const o = project(0, 0, 0), ax = project(0.35, 0, 0), ay = project(0, 0.35, 0), az = project(0, 0, 0.35);
+  const o = project(0, 0, railZ), ax = project(0.35, 0, railZ), ay = project(0, 0.35, railZ), az = project(0, 0, railZ + 0.35);
   if (o && ax && ay && az) {
     ctx.lineWidth = 2;
     ctx.strokeStyle = '#ef4444'; ctx.beginPath(); ctx.moveTo(o[0], o[1]); ctx.lineTo(ax[0], ax[1]); ctx.stroke();
     ctx.strokeStyle = '#22c55e'; ctx.beginPath(); ctx.moveTo(o[0], o[1]); ctx.lineTo(ay[0], ay[1]); ctx.stroke();
     ctx.strokeStyle = '#3b82f6'; ctx.beginPath(); ctx.moveTo(o[0], o[1]); ctx.lineTo(az[0], az[1]); ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawCoverageAnnotations(ctx, project, opacity, disp) {
+  const pg = S.cfg && S.cfg.portal;
+  if (!pg || pg.ground_z === undefined) return;
+  const insts = (S.cfg && S.cfg.instruments || []).filter(i => i.type === 'lidar');
+  const cov = disp.coverage;
+  const colHex = disp.colors.coverage;
+  const [cr, cg, cb] = Projection.hexToRgb(colHex);
+
+  ctx.save();
+  for (const inst of insts) {
+    const devMeta = S.meta && S.meta.devices && S.meta.devices[inst.id];
+    const origin = (devMeta && devMeta.origin) || inst.origin;
+    const rpy = (devMeta && devMeta.rpy_deg) || inst.rpy_deg;
+    const vbounds = (devMeta && devMeta.vfov_bounds_deg) || inst.vfov_bounds_deg;
+    if (!origin || !rpy || !vbounds || vbounds.length < 2) continue;
+
+    const geom = Projection.lidarBlindZoneGeometry({
+      origin,
+      rpyDeg: rpy,
+      elMinDeg: vbounds[0],
+      elMaxDeg: vbounds[1],
+      floorZ: pg.ground_z,
+      upperHeightM: cov.upper_cone_height_m,
+      segments: cov.circle_segments,
+    });
+    if (!geom) continue;
+    const oPx = project(origin[0], origin[1], origin[2]);
+
+    // Lower blind cone + ground-plane footprint on z = portal.ground_z
+    if (geom.lowerRing.length >= 3) {
+      const pts2d = geom.lowerRing.map(p => project(p[0], p[1], p[2]));
+      if (pts2d.every(Boolean)) {
+        ctx.beginPath();
+        ctx.moveTo(pts2d[0][0], pts2d[0][1]);
+        for (let i = 1; i < pts2d.length; i++) ctx.lineTo(pts2d[i][0], pts2d[i][1]);
+        ctx.closePath();
+        ctx.fillStyle = `rgba(${cr}, ${cg}, ${cb}, ${(opacity * cov.fill_alpha).toFixed(3)})`;
+        ctx.fill();
+        ctx.strokeStyle = `rgba(${cr}, ${cg}, ${cb}, ${(opacity * 0.90).toFixed(3)})`;
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([5, 4]);
+        ctx.stroke();
+
+        // Cone ribs from sensor origin to ground footprint
+        if (oPx) {
+          ctx.strokeStyle = `rgba(${cr}, ${cg}, ${cb}, ${(opacity * 0.45).toFixed(3)})`;
+          ctx.lineWidth = 1.0;
+          ctx.setLineDash([3, 3]);
+          const ribStep = Math.max(1, Math.floor(pts2d.length / 8));
+          for (let i = 0; i < pts2d.length; i += ribStep) {
+            ctx.beginPath(); ctx.moveTo(oPx[0], oPx[1]); ctx.lineTo(pts2d[i][0], pts2d[i][1]); ctx.stroke();
+          }
+        }
+        ctx.setLineDash([]);
+
+        // Footprint label at sensor ground projection
+        const footCenter = project(origin[0], origin[1], pg.ground_z);
+        if (footCenter && geom.lowerRadiusM !== null) {
+          const txt = `${inst.id} 盲区 r=${geom.lowerRadiusM.toFixed(2)}m (el ${vbounds[0].toFixed(1)}°..+${vbounds[1].toFixed(1)}°)`;
+          ctx.font = '600 10px "JetBrains Mono", Consolas, monospace';
+          const tw = ctx.measureText(txt).width + 10;
+          const bx = footCenter[0] - tw / 2, by = footCenter[1] - 9;
+          ctx.fillStyle = 'rgba(11, 14, 19, 0.86)';
+          ctx.strokeStyle = `rgba(${cr}, ${cg}, ${cb}, 0.80)`;
+          ctx.lineWidth = 1;
+          roundRect(ctx, bx, by, tw, 17, 3); ctx.fill(); ctx.stroke();
+          ctx.fillStyle = colHex;
+          ctx.fillText(txt, bx + 5, by + 12);
+        }
+      }
+    }
+
+    // Upper blind cone (above sensor)
+    if (geom.upperRing.length >= 3) {
+      const uPts = geom.upperRing.map(p => project(p[0], p[1], p[2]));
+      if (uPts.every(Boolean)) {
+        ctx.beginPath();
+        ctx.moveTo(uPts[0][0], uPts[0][1]);
+        for (let i = 1; i < uPts.length; i++) ctx.lineTo(uPts[i][0], uPts[i][1]);
+        ctx.closePath();
+        ctx.strokeStyle = `rgba(${cr}, ${cg}, ${cb}, ${(opacity * 0.42).toFixed(3)})`;
+        ctx.lineWidth = 1.1;
+        ctx.setLineDash([4, 4]);
+        ctx.stroke();
+        if (oPx) {
+          const ribStep = Math.max(1, Math.floor(uPts.length / 8));
+          for (let i = 0; i < uPts.length; i += ribStep) {
+            ctx.beginPath(); ctx.moveTo(oPx[0], oPx[1]); ctx.lineTo(uPts[i][0], uPts[i][1]); ctx.stroke();
+          }
+        }
+        ctx.setLineDash([]);
+      }
+    }
   }
   ctx.restore();
 }
@@ -1175,25 +1336,32 @@ $('btn-close-inspector').addEventListener('click', () => { S.inspectorOpen = fal
 $('btn-pip-reset').addEventListener('click', () => pipPc.resetCamera());
 $('planned-group').addEventListener('toggle', e => { S.plannedUserExpanded = e.target.open; });
 
-async function syncDisplayOptions() {
+async function postDisplayOptions(patch) {
   try {
-    await fetch('/api/display', {
+    const r = await fetch('/api/display', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ removed_bg: Boolean(S.layers.removed_bg.on) }),
+      body: JSON.stringify(patch),
     });
+    const d = await r.json();
+    if (d && d.ok && typeof d.max_points_per_scan === 'number') {
+      S.scanPointBudget = d.max_points_per_scan;
+    } else if (d && !d.ok) {
+      $('ack').className = 'ack-pill mono err';
+      $('ack').textContent = `✗ display: ${d.error}`;
+    }
   } catch (_) {
     // Best-effort display hint; fusion itself is unaffected.
   }
 }
 
-for (const k of ['lidar_scan', 'lidar_accum', 'fusion_bbox', 'alerts', 'sensor_fov', 'removed_bg']) {
+for (const k of ['lidar_scan', 'lidar_accum', 'fusion_bbox', 'alerts', 'sensor_fov', 'removed_bg', 'coverage']) {
   const chk = $('chk-' + k);
   if (chk) chk.addEventListener('change', e => {
     FusionLogic.setLayerEnabled(S.layers, k, e.target.checked);
     if (k === 'removed_bg') {
       if (!S.layers.removed_bg.on) { S.removedBg = {}; S.decodedBg = {}; }
-      syncDisplayOptions();
+      postDisplayOptions({ removed_bg: Boolean(S.layers.removed_bg.on) });
     }
     renderLayerPanel(); renderStage();
   });
@@ -1202,6 +1370,21 @@ for (const k of ['lidar_scan', 'lidar_accum', 'fusion_bbox', 'alerts', 'sensor_f
     FusionLogic.setLayerOpacity(S.layers, k, (+e.target.value) / 100);
     document.querySelector(`[data-opacity-val="${k}"]`).textContent = e.target.value + '%';
     renderStage();
+  });
+}
+const scanBudgetEl = $('scan-budget');
+if (scanBudgetEl) {
+  scanBudgetEl.addEventListener('input', e => {
+    const v = Number(e.target.value);
+    if (!Number.isFinite(v)) return;
+    S.scanPointBudget = v;
+    $('scan-budget-val').textContent = v >= 1000 ? `${(v / 1000).toFixed(v % 1000 === 0 ? 0 : 1)}k` : String(v);
+  });
+  scanBudgetEl.addEventListener('change', e => {
+    const v = Math.round(Number(e.target.value));
+    if (!Number.isFinite(v)) return;
+    S.scanPointBudget = v;
+    postDisplayOptions({ max_points_per_scan: v });
   });
 }
 document.querySelectorAll('#lidar-color-mode button').forEach(b => {
@@ -1271,8 +1454,16 @@ function applySnapshot(s) {
   S.decodedScans = {}; S.decodedBg = {}; S.decodedCloud = null;
   S.status = s.status; S.meta = s.meta; S.health = s.health; S.conn = s.sim_connected;
   S.fusion = s.fusion; S.cloud = s.fusion_cloud; S.scans = s.scans || {}; S.removedBg = s.removed_bg || {};
+  if (s.display_options && typeof s.display_options.max_points_per_scan === 'number' && S.scanPointBudget === null) {
+    S.scanPointBudget = s.display_options.max_points_per_scan;
+  }
   if (s.frame && Acq.isCurrent(S, s.frame)) onFrame(s.frame); else syncImages();
-  if (S.layers.removed_bg.on) syncDisplayOptions();
+  const dispPatch = {};
+  if (S.layers.removed_bg.on) dispPatch.removed_bg = true;
+  if (S.scanPointBudget !== null && (!s.display_options || s.display_options.max_points_per_scan !== S.scanPointBudget)) {
+    dispPatch.max_points_per_scan = S.scanPointBudget;
+  }
+  if (Object.keys(dispPatch).length > 0) postDisplayOptions(dispPatch);
   renderAll();
 }
 
@@ -1339,6 +1530,10 @@ function connect() {
 
 async function init() {
   S.cfg = await (await fetch('/api/config')).json();
+  const disp = displayCfg();
+  if (disp && disp.scan_point_budget && S.scanPointBudget === null) {
+    S.scanPointBudget = disp.scan_point_budget.default;
+  }
   syncPure3dOrbitFromPreset();
   applyPaletteTokens();
   const sp = $('speed');

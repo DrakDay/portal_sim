@@ -70,10 +70,12 @@ def build_client_config(app_cfg, *, source_kind: str, bg_pass: str | None, repla
                     rpy_deg = rotmat_to_rpy_deg(T)
             frame_id = (mcal or {}).get('frame_id') or inst.frame
             fov_deg = None
+            vfov_bounds_deg = None
             if inst.type == 'lidar' and mdev:
                 raw_elev = mdev.get('emitter_elevation_deg_attr') or mdev.get('ring_elevation_deg') or []
                 elev = [float(v) for v in raw_elev if v is not None]
                 if len(elev) >= 2:
+                    vfov_bounds_deg = [round(min(elev), 2), round(max(elev), 2)]
                     fov_deg = [360.0, round(max(elev) - min(elev), 1)]
             nominal_hz = hw.get('rotation_hz')
             if nominal_hz is None and mdev.get('scan_period_ns'):
@@ -83,7 +85,7 @@ def build_client_config(app_cfg, *, source_kind: str, bg_pass: str | None, repla
                 model=tcfg.get('model'), purpose=tcfg.get('purpose'),
                 origin=origin, rpy_deg=rpy_deg,
                 calibration_source='manifest' if mcal is not None else 'not_recorded',
-                fov_deg=fov_deg, resolution=None,
+                fov_deg=fov_deg, vfov_bounds_deg=vfov_bounds_deg, resolution=None,
                 nominal_hz=nominal_hz, min_range_m=hw.get('min_range_m'),
                 channels=hw.get('channels'), sample_rate_hz=None,
                 bracket_offset_xyz=None,
@@ -91,6 +93,7 @@ def build_client_config(app_cfg, *, source_kind: str, bg_pass: str | None, repla
         else:
             cal = calib_base.get(inst.id, {})
             fov_deg = None
+            vfov_bounds_deg = None
             if inst.type == 'rgb':
                 w_px, h_px = tcfg['resolution']
                 hf = float(tcfg['hfov_deg'])
@@ -99,14 +102,16 @@ def build_client_config(app_cfg, *, source_kind: str, bg_pass: str | None, repla
             elif inst.type == 'thermal':
                 fov_deg = list(tcfg['fov_deg'])
             elif inst.type == 'lidar':
-                fov_deg = [360.0, float(tcfg['vertical_fov_deg'])]
+                vfov = float(tcfg['vertical_fov_deg'])
+                fov_deg = [360.0, vfov]
+                vfov_bounds_deg = [round(-0.5 * vfov, 2), round(0.5 * vfov, 2)]
             nominal_hz = tcfg.get('fps') or tcfg.get('rotation_hz')
             instruments.append(dict(
                 id=inst.id, type=inst.type, frame=inst.frame, mount=inst.mount, side=inst.side,
                 model=tcfg.get('model'), purpose=tcfg.get('purpose'),
                 origin=cal.get('origin'), rpy_deg=cal.get('rpy_deg'),
                 calibration_source='config_baseline',
-                fov_deg=fov_deg, resolution=tcfg.get('resolution'),
+                fov_deg=fov_deg, vfov_bounds_deg=vfov_bounds_deg, resolution=tcfg.get('resolution'),
                 nominal_hz=nominal_hz, min_range_m=tcfg.get('min_range_m'),
                 channels=tcfg.get('channels'), sample_rate_hz=tcfg.get('sample_rate_hz'),
                 bracket_offset_xyz=tcfg.get('bracket_offset_xyz'),
@@ -116,6 +121,8 @@ def build_client_config(app_cfg, *, source_kind: str, bg_pass: str | None, repla
                for k, v in app_cfg.presentation.presets.items()}
     portal_geom = dict(
         rail_gauge=float(app_cfg.portal.rail.gauge),
+        rail_top_z=0.0,
+        ground_z=float(app_cfg.portal.ground_z),
         usable_rail_x=list(app_cfg.lab_room.measured.usable_rail_x),
         post_inner_y=dict(left=float(app_cfg.portal.portal.post_inner_y.left),
                           right=float(app_cfg.portal.portal.post_inner_y.right)),
@@ -123,12 +130,20 @@ def build_client_config(app_cfg, *, source_kind: str, bg_pass: str | None, repla
         cart_height=float(app_cfg.portal.cart.height),
         cart_width_y=float(app_cfg.portal.cart.width_y),
     )
+    cov_cfg = disp.coverage
+    br = viewer.browser
     display_cfg = dict(
         alignment_warn_s=float(disp.alignment_warn_s),
         max_background_points=int(disp.max_background_points),
         range_color_m=list(disp.range_color_m),
         intensity_color_range=list(disp.intensity_color_range),
         fusion_bbox_fill_alpha=float(disp.fusion_bbox_fill_alpha),
+        scan_point_budget=dict(
+            default=int(br.max_points_per_scan),
+            min=int(br.min_points_per_scan),
+            max=int(br.max_points_per_scan_cap),
+            step=int(br.points_per_scan_step),
+        ),
         sensor_fov=dict(
             rgb_depth_m=float(fov_cfg.rgb_depth_m),
             side_depth_m=float(fov_cfg.side_depth_m),
@@ -136,6 +151,11 @@ def build_client_config(app_cfg, *, source_kind: str, bg_pass: str | None, repla
             max_vfov_deg=float(fov_cfg.max_vfov_deg),
             default_hfov_deg=float(fov_cfg.default_hfov_deg),
             default_vfov_deg=float(fov_cfg.default_vfov_deg),
+        ),
+        coverage=dict(
+            upper_cone_height_m=float(cov_cfg.upper_cone_height_m),
+            circle_segments=int(cov_cfg.circle_segments),
+            fill_alpha=float(cov_cfg.fill_alpha),
         ),
         colors=dict(
             lidar_palette=list(col.lidar_palette),
@@ -147,6 +167,8 @@ def build_client_config(app_cfg, *, source_kind: str, bg_pass: str | None, repla
             removed_bg=col.removed_bg,
             alerts=col.alerts,
             presentation=col.presentation,
+            coverage=col.coverage,
+            ref_grid=col.ref_grid,
         ),
     )
     return dict(
