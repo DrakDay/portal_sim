@@ -35,6 +35,7 @@ from portal_core.live_control import (COMMANDS, IDLE, PASS_COMPLETE, PAUSED, RUN
 from portal_core.live_metrics import RtfMeter
 from sim import presentation as pres
 from sim import runtime as sim_runtime
+from sim.scene import rig as scene_rig
 from sim.capture_plan import FLUSH_UPDATES, epoch_origin_ns, epoch_updates, rebase_scan
 from sim.capture_session import CaptureSession
 from sim.lidar_returns import ReturnProcessor
@@ -136,6 +137,7 @@ class LiveSession:
             self.cart_tr.Set(Gf.Vec3d(self.plan.cart_x(0.0), 0, 0))
             if not self.plan.cart_present:
                 UsdGeom.Imageable(cart).MakeInvisible()
+            scene_rig.exclude_from_light_shadows(stage, cap.paths.lights, scene_cfg['shadow_excluded_paths'])
         self.hidden = cap._hide_sensor_bodies(stage, sl)
         self.sensors = cap._create_sensors(stage, sl, self.hidden)
         self.devices, self.calibration = cap._describe_devices(self.sensors)

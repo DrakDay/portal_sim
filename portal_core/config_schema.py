@@ -776,6 +776,7 @@ class SceneConfig:
     ground_size_xy: tuple[Positive, Positive]
     ground_thickness: Positive
     camera_hidden_paths: tuple[str, ...]
+    shadow_excluded_paths: tuple[str, ...]
     dome_light_intensity: Nonnegative
     sun_light_intensity: Nonnegative
     sun_light_rpy_deg: Vec3

@@ -41,7 +41,8 @@ def build(ctx):
     if room_proxy is not None:
         rig.add_lidar_proxy(stage, ctx)
     hidden = rig.hide_for_camera(stage, ctx.scene["camera_hidden_paths"])
-    print(f"[scene] camera-hidden (LiDAR/collision only) Gprims: {hidden}")
+    shadow_lights = rig.exclude_from_light_shadows(stage, ctx.paths.lights, ctx.scene["shadow_excluded_paths"])
+    print(f"[scene] camera-hidden (LiDAR/collision only) Gprims: {hidden}; shadow-link excluded on {shadow_lights} lights")
     # audience camera for the live dashboard; not a sensor, visible in every render pass
     presentation.define_camera(stage, ctx.cfg["presentation"])
     print(f"[portal] arch meets posts/beam: {arch}")

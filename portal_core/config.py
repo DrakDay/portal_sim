@@ -517,6 +517,7 @@ def _validate_scene_paths(cfg: Config) -> None:
     _require(paths.cart_component.rsplit('/', 1)[0] == paths.cart, 'scene.paths.cart_component',
              f'must be a direct child of scene.paths.cart ({paths.cart}/<name>)')
     for key, values in (('scene.camera_hidden_paths', cfg.scene.camera_hidden_paths),
+                        ('scene.shadow_excluded_paths', cfg.scene.shadow_excluded_paths),
                         ('capture.lidar.replace_static_roots', cfg.capture.lidar.replace_static_roots),
                         ('presentation.camera_path', (cfg.presentation.camera_path,))):
         for path in values:

@@ -97,11 +97,35 @@ def add_lidar_proxy(stage, ctx):
 
 
 def hide_for_camera(stage, roots):
-    """Invisible to primary (camera) rays, still present for RTX LiDAR, shadows and clearance checks."""
+    """Invisible to primary (camera) rays, still present for RTX LiDAR and clearance checks.
+
+    Shadow blocking from infinite scene lights is handled separately by exclude_from_light_shadows() via
+    collection:shadowLink (primvars:doNotCastShadows removes meshes from RTX LiDAR in Isaac Sim 6.2).
+    """
     count = 0
     for root in roots:
         for prim in Usd.PrimRange(stage.GetPrimAtPath(root)):
             if prim.IsA(UsdGeom.Gprim):
                 UsdGeom.PrimvarsAPI(prim).CreatePrimvar("hideForCamera", Sdf.ValueTypeNames.Bool).Set(True)
                 count += 1
+    return count
+
+
+def exclude_from_light_shadows(stage, lights_root: str, excluded_paths) -> int:
+    """Exclude proxy subtrees from scene lights' shadowLink collections without altering RTX LiDAR visibility."""
+    if not excluded_paths:
+        return 0
+    root = stage.GetPrimAtPath(lights_root)
+    if not root.IsValid():
+        return 0
+    targets = [Sdf.Path(p) for p in excluded_paths]
+    count = 0
+    for prim in Usd.PrimRange(root):
+        if prim.HasAPI(UsdLux.LightAPI):
+            coll = UsdLux.LightAPI(prim).GetShadowLinkCollectionAPI()
+            coll.CreateIncludeRootAttr(True)
+            excl = coll.GetExcludesRel()
+            for target in targets:
+                excl.AddTarget(target)
+            count += 1
     return count

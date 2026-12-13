@@ -181,6 +181,9 @@ class SceneConfigValidationTests(unittest.TestCase):
         self.assertEqual(ScenePaths.from_config(renamed.as_dict()['scene']['paths']).cart_component_name, 'mesh')
         self.expect({'scene': {'paths': {'lights': 'World/Lights'}}}, r'scene\.paths\.lights: invalid USD prim path')
         self.expect({'scene': {'camera_hidden_paths': ['/Other/Rails']}}, r"scene\.camera_hidden_paths: '/Other/Rails' must be under")
+        self.expect({'scene': {'shadow_excluded_paths': ['/Other/LidarProxy']}}, r"scene\.shadow_excluded_paths: '/Other/LidarProxy' must be under")
+        self.expect({'scene': {'shadow_excluded_paths': ['World/LidarProxy']}}, r"scene\.shadow_excluded_paths: invalid USD prim path")
+        self.assertEqual(load_config(environ={}, overrides={'scene': {'shadow_excluded_paths': []}}).scene.shadow_excluded_paths, ())
         with tempfile.TemporaryDirectory() as tmp:          # overrides merge mappings, so remove the key in a copy
             shutil.copytree(ROOT / 'config', Path(tmp) / 'config')
             scene = load_config(tmp, environ={}).files['scene']
