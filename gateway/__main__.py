@@ -14,7 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def build_fusion_factory(app_cfg, background_pass: str | None):
+def build_fusion_factory(app_cfg, background_pass: str | None, *, want_removed_bg=None):
     from fusion.background import Background
     from portal_core import Run
     from .fusion_worker import FusionWorker
@@ -31,46 +31,85 @@ def build_fusion_factory(app_cfg, background_pass: str | None):
 
     def factory(on_result):
         return FusionWorker(lidar_cfg, cfg['fusion'], portal_cfg, background, cloud_every_scans=vf.cloud_every_scans,
-                            cloud_max_points=vf.cloud_max_points, max_background_points=max_bg, on_result=on_result)
+                            cloud_max_points=vf.cloud_max_points, max_background_points=max_bg,
+                            want_removed_bg=want_removed_bg, on_result=on_result)
     return factory, background
 
 
-def build_client_config(app_cfg, *, source_kind: str, bg_pass: str | None, replay_pass: str | None) -> dict:
-    """Assemble browser configuration strictly from typed config and calibration baseline (no hardcoded geometry/colors)."""
-    from portal_core.camera import all_presentation_presets_calibration
+def build_client_config(app_cfg, *, source_kind: str, bg_pass: str | None, replay_pass: str | None,
+                        replay_manifest: dict | None = None) -> dict:
+    """Assemble browser configuration strictly from typed config and (for replay) the recorded run manifest."""
+    import math
+    from portal_core.camera import all_presentation_presets_calibration, rotmat_to_rpy_deg
     from portal_core.config import load_scene_calibration
 
     cfg = app_cfg.as_dict()
     viewer = app_cfg.viewer
     disp = viewer.display
+    fov_cfg = disp.sensor_fov
     col = disp.colors
-    calib_base = load_scene_calibration(ROOT)
+    is_replay = (source_kind == 'replay')
+    calib_base = {} if is_replay else load_scene_calibration(ROOT)
+    man_calibs = (replay_manifest or {}).get('calibration') or {}
+    man_devs = (replay_manifest or {}).get('devices') or {}
     sensors_cfg = cfg['sensors']
     instruments = []
     for inst in app_cfg.sensors.instances:
         tcfg = sensors_cfg[inst.type]
-        cal = calib_base.get(inst.id, {})
-        fov_deg = None
-        if inst.type == 'rgb':
-            w_px, h_px = tcfg['resolution']
-            hf = float(tcfg['hfov_deg'])
-            import math
-            vf = math.degrees(2.0 * math.atan(math.tan(math.radians(hf) / 2.0) * (h_px / w_px)))
-            fov_deg = [hf, round(vf, 1)]
-        elif inst.type == 'thermal':
-            fov_deg = list(tcfg['fov_deg'])
-        elif inst.type == 'lidar':
-            fov_deg = [360.0, float(tcfg['vertical_fov_deg'])]
-        nominal_hz = tcfg.get('fps') or tcfg.get('rotation_hz')
-        instruments.append(dict(
-            id=inst.id, type=inst.type, frame=inst.frame, mount=inst.mount, side=inst.side,
-            model=tcfg.get('model'), purpose=tcfg.get('purpose'),
-            origin=cal.get('origin'), rpy_deg=cal.get('rpy_deg'),
-            fov_deg=fov_deg, resolution=tcfg.get('resolution'),
-            nominal_hz=nominal_hz, min_range_m=tcfg.get('min_range_m'),
-            channels=tcfg.get('channels'), sample_rate_hz=tcfg.get('sample_rate_hz'),
-            bracket_offset_xyz=tcfg.get('bracket_offset_xyz'),
-        ))
+        if is_replay:
+            mcal = man_calibs.get(inst.id)
+            mdev = man_devs.get(inst.id) or {}
+            hw = mdev.get('hardware') or {}
+            T = (mcal or {}).get('sensor_to_portal')
+            origin = (mcal or {}).get('origin')
+            rpy_deg = (mcal or {}).get('rpy_deg')
+            if T is not None and len(T) >= 3:
+                if origin is None:
+                    origin = [float(T[0][3]), float(T[1][3]), float(T[2][3])]
+                if rpy_deg is None:
+                    rpy_deg = rotmat_to_rpy_deg(T)
+            frame_id = (mcal or {}).get('frame_id') or inst.frame
+            fov_deg = None
+            if inst.type == 'lidar' and mdev:
+                elev = mdev.get('emitter_elevation_deg_attr')
+                vfov = float(max(elev) - min(elev)) if elev else float(tcfg['vertical_fov_deg'])
+                fov_deg = [360.0, round(vfov, 1)]
+            nominal_hz = hw.get('rotation_hz')
+            if nominal_hz is None and mdev.get('scan_period_ns'):
+                nominal_hz = 1e9 / float(mdev['scan_period_ns'])
+            instruments.append(dict(
+                id=inst.id, type=inst.type, frame=frame_id, mount=inst.mount, side=inst.side,
+                model=tcfg.get('model'), purpose=tcfg.get('purpose'),
+                origin=origin, rpy_deg=rpy_deg,
+                calibration_source='manifest' if mcal is not None else 'not_recorded',
+                fov_deg=fov_deg, resolution=None,
+                nominal_hz=nominal_hz, min_range_m=hw.get('min_range_m'),
+                channels=hw.get('channels'), sample_rate_hz=None,
+                bracket_offset_xyz=None,
+            ))
+        else:
+            cal = calib_base.get(inst.id, {})
+            fov_deg = None
+            if inst.type == 'rgb':
+                w_px, h_px = tcfg['resolution']
+                hf = float(tcfg['hfov_deg'])
+                vf = math.degrees(2.0 * math.atan(math.tan(math.radians(hf) / 2.0) * (h_px / w_px)))
+                fov_deg = [hf, round(vf, 1)]
+            elif inst.type == 'thermal':
+                fov_deg = list(tcfg['fov_deg'])
+            elif inst.type == 'lidar':
+                fov_deg = [360.0, float(tcfg['vertical_fov_deg'])]
+            nominal_hz = tcfg.get('fps') or tcfg.get('rotation_hz')
+            instruments.append(dict(
+                id=inst.id, type=inst.type, frame=inst.frame, mount=inst.mount, side=inst.side,
+                model=tcfg.get('model'), purpose=tcfg.get('purpose'),
+                origin=cal.get('origin'), rpy_deg=cal.get('rpy_deg'),
+                calibration_source='config_baseline',
+                fov_deg=fov_deg, resolution=tcfg.get('resolution'),
+                nominal_hz=nominal_hz, min_range_m=tcfg.get('min_range_m'),
+                channels=tcfg.get('channels'), sample_rate_hz=tcfg.get('sample_rate_hz'),
+                bracket_offset_xyz=tcfg.get('bracket_offset_xyz'),
+            ))
     presets = {k: dict(label=v.label, follow_cart=v.follow_cart, eye=list(v.eye),
                        target=list(v.target), focal_mm=v.focal_mm)
                for k, v in app_cfg.presentation.presets.items()}
@@ -87,6 +126,16 @@ def build_client_config(app_cfg, *, source_kind: str, bg_pass: str | None, repla
         alignment_warn_s=float(disp.alignment_warn_s),
         max_background_points=int(disp.max_background_points),
         range_color_m=list(disp.range_color_m),
+        intensity_color_range=list(disp.intensity_color_range),
+        fusion_bbox_fill_alpha=float(disp.fusion_bbox_fill_alpha),
+        sensor_fov=dict(
+            rgb_depth_m=float(fov_cfg.rgb_depth_m),
+            side_depth_m=float(fov_cfg.side_depth_m),
+            max_hfov_deg=float(fov_cfg.max_hfov_deg),
+            max_vfov_deg=float(fov_cfg.max_vfov_deg),
+            default_hfov_deg=float(fov_cfg.default_hfov_deg),
+            default_vfov_deg=float(fov_cfg.default_vfov_deg),
+        ),
         colors=dict(
             lidar_palette=list(col.lidar_palette),
             fusion_accum=col.fusion_accum,
@@ -145,19 +194,26 @@ def main(argv=None) -> int:
     if a.rate is not None and a.rate not in viewer.speed.choices:
         ap.error(f'--rate must be one of {list(viewer.speed.choices)}')
     bg_pass = a.background or viewer.fusion.background_pass
-    factory, background = build_fusion_factory(app_cfg, bg_pass) if viewer.fusion.enabled else (None, None)
+    gateway_ref: list = []
+    factory, background = (build_fusion_factory(app_cfg, bg_pass,
+                                                want_removed_bg=lambda: bool(gateway_ref and gateway_ref[0].removed_bg_requested))
+                           if viewer.fusion.enabled else (None, None))
     instruments = [dict(id=i.id, type=i.type, frame=i.frame) for i in app_cfg.sensors.instances]
     presets = {k: dict(label=v.label, follow_cart=v.follow_cart) for k, v in app_cfg.presentation.presets.items()}
     source_kind = LIVE if a.live else REPLAY
     gateway = Gateway(source_kind, viewer_cfg=viewer, presets=presets, instruments=instruments, fusion_factory=factory)
+    gateway_ref.append(gateway)
+    replay_manifest = None
     if a.live:
         source = LiveLink(live, gateway.on_message, gateway.on_connection, ack_timeout_s=viewer.control_ack_timeout_s)
     else:
         run = Run(app_cfg.resources.run_input(a.replay))
+        replay_manifest = run.manifest
         source = ReplaySource(run, gateway.on_message, rate=a.rate, status_hz=viewer.status_hz, rtf_window_s=viewer.rtf_window_s)
         gateway.on_connection(True, None)
     client_config = build_client_config(app_cfg, source_kind=source_kind,
-                                        bg_pass=bg_pass if background else None, replay_pass=a.replay)
+                                        bg_pass=bg_pass if background else None, replay_pass=a.replay,
+                                        replay_manifest=replay_manifest)
     server = make_server(gateway, gw.host, gw.port, ROOT / 'viewer', client_config, keepalive_s=viewer.browser.keepalive_s)
     gateway.start(source)
     if a.replay and a.rate is not None:

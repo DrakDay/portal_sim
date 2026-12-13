@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import queue
 import threading
+import time
 
 import numpy as np
 
@@ -49,10 +50,13 @@ def cart_bbox_portal(dimensions: dict | None, displacement: float | None, *, v_e
 
 class FusionWorker:
     def __init__(self, lidar_cfg: dict, fusion_cfg: dict, portal_cfg: dict, background, *, cloud_every_scans: int,
-                 cloud_max_points: int, max_background_points: int = 4000, on_result):
+                 cloud_max_points: int, max_background_points: int | None = None, want_removed_bg=None, on_result):
+        if background is not None and max_background_points is None:
+            raise ValueError('FusionWorker: max_background_points (from viewer.display.max_background_points) is required when background is enabled')
         self.lidar_cfg, self.fusion_cfg, self.portal_cfg, self.background = lidar_cfg, fusion_cfg, portal_cfg, background
         self.cloud_every, self.cloud_max, self.on_result = cloud_every_scans, cloud_max_points, on_result
         self.max_bg_points = max_background_points
+        self._want_removed_bg = want_removed_bg
         self.q: queue.Queue = queue.Queue()
         self.fusion: OnlineLidarFusion | None = None
         self.acq = None
@@ -92,6 +96,7 @@ class FusionWorker:
 
     def _process(self, scan: dict, acq: dict) -> None:
         r = self.fusion.process(scan)
+        t_extra0 = time.perf_counter()
         self.processed += 1
         cloud = None
         if self.processed % self.cloud_every == 0:
@@ -111,20 +116,28 @@ class FusionWorker:
             if dims is not None:
                 self._last_dims = dims
         removed_bg = None
-        if self.background is not None and hasattr(self.fusion, 'removed_background'):
-            bg = self.fusion.removed_background(scan)
-            bk = downsample_stride(len(bg), self.max_bg_points) if len(bg) else 1
-            sel_bg = bg[::bk]
-            removed_bg = dict(stream=r['stream'], t_end=r['t_end'], frame='portal',
-                              points=int(len(bg)), shown=int(len(sel_bg)),
-                              xyz_b64=encode_f32(sel_bg) if len(sel_bg) else '')
+        want_bg = True if self._want_removed_bg is None else bool(self._want_removed_bg())
+        if want_bg and self.background is not None and hasattr(self.fusion, 'last_removed_background'):
+            try:
+                bg = self.fusion.last_removed_background()
+                bk = downsample_stride(len(bg), self.max_bg_points) if len(bg) else 1
+                sel_bg = bg[::bk]
+                removed_bg = dict(stream=r['stream'], t_end=r['t_end'], frame='portal',
+                                  points=int(len(bg)), shown=int(len(sel_bg)),
+                                  xyz_b64=encode_f32(sel_bg) if len(sel_bg) else '')
+            except Exception:  # noqa: BLE001 - display diagnostic must never drop a fusion result
+                logger.warning('removed_bg display prep failed on %s; emitting fusion result without it', r['stream'], exc_info=True)
+                removed_bg = None
         bbox = cart_bbox_portal(self._last_dims, r.get('displacement'), v_est=r['v_est'], v_scan=r['v_scan'], t=r['t_end'])
+        extra_s = time.perf_counter() - t_extra0
+        pub_wall = scan.get('published_wall')
+        latency_ms = (time.time() - pub_wall) * 1e3 if pub_wall is not None else r['latency_s'] * 1e3
         result = dict(stream=r['stream'], t_start=r['t_start'], t_end=r['t_end'], points=r['points'],
                       foreground=r['foreground'], v_scan=r['v_scan'], v_est=r['v_est'],
                       displacement=r.get('displacement'), track_t=r.get('track_t'),
                       bbox_portal=bbox, alerts=[], removed_bg=removed_bg,
                       accumulated=r['accumulated'],
-                      proc_ms=r['proc_s'] * 1e3, latency_ms=r['latency_s'] * 1e3, budget_ms=self.budget_s * 1e3,
+                      proc_ms=(r['proc_s'] + extra_s) * 1e3, latency_ms=latency_ms, budget_ms=self.budget_s * 1e3,
                       processed=self.processed, backlog=self.backlog(), background=self.background is not None)
         self.on_result(result, cloud, acq)
 

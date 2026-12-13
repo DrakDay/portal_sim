@@ -8,23 +8,77 @@ const FusionLogic = (() => {
   const LIDAR_COLOR_MODES = ['device', 'range', 'intensity'];
   const PLANNED_KINDS = new Set(['thermal', 'acoustic']);
 
-  // Decision #1: In REPLAY mode, recordings without a presentation stream auto-switch to Pure 3D and show a notice.
+  // Decision #1: In REPLAY mode, decide only after meta/snapshot is known.
+  // Without a user base choice, set base = 'presentation' if the recording has a presentation stream,
+  // otherwise auto-switch to 'pure3d' and show a notice.
   function resolveBaseMode(opts) {
     const source = opts.source || 'live';
+    const metaKnown = Boolean(opts.metaKnown);
     const hasPresentation = Boolean(opts.hasPresentationStream);
     const userChoseBase = Boolean(opts.userChoseBase);
     let base = BASE_MODES.includes(opts.currentBase) ? opts.currentBase : 'presentation';
     let autoSwitched = false;
     let notice = null;
 
-    if (source === 'replay' && !hasPresentation) {
-      notice = '回放模式：本录制不含演示画面，不填充静态预览（已支持纯 3D 点云与融合追踪）';
-      if (!userChoseBase && base === 'presentation') {
-        base = 'pure3d';
-        autoSwitched = true;
+    if (source === 'replay') {
+      if (!metaKnown) {
+        return { base, autoSwitched: false, notice: null };
+      }
+      if (!hasPresentation) {
+        notice = '回放模式：本录制不含演示画面，不填充静态预览（已支持纯 3D 点云与融合追踪）';
+        if (!userChoseBase) {
+          autoSwitched = base !== 'pure3d';
+          base = 'pure3d';
+        }
+      } else if (!userChoseBase) {
+        base = 'presentation';
       }
     }
     return { base, autoSwitched, notice };
+  }
+
+  // Validate viewer.display from /api/config (single source of truth; no silent hardcoded fallbacks).
+  function validateDisplayConfig(cfg) {
+    const disp = cfg && cfg.display;
+    if (!disp || typeof disp !== 'object') {
+      return { ok: false, missing: ['display'], error: '配置缺失：/api/config 缺少 viewer.display，已禁用叠加层' };
+    }
+    const missing = [];
+    for (const k of ['alignment_warn_s', 'max_background_points', 'fusion_bbox_fill_alpha']) {
+      if (typeof disp[k] !== 'number' || !Number.isFinite(disp[k])) missing.push(`display.${k}`);
+    }
+    for (const k of ['range_color_m', 'intensity_color_range']) {
+      const p = disp[k];
+      if (!Array.isArray(p) || p.length !== 2 || typeof p[0] !== 'number' || typeof p[1] !== 'number' ||
+          !Number.isFinite(p[0]) || !Number.isFinite(p[1]) || p[1] <= p[0]) {
+        missing.push(`display.${k}`);
+      }
+    }
+    const sf = disp.sensor_fov;
+    if (!sf || typeof sf !== 'object') {
+      missing.push('display.sensor_fov');
+    } else {
+      for (const k of ['rgb_depth_m', 'side_depth_m', 'max_hfov_deg', 'max_vfov_deg', 'default_hfov_deg', 'default_vfov_deg']) {
+        if (typeof sf[k] !== 'number' || !Number.isFinite(sf[k]) || sf[k] <= 0) missing.push(`display.sensor_fov.${k}`);
+      }
+    }
+    const col = disp.colors;
+    if (!col || typeof col !== 'object') {
+      missing.push('display.colors');
+    } else {
+      if (!Array.isArray(col.lidar_palette) || col.lidar_palette.length === 0) missing.push('display.colors.lidar_palette');
+      for (const k of ['fusion_accum', 'fusion_bbox', 'rgb', 'thermal', 'acoustic', 'removed_bg', 'alerts', 'presentation']) {
+        if (typeof col[k] !== 'string' || !col[k]) missing.push(`display.colors.${k}`);
+      }
+    }
+    if (missing.length > 0) {
+      return {
+        ok: false,
+        missing,
+        error: `配置缺失：viewer.display 缺少 ${missing.slice(0, 3).join(', ')}${missing.length > 3 ? ' 等' : ''}，已禁用叠加层`,
+      };
+    }
+    return { ok: true, display: disp };
   }
 
   // Decision #2: PiP 3D cart-frame cloud auto-hides when the main stage is in Pure 3D mode.
@@ -183,7 +237,7 @@ const FusionLogic = (() => {
   }
 
   return {
-    BASE_MODES, LIDAR_COLOR_MODES, resolveBaseMode, shouldShowPiP,
+    BASE_MODES, LIDAR_COLOR_MODES, resolveBaseMode, validateDisplayConfig, shouldShowPiP,
     hasPlannedData, isPlannedGroupCollapsed, nearestScanAlignment, computeTimeAlignment,
     createLayerState, setLayerEnabled, setLayerOpacity, setLidarColorMode,
   };

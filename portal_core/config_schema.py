@@ -938,12 +938,27 @@ class ViewerDisplayColors:
 
 
 @dataclass(frozen=True)
+class ViewerSensorFov:
+    """Display frustum sizing and FOV caps for the Sensor FOV overlay (config/viewer.yaml)."""
+
+    rgb_depth_m: Positive
+    side_depth_m: Positive
+    max_hfov_deg: Positive
+    max_vfov_deg: Positive
+    default_hfov_deg: Positive
+    default_vfov_deg: Positive
+
+
+@dataclass(frozen=True)
 class ViewerDisplay:
     """Tunable display thresholds and layer defaults for the unified Fusion View."""
 
     alignment_warn_s: Positive
     max_background_points: PositiveInt
     range_color_m: Annotated[tuple[Nonnegative, Positive], 'increasing']
+    intensity_color_range: Annotated[tuple[Nonnegative, Positive], 'increasing']
+    fusion_bbox_fill_alpha: Fraction
+    sensor_fov: ViewerSensorFov
     colors: ViewerDisplayColors
 
 

@@ -27,18 +27,13 @@ const pipPc = new PointCloudView($('pip-canvas'), { yaw: -2.42, pitch: 0.48, dis
 const devpc = new PointCloudView($('dev-pc'));
 
 // ---------------------------------------------------------------- config-driven palette & discovery
+function displayConfigCheck() {
+  return FusionLogic.validateDisplayConfig(S.cfg);
+}
+
 function displayCfg() {
-  return (S.cfg && S.cfg.display) || {
-    alignment_warn_s: 0.15,
-    max_background_points: 4000,
-    range_color_m: [0.2, 3.5],
-    colors: {
-      lidar_palette: ['#38bdf8', '#fb923c', '#2dd4bf', '#c084fc'],
-      fusion_accum: '#2dd4bf', fusion_bbox: '#facc15', rgb: '#818cf8',
-      thermal: '#e879f9', acoustic: '#a78bfa', removed_bg: '#64748b',
-      alerts: '#f43f5e', presentation: '#f59e0b',
-    },
-  };
+  const res = displayConfigCheck();
+  return res.ok ? res.display : null;
 }
 
 function lidarStreamIds() {
@@ -49,18 +44,23 @@ function lidarStreamIds() {
 }
 
 function hexForLidar(stream) {
-  const pal = displayCfg().colors.lidar_palette;
+  const disp = displayCfg();
+  if (!disp) return null;
+  const pal = disp.colors.lidar_palette;
   const ids = lidarStreamIds();
   const idx = Math.max(0, ids.indexOf(stream));
   return pal[idx % pal.length];
 }
 
 function rgbForLidar(stream) {
-  return Projection.hexToRgb(hexForLidar(stream));
+  const hex = hexForLidar(stream);
+  return hex ? Projection.hexToRgb(hex) : null;
 }
 
 function colorForDevice(id) {
-  const c = displayCfg().colors;
+  const disp = displayCfg();
+  if (!disp) return null;
+  const c = disp.colors;
   const inst = (S.cfg && S.cfg.instruments || []).find(i => i.id === id);
   const kind = inst ? inst.type : (S.health && S.health.devices && S.health.devices[id] && S.health.devices[id].kind);
   if (kind === 'lidar') return hexForLidar(id);
@@ -71,7 +71,9 @@ function colorForDevice(id) {
 }
 
 function applyPaletteTokens() {
-  const c = displayCfg().colors;
+  const disp = displayCfg();
+  if (!disp) return;
+  const c = disp.colors;
   const root = document.documentElement.style;
   root.setProperty('--accent-primary', c.lidar_palette[0]);
   root.setProperty('--accent-fusion', c.fusion_bbox);
@@ -99,11 +101,14 @@ function hasPresentationStream() {
 }
 
 function syncBaseModeResolution() {
+  const metaKnown = S.meta !== null;
+  const hasPres = hasPresentationStream();
   const res = FusionLogic.resolveBaseMode({
     currentBase: S.baseMode,
     userChoseBase: S.userChoseBase,
     source: S.cfg ? S.cfg.source : 'live',
-    hasPresentationStream: hasPresentationStream(),
+    metaKnown,
+    hasPresentationStream: hasPres,
   });
   S.baseMode = res.base;
   S.autoReplayNotice = res.notice;
@@ -111,7 +116,7 @@ function syncBaseModeResolution() {
     b.classList.toggle('active', b.dataset.base === S.baseMode);
   });
   const presTag = $('base-pres-tag');
-  if (S.cfg && S.cfg.source === 'replay' && !hasPresentationStream()) {
+  if (S.cfg && S.cfg.source === 'replay' && metaKnown && !hasPres) {
     presTag.textContent = '未录制'; presTag.className = 'mini-tag miss';
   } else {
     presTag.textContent = '非仪器'; presTag.className = 'mini-tag';
@@ -199,7 +204,7 @@ function renderControls() {
   document.querySelectorAll('#views button').forEach(b => {
     b.disabled = !presetsEnabled;
     b.classList.toggle('active', S.status && S.status.preset === b.dataset.preset);
-    b.title = !live ? '回放：本录制没有演示画面，不能切换视角'
+    b.title = !live ? '回放：已录制视角不可实时切换'
       : (S.baseMode !== 'presentation' ? '仅在演示渲染底图下可切换预设视角' : `切换演示相机至 ${b.textContent}（不影响仪器外参）`);
   });
   const rate = S.status ? S.status.requested_rate : undefined;
@@ -314,24 +319,33 @@ function getDecodedCloud(c) {
 function renderLayerPanel() {
   $('layer-panel').classList.toggle('collapsed', S.layerPanelCollapsed);
   const L = S.layers;
+  const dispCheck = displayConfigCheck();
+  const disp = dispCheck.ok ? dispCheck.display : null;
+  const dispMissing = S.cfg !== null && !dispCheck.ok;
   let onCount = 0;
   for (const k of ['lidar_scan', 'lidar_accum', 'fusion_bbox', 'alerts', 'sensor_fov', 'removed_bg']) {
-    if (L[k].on) onCount++;
-    const chk = $('chk-' + k); if (chk) chk.checked = L[k].on;
-    const card = document.querySelector(`[data-layer-card="${k}"]`); if (card) card.classList.toggle('active', L[k].on);
-    const sl = document.querySelector(`[data-opacity="${k}"]`); if (sl) sl.value = Math.round(L[k].opacity * 100);
+    const active = !dispMissing && L[k].on;
+    if (active) onCount++;
+    const chk = $('chk-' + k);
+    if (chk) { chk.checked = active; chk.disabled = dispMissing; }
+    const card = document.querySelector(`[data-layer-card="${k}"]`); if (card) card.classList.toggle('active', active);
+    const sl = document.querySelector(`[data-opacity="${k}"]`);
+    if (sl) { sl.value = Math.round(L[k].opacity * 100); sl.disabled = dispMissing; }
     const val = document.querySelector(`[data-opacity-val="${k}"]`); if (val) val.textContent = Math.round(L[k].opacity * 100) + '%';
   }
-  $('active-layer-count').textContent = `${onCount}/6`;
+  $('active-layer-count').textContent = dispMissing ? '配置缺失' : `${onCount}/6`;
 
   // Dynamic LiDAR stream toggles (no hardcoded sensor IDs)
   const ids = lidarStreamIds();
   const sideRow = $('lidar-side-row');
   const cm = L.lidar_scan.colorMode;
-  document.querySelectorAll('#lidar-color-mode button').forEach(b => b.classList.toggle('active', b.dataset.cmode === cm));
-  sideRow.hidden = cm !== 'device';
-  const curSig = ids.join(',');
-  if (sideRow.dataset.sig !== curSig) {
+  document.querySelectorAll('#lidar-color-mode button').forEach(b => {
+    b.classList.toggle('active', b.dataset.cmode === cm);
+    b.disabled = dispMissing;
+  });
+  sideRow.hidden = cm !== 'device' || !disp;
+  const curSig = disp ? ids.join(',') : '';
+  if (disp && sideRow.dataset.sig !== curSig) {
     sideRow.dataset.sig = curSig;
     sideRow.innerHTML = ids.map(id =>
       `<label><input type="checkbox" data-lidar-stream="${id}" ${L.lidar_scan.hiddenStreams[id] ? '' : 'checked'}>` +
@@ -345,20 +359,21 @@ function renderLayerPanel() {
     });
   }
 
-  // Range / Intensity colour ramp bar from config
+  // Range / Intensity colour ramp bar strictly from viewer.display config
   const ramp = $('lidar-ramp');
-  ramp.hidden = cm === 'device';
-  const rng = displayCfg().range_color_m;
-  if (cm === 'range') {
+  ramp.hidden = cm === 'device' || !disp;
+  if (disp && cm === 'range') {
+    const rng = disp.range_color_m;
     $('lidar-ramp-bar').className = 'ramp-bar';
     $('ramp-min').textContent = `${rng[0].toFixed(1)} m`;
     $('ramp-mid').textContent = '测距 Range';
     $('ramp-max').textContent = `${rng[1].toFixed(1)} m`;
-  } else if (cm === 'intensity') {
+  } else if (disp && cm === 'intensity') {
+    const irng = disp.intensity_color_range;
     $('lidar-ramp-bar').className = 'ramp-bar intensity';
-    $('ramp-min').textContent = '0.00';
+    $('ramp-min').textContent = irng[0].toFixed(2);
     $('ramp-mid').textContent = '强度 Intensity';
-    $('ramp-max').textContent = '0.50';
+    $('ramp-max').textContent = irng[1].toFixed(2);
   }
 
   // Status chips per layer
@@ -403,6 +418,8 @@ function renderFusionChrome() {
   // Decision #2: PiP auto-hides in Pure 3D base
   $('hud-pip').hidden = !FusionLogic.shouldShowPiP(S.baseMode);
 
+  const dispCheck = displayConfigCheck();
+  const disp = dispCheck.ok ? dispCheck.display : null;
   const now = Date.now() / 1000;
   const st = (S.status && S.status.state) || null;
   const hasCurFrame = Boolean(Acq.frameSrc(S));
@@ -414,7 +431,7 @@ function renderFusionChrome() {
     scans: S.scans,
     nowWall: now,
     staleAfterS: (S.cfg && S.cfg.stale_after_s) || 2.0,
-    alignWarnS: displayCfg().alignment_warn_s,
+    alignWarnS: disp ? disp.alignment_warn_s : undefined,
   });
 
   // Base provenance banner + empty/not-captured card
@@ -477,6 +494,12 @@ function renderFusionChrome() {
       alertEl.className = 'hud hud-stage-alert info';
       $('hud-stage-alert-text').textContent = S.autoReplayNotice;
     }
+  }
+
+  if (S.cfg !== null && !dispCheck.ok) {
+    alertEl.hidden = false;
+    alertEl.className = 'hud hud-stage-alert';
+    $('hud-stage-alert-text').textContent = dispCheck.error;
   }
 
   // Time-Alignment HUD
@@ -601,10 +624,10 @@ function renderStage() {
     drawPure3DGridAndPortal(ctx, camera, rect);
   }
 
-  if (camera) {
+  const disp = displayCfg();
+  if (camera && disp) {
     const project = (x, y, z) => Projection.projectToCanvas([x, y, z], camera, rect);
     const L = S.layers;
-    const disp = displayCfg();
 
     // 1. Removed background points (when enabled & available)
     if (L.removed_bg.on) {
@@ -622,9 +645,9 @@ function renderStage() {
       ctx.restore();
     }
 
-    // 2. Sensor FOV frusta (from config/sensors.yaml + scene_calibration.json)
+    // 2. Sensor FOV frusta (from config/sensors.yaml + scene_calibration.json or replay manifest)
     if (L.sensor_fov.on) {
-      drawConfiguredSensorFOVs(ctx, project, L.sensor_fov.opacity);
+      drawConfiguredSensorFOVs(ctx, project, L.sensor_fov.opacity, disp);
     }
 
     // 3. LiDAR Fused Accumulation (cart-frame voxels shifted into portal frame by fusion displacement)
@@ -649,6 +672,7 @@ function renderStage() {
     if (L.lidar_scan.on) {
       const cm = L.lidar_scan.colorMode;
       const rng = disp.range_color_m;
+      const irng = disp.intensity_color_range;
       ctx.save();
       ctx.globalAlpha = L.lidar_scan.opacity;
       for (const [stream, sc] of Object.entries(S.scans)) {
@@ -662,7 +686,7 @@ function renderStage() {
           const q = project(pts[3 * idx], pts[3 * idx + 1], pts[3 * idx + 2]);
           if (!q) continue;
           if (cm === 'range') ctx.fillStyle = Projection.colorByRange(rArr ? rArr[idx] : q[2], rng[0], rng[1]);
-          else if (cm === 'intensity') ctx.fillStyle = Projection.colorByIntensity(iArr ? iArr[idx] : 0.25, 0.0, 0.5);
+          else if (cm === 'intensity') ctx.fillStyle = Projection.colorByIntensity(iArr ? iArr[idx] : irng[0], irng[0], irng[1]);
           ctx.fillRect(q[0] - 1.3, q[1] - 1.3, 2.6, 2.6);
         }
       }
@@ -671,7 +695,7 @@ function renderStage() {
 
     // 5. Fusion Cart 3D Bounding Box (strictly from fusion estimate!)
     if (L.fusion_bbox.on && S.fusion && S.fusion.bbox_portal) {
-      drawFusionBBox(ctx, project, S.fusion.bbox_portal, L.fusion_bbox.opacity, disp.colors.fusion_bbox);
+      drawFusionBBox(ctx, project, S.fusion.bbox_portal, L.fusion_bbox.opacity, disp.colors.fusion_bbox, disp.fusion_bbox_fill_alpha);
     }
 
     // 6. Clickable Sensor Mount Nodes
@@ -736,8 +760,9 @@ function drawPure3DGridAndPortal(ctx, camera, rect) {
   ctx.restore();
 }
 
-function drawConfiguredSensorFOVs(ctx, project, opacity) {
+function drawConfiguredSensorFOVs(ctx, project, opacity, disp) {
   const insts = (S.cfg && S.cfg.instruments) || [];
+  const sf = disp.sensor_fov;
   ctx.save();
   for (const inst of insts) {
     const devMeta = S.meta && S.meta.devices && S.meta.devices[inst.id];
@@ -746,9 +771,9 @@ function drawConfiguredSensorFOVs(ctx, project, opacity) {
     if (!origin || !rpy) continue;
     const h = S.health && S.health.devices && S.health.devices[inst.id];
     const isNotCap = !h || h.state === 'not captured';
-    const hfov = inst.fov_deg ? Math.min(inst.fov_deg[0], 100) : 70;
-    const vfov = inst.fov_deg ? Math.min(inst.fov_deg[1], 75) : 55;
-    const depth = inst.type === 'rgb' ? 0.67 : 0.72;
+    const hfov = inst.fov_deg ? Math.min(inst.fov_deg[0], sf.max_hfov_deg) : sf.default_hfov_deg;
+    const vfov = inst.fov_deg ? Math.min(inst.fov_deg[1], sf.max_vfov_deg) : sf.default_vfov_deg;
+    const depth = inst.type === 'rgb' ? sf.rgb_depth_m : sf.side_depth_m;
     const corners = Projection.sensorFrustumCorners(origin, rpy, hfov, vfov, depth);
     const o = project(origin[0], origin[1], origin[2]);
     const ps = corners && corners.map(c => project(c[0], c[1], c[2]));
@@ -812,7 +837,7 @@ function drawSensorNodes(ctx, project) {
   ctx.restore();
 }
 
-function drawFusionBBox(ctx, project, bbox, opacity, color) {
+function drawFusionBBox(ctx, project, bbox, opacity, color, fillAlpha) {
   const [x0, y0, z0] = bbox.min, [x1, y1, z1] = bbox.max;
   const corners = [
     [x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0],
@@ -821,9 +846,10 @@ function drawFusionBBox(ctx, project, bbox, opacity, color) {
   const p = corners.map(c => project(c[0], c[1], c[2]));
   if (p.some(q => !q)) return;
 
+  const [cr, cg, cb] = Projection.hexToRgb(color);
   ctx.save();
   ctx.globalAlpha = opacity;
-  ctx.fillStyle = 'rgba(250, 204, 21, 0.07)';
+  ctx.fillStyle = `rgba(${cr}, ${cg}, ${cb}, ${fillAlpha})`;
   ctx.beginPath();
   ctx.moveTo(p[4][0], p[4][1]); ctx.lineTo(p[5][0], p[5][1]); ctx.lineTo(p[6][0], p[6][1]); ctx.lineTo(p[7][0], p[7][1]);
   ctx.closePath(); ctx.fill();
@@ -861,9 +887,9 @@ function drawFusionBBox(ctx, project, bbox, opacity, color) {
     const w2 = ctx.measureText(line2).width;
     const bw = Math.max(w1, w2) + 18, bh = 36;
     const bx = anchor[0] - bw / 2, by = anchor[1] - bh - 10;
-    ctx.strokeStyle = 'rgba(250, 204, 21, 0.75)'; ctx.lineWidth = 1.2;
+    ctx.strokeStyle = `rgba(${cr}, ${cg}, ${cb}, 0.75)`; ctx.lineWidth = 1.2;
     ctx.beginPath(); ctx.moveTo(anchor[0], anchor[1]); ctx.lineTo(anchor[0], by + bh); ctx.stroke();
-    ctx.fillStyle = 'rgba(11, 14, 19, 0.90)'; ctx.strokeStyle = 'rgba(250, 204, 21, 0.85)';
+    ctx.fillStyle = 'rgba(11, 14, 19, 0.90)'; ctx.strokeStyle = `rgba(${cr}, ${cg}, ${cb}, 0.85)`;
     roundRect(ctx, bx, by, bw, bh, 5); ctx.fill(); ctx.stroke();
     ctx.font = '700 11px "JetBrains Mono", Consolas, monospace'; ctx.fillStyle = color; ctx.fillText(line1, bx + 9, by + 15);
     ctx.font = '500 10px "JetBrains Mono", Consolas, monospace'; ctx.fillStyle = '#e2e8f0'; ctx.fillText(line2, bx + 9, by + 29);
@@ -878,8 +904,9 @@ function renderPiP() {
   if (S.page !== 'overview' || !FusionLogic.shouldShowPiP(S.baseMode)) return;
   pipPc.layers.clear();
   const c = S.cloud;
+  const disp = displayCfg();
   const emptyEl = $('pip-empty');
-  if (c && c.points && c.xyz_b64) {
+  if (disp && c && c.points && c.xyz_b64) {
     emptyEl.hidden = true;
     const dec = getDecodedCloud(c);
     const cols = new Uint8Array(dec.src.length * 3);
@@ -895,7 +922,7 @@ function renderPiP() {
       centered[i] = dec.xyz[i] - cx; centered[i + 1] = dec.xyz[i + 1]; centered[i + 2] = dec.xyz[i + 2];
     }
     pipPc.setLayer('cart', centered, [200, 200, 200], cols);
-    pipPc.setBBox(dims ? { min: [dims.min[0] - cx, dims.min[1], dims.min[2]], max: [dims.max[0] - cx, dims.max[1], dims.max[2]], color: displayCfg().colors.fusion_bbox } : null);
+    pipPc.setBBox(dims ? { min: [dims.min[0] - cx, dims.min[1], dims.min[2]], max: [dims.max[0] - cx, dims.max[1], dims.max[2]], color: disp.colors.fusion_bbox } : null);
     $('pip-voxels').textContent = `${c.points.toLocaleString()} 体素 · 截至 ${fmt(c.t_end, 2, ' s')}`;
     $('pip-legend').innerHTML = c.sources.map(s =>
       `<span style="display:inline-flex;align-items:center;gap:3px;margin-left:6px;"><span class="swatch circle" style="background:${hexForLidar(s)};width:7px;height:7px;"></span>${s.replace('lidar_', '')}</span>`
@@ -1019,10 +1046,13 @@ function buildDeviceDetailRows(id) {
     raw.push(['采集状态 Capture', '未采集 · not captured', ''], ['缺失策略', '不生成假数据、不插值', '']);
   }
 
+  const calibSrc = (inst && inst.calibration_source) || null;
+  const calibSrcLabel = calibSrc === 'manifest' ? '录制 manifest' : (calibSrc === 'not_recorded' ? '未记录 (回放)' : (calibSrc === 'config_baseline' ? '场景标定基线' : null));
   const origin = meta.origin || (inst && inst.origin);
   const rpy = meta.rpy_deg || (inst && inst.rpy_deg);
   const calib = [
     ['frame_id', meta.frame_id || (inst && inst.frame) || '—'],
+    ...(calibSrcLabel ? [['标定来源 Source', calibSrcLabel]] : []),
     ['原点 Origin [x,y,z] m', origin ? `[${origin.map(v => (+v).toFixed(4)).join(', ')}]` : '—'],
     ['姿态 RPY deg', rpy ? `[${rpy.map(v => (+v).toFixed(1) + '°').join(', ')}]` : '—'],
   ];
@@ -1065,7 +1095,7 @@ function renderInspector() {
   $('insp-body').innerHTML = `
     <div class="insp-hero">
       <div class="insp-hero-row">
-        <div class="insp-dev-id mono"><span class="swatch circle" style="background:${colorForDevice(id)};width:10px;height:10px;"></span>${id}</div>
+        <div class="insp-dev-id mono"><span class="swatch circle" style="background:${colorForDevice(id) || 'transparent'};width:10px;height:10px;"></span>${id}</div>
         <div style="display:flex;gap:5px;">
           <span class="status-chip ${h.instrument ? 'empty' : 'warn'}">${h.instrument ? '仪器' : '非仪器'}</span>
           <span class="status-chip ${badgeCls}">${h.state}</span>
@@ -1110,7 +1140,8 @@ function renderSensors() {
   if (isLidar) {
     const s = S.scans[id];
     devpc.layers.clear();
-    if (s && s.xyz_b64) devpc.setLayer(id, getDecodedScan(id, s).xyz, rgbForLidar(id));
+    const rgb = rgbForLidar(id);
+    if (s && s.xyz_b64 && rgb) devpc.setLayer(id, getDecodedScan(id, s).xyz, rgb);
     devpc.draw();
   }
   const { raw, timing, calib } = buildDeviceDetailRows(id);
@@ -1124,9 +1155,28 @@ $('btn-close-inspector').addEventListener('click', () => { S.inspectorOpen = fal
 $('btn-pip-reset').addEventListener('click', () => pipPc.resetCamera());
 $('planned-group').addEventListener('toggle', e => { S.plannedUserExpanded = e.target.open; });
 
+async function syncDisplayOptions() {
+  try {
+    await fetch('/api/display', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ removed_bg: Boolean(S.layers.removed_bg.on) }),
+    });
+  } catch (_) {
+    // Best-effort display hint; fusion itself is unaffected.
+  }
+}
+
 for (const k of ['lidar_scan', 'lidar_accum', 'fusion_bbox', 'alerts', 'sensor_fov', 'removed_bg']) {
   const chk = $('chk-' + k);
-  if (chk) chk.addEventListener('change', e => { FusionLogic.setLayerEnabled(S.layers, k, e.target.checked); renderLayerPanel(); renderStage(); });
+  if (chk) chk.addEventListener('change', e => {
+    FusionLogic.setLayerEnabled(S.layers, k, e.target.checked);
+    if (k === 'removed_bg') {
+      if (!S.layers.removed_bg.on) { S.removedBg = {}; S.decodedBg = {}; }
+      syncDisplayOptions();
+    }
+    renderLayerPanel(); renderStage();
+  });
   const sl = document.querySelector(`[data-opacity="${k}"]`);
   if (sl) sl.addEventListener('input', e => {
     FusionLogic.setLayerOpacity(S.layers, k, (+e.target.value) / 100);
@@ -1200,6 +1250,7 @@ function applySnapshot(s) {
   S.status = s.status; S.meta = s.meta; S.health = s.health; S.conn = s.sim_connected;
   S.fusion = s.fusion; S.cloud = s.fusion_cloud; S.scans = s.scans || {}; S.removedBg = s.removed_bg || {};
   if (s.frame && Acq.isCurrent(S, s.frame)) onFrame(s.frame); else syncImages();
+  if (S.layers.removed_bg.on) syncDisplayOptions();
   renderAll();
 }
 

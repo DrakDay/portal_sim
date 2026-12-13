@@ -12,7 +12,7 @@ import numpy as np
 
 from portal_core import LIDAR_DTYPE
 from portal_core.camera import (all_presentation_presets_calibration, camera_intrinsics, look_at_pose,
-                                presentation_camera_calibration, project_point)
+                                presentation_camera_calibration, project_point, rotmat_to_rpy_deg)
 from portal_core.config import ConfigError, load_config
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -83,6 +83,17 @@ class CameraCalibrationAndProjectionTests(unittest.TestCase):
         with self.assertRaises(KeyError):
             presentation_camera_calibration(pc, 'no_such_preset')
 
+    def test_rotmat_to_rpy_deg_round_trip_and_gimbal_lock(self):
+        from sim.geometry import rotmat_rpy_deg
+        for rpy in ([0.0, 0.0, -90.0], [0.0, 0.0, 90.0], [15.5, -22.25, 37.5], [-170.0, 40.0, -135.0],
+                    [0.0, 90.0, 0.0], [0.0, -90.0, 0.0], [10.0, 90.0, 25.0]):
+            R = rotmat_rpy_deg(*rpy)
+            got = rotmat_to_rpy_deg(R)
+            R_rebuilt = rotmat_rpy_deg(*got)
+            np.testing.assert_allclose(R_rebuilt, R, atol=1e-9)
+            if abs(rpy[1]) < 89.0:
+                np.testing.assert_allclose(got, rpy, atol=1e-9)
+
 
 class FusionOverlayDataTests(unittest.TestCase):
     def test_cart_bbox_portal_is_derived_from_fusion_estimate_only(self):
@@ -116,6 +127,10 @@ class FusionOverlayDataTests(unittest.TestCase):
         self.assertEqual(len(cc['instruments']), len(CFG.sensors.instances))
         self.assertIn('display', cc)
         self.assertEqual(cc['display']['alignment_warn_s'], CFG.viewer.display.alignment_warn_s)
+        self.assertEqual(cc['display']['intensity_color_range'], list(CFG.viewer.display.intensity_color_range))
+        self.assertEqual(cc['display']['fusion_bbox_fill_alpha'], CFG.viewer.display.fusion_bbox_fill_alpha)
+        self.assertEqual(cc['display']['sensor_fov']['rgb_depth_m'], CFG.viewer.display.sensor_fov.rgb_depth_m)
+        self.assertEqual(cc['display']['sensor_fov']['max_hfov_deg'], CFG.viewer.display.sensor_fov.max_hfov_deg)
         self.assertIn('preset_cameras', cc['presentation'])
         self.assertIn('portal', cc)
 
@@ -123,6 +138,184 @@ class FusionOverlayDataTests(unittest.TestCase):
             load_config(environ={}, overrides={'viewer': {'display': {'colors': {'fusion_bbox': 'yellow'}}}})
         with self.assertRaisesRegex(ConfigError, 'increasing'):
             load_config(environ={}, overrides={'viewer': {'display': {'range_color_m': [3.0, 1.0]}}})
+        with self.assertRaisesRegex(ConfigError, 'increasing'):
+            load_config(environ={}, overrides={'viewer': {'display': {'intensity_color_range': [0.5, 0.1]}}})
+        with self.assertRaisesRegex(ConfigError, 'fusion_bbox_fill_alpha'):
+            load_config(environ={}, overrides={'viewer': {'display': {'fusion_bbox_fill_alpha': 1.5}}})
+        with self.assertRaisesRegex(ConfigError, 'rgb_depth_m'):
+            load_config(environ={}, overrides={'viewer': {'display': {'sensor_fov': {'rgb_depth_m': -0.5}}}})
+
+    def test_fusion_worker_removed_bg_exception_still_emits_result(self):
+        from gateway.fusion_worker import FusionWorker
+
+        emitted = []
+        worker = FusionWorker(CFG.as_dict()['sensors']['lidar'], CFG.as_dict()['fusion'],
+                              dict(cart=dict(width_y=0.94, height=0.27), envelope=CFG.as_dict()['portal']['envelope']),
+                              background=object(), cloud_every_scans=10, cloud_max_points=100,
+                              max_background_points=100, want_removed_bg=lambda: True,
+                              on_result=lambda res, cloud, acq: emitted.append((res, cloud, acq)))
+        try:
+            class _StubFusion:
+                _source_index = {'lidar_left': 0}
+
+                def process(self, scan):
+                    return dict(stream=scan['stream'], t_start=1.0, t_end=1.1, points=100, foreground=42,
+                                v_scan=0.25, v_est=0.25, displacement=0.30, track_t=1.05,
+                                accumulated=50, proc_s=0.002, latency_s=0.003)
+
+                def cart_cloud(self):
+                    return np.array([[-0.3, -0.4, 0.0, 0.0], [0.3, 0.4, 0.25, 0.0]], dtype=np.float64)
+
+                def last_removed_background(self):
+                    raise RuntimeError('forced removed_bg display error')
+
+            worker.fusion = _StubFusion()
+            acq = dict(generation='g1', epoch=1)
+            worker.acq = acq
+            with self.assertLogs('gateway.fusion_worker', level='WARNING') as cm:
+                worker._process(dict(stream='lidar_left'), acq)
+            self.assertTrue(any('removed_bg display prep failed' in m for m in cm.output))
+            self.assertEqual(len(emitted), 1)
+            res, _cloud, got_acq = emitted[0]
+            self.assertEqual(got_acq, acq)
+            self.assertEqual(res['v_est'], 0.25)
+            self.assertEqual(res['foreground'], 42)
+            self.assertIsNotNone(res['bbox_portal'])
+            self.assertIsNone(res['removed_bg'])
+            self.assertEqual(worker.errors, 0)
+            self.assertGreaterEqual(res['proc_ms'], 2.0)
+        finally:
+            worker.close()
+
+    def test_fusion_worker_removed_bg_on_demand_and_requires_max_points(self):
+        from gateway.app import Gateway
+        from gateway.fusion_worker import FusionWorker
+
+        with self.assertRaisesRegex(ValueError, 'max_background_points'):
+            FusionWorker(CFG.as_dict()['sensors']['lidar'], CFG.as_dict()['fusion'],
+                         dict(cart=dict(width_y=0.94, height=0.27), envelope=CFG.as_dict()['portal']['envelope']),
+                         background=object(), cloud_every_scans=10, cloud_max_points=100,
+                         max_background_points=None, on_result=lambda *a: None)
+
+        requested = [False]
+        emitted = []
+        bg_calls = [0]
+        worker = FusionWorker(CFG.as_dict()['sensors']['lidar'], CFG.as_dict()['fusion'],
+                              dict(cart=dict(width_y=0.94, height=0.27), envelope=CFG.as_dict()['portal']['envelope']),
+                              background=object(), cloud_every_scans=10, cloud_max_points=100,
+                              max_background_points=100, want_removed_bg=lambda: requested[0],
+                              on_result=lambda res, cloud, acq: emitted.append(res))
+        try:
+            class _StubFusion:
+                _source_index = {'lidar_left': 0}
+
+                def process(self, scan):
+                    return dict(stream=scan['stream'], t_start=1.0, t_end=1.1, points=10, foreground=5,
+                                v_scan=0.2, v_est=0.2, displacement=0.1, track_t=1.05,
+                                accumulated=5, proc_s=0.001, latency_s=0.001)
+
+                def cart_cloud(self):
+                    return np.empty((0, 4), dtype=np.float64)
+
+                def last_removed_background(self):
+                    bg_calls[0] += 1
+                    return np.array([[0.0, 0.1, 0.2], [0.1, 0.2, 0.3]], dtype=np.float64)
+
+            worker.fusion = _StubFusion()
+            acq = dict(generation='g1', epoch=1)
+            worker.acq = acq
+            worker._process(dict(stream='lidar_left'), acq)
+            self.assertEqual(bg_calls[0], 0)
+            self.assertIsNone(emitted[-1]['removed_bg'])
+
+            requested[0] = True
+            worker._process(dict(stream='lidar_left'), acq)
+            self.assertEqual(bg_calls[0], 1)
+            self.assertEqual(emitted[-1]['removed_bg']['points'], 2)
+            self.assertEqual(emitted[-1]['removed_bg']['shown'], 2)
+        finally:
+            worker.close()
+
+        gw = Gateway('replay', viewer_cfg=CFG.viewer, presets={}, instruments=[])
+        code, body = gw.set_display_options({'removed_bg': True})
+        self.assertEqual((code, body['removed_bg']), (200, True))
+        self.assertTrue(gw.removed_bg_requested)
+        gw.state.last_removed_bg['lidar_left'] = {'points': 2}
+        code, body = gw.set_display_options({'removed_bg': False})
+        self.assertEqual((code, body['removed_bg']), (200, False))
+        self.assertEqual(gw.state.last_removed_bg, {})
+        code, _ = gw.set_display_options({'removed_bg': 'yes'})
+        self.assertEqual(code, 400)
+
+    def test_preprocessor_caches_removed_bg_from_single_pass(self):
+        from fusion.background import Background, voxel_keys
+        from fusion.preprocessing import ScanPreprocessor
+        from portal_core import LidarProfile
+
+        profiles = {'lidar_left': LidarProfile(channels=16, min_range_m=0.05, ring_elevation_deg=tuple(range(16)))}
+        transforms = {'lidar_left': np.eye(4)}
+        portal_cfg = dict(cart=dict(width_y=0.94, height=0.27), envelope=CFG.as_dict()['portal']['envelope'])
+        bg = Background(voxel_keys(np.array([[0.05, 0.25, 0.15]], dtype=np.float64), 0.1), voxel=0.1, source={})
+        pre = ScanPreprocessor(profiles, transforms, CFG.as_dict()['fusion']['lidar_online'], portal_cfg, bg)
+        pts = np.zeros(3, LIDAR_DTYPE)
+        # point 0: inside bg voxel (0,2,1) -> corridor & background; point 1: foreground inside corridor;
+        # point 2: outside corridor (x=5.0)
+        pts['x'] = [0.05, 0.35, 5.0]
+        pts['y'] = [0.25, 0.05, 0.0]
+        pts['z'] = [0.15, 0.25, 0.15]
+        pts['t'] = [1.0, 1.0, 1.0]
+        pts['intensity'] = [0.3, 0.3, 0.3]
+        pts['ring'] = [1, 1, 1]
+        fg, _t, n_sel = pre.process('lidar_left', pts)
+        self.assertEqual(n_sel, 3)
+        self.assertEqual(len(fg), 1)
+        np.testing.assert_allclose(fg[0], [0.35, 0.05, 0.25], atol=1e-6)
+        self.assertEqual(len(pre.last_removed_bg), 1)
+        np.testing.assert_allclose(pre.last_removed_bg[0], [0.05, 0.25, 0.15], atol=1e-6)
+
+    def test_replay_calibration_uses_manifest_not_working_tree(self):
+        from gateway.__main__ import build_client_config
+        from gateway.state import GatewayState
+        from sim.geometry import rotmat_rpy_deg
+
+        # Deliberately different pose from config/scene_calibration.json
+        alt_origin = [0.25, 1.15, 0.45]
+        alt_rpy = [12.0, -18.0, 35.0]
+        T = np.eye(4)
+        T[:3, :3] = rotmat_rpy_deg(*alt_rpy)
+        T[:3, 3] = alt_origin
+        manifest = {
+            'pass_id': 'pass_test_cal',
+            'devices': {
+                'lidar_left': {
+                    'kind': 'lidar',
+                    'scan_period_ns': 100_000_000,
+                    'hardware': {'channels': 16, 'rotation_hz': 10.0, 'min_range_m': 0.2},
+                },
+            },
+            'calibration': {
+                'lidar_left': {
+                    'frame_id': 'portal/lidar_left',
+                    'sensor_to_portal': T.tolist(),
+                },
+            },
+            'streams': {},
+        }
+        cc = build_client_config(CFG, source_kind='replay', bg_pass=None, replay_pass='pass_test_cal',
+                                 replay_manifest=manifest)
+        by_id = {i['id']: i for i in cc['instruments']}
+        np.testing.assert_allclose(by_id['lidar_left']['origin'], alt_origin, atol=1e-9)
+        np.testing.assert_allclose(by_id['lidar_left']['rpy_deg'], alt_rpy, atol=1e-9)
+        self.assertEqual(by_id['lidar_left']['calibration_source'], 'manifest')
+        self.assertIsNone(by_id['rgb_top']['origin'])
+        self.assertIsNone(by_id['rgb_top']['rpy_deg'])
+        self.assertEqual(by_id['rgb_top']['calibration_source'], 'not_recorded')
+
+        st = GatewayState('replay', cc['instruments'], viewer_cfg=CFG.viewer)
+        evts = st.on_meta(manifest, dict(generation='replay', epoch=1))
+        meta_evt = evts[0][1]
+        np.testing.assert_allclose(meta_evt['devices']['lidar_left']['origin'], alt_origin, atol=1e-9)
+        np.testing.assert_allclose(meta_evt['devices']['lidar_left']['rpy_deg'], alt_rpy, atol=1e-9)
 
 
 class ViewerProjectionJsTests(unittest.TestCase):
@@ -214,10 +407,10 @@ console.log(JSON.stringify({ ok, warn, stale, pausedStale, missFrame, missRgb, i
     def test_replay_base_auto_switch_and_pip_auto_hide(self):
         script = r"""
 const L = require(process.argv[1]);
-const replayAuto = L.resolveBaseMode({ currentBase: 'presentation', userChoseBase: false, source: 'replay', hasPresentationStream: false });
-const replayUserOverride = L.resolveBaseMode({ currentBase: 'presentation', userChoseBase: true, source: 'replay', hasPresentationStream: false });
-const replayWithPres = L.resolveBaseMode({ currentBase: 'presentation', userChoseBase: false, source: 'replay', hasPresentationStream: true });
-const liveMode = L.resolveBaseMode({ currentBase: 'presentation', userChoseBase: false, source: 'live', hasPresentationStream: false });
+const replayAuto = L.resolveBaseMode({ currentBase: 'presentation', userChoseBase: false, source: 'replay', metaKnown: true, hasPresentationStream: false });
+const replayUserOverride = L.resolveBaseMode({ currentBase: 'presentation', userChoseBase: true, source: 'replay', metaKnown: true, hasPresentationStream: false });
+const replayWithPres = L.resolveBaseMode({ currentBase: 'presentation', userChoseBase: false, source: 'replay', metaKnown: true, hasPresentationStream: true });
+const liveMode = L.resolveBaseMode({ currentBase: 'presentation', userChoseBase: false, source: 'live', metaKnown: true, hasPresentationStream: false });
 const pip = {
   presentation: L.shouldShowPiP('presentation'),
   rgb_top: L.shouldShowPiP('rgb_top'),
@@ -233,6 +426,53 @@ console.log(JSON.stringify({ replayAuto, replayUserOverride, replayWithPres, liv
         self.assertEqual((r['replayWithPres']['base'], r['replayWithPres']['notice']), ('presentation', None))
         self.assertEqual((r['liveMode']['base'], r['liveMode']['autoSwitched']), ('presentation', False))
         self.assertEqual(r['pip'], dict(presentation=True, rgb_top=True, pure3d=False))
+
+    def test_replay_base_before_meta_to_after_meta_sequence(self):
+        script = r"""
+const L = require(process.argv[1]);
+// Case A: replay recording WITHOUT presentation stream
+const aBefore = L.resolveBaseMode({ currentBase: 'presentation', userChoseBase: false, source: 'replay', metaKnown: false, hasPresentationStream: false });
+const aAfter = L.resolveBaseMode({ currentBase: aBefore.base, userChoseBase: false, source: 'replay', metaKnown: true, hasPresentationStream: false });
+
+// Case B: replay recording WITH presentation stream
+const bBefore = L.resolveBaseMode({ currentBase: 'presentation', userChoseBase: false, source: 'replay', metaKnown: false, hasPresentationStream: false });
+const bAfter = L.resolveBaseMode({ currentBase: bBefore.base, userChoseBase: false, source: 'replay', metaKnown: true, hasPresentationStream: true });
+
+// Case C: replay recording WITH presentation stream even if currentBase started as pure3d (no user choice)
+const cAfter = L.resolveBaseMode({ currentBase: 'pure3d', userChoseBase: false, source: 'replay', metaKnown: true, hasPresentationStream: true });
+
+console.log(JSON.stringify({ aBefore, aAfter, bBefore, bAfter, cAfter }));
+"""
+        r = run_node(script, str(ROOT / 'viewer' / 'fusion_logic.js'))
+        self.assertEqual((r['aBefore']['base'], r['aBefore']['autoSwitched'], r['aBefore']['notice']), ('presentation', False, None))
+        self.assertEqual((r['aAfter']['base'], r['aAfter']['autoSwitched']), ('pure3d', True))
+        self.assertIsNotNone(r['aAfter']['notice'])
+        self.assertEqual((r['bBefore']['base'], r['bBefore']['autoSwitched'], r['bBefore']['notice']), ('presentation', False, None))
+        self.assertEqual((r['bAfter']['base'], r['bAfter']['autoSwitched'], r['bAfter']['notice']), ('presentation', False, None))
+        self.assertEqual((r['cAfter']['base'], r['cAfter']['notice']), ('presentation', None))
+
+    def test_validate_display_config_fails_visibly_when_missing(self):
+        from gateway.__main__ import build_client_config
+        cc = build_client_config(CFG, source_kind='live', bg_pass=None, replay_pass=None)
+        script = r"""
+const L = require(process.argv[1]);
+const validCfg = JSON.parse(process.argv[2]);
+const okRes = L.validateDisplayConfig(validCfg);
+const noDisp = L.validateDisplayConfig({ source: 'live' });
+const partial = JSON.parse(JSON.stringify(validCfg));
+delete partial.display.intensity_color_range;
+delete partial.display.sensor_fov;
+const partialRes = L.validateDisplayConfig(partial);
+console.log(JSON.stringify({ okRes: okRes.ok, noDisp, partialRes }));
+"""
+        r = run_node(script, str(ROOT / 'viewer' / 'fusion_logic.js'), json.dumps(cc))
+        self.assertTrue(r['okRes'])
+        self.assertFalse(r['noDisp']['ok'])
+        self.assertIn('display', r['noDisp']['missing'])
+        self.assertTrue(r['noDisp']['error'])
+        self.assertFalse(r['partialRes']['ok'])
+        self.assertIn('display.intensity_color_range', r['partialRes']['missing'])
+        self.assertIn('display.sensor_fov', r['partialRes']['missing'])
 
     def test_layer_state_and_planned_group_collapse(self):
         script = r"""

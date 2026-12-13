@@ -33,6 +33,15 @@ display:
   alignment_warn_s: 0.15     # [CHOICE] 帧与最近扫描仿真时间偏移超过此值（秒）标示对齐警告
   max_background_points: 4000  # [CHOICE] 发给浏览器的“已去除背景点”图层抽稀上限（全分辨率用于融合）
   range_color_m: [0.2, 3.5]  # [CHOICE] 按距离着色色带范围（米，覆盖门架工作视野）
+  intensity_color_range: [0.0, 0.5]  # [CHOICE] 按强度着色色带范围（仿真占位强度范围）
+  fusion_bbox_fill_alpha: 0.07       # [CHOICE] 融合追踪框顶面半透明填充不透明度
+  sensor_fov:                # [CHOICE] 传感器视场图层绘制深度与广角截断上限（仅显示）
+    rgb_depth_m: 0.67
+    side_depth_m: 0.72
+    max_hfov_deg: 100.0
+    max_vfov_deg: 75.0
+    default_hfov_deg: 70.0
+    default_vfov_deg: 55.0
   colors:                    # [CHOICE] 色盲友好传感器调色板（Okabe-Ito 适配深色监控主题）
     lidar_palette: ['#38bdf8', '#fb923c', '#2dd4bf', '#c084fc']
     fusion_accum: '#2dd4bf'

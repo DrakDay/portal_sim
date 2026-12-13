@@ -72,7 +72,8 @@ def make_server(gateway, host: str, port: int, viewer_dir: Path, client_config: 
                 self._json(404, dict(error='not found'))
 
         def do_POST(self):
-            if self.path.split('?', 1)[0] != '/api/control':
+            route = self.path.split('?', 1)[0]
+            if route not in ('/api/control', '/api/display'):
                 self._json(404, dict(error='not found'))
                 return
             n = int(self.headers.get('Content-Length') or 0)
@@ -84,7 +85,7 @@ def make_server(gateway, host: str, port: int, viewer_dir: Path, client_config: 
             except ValueError:
                 self._json(400, dict(ok=False, error='invalid JSON'))
                 return
-            code, result = gateway.control(body)
+            code, result = gateway.control(body) if route == '/api/control' else gateway.set_display_options(body)
             self._json(code, result)
 
         def _events(self):

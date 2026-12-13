@@ -13,6 +13,7 @@ import time
 
 import numpy as np
 
+from portal_core.camera import rotmat_to_rpy_deg
 from portal_core.live_metrics import RateMeter, missing_periods
 
 LIVE, REPLAY = 'live', 'replay'
@@ -150,10 +151,14 @@ class GatewayState:
             cal = calibs.get(stream) or {}
             T = cal.get('sensor_to_portal')
             origin = cal.get('origin')
-            if origin is None and T is not None and len(T) >= 3:
-                origin = [float(T[0][3]), float(T[1][3]), float(T[2][3])]
+            rpy_deg = cal.get('rpy_deg')
+            if T is not None and len(T) >= 3:
+                if origin is None:
+                    origin = [float(T[0][3]), float(T[1][3]), float(T[2][3])]
+                if rpy_deg is None:
+                    rpy_deg = rotmat_to_rpy_deg(T)
             out[stream] = dict(kind=dev.get('kind'), frame_id=cal.get('frame_id'),
-                               origin=origin, rpy_deg=cal.get('rpy_deg'),
+                               origin=origin, rpy_deg=rpy_deg,
                                native_channels=dev.get('native_channels'), scan_period_ns=dev.get('scan_period_ns'),
                                revision=hw.get('revision'), channels=hw.get('channels'), rotation_hz=hw.get('rotation_hz'),
                                horizontal_resolution=hw.get('horizontal_resolution'), min_range_m=hw.get('min_range_m'))

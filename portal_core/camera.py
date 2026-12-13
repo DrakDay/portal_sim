@@ -89,6 +89,22 @@ def all_presentation_presets_calibration(pres_cfg: dict) -> dict[str, dict]:
     return {name: presentation_camera_calibration(pres_cfg, name, offset_x=0.0) for name in pres_cfg['presets']}
 
 
+def rotmat_to_rpy_deg(rot) -> list[float]:
+    """Recover ROS fixed-axis roll/pitch/yaw in degrees from a 3x3 rotation matrix R = Rz(y) Ry(p) Rx(r)."""
+    R = np.asarray(rot, dtype=np.float64)
+    if R.shape[0] < 3 or R.shape[1] < 3:
+        raise ValueError(f'rotmat_to_rpy_deg: expected at least 3x3 matrix, got {R.shape}')
+    sp = float(np.clip(-R[2, 0], -1.0, 1.0))
+    pitch = math.asin(sp)
+    if abs(math.cos(pitch)) > 1e-6:
+        roll = math.atan2(float(R[2, 1]), float(R[2, 2]))
+        yaw = math.atan2(float(R[1, 0]), float(R[0, 0]))
+    else:
+        roll = 0.0
+        yaw = math.atan2(float(-R[0, 1]), float(R[1, 1]))
+    return [math.degrees(roll), math.degrees(pitch), math.degrees(yaw)]
+
+
 def project_point(point_xyz, camera_calib: dict, *, min_depth_m: float = 0.05) -> tuple[float, float, float] | None:
     """Project a 3D portal-frame point to pixel coordinates (u, v, depth_m), or None if behind the camera."""
     intr = camera_calib['intrinsics']

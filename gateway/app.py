@@ -28,6 +28,7 @@ class Gateway:
         self.hub = BrowserHub(viewer_cfg.browser.queues)
         self.lock = threading.RLock()
         self.source = None
+        self.removed_bg_requested = False
         self.fusion = fusion_factory(self._on_fusion) if fusion_factory is not None and viewer_cfg.fusion.enabled else None
         self.counts = dict(scans=0, frames=0, status=0, meta=0, control=0)
         self._health_thread = threading.Thread(target=self._health_loop, daemon=True, name='health')
@@ -80,6 +81,16 @@ class Gateway:
             snap = self.state.snapshot()
             snap['gateway'] = self.stats()
             return snap, self.hub.connect()
+
+    def set_display_options(self, body: dict) -> tuple[int, dict]:
+        """Update display-only gateway preferences (never alters fusion computation)."""
+        if not isinstance(body, dict) or 'removed_bg' not in body or not isinstance(body['removed_bg'], bool):
+            return 400, dict(ok=False, error='expected {"removed_bg": bool}')
+        with self.lock:
+            self.removed_bg_requested = body['removed_bg']
+            if not self.removed_bg_requested:
+                self.state.last_removed_bg.clear()
+        return 200, dict(ok=True, removed_bg=self.removed_bg_requested)
 
     def control(self, body: dict) -> tuple[int, dict]:
         """Validate a browser command, forward it, return (HTTP status, ack). Replies only after the source confirms."""

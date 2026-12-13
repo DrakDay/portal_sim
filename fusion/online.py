@@ -59,9 +59,9 @@ class OnlineLidarFusion:
         self.results.append(result)
         return result
 
-    def removed_background(self, scan: dict) -> np.ndarray:
-        """Portal-frame points from one scan classified as static background (for display diagnostics only)."""
-        return self._preprocessor.removed_background(scan['stream'], scan['points'])
+    def last_removed_background(self) -> np.ndarray:
+        """Portal-frame corridor points removed by static background subtraction during the latest process() call."""
+        return self._preprocessor.last_removed_bg
 
     def cart_cloud(self, min_observations: int | None = None) -> np.ndarray:
         """Return the accumulated cart-frame cloud as (x, y, z, source index) rows."""
