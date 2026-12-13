@@ -246,6 +246,9 @@ class FusionOverlayDataTests(unittest.TestCase):
         self.assertEqual(gw.state.last_removed_bg, {})
         code, _ = gw.set_display_options({'removed_bg': 'yes'})
         self.assertEqual(code, 400)
+        code, body = gw.set_display_options({'removed_bg': True, 'unknown_field': 123})
+        self.assertEqual(code, 400)
+        self.assertIn('unknown', body['error'])
 
     def test_preprocessor_caches_removed_bg_from_single_pass(self):
         from fusion.background import Background, voxel_keys
@@ -307,15 +310,187 @@ class FusionOverlayDataTests(unittest.TestCase):
         np.testing.assert_allclose(by_id['lidar_left']['origin'], alt_origin, atol=1e-9)
         np.testing.assert_allclose(by_id['lidar_left']['rpy_deg'], alt_rpy, atol=1e-9)
         self.assertEqual(by_id['lidar_left']['calibration_source'], 'manifest')
+        self.assertIsNone(by_id['lidar_left']['fov_deg'])
         self.assertIsNone(by_id['rgb_top']['origin'])
         self.assertIsNone(by_id['rgb_top']['rpy_deg'])
         self.assertEqual(by_id['rgb_top']['calibration_source'], 'not_recorded')
+
+        # Replay LiDAR vertical FOV strictly from manifest elevation table (never working-tree vertical_fov_deg)
+        manifest_elev = json.loads(json.dumps(manifest))
+        manifest_elev['devices']['lidar_left']['emitter_elevation_deg_attr'] = [-20.0, 0.0, 20.0]
+        cc_elev = build_client_config(CFG, source_kind='replay', bg_pass=None, replay_pass='pass_test_cal',
+                                      replay_manifest=manifest_elev)
+        by_id_elev = {i['id']: i for i in cc_elev['instruments']}
+        self.assertEqual(by_id_elev['lidar_left']['fov_deg'], [360.0, 40.0])
 
         st = GatewayState('replay', cc['instruments'], viewer_cfg=CFG.viewer)
         evts = st.on_meta(manifest, dict(generation='replay', epoch=1))
         meta_evt = evts[0][1]
         np.testing.assert_allclose(meta_evt['devices']['lidar_left']['origin'], alt_origin, atol=1e-9)
         np.testing.assert_allclose(meta_evt['devices']['lidar_left']['rpy_deg'], alt_rpy, atol=1e-9)
+
+    def test_display_displacement_monotonic_under_alternating_sweep_times(self):
+        from gateway.fusion_worker import FusionWorker
+
+        emitted = []
+        worker = FusionWorker(CFG.as_dict()['sensors']['lidar'], CFG.as_dict()['fusion'],
+                              dict(cart=dict(width_y=0.94, height=0.27), envelope=CFG.as_dict()['portal']['envelope']),
+                              background=None, cloud_every_scans=10, cloud_max_points=100,
+                              on_result=lambda res, cloud, acq: emitted.append(res))
+        try:
+            class _AlternatingStub:
+                _source_index = {'lidar_left': 0, 'lidar_right': 1}
+
+                def process(self, scan):
+                    return scan['stub_result']
+
+                def cart_cloud(self):
+                    return np.array([[-0.38, -0.47, 0.0, 0.0], [0.38, 0.47, 0.27, 1.0]], dtype=np.float64)
+
+            worker.fusion = _AlternatingStub()
+            acq = dict(generation='g1', epoch=1)
+            worker.acq = acq
+
+            # Reproduce pass_0013 second-half pattern: lidar_left sweeps at t_start+89ms (+4.5mm bias),
+            # lidar_right sweeps the SAME [t_start, t_end] at t_start+9ms (-4.5mm bias) -> -29mm raw backward jumps.
+            v_true = 0.25
+            raw_disps = []
+            for w in range(6):
+                t_start = 6.0 + 0.1 * w
+                t_end = t_start + 0.1
+                for stream, offset_s, bias_m in (('lidar_left', 0.089, +0.0045), ('lidar_right', 0.009, -0.0045)):
+                    tt = t_start + offset_s
+                    raw_d = v_true * (tt - 1.0) + bias_m
+                    raw_disps.append(raw_d)
+                    worker._process(dict(stream=stream, stub_result=dict(
+                        stream=stream, t_start=t_start, t_end=t_end, points=100, foreground=50,
+                        v_scan=v_true, v_est=v_true, displacement=raw_d, track_t=tt,
+                        accumulated=100, proc_s=0.001, latency_s=0.001,
+                    )), acq)
+
+            raw_steps = np.diff(raw_disps)
+            self.assertLess(float(raw_steps.min()), -0.025)          # raw input genuinely reproduces A-B-A-B jump
+
+            disp_seq = [r['displacement'] for r in emitted]
+            bbox_cx_seq = [r['bbox_portal']['center'][0] for r in emitted]
+            self.assertGreaterEqual(float(np.diff(disp_seq).min()), 0.0)
+            self.assertGreaterEqual(float(np.diff(bbox_cx_seq).min()), 0.0)
+            # Net advance across 5 windows (0.5 s at 0.25 m/s = 0.125 m) matches true travel closely
+            self.assertAlmostEqual(disp_seq[-1] - disp_seq[0], 0.125, delta=0.006)
+            # Raw track_displacement and v_est are preserved untouched
+            np.testing.assert_allclose([r['track_displacement'] for r in emitted], raw_disps, atol=1e-12)
+            self.assertTrue(all(r['v_est'] == v_true for r in emitted))
+
+            # Reverse travel (-X) is also monotonic (non-increasing)
+            emitted.clear()
+            worker._window_t_end, worker._window_disps = None, {}
+            worker._last_display_disp, worker._travel_sign = None, None
+            v_neg = -0.25
+            for w in range(4):
+                t_start = 1.0 + 0.1 * w
+                t_end = t_start + 0.1
+                for stream, offset_s, bias_m in (('lidar_left', 0.089, -0.004), ('lidar_right', 0.009, +0.004)):
+                    tt = t_start + offset_s
+                    raw_d = v_neg * (tt - 1.0) + bias_m
+                    worker._process(dict(stream=stream, stub_result=dict(
+                        stream=stream, t_start=t_start, t_end=t_end, points=100, foreground=50,
+                        v_scan=v_neg, v_est=v_neg, displacement=raw_d, track_t=tt,
+                        accumulated=100, proc_s=0.001, latency_s=0.001,
+                    )), acq)
+            self.assertLessEqual(float(np.diff([r['displacement'] for r in emitted]).max()), 0.0)
+        finally:
+            worker.close()
+
+    def test_fusion_worker_preserves_bit_identical_online_fusion_estimates(self):
+        from fusion.online import OnlineLidarFusion
+        from gateway.fusion_worker import FusionWorker, cloud_dimensions
+
+        cdict = CFG.as_dict()
+        lidar_cfg = cdict['sensors']['lidar']
+        portal_cfg = dict(cart=dict(width_y=cdict['portal']['cart']['width_y'],
+                                    height=cdict['portal']['cart']['height']),
+                          envelope=cdict['portal']['envelope'])
+        elev = list(np.linspace(-44.5, 44.5, 64))
+        manifest = {
+            'pass_id': 'pass_synth_eq',
+            'devices': {
+                s: {'kind': 'lidar', 'scan_period_ns': 100_000_000, 'emitter_elevation_deg_attr': elev,
+                    'hardware': {'channels': 64, 'min_range_m': 0.0, 'rotation_hz': 10.0}}
+                for s in ('lidar_left', 'lidar_right')
+            },
+            'calibration': {
+                s: {'frame_id': f'portal/{s}', 'sensor_to_portal': np.eye(4).tolist()}
+                for s in ('lidar_left', 'lidar_right')
+            },
+        }
+        # Build deterministic moving rigid cart scans (0.8 m long x 0.6 m wide x 0.2 m high at v = 0.25 m/s)
+        rng = np.random.default_rng(7)
+        body = np.column_stack([rng.uniform(-0.4, 0.4, 240), rng.uniform(-0.3, 0.3, 240), rng.uniform(0.05, 0.25, 240)])
+        scans = []
+        for w in range(8):
+            t0 = 1.0 + 0.1 * w
+            for stream, offset_s in (('lidar_left', 0.085), ('lidar_right', 0.015)):
+                t_pts = t0 + offset_s + np.linspace(-0.005, 0.005, len(body))
+                pts = np.zeros(len(body), LIDAR_DTYPE)
+                pts['x'] = body[:, 0] + 0.25 * (t_pts - 1.0)
+                pts['y'] = body[:, 1]
+                pts['z'] = body[:, 2]
+                pts['t'] = t_pts
+                pts['ring'] = np.arange(len(body)) % 64
+                pts['intensity'] = 0.4
+                scans.append(dict(stream=stream, entry=dict(t_start=t0, t_end=t0 + 0.1), points=pts, published_wall=0.0))
+
+        direct = OnlineLidarFusion(manifest, lidar_cfg, cdict['fusion'], portal_cfg, None)
+        direct_results = [direct.process(sc) for sc in scans]
+        direct_dims = cloud_dimensions(direct.cart_cloud())
+
+        emitted = []
+        worker = FusionWorker(lidar_cfg, cdict['fusion'], portal_cfg, None, cloud_every_scans=10,
+                              cloud_max_points=5000, on_result=lambda res, cloud, acq: emitted.append(res))
+        try:
+            acq = dict(generation='g1', epoch=1)
+            worker.fusion = OnlineLidarFusion(manifest, lidar_cfg, cdict['fusion'], portal_cfg, None)
+            worker.acq = acq
+            for sc in scans:
+                worker._process(sc, acq)
+            worker_dims = cloud_dimensions(worker.fusion.cart_cloud())
+        finally:
+            worker.close()
+
+        self.assertEqual(len(emitted), len(direct_results))
+        for d_res, w_res in zip(direct_results, emitted):
+            self.assertEqual(w_res['v_est'], d_res['v_est'])
+            self.assertEqual(w_res['v_scan'], d_res['v_scan'])
+            self.assertEqual(w_res['foreground'], d_res['foreground'])
+            self.assertEqual(w_res['accumulated'], d_res['accumulated'])
+            self.assertEqual(w_res['track_displacement'], d_res['displacement'])
+            self.assertEqual(w_res['track_t'], d_res['track_t'])
+        self.assertEqual(worker_dims, direct_dims)
+
+    def test_browser_client_fusion_queue_keyed_globally_while_scans_stay_per_stream(self):
+        from gateway.hub import BrowserClient
+
+        client = BrowserClient(dict(scan=4, frame=2, fusion=16, status=8))
+        client.push('fusion', dict(stream='lidar_left', processed=10, displacement=1.20))
+        client.push('fusion', dict(stream='lidar_right', processed=11, displacement=1.22))
+        client.push('fusion', dict(stream='lidar_left', processed=12, displacement=1.25))
+        client.push('scan', dict(stream='lidar_left', t_start=6.0))
+        client.push('scan', dict(stream='lidar_right', t_start=6.0))
+        client.push('scan', dict(stream='lidar_left', t_start=6.1))
+
+        drained = []
+        while True:
+            item = client.get(0.001)
+            if item is None:
+                break
+            drained.append(item)
+
+        fusion_evts = [p for ev, p in drained if ev == 'fusion']
+        scan_evts = [p for ev, p in drained if ev == 'scan']
+        self.assertEqual(len(fusion_evts), 1)
+        self.assertEqual(fusion_evts[0]['processed'], 12)
+        self.assertEqual(len(scan_evts), 2)
+        self.assertEqual({p['stream']: p['t_start'] for p in scan_evts}, {'lidar_left': 6.1, 'lidar_right': 6.0})
 
 
 class ViewerProjectionJsTests(unittest.TestCase):

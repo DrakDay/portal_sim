@@ -71,9 +71,10 @@ def build_client_config(app_cfg, *, source_kind: str, bg_pass: str | None, repla
             frame_id = (mcal or {}).get('frame_id') or inst.frame
             fov_deg = None
             if inst.type == 'lidar' and mdev:
-                elev = mdev.get('emitter_elevation_deg_attr')
-                vfov = float(max(elev) - min(elev)) if elev else float(tcfg['vertical_fov_deg'])
-                fov_deg = [360.0, round(vfov, 1)]
+                raw_elev = mdev.get('emitter_elevation_deg_attr') or mdev.get('ring_elevation_deg') or []
+                elev = [float(v) for v in raw_elev if v is not None]
+                if len(elev) >= 2:
+                    fov_deg = [360.0, round(max(elev) - min(elev), 1)]
             nominal_hz = hw.get('rotation_hz')
             if nominal_hz is None and mdev.get('scan_period_ns'):
                 nominal_hz = 1e9 / float(mdev['scan_period_ns'])

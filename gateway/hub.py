@@ -18,9 +18,12 @@ class BrowserClient:
 
     def push(self, event: str, payload: dict) -> None:
         kind = 'fusion' if event == 'fusion_cloud' else event
-        # Previews are latest-wins per stream (scan, fusion result) or per event (frame, cloud, status): a slow browser
-        # skips intermediate samples but never loses the only pending sample of another stream.
-        key = (event, payload.get('stream')) if isinstance(payload, dict) else None
+        # Scans are latest-wins per stream so one busy stream never evicts another stream's only pending sample;
+        # fusion results are latest-wins overall ('fusion') so a slow browser never receives an older stream's pose out of order.
+        if event == 'scan':
+            key = (event, payload.get('stream')) if isinstance(payload, dict) else event
+        else:
+            key = event
         with self.cv:
             self.q.push(dict(type=kind if kind in self.q.limits else 'other', event=event), payload,
                         key=key if kind in self.q.limits else None)

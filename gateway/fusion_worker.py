@@ -63,6 +63,10 @@ class FusionWorker:
         self.processed = 0
         self.errors = 0
         self._last_dims: dict | None = None
+        self._window_t_end: float | None = None
+        self._window_disps: dict[str, float] = {}
+        self._last_display_disp: float | None = None
+        self._travel_sign: int | None = None
         self.budget_s = fusion_cfg['lidar_online']['latency_budget_s']
         self.thread = threading.Thread(target=self._run, daemon=True, name='fusion')
         self.thread.start()
@@ -85,6 +89,8 @@ class FusionWorker:
             try:
                 if kind == 'meta':
                     self.acq, self.processed, self._last_dims = acq, 0, None
+                    self._window_t_end, self._window_disps = None, {}
+                    self._last_display_disp, self._travel_sign = None, None
                     self.fusion = None
                     if data.get('pass_id') and data.get('devices'):
                         self.fusion = OnlineLidarFusion(data, self.lidar_cfg, self.fusion_cfg, self.portal_cfg, self.background)
@@ -94,10 +100,42 @@ class FusionWorker:
                 self.errors += 1
                 logger.exception('fusion failed on %s', kind)
 
+    def _display_displacement(self, stream: str, t_end: float, raw_disp: float | None,
+                              track_t: float | None, v_est: float | None) -> float | None:
+        """Display-only portal displacement projected to the common scan-window t_end and coalesced per window.
+
+        OnlineLidarFusion evaluates track_t at each sensor's foreground mean time, which alternates by ~80 ms between
+        opposite-yaw LiDARs in the same [t_start, t_end] window. Projecting to t_end and coalescing per window keeps
+        the rendered cloud and bbox monotonic without altering any fusion estimate (v_est, L/W/H, M1 metrics).
+        """
+        if raw_disp is None:
+            return None
+        if track_t is not None and v_est is not None:
+            s_end = float(raw_disp) + float(v_est) * (float(t_end) - float(track_t))
+        else:
+            s_end = float(raw_disp)
+        w_key = round(float(t_end), 6)
+        if self._window_t_end is None or w_key > self._window_t_end:
+            self._window_t_end = w_key
+            self._window_disps = {stream: s_end}
+        elif w_key == self._window_t_end:
+            self._window_disps[stream] = s_end
+        else:
+            return self._last_display_disp if self._last_display_disp is not None else s_end
+        s_win = float(np.mean(list(self._window_disps.values())))
+        if v_est is not None and abs(float(v_est)) > 1e-2:
+            self._travel_sign = 1 if float(v_est) >= 0 else -1
+        if self._last_display_disp is not None and self._travel_sign is not None:
+            s_win = max(s_win, self._last_display_disp) if self._travel_sign > 0 else min(s_win, self._last_display_disp)
+        self._last_display_disp = s_win
+        return s_win
+
     def _process(self, scan: dict, acq: dict) -> None:
         r = self.fusion.process(scan)
         t_extra0 = time.perf_counter()
         self.processed += 1
+        disp_display = self._display_displacement(r['stream'], r['t_end'], r.get('displacement'),
+                                                  r.get('track_t'), r['v_est'])
         cloud = None
         if self.processed % self.cloud_every == 0:
             c = self.fusion.cart_cloud()
@@ -110,7 +148,7 @@ class FusionWorker:
                          xyz_b64=encode_f32(sel[:, :3]) if len(sel) else '',
                          source_b64=encode_f32(sel[:, 3]) if len(sel) else '',
                          sources=list(self.fusion._source_index), dimensions=dims,
-                         displacement=r.get('displacement'), t_end=r['t_end'])
+                         displacement=disp_display, t_end=r['t_end'])
         elif self._last_dims is None and r['accumulated'] > 0:
             dims = cloud_dimensions(self.fusion.cart_cloud())
             if dims is not None:
@@ -128,13 +166,13 @@ class FusionWorker:
             except Exception:  # noqa: BLE001 - display diagnostic must never drop a fusion result
                 logger.warning('removed_bg display prep failed on %s; emitting fusion result without it', r['stream'], exc_info=True)
                 removed_bg = None
-        bbox = cart_bbox_portal(self._last_dims, r.get('displacement'), v_est=r['v_est'], v_scan=r['v_scan'], t=r['t_end'])
+        bbox = cart_bbox_portal(self._last_dims, disp_display, v_est=r['v_est'], v_scan=r['v_scan'], t=r['t_end'])
         extra_s = time.perf_counter() - t_extra0
         pub_wall = scan.get('published_wall')
         latency_ms = (time.time() - pub_wall) * 1e3 if pub_wall is not None else r['latency_s'] * 1e3
         result = dict(stream=r['stream'], t_start=r['t_start'], t_end=r['t_end'], points=r['points'],
                       foreground=r['foreground'], v_scan=r['v_scan'], v_est=r['v_est'],
-                      displacement=r.get('displacement'), track_t=r.get('track_t'),
+                      displacement=disp_display, track_displacement=r.get('displacement'), track_t=r.get('track_t'),
                       bbox_portal=bbox, alerts=[], removed_bg=removed_bg,
                       accumulated=r['accumulated'],
                       proc_ms=(r['proc_s'] + extra_s) * 1e3, latency_ms=latency_ms, budget_ms=self.budget_s * 1e3,

@@ -82,9 +82,16 @@ class Gateway:
             snap['gateway'] = self.stats()
             return snap, self.hub.connect()
 
+    ALLOWED_DISPLAY_KEYS = frozenset({'removed_bg'})
+
     def set_display_options(self, body: dict) -> tuple[int, dict]:
         """Update display-only gateway preferences (never alters fusion computation)."""
-        if not isinstance(body, dict) or 'removed_bg' not in body or not isinstance(body['removed_bg'], bool):
+        if not isinstance(body, dict):
+            return 400, dict(ok=False, error='expected JSON object {"removed_bg": bool}')
+        unknown = sorted(set(body) - self.ALLOWED_DISPLAY_KEYS)
+        if unknown:
+            return 400, dict(ok=False, error=f'unknown display option(s): {", ".join(unknown)}')
+        if 'removed_bg' not in body or not isinstance(body['removed_bg'], bool):
             return 400, dict(ok=False, error='expected {"removed_bg": bool}')
         with self.lock:
             self.removed_bg_requested = body['removed_bg']
