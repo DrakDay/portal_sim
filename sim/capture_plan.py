@@ -122,3 +122,29 @@ def drive_pass(plan: PassPlan, timeline, update: Callable[[], None], set_cart_x:
                 live_dropped = publisher.dropped
                 publisher.close()
     return PassRun(traj=traj, wall_s=wall1 - wall0, updates=plan.n_updates, live_dropped=live_dropped)
+
+
+# ---- live acquisition epochs (V1 live viewer, sim/live_session.py) ----------------------------------------------------
+# One simulator process runs several passes on one continuous timeline. The timeline is never stopped or rewound (the
+# RTX LiDAR clock does not follow a timeline reset); each pass is an acquisition epoch whose origin is the next scan
+# boundary after the start command. Scan and point times are rebased to that origin, so a live pass has the same
+# pass-relative time base as a standalone capture (origin 0).
+
+def epoch_origin_ns(timeline_s: float, period_ns: int) -> int:
+    """First scan boundary at or after the current timeline time (ns); scans before it belong to no pass."""
+    if period_ns <= 0:
+        raise ValueError('period_ns must be positive')
+    t_ns = round(timeline_s * 1e9)
+    return -(-t_ns // period_ns) * period_ns
+
+
+RAW_SCAN_TIME_KEYS = ('ts_ns', 'frame_start_ns', 'frame_end_ns')
+
+
+def rebase_scan(scan: dict, origin_ns: int) -> dict:
+    """In place: device times relative to the epoch origin; raw device clock values kept as raw_<key>."""
+    for key in RAW_SCAN_TIME_KEYS:
+        scan[f'raw_{key}'] = scan[key]
+        scan[key] = scan[key] - origin_ns
+    scan['delivered_timeline_s'] = scan['delivered_timeline_s'] - origin_ns * 1e-9
+    return scan

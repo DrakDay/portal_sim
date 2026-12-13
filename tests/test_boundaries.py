@@ -18,8 +18,11 @@ SCRIPT_ENTRYPOINTS = {'tools/validate_cart.py'}
 # Importable without Isaac Sim / pxr; checked by actually importing them.
 PURE_MODULES = ('sim.geometry', 'sim.usd_paths', 'sim.runtime', 'sim.asset_signatures', 'sim.lidar_settings',
                 'sim.room_proxy', 'sim.scene', 'sim.scene.context', 'sim.scene.placement',
-                'sim.scene.cart_sources', 'sim.capture_plan', 'sim.lidar_returns')
-GUARDED_ENTRYPOINTS = ('sim/scene.py', 'sim/capture.py', 'tools/audit_scene.py', 'tools/open_scene.py')
+                'sim.scene.cart_sources', 'sim.capture_plan', 'sim.lidar_returns',
+                'portal_core.live_control', 'portal_core.live_metrics',
+                'gateway', 'gateway.state', 'gateway.hub', 'gateway.app', 'gateway.server', 'gateway.sources',
+                'gateway.fusion_worker', 'gateway.__main__')
+GUARDED_ENTRYPOINTS = ('sim/scene.py', 'sim/capture.py', 'sim/live.py', 'tools/audit_scene.py', 'tools/open_scene.py')
 ISAAC_PREFIXES = ('isaacsim', 'omni', 'pxr', 'carb')
 # Module-level calls allowed in import-safe modules (pure constructors).
 PURE_CALLS = {'Path', 'frozenset', 'set', 'dict', 'tuple', 'list', 'compile', 'TypeVar'}
@@ -29,7 +32,9 @@ TRUTH_MODULE = 'portal_core.truth'
 # Observation side (PROJECT_STRUCTURE §1, ENGINEERING_STANDARDS §4): importing these must not load the truth module.
 OBSERVATION_MODULES = ('portal_core', 'portal_core.run_io', 'portal_core.live', 'portal_core.lidar', 'portal_core.config',
                        'fusion.lidar_merge', 'fusion.background', 'fusion.online', 'fusion.preprocessing', 'fusion.motion',
-                       'fusion.accumulation', 'tools.run_fusion')
+                       'fusion.accumulation', 'tools.run_fusion', 'portal_core.live_control', 'portal_core.live_metrics',
+                       'gateway.state', 'gateway.hub', 'gateway.app', 'gateway.server', 'gateway.sources',
+                       'gateway.fusion_worker', 'gateway.__main__')
 # Code allowed to import the truth module: the truth writer, capture-side labelling, evaluation, the allowlisted
 # diagnostic viewer.
 TRUTH_IMPORTERS = ('portal_core/writer.py', 'sim/', 'evaluation/', 'tools/pointcloud_view.py')
@@ -122,6 +127,30 @@ class TruthIsolationTests(unittest.TestCase):
         proc = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, cwd=ROOT, timeout=120)
         self.assertEqual(proc.returncode, 0, proc.stderr[-2000:])
         self.assertEqual(proc.stdout.strip().splitlines()[-1], 'False')
+
+
+class GatewayBoundaryTests(unittest.TestCase):
+    def test_gateway_and_viewer_never_name_truth_or_the_python_server(self):
+        """gateway/ reads observations only (ENGINEERING_STANDARDS §4); viewer/ talks only to the gateway."""
+        offenders = []
+        for p in sorted((ROOT / 'gateway').rglob('*.py')) + sorted((ROOT / 'viewer').rglob('*')):
+            if not p.is_file() or '__pycache__' in p.parts:
+                continue
+            text = p.read_text(encoding='utf-8')
+            for needle in ('truth/', 'labels.json', 'portal_core.truth', 'cart_trajectory', '8226', '0.0.0.0'):
+                if needle in text:
+                    offenders.append(f'{p.relative_to(ROOT).as_posix()}: {needle}')
+            if p.suffix == '.py':
+                mods = imported_modules(ast.parse(text), 'gateway')
+                offenders += [f'{p.name}: imports {m}' for m in mods if m.split('.')[0] in ISAAC_PREFIXES]
+        self.assertEqual(offenders, [])
+
+    def test_viewer_has_no_external_resources(self):
+        for p in sorted((ROOT / 'viewer').rglob('*')):
+            if p.is_file():
+                text = p.read_text(encoding='utf-8')
+                self.assertNotRegex(text, r'(src|href)=["\']https?://', p.name)
+                self.assertNotRegex(text, r'fetch\(["\']https?://', p.name)
 
 
 class SideEffectFreeImportTests(unittest.TestCase):

@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>Portal Sim · Viewer</title>
+<link rel="stylesheet" href="/viewer/style.css">
+</head>
+<body>
+<header id="header">
+  <span id="source-badge" class="badge">—</span>
+  <span class="title">Rail Cart Inspection Portal</span>
+  <nav>
+    <a href="#overview" data-page="overview">Overview</a>
+    <a href="#sensors" data-page="sensors">Sensors</a>
+  </nav>
+  <div class="hstats">
+    <div><label>Pass</label><span id="h-pass">—</span></div>
+    <div><label>Epoch</label><span id="h-epoch">—</span></div>
+    <div><label>状态 State</label><span id="h-state">—</span></div>
+    <div><label>仿真时间 Sim t</label><span id="h-simt">—</span></div>
+    <div title="实测：仿真时间增量 / 墙钟时间增量（滑动窗口）"><label>实测实时因子 RTF</label><span id="h-rtf">—</span></div>
+    <div><label>请求速率</label><span id="h-req">—</span></div>
+    <div><label>仿真连接</label><span id="h-conn">—</span></div>
+  </div>
+</header>
+
+<section id="controls">
+  <button data-cmd="start">▶ Start</button>
+  <button data-cmd="pause">⏸ Pause</button>
+  <button data-cmd="resume">⏵ Resume</button>
+  <button data-cmd="reset">⟲ Reset</button>
+  <label>速率 Speed <select id="speed"></select></label>
+  <span id="views"></span>
+  <span id="ack" class="ack">—</span>
+</section>
+
+<main>
+  <div id="page-overview" class="page">
+    <div class="grid2">
+      <div class="panel">
+        <h3>演示画面 Presentation <small>（Isaac Sim 实际渲染，不是仪器）</small></h3>
+        <div class="frame-wrap">
+          <img id="frame" alt="">
+          <div id="frame-missing" class="missing">无画面 · no frame</div>
+        </div>
+        <div class="kv" id="frame-info"></div>
+      </div>
+      <div class="panel">
+        <h3>点云 Point cloud <small id="pc-mode">live scans · portal frame</small></h3>
+        <canvas id="pc" width="720" height="405"></canvas>
+        <div class="row">
+          <label><input type="radio" name="pcmode" value="scans" checked> 当前扫描（两台 LiDAR）</label>
+          <label><input type="radio" name="pcmode" value="cart"> 融合累积（车体坐标）</label>
+          <span id="pc-legend"></span>
+        </div>
+        <div class="kv" id="pc-info"></div>
+      </div>
+    </div>
+    <div class="grid2">
+      <div class="panel">
+        <h3>融合 Fusion <small>fusion/online.py 双 LiDAR</small></h3>
+        <div class="kv" id="fusion"></div>
+      </div>
+      <div class="panel">
+        <h3>设备状态 Device health</h3>
+        <table id="health"><thead><tr><th>设备</th><th>状态</th><th>实测 Hz</th><th>标称 Hz</th><th>收到</th><th>缺失</th><th>数据龄 s</th><th>延迟 ms</th><th>最后仿真 t</th></tr></thead><tbody></tbody></table>
+        <div class="kv" id="gw"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="page-sensors" class="page" hidden>
+    <div class="panel">
+      <label>设备 Device <select id="dev-select"></select></label>
+      <span id="dev-badge" class="badge small"></span>
+    </div>
+    <div class="grid2">
+      <div class="panel">
+        <h3 id="dev-title">—</h3>
+        <canvas id="dev-pc" width="720" height="405"></canvas>
+        <div class="frame-wrap" id="dev-frame-wrap" hidden><img id="dev-frame" alt=""></div>
+        <div id="dev-missing" class="missing-block" hidden></div>
+      </div>
+      <div class="panel">
+        <h3>数据 Data <small>单位、时间戳、速率、丢失</small></h3>
+        <table id="dev-table"><tbody></tbody></table>
+      </div>
+    </div>
+  </div>
+</main>
+<script src="/viewer/pointcloud.js"></script>
+<script src="/viewer/app.js"></script>
+</body>
+</html>

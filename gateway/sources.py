@@ -1,0 +1,166 @@
+"""Message sources for the gateway: the live simulator, or a recorded pass replayed in the same message format.
+
+Both call on_message(msg) with dicts shaped like portal_core.live.LiveSource.iter_messages() and expose
+control(cmd, args) -> ack. The live source forwards control to the simulator and returns the simulator's own ack (the
+state change has happened). The replay source applies the same state machine to its own cursor.
+"""
+from __future__ import annotations
+
+import logging
+import threading
+import time
+
+from portal_core import Run
+from portal_core.live import LiveSource
+from portal_core.live_control import (IDLE, PASS_COMPLETE, RUNNING, CommandRejected, ControlClient, Pacer,
+                                      ack, next_state)
+from portal_core.live_metrics import RtfMeter
+
+logger = logging.getLogger(__name__)
+
+
+class LiveLink:
+    """Subscribes to the simulator's live channel and reconnects whenever the simulator restarts."""
+
+    def __init__(self, live_cfg, on_message, on_connection, *, ack_timeout_s: float):
+        self.cfg, self.on_message, self.on_connection = live_cfg, on_message, on_connection
+        self.ack_timeout_s = ack_timeout_s
+        self.control_client = ControlClient(live_cfg.host, live_cfg.control_port, connect_timeout_s=live_cfg.connect_attempt_timeout_s)
+        self.stopped = False
+        self.thread = threading.Thread(target=self._run, daemon=True, name='live-link')
+
+    def start(self):
+        self.thread.start()
+
+    def _run(self):
+        while not self.stopped:
+            try:
+                src = LiveSource(self.cfg.host, self.cfg.port, connect_timeout_s=self.cfg.connect_timeout_s, settings=self.cfg)
+            except OSError as exc:
+                self.on_connection(False, f'simulator live channel unavailable: {exc}')
+                time.sleep(self.cfg.connect_poll_s)
+                continue
+            self.on_connection(True, None)
+            self.on_message(dict(type='meta', meta=src.manifest, epoch=src.epoch, received_wall=time.time()))
+            reason = 'simulator closed the live channel'
+            try:
+                for msg in src.iter_messages():
+                    self.on_message(msg)
+            except (OSError, ValueError) as exc:
+                reason = f'live channel error: {exc}'
+            self.on_connection(False, reason)
+
+    def control(self, cmd: str, args: dict, request_id: str) -> dict:
+        return self.control_client.request(cmd, args, timeout_s=self.ack_timeout_s, request_id=request_id)
+
+    def close(self):
+        self.stopped = True
+        self.control_client.close()
+
+
+class ReplaySource:
+    """Replays runs/<pass_id>/ scans at a requested rate (sim s per wall s; None = as fast as possible).
+
+    Controls: start (from the beginning), pause, resume, reset (back to the beginning, new epoch), speed. 'view' is
+    rejected: the recorded pass has no presentation frames (M1 recordings), and replay never renders new ones.
+    """
+
+    def __init__(self, run: Run, on_message, *, rate: float | None, status_hz: float, rtf_window_s: float):
+        self.run, self.on_message = run, on_message
+        self.status_period = 1.0 / status_hz
+        self.pacer = Pacer(rate)
+        self.rtf = RtfMeter(rtf_window_s)
+        self.state, self.epoch = IDLE, 0
+        self.items = sorted((e['t_end'], s, e) for s in run.lidar_streams for e in run.scans(s))
+        self.cursor = 0
+        self.sim_t: float | None = None
+        self.lock = threading.Condition()
+        self.stopped = False
+        self.thread = threading.Thread(target=self._run, daemon=True, name='replay')
+
+    def start(self):
+        self._emit_meta()
+        self.thread.start()
+
+    def _emit_meta(self):
+        meta = dict(self.run.manifest)
+        streams = dict(meta.get('streams') or {})
+        meta['streams'] = streams
+        self.on_message(dict(type='meta', meta=meta, epoch=self.epoch, received_wall=time.time()))
+
+    def status(self) -> dict:
+        return dict(state=self.state, epoch=self.epoch, pass_id=self.run.pass_id, sim_t=self.sim_t,
+                    rtf_measured=self.rtf.value(), rtf_window_s=self.rtf.span_s(), requested_rate=self.pacer.rate,
+                    preset=None, progress=self.cursor / len(self.items) if self.items else None,
+                    pass_sim_s=self.items[-1][0] if self.items else None, wall=time.time(),
+                    presentation='not recorded in this pass')
+
+    def _emit_status(self):
+        self.on_message(dict(type='status', status=self.status(), received_wall=time.time(), published_wall=time.time()))
+
+    def control(self, cmd: str, args: dict, request_id: str) -> dict:
+        from portal_core.live_control import Command
+        command = Command(request_id, cmd, args)
+        with self.lock:
+            try:
+                if cmd == 'view':
+                    raise CommandRejected('replay has no recorded presentation frames for this pass; views cannot change')
+                new = next_state(self.state, cmd)
+                if cmd == 'start' or cmd == 'reset':
+                    self.epoch += 1
+                    self.cursor, self.sim_t = 0, None
+                    self._emit_meta()
+                if cmd == 'speed':
+                    self.pacer.set_rate(args['rate'])
+                if cmd in ('start', 'resume', 'speed'):
+                    self.pacer.reanchor()
+                self.rtf.reset()
+                self.state = new
+                self.lock.notify_all()
+                result = ack(command, ok=True, state=self.state, epoch=self.epoch, pass_id=self.run.pass_id,
+                             applied=dict(args))
+            except CommandRejected as exc:
+                result = ack(command, ok=False, state=self.state, epoch=self.epoch, pass_id=self.run.pass_id, error=str(exc))
+        self._emit_status()
+        return result
+
+    def _run(self):
+        last_status = 0.0
+        while not self.stopped:
+            with self.lock:
+                if self.state != RUNNING:
+                    self.lock.wait(self.status_period)
+                    item = None
+                else:
+                    item = self.items[self.cursor] if self.cursor < len(self.items) else None
+                    if item is None:
+                        self.state = next_state(self.state, PASS_COMPLETE)
+                    epoch = self.epoch
+            if item is not None:
+                t_end, stream, entry = item
+                delay = self.pacer.delay(t_end, time.perf_counter())
+                if delay > 0:
+                    with self.lock:
+                        self.lock.wait(delay)
+                        if self.state != RUNNING or self.epoch != epoch:
+                            continue
+                points = self.run.load_scan(stream, entry)
+                now = time.time()
+                with self.lock:
+                    if self.state != RUNNING or self.epoch != epoch:
+                        continue
+                    self.cursor += 1
+                    self.sim_t = t_end
+                    self.rtf.add(t_end, time.perf_counter())
+                self.on_message(dict(type='scan', stream=stream, entry=entry, points=points, received_wall=now,
+                                     published_wall=now))
+            if time.perf_counter() - last_status >= self.status_period or item is None:
+                last_status = time.perf_counter()
+                self._emit_status()
+
+    def close(self):
+        self.stopped = True
+        with self.lock:
+            self.lock.notify_all()
+        self.thread.join(2.0)
+

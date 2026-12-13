@@ -1,0 +1,29 @@
+# Live / replay Web Viewer (V1, 2026-12-12)：gateway/、viewer/ 与 sim/live_session.py 读取。
+# 端口与监听地址是机器相关的运行时键，在 runtime.yaml（runtime.live、runtime.gateway）。
+# 除注明“仿真”外，速率与时间窗均为墙钟秒。取值为 V1 初始选择（[CHOICE]），未经验收，可调。
+
+status_hz: 4                 # [CHOICE] 仿真进程发布状态（仿真时间、状态、实测实时因子）的频率
+rtf_window_s: 5.0            # [CHOICE] 实测实时因子 = 窗口内仿真时间增量 / 墙钟增量；暂停时清空窗口
+rate_window_s: 5.0           # [CHOICE] 每路实测速率（Hz）与丢帧统计的滑动窗口
+stale_after_s: 2.0           # [CHOICE] 某路数据超过此墙钟时长未更新即在界面标为“过期”
+control_ack_timeout_s: 60.0  # [CHOICE] 网关等待仿真确认控制命令的上限（重置时写出已采集的数据可能需数秒）
+
+browser:
+  max_points_per_scan: 8000  # [CHOICE] 每圈发给浏览器的点数上限（等间隔抽稀，仅显示用；融合与记录用全分辨率）
+  queues:                    # 每个浏览器连接的有界队列；慢的浏览器丢最旧消息并计数，不影响采集与融合
+    scan: 4
+    frame: 2
+    fusion: 16
+    status: 8
+  keepalive_s: 5.0           # SSE 心跳间隔
+
+speed:
+  # 请求的仿真速率（仿真秒 / 墙钟秒）。只限制上限：仿真比请求慢时以实测为准，界面同时显示请求值与实测值。
+  choices: [0.1, 0.25, 0.5, 1.0]
+  allow_unthrottled: true    # 允许“尽快”（不限速）
+
+fusion:
+  enabled: true              # 网关内运行在线双 LiDAR 融合（fusion/online.py，参数见 fusion.yaml）
+  background_pass: null      # 空轨对照 pass（runs_root 下的目录名），用于静态背景去除；null = 不去背景。命令行 --background 覆盖
+  cloud_every_scans: 10      # 每处理多少圈重新计算一次车体累积点云的尺寸与浏览器预览
+  cloud_max_points: 20000    # 发给浏览器的累积点云点数上限（显示用）

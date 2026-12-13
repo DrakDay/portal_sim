@@ -25,7 +25,7 @@ import yaml
 from .config_schema import (
     DEFAULT_RUNS_ROOT, ISAAC_PYTHON_SERVER_PORT, Bounds, CaptureConfig, CartModelConfig, CartValidationConfig,
     EvaluationConfig, FusionConfig, HitClassesConfig, SUPPORTED_MOUNTS, LabRoomConfig, MaterialName, PortalConfig, PresentationConfig,
-    RuntimeConfig, SceneConfig, SensorsConfig,
+    RuntimeConfig, SceneConfig, SensorsConfig, ViewerConfig,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -318,6 +318,7 @@ class Config:
     lab_room: LabRoomConfig
     presentation: PresentationConfig
     cart_validation: CartValidationConfig
+    viewer: ViewerConfig
     runtime: RuntimeConfig
     resources: ResourceRoots
     files: Mapping[str, Path]
@@ -380,7 +381,12 @@ def _validate(cfg: Config) -> None:
     _require(c.pass_.x_start < c.pass_.x_end, 'capture.pass.x_end', 'must exceed x_start')
     array = s.acoustic.array_geometry
     _require(s.acoustic.channels == array.rows * array.cols, 'sensors.acoustic.channels', 'must equal rows × cols')
-    _require(cfg.runtime.live.port != ISAAC_PYTHON_SERVER_PORT, 'runtime.live.port', 'reserved for Isaac python_server')
+    live, gw = cfg.runtime.live, cfg.runtime.gateway
+    for key, port in (('runtime.live.port', live.port), ('runtime.live.control_port', live.control_port),
+                      ('runtime.gateway.port', gw.port)):
+        _require(port != ISAAC_PYTHON_SERVER_PORT, key, 'reserved for Isaac python_server')
+    _require(len({live.port, live.control_port, gw.port}) == 3, 'runtime.live.control_port',
+             'live, control and gateway ports must differ')
     _require(lab.measured.gauge_center_to_center == p.rail.gauge, 'lab_room.measured.gauge_center_to_center',
              'does not match portal.rail.gauge used to derive cart_model.wheel.center_y')
     _require(p.portal.post_inner_y.right < -p.rail.gauge / 2 < p.rail.gauge / 2 < p.portal.post_inner_y.left,

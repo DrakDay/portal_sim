@@ -1,6 +1,6 @@
 # Rail Cart Inspection Portal | Viewer and Fusion Lab architecture
 
-Revision 5 · 2026-12-11 · Seven instruments, four modalities, file-backed acquisition and interactive analysis
+Revision 6 · 2026-12-12 (V1 live viewer) · Seven instruments, four modalities, file-backed acquisition and interactive analysis
 
 ## 1. Project contract
 
@@ -217,9 +217,29 @@ Open a pass, choose a source and inspect a cart crossing. Pause at a wheel, open
 ### Time and control behavior
 
 - **Replay.** Use a single float64 pass-relative cursor. Seek by index, step by a selected reference stream and freeze sample IDs on pause. Show the actual nearest time and offset for each channel. Reject out-of-tolerance samples and crossing run boundaries. Reset seeks to the beginning. Camera selection is limited to recorded viewpoints.
-- **Live.** Use actual Headless Isaac Sim frames. Acknowledge commands after worker state changes. Reset starts a new acquisition epoch with clean queues and a new origin. Never rewind a running LiDAR clock. Distinguish requested simulation speed from achieved sim seconds per wall second.
+- **Live.** Use actual Headless Isaac Sim frames. Acknowledge commands after worker state changes. Reset starts a new acquisition epoch with clean queues and a new origin. Never rewind a running LiDAR clock. Distinguish requested simulation speed from achieved sim seconds per wall second. *Implemented in V1 (2026-12-12), see "Live viewer (V1)" below.*
 - **Single Pass constraint.** Keep the stage fixed. Changing a presentation preset affects only its camera. Display each stream’s acquisition offset and age. Buffer delayed synthesis by timestamp and never pass replay off as live. Run comparisons from cached observations. A new physical scenario requires a new run ID.
 - **Failure behavior.** Show loading, warm-up, stale, disconnected, incomplete and unsupported states. Clear obsolete results after seeking, reset or changing input. Bound preview queues and drop old previews before starving acquisition. Count recording loss separately. A browser disconnect must not silently destroy the run.
+
+### Live viewer (V1, implemented 2026-12-12)
+
+User decision 2026-12-12: live comes first (new V1); replay follows. Slow motion is acceptable: the simulator runs slower than wall clock with the LiDAR re-cast, and the viewer shows sim time plus the real-time factor **measured at runtime** (sim-time delta / wall-time delta over `viewer.rtf_window_s`); no machine-specific rate is assumed anywhere.
+
+```mermaid
+flowchart LR
+    SIM[sim/live.py · one Isaac process, one stage] -->|live channel runtime.live.port: meta, scan, frame, status| GW[gateway/ · python -m gateway --live]
+    GW -->|control channel runtime.live.control_port: command, ack| SIM
+    GW --> FUS[fusion/online.py in the gateway]
+    GW -->|HTTP + SSE runtime.gateway.port| WEB[viewer/ · Overview, Sensors]
+    WEB -->|POST /api/control| GW
+```
+
+- **Simulator** (`sim/live.py` → `sim/live_session.py`). Loads the stage once and reuses the `CaptureSession` setup (sensors, 3DGS re-cast, body occluders). Each pass is an *acquisition epoch* on one continuous timeline: the timeline is paused, never stopped or rewound, between passes; the epoch origin is the first LiDAR scan boundary after the start command, and device times are rebased to it (`lidar_clock_origin_ns` in the manifest `time_base`, raw device times kept as `raw_*` in memory). Every pass writes `runs/<pass_id>/` like `sim/capture.py` (complete, or partial with `capture_diagnostics.end_reason = reset | shutdown`).
+- **Presentation stream.** The presentation camera (`config/presentation.yaml`, not an instrument) gets its own render product; a frame is taken every `round(updates_hz / presentation.live.rate_hz)` timeline updates (sim-time schedule, 15 frames per sim s at the 720p budget), JPEG-encoded off the simulation thread (`jpeg_quality`, bounded `encode_queue`, oldest dropped and counted) and published on the live channel. Frames are live only (not recorded in V1). While time stands (idle, paused, view change) a still frame is rendered with the timeline paused (`presentation.live.still_updates`); this produces no LiDAR scans (verified 2026-12-12).
+- **Live channel** (`portal_core/live.py`). Message kinds `meta` (allowlisted observation manifest per epoch, re-sent in stream order on every new epoch), `scan`, `frame`, `status`, `end`. One ordered queue per subscriber with a bound per droppable kind (`queue_scans`, `queue_frames`, `queue_status`): previews never evict scans; meta is never dropped.
+- **Control** (`portal_core/live_control.py`). JSON lines on a separate loopback port. States `idle → running ⇄ paused → completed`, `reset` from any state to `idle` (new epoch), `shutdown` (operator only; the gateway never forwards it). Commands `start, pause, resume, reset, speed, view`; `speed` caps the simulation at a requested rate from `viewer.speed.choices` (or unthrottled) and never speeds it up; `view` moves only the presentation camera. The simulator applies a command between updates and acknowledges it only after the state changed; the gateway replies to the browser only with that acknowledgement (400 invalid, 409 rejected by state, 503 simulator unavailable, 504 no acknowledgement within `viewer.control_ack_timeout_s`).
+- **Gateway** (`gateway/`, stdlib HTTP server, loopback only). Subscribes to the live channel (reconnecting), runs online fusion on every scan through an unbounded queue (fusion never loses a scan to a browser), and fans out to browsers over server-sent events with per-browser bounded queues (`viewer.browser.queues`). Scans for display are decimated to `viewer.browser.max_points_per_scan` and transformed to the portal frame with the recorded calibration; fusion and recording use full resolution. Device health per stream: measured rate (wall), nominal rate (per sim s), received, missing (sequence gaps: scan periods, frame numbers), age, transport latency, state (`ok`, `stale`, `no data`, source state while not running, `not captured` for configured instruments without capture code). Missing data is never filled from neighbours.
+- **Replay through the same format** (`python -m gateway --replay <pass>`): a recorded pass is replayed as `meta/scan/status` messages with the same state machine (start, pause, resume, reset, speed); `view` is rejected because M1 recordings contain no presentation frames. The badge says REPLAY.
 
 ## 8. Fusion Lab
 
@@ -272,6 +292,8 @@ Example saved comparison, with illustrative IDs only:
 
 The saved run must also resolve the exact sample IDs, tolerances, units and parameter values used. Preserve raw data. Keep evaluation-only labels out of the normal observation API. Distinguish display settings from computation parameters in the cache key.
 
+**Gateway API (V1, implemented).** `GET /` viewer; `GET /api/config` (instruments from `sensors.yaml instances`, presets, speed choices, source kind); `GET /api/snapshot` (current state for reconnecting browsers); `GET /api/events` (SSE: `snapshot, meta, status, health, scan, frame, fusion, fusion_cloud, ack, connection`; every event carries `source`, `epoch`, `pass_id`); `POST /api/control` `{cmd, args}`. Run discovery, time-indexed samples, comparison jobs and export remain planned.
+
 **Gateway responsibilities.** Expose run discovery, stream metadata, time-indexed samples, acknowledged controls, comparison jobs, job status and export. Use existing interfaces where possible. A local HTTP API with event streaming and binary media is a candidate. Send pass ID, acquisition epoch, request ID, sensor ID and sim time alongside each preview. Use bounded, cancellable jobs for expensive comparisons. Never expose the Isaac Sim Python execution port to the browser. The viewer must be able to replay a saved pass without an Isaac Sim installation.
 
 ## 10. Viewer acceptance checks
@@ -279,10 +301,10 @@ The saved run must also resolve the exact sample IDs, tolerances, units and para
 | Stage | Demonstration | Evidence to retain |
 |---|---|---|
 | V0 | Inventory stage, sensor registry, recorded streams, presets and missing capture code | Paths, config hashes and unsupported channels |
-| V1 | Replay a short pass, pause on a wheel, seek backward, step and switch pages. Try a missing frame | Same cursor and sample identities across pages, explicit gaps, no fabricated frames |
-| V2 | Compare a single LiDAR with both, hide a layer, change inputs and reopen the saved experiment | Layer toggle preserves numerical output. Input change recomputes. Reload resolves the same sample set and metrics within documented tolerance |
+| V1 Live (user decision 2026-12-12: live before replay; **implemented 2026-12-12**) | Drive a pass from the browser: start, pause, resume, reset, speed, switch view (also while paused). Disconnect and reconnect the browser mid-pass | Acknowledged state changes, live presentation frames, live point clouds and fusion speed/dimensions, per-device health with explicit missing/not-captured states, LIVE vs REPLAY badge, sim time and measured real-time factor, presentation fps, end-to-end latency, drops, VRAM; no lost scans across a browser reconnect |
+| V2 Replay + Fusion Lab | Replay a short pass, pause on a wheel, seek backward, step and switch pages. Try a missing frame. Compare a single LiDAR with both, hide a layer, change inputs and reopen the saved experiment | Same cursor and sample identities across pages, explicit gaps, no fabricated frames. Layer toggle preserves numerical output. Input change recomputes. Reload resolves the same sample set and metrics within documented tolerance |
 | V3 | Inspect RGB, thermal and acoustic evidence on the same estimated component. Disable one input. Review track and geometry | Linked observations, units, uncertainty, unavailable states, no unsupported evidence in exported alerts |
-| V4 | Run headless controls, reset and reconnect. Repeat a seeded clock or dropout experiment | New run isolation, measured capture and preview rates, GPU usage, before/after errors, replay reproducibility and explicit limits on live modes |
+| V4 | Repeat a seeded clock or dropout experiment; benchmark full sensor load with live control (basic controls, reset and reconnect are V1) | New run isolation, measured capture and preview rates, GPU usage, before/after errors, replay reproducibility and explicit limits on live modes |
 
 Treat numerical thresholds as configurable until accepted. Test an empty pass, a clean cart, a known single defect and conflicting observations. Report precision, recall, F1, localization error, coverage, dropped samples and processing latency where meaningful. Rendering performance and algorithm accuracy are separate outcomes.
 

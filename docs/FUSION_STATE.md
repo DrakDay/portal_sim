@@ -55,12 +55,13 @@ RGB lens and distortion calibration, final acoustic array geometry, OS0 scan pro
 
 ## Viewer and Fusion Lab delivery status
 
-All items below are pending. See docs/SENSOR_FUSION.md sections 7–10 for the contract. M stages describe sensing progress and V stages describe the user interface. Record both independently.
+V1 (live first, user decision 2026-12-12) is implemented on branch `feat/v1-live-viewer` (see the 2026-12-12 V1 session-log entry); all other items are pending. See docs/SENSOR_FUSION.md sections 7–10 for the contract. M stages describe sensing progress and V stages describe the user interface. Record both independently.
 
 | Stage | Pending proof |
 |---|---|
 | V0 · Inventory | Inspect M0 assets, available runs, timestamps, web code and rendering environment. Identify missing sources |
-| V1 · Overview and Sensors | Open one recorded pass, show actual presentation frames and per-device health, seek, pause, step and report missing channels |
+| V1 · Live Overview and Sensors | **Done 2026-12-12 (branch `feat/v1-live-viewer`, not merged).** Browser-driven Isaac passes; live presentation frames, point clouds, fusion, device health, measured RTF; reconnect without lost scans. Open: dark presentation render (pre-existing), presentation frames not recorded |
+| V2a · Replay | Open one recorded pass, show recorded presentation frames and per-device health, seek, pause, step and report missing channels (V1 replays LiDAR scans in the live format without seek/step) |
 | V2 · Fusion Lab | Use M1 scans to compare left-only, right-only and merged clouds at a shared time. Save and rerun a comparison |
 | V3 · Multi-modal analysis | Verify RGB, thermal, acoustic overlays and component evidence on M2–M4 data. Exercise reconstruction, tracking, calibration and alert drill-down |
 | V4 · Live and Experiments | Verify headless controls, reconnection, reset isolation, real vs replay badges and reproducible M5 experiments. Measure one active presentation preset and full sensor load |
@@ -93,6 +94,21 @@ Copy this block for the next development session. Use actual evidence and leave 
 - Pending checks, blockers and one next action
 
 ## Session log
+
+- 2026-12-12 — **V1 live viewer（live 先行，用户决定）**。分支 `feat/v1-live-viewer`（基于本地 `main` `196dbfc`），仅本地提交，未合并、未推送。
+  - **新增 / 修改**：`sim/live.py`（入口，无导入副作用）、`sim/live_session.py`（一个 Isaac 进程、一次加载 stage，多次过车 = 同一连续时间轴上的采集 epoch；复用 `CaptureSession` 的传感器、3DGS 重投射与机身遮挡；演示相机独立 render product，每 `updates_hz / presentation.live.rate_hz` 次更新取一帧，后台线程 JPEG 编码后发到 live 通道；控制命令在两次更新之间执行，状态真正改变后才确认）；`sim/capture_plan.py`（`epoch_origin_ns`、`rebase_scan`）；`portal_core/live.py`（消息类型 meta / scan / frame / status，每个订阅者按类型分别限长，预览永不挤掉扫描，meta 不丢）；`portal_core/live_control.py`（状态机 idle → running ⇄ paused → completed，reset → idle 新 epoch，shutdown 仅运维；命令校验、回环控制通道、限速 Pacer）；`portal_core/live_metrics.py`（实测实时因子 = 仿真时间增量 / 墙钟增量、速率、缺口计数）；`gateway/`（`python -m gateway --live | --replay <pass>`，标准库 HTTP + SSE，只绑 127.0.0.1；网关内运行 `fusion/online.py`，扫描队列不限长；每个浏览器有界队列；设备健康；回放复用同一消息格式与状态机）；`viewer/`（Overview、Sensors，无外部依赖）；`config/viewer.yaml`（新配置节）、`config/presentation.yaml` `live`、`runtime.live.queue_frames / queue_status / control_port`、`runtime.gateway`（端口不得为 8226、互不相同，配置层强制）；测试 `tests/test_live_viewer.py`（31 个），`tests/test_boundaries.py`（网关 / 查看器边界：无真值路径、无 8226、无 Isaac 导入、无外部资源；纯模块与入口无副作用导入），`tests/test_config_layer.py`（schema 消费检查覆盖 `gateway/`）。
+  - **单测**：`& "$env:ISAAC_SIM_DIR\python.bat" -m unittest discover -s tests` → **110/110 OK**（原 79 + 新 31，均不需 Isaac）。
+  - **Isaac 实测**（本机 RTX 5080，Isaac Sim 6.2；场景以只读方式打开共享 `E:/work/portal_sim/assets/portal_scene.usd`（`--scene`），`PORTAL_SIM_LAB_ASSETS_ROOT` / `SOURCE_SCAN_ROOT` 指向共享资产，`PORTAL_SIM_RUNS_ROOT` = 共享 runs（只读，背景用空轨 `pass_0004`，A9 之前录制），`PORTAL_SIM_OUTPUT_ROOT` = 工作树 `wip/data/out`）。命令：`sim\live.py --scene <共享场景>`，`python -m gateway --live --background pass_0004`，浏览器（Orchestrator 浏览器面板）打开 `http://127.0.0.1:8780/` 驱动。
+    - 探查（2026-12-12）：演示相机 annotator 与 LiDAR writer 共存，720p 每次更新约 14 ms；`timeline.pause()` 后 `app.update()` 能渲染新视角且不产生 LiDAR 扫描；空闲不更新时 LiDAR 时钟连续；关闭 render product 更新不可靠，未采用。
+    - **pass_0009**（浏览器 start，完整过车，过车中途浏览器断开 6 s 后重连）：每侧 **67/67** 圈（与独立采集相同），时间单调；网关收到 134 圈、融合处理 134 圈、缺口 0、积压最大 0、各级丢弃 0（live 通道、编码队列、浏览器队列）；演示帧 117 渲染 / 117 编码 / 117 到达网关，序号缺口 0。浏览器连接 3 次、断开 2 次，采集与融合不受影响。
+    - **pass_0010**（start → 运行中切换视角 → pause → 暂停时切换视角（渲染静帧，同一仿真时间 3.017 s）→ resume → speed ≤0.1× → 不限速 → 运行中 reset）：所有命令均在仿真确认后返回（view 84 ms、speed 292 ms、start 48 ms；reset 11.7 s，因为要先写出已采集的 64 + 64 圈全分辨率数据）；reset 写出部分 pass（`end_reason: reset`，每侧 64 圈，时间单调），新 epoch 清空界面与融合。
+    - **实测**（监控 0.5 s 采样）：实时因子（不限速）中位 0.19–0.20×（单 pass 窗口值 0.09–0.28；manifest 中按有效墙钟 0.206 / 0.241）；请求 ≤0.1× 时实测 0.102×；演示帧墙钟 fps 中位 3.1–3.3（= 15 帧/仿真秒 × 实测实时因子，随机器而变，不写死）；端到端延迟（Isaac 渲染 → 浏览器显示）p50 13–15 ms、p95 35–63 ms；扫描 发布 → 网关 中位 6.5–8 ms、最大 19.5 ms；融合每圈 17–34 ms（预算 100 ms），发布 → 融合完成 ≤ 47 ms；JPEG 1280×720 q80 约 45–97 KB、编码 7–15 ms；显存（整机 nvidia-smi）启动前 2488 MiB，运行峰值 6105 MiB（≈ +3.6 GB）。融合速度 0.248–0.252 m/s（计划 0.25），过车中尺寸 0.75–0.77 × 0.946 × 0.27–0.28 m。
+    - 无头复测（`wip/explore/drive_live.py`，修改 manifest 计数后）：pass_0011 完整 67/67，pass_0012 reset 3/3，每 pass 帧计数正确；`shutdown` 后进程退出，无残留 Isaac / kit 进程。共享 `runs/`、`assets/` 无任何文件改动（按修改时间核对 0 个）。
+    - 回放：`python -m gateway --replay pass_0005 --background pass_0004 --rate 1.0` → 134/134 圈、融合 134、实测 0.997–0.998×，演示画面显示“本 pass 未录制”。
+  - **截图**：会话产物目录 `screenshots/`（10 张：回放、运行、重连后、完成后融合点云、Sensors、轨旁运行、暂停、暂停切换视角、≤0.1×、reset 后空闲）。01 号截图拍于修复“画面已到但仍显示 no frame 遮罩”（CSS `[hidden]` 被 `display:flex` 覆盖）之前。
+  - **未验证 / 遗留**：(1) 演示画面很暗且近乎灰度（与上方遗留问题“场景预览变暗”相同，2026-12-11 23:42 加入代理背板后出现，未查因），画面是真实渲染，未做处理；(2) 演示帧只在 live 中发布，不写入 runs（V2a 需要录制演示帧）；(3) 帧取自 annotator 在该次更新后的数据，帧与仿真时间的精确对应（是否滞后一帧）未验证；(4) 融合尺寸为累积体素外包范围，过车结束后速度估计趋零，长度被拉长（pass_0009 结束时 2.45 m），属融合算法行为，未改；(5) reset 的确认要等部分 pass 写完（约 12 s）；(6) 只在本机测量，其他机器的实时因子与 fps 会不同（界面显示实测值）；(7) RGB、热像、声学五路仪器无采集代码，界面显示 not captured；(8) 回放无 seek / step。
+  - **下一步**：编排会话审查本分支后决定是否合并；之后 V2a 在采集中录制演示帧（`runs/<pass>/presentation/<preset>/`）并实现回放 seek / step。
+
 
 - 2026-12-12 — **重构合入 main，删除 P0 安全网**（用户批准，仅本地，未推送）。`main` 由 `69f8385` 快进到 `b3325b9`（`refactor/p0-safety-net`，无合并提交，工作树切到 `main`，文件不变）；其他分支与工作树未动。
   - **删除内容**（从未被跟踪，均在 `.git/info/exclude` 的 P0 段中，共 61 个文件、5 895 308 字节）：`tests/fixtures/`（`m1_small` 回放片段与 golden `expected.json`、`make_m1_fixture.py`，56 个文件）、`tests/baselines/`（`metrics_pre_refactor.json`、`scene_snapshot.json`）、`tests/test_m1_regression.py`、`tests/test_pure_functions.py`、`tools/scene_snapshot.py`，以及这两个测试模块的 `__pycache__` 编译缓存和 `.git/info/exclude` 中的 P0 段。没有被跟踪的代码依赖它们（`tests/test_config_layer.py` 的 `LEGACY_HARNESS` 只是跳过名单，文件不存在时无影响）。

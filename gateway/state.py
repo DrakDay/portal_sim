@@ -1,0 +1,209 @@
+"""Gateway core (pure, no sockets, no Isaac): turns live-channel messages into browser events and device health.
+
+The same message format arrives from the simulator (live) and from a recorded pass (replay). Every event carries the
+source ('live' or 'replay'), the acquisition epoch and the pass ID. Missing data stays missing: health reports gaps,
+drops, age and state, never a neighbouring sample in place of a missing one.
+"""
+from __future__ import annotations
+
+import base64
+import time
+
+import numpy as np
+
+from portal_core.live_metrics import RateMeter, missing_periods
+
+LIVE, REPLAY = 'live', 'replay'
+
+
+def encode_f32(array: np.ndarray) -> str:
+    return base64.b64encode(np.ascontiguousarray(array, dtype='<f4').tobytes()).decode()
+
+
+def downsample_stride(n: int, max_points: int) -> int:
+    return max(1, -(-n // max_points))
+
+
+def scan_preview(points: np.ndarray, sensor_to_portal: np.ndarray | None, max_points: int) -> dict:
+    """Display copy of one scan: every k-th point (k from the budget) in the portal frame (sensor frame if no
+    calibration), plus full-resolution statistics."""
+    n = int(len(points))
+    k = downsample_stride(n, max_points)
+    sel = points[::k]
+    xyz = np.stack([sel['x'], sel['y'], sel['z']], axis=1).astype(np.float64)
+    frame = 'sensor'
+    if sensor_to_portal is not None:
+        T = np.asarray(sensor_to_portal, float)
+        xyz = xyz @ T[:3, :3].T + T[:3, 3]
+        frame = 'portal'
+    r = np.sqrt(points['x'].astype(float) ** 2 + points['y'] ** 2 + points['z'] ** 2) if n else np.zeros(0)
+    return dict(points=n, shown=int(len(sel)), stride=k, frame=frame, xyz_b64=encode_f32(xyz),
+                range_m=[float(r.min()), float(r.max())] if n else None,
+                rings=int(len(np.unique(points['ring']))) if n else 0,
+                intensity=[float(points['intensity'].min()), float(points['intensity'].max())] if n else None)
+
+
+class DeviceHealth:
+    """Per-stream counters and measured rates for the current epoch."""
+
+    def __init__(self, stream: str, kind: str, rate_window_s: float, *, nominal_period_s: float | None = None,
+                 instrument: bool = True):
+        self.stream, self.kind, self.instrument = stream, kind, instrument
+        self.nominal_period_s = nominal_period_s
+        self.rate = RateMeter(rate_window_s)
+        self.received = 0
+        self.missing = 0                    # gaps in the sequence (scan periods or frame numbers) on the live chain
+        self.last_t: float | None = None    # sim time of the last sample
+        self.last_seq: int | None = None
+        self.last_wall: float | None = None
+        self.latency_s: float | None = None
+        self.extra: dict = {}
+
+    def sample(self, *, sim_t: float | None, wall: float, latency_s: float | None, seq: int | None = None) -> None:
+        if self.kind == 'lidar' and sim_t is not None:
+            self.missing += missing_periods(self.last_t, sim_t, self.nominal_period_s or 0.0)
+        if seq is not None and self.last_seq is not None and seq > self.last_seq + 1:
+            self.missing += seq - self.last_seq - 1
+        self.received += 1
+        self.last_t, self.last_wall, self.latency_s = sim_t, wall, latency_s
+        if seq is not None:
+            self.last_seq = seq
+        self.rate.tick(wall)
+
+    def summary(self, now: float, stale_after_s: float, sim_state: str | None = None) -> dict:
+        """state: ok / stale (no new sample for stale_after_s while the source runs) / no data; when the source is not
+        running, an old sample is labelled with the source state (paused, completed, idle) instead of stale."""
+        age = None if self.last_wall is None else now - self.last_wall
+        if self.last_wall is None:
+            state = 'no data'
+        elif age <= stale_after_s:
+            state = 'ok'
+        else:
+            state = 'stale' if sim_state in (None, 'running') else sim_state
+        return dict(stream=self.stream, kind=self.kind, instrument=self.instrument, state=state, received=self.received,
+                    missing=self.missing, rate_hz=self.rate.rate(now), last_sim_t=self.last_t, age_s=age,
+                    latency_s=self.latency_s, nominal_hz=None if not self.nominal_period_s else 1.0 / self.nominal_period_s,
+                    **self.extra)
+
+
+class GatewayState:
+    """Routing: on_* methods return a list of (event, payload) for the browser hub."""
+
+    def __init__(self, source: str, instruments: list[dict], *, viewer_cfg, now=time.time):
+        if source not in (LIVE, REPLAY):
+            raise ValueError(f'unknown source {source!r}')
+        self.source, self.instruments, self.cfg, self.now = source, instruments, viewer_cfg, now
+        self.epoch, self.pass_id, self.meta = None, None, None
+        self.status: dict | None = None
+        self.devices: dict[str, DeviceHealth] = {}
+        self.fusion_last: dict | None = None
+        self.fusion_cloud: dict | None = None
+        self.last_frame: dict | None = None
+        self.last_scans: dict[str, dict] = {}
+        self.sim_connected = False
+
+    # ---- metadata --------------------------------------------------------------------------------------------------
+    def _new_epoch(self, meta: dict, epoch) -> None:
+        self.meta, self.epoch, self.pass_id = meta, epoch, meta.get('pass_id')
+        self.devices, self.last_scans = {}, {}
+        self.fusion_last = self.fusion_cloud = self.last_frame = None
+        w = self.cfg.rate_window_s
+        for stream, dev in sorted((meta.get('devices') or {}).items()):
+            period = dev.get('scan_period_ns')
+            self.devices[stream] = DeviceHealth(stream, dev.get('kind', 'unknown'), w,
+                                                nominal_period_s=period * 1e-9 if period else None)
+        pres = (meta.get('streams') or {}).get('presentation')
+        if pres is not None:
+            rate = pres.get('frames_per_sim_s')
+            self.devices['presentation'] = DeviceHealth('presentation', 'presentation', w, instrument=False,
+                                                        nominal_period_s=1.0 / rate if rate else None)
+
+    def envelope(self) -> dict:
+        return dict(source=self.source, epoch=self.epoch, pass_id=self.pass_id)
+
+    def on_meta(self, meta: dict, epoch) -> list:
+        self._new_epoch(meta, epoch)
+        return [('meta', dict(self.envelope(), streams=meta.get('streams'), devices=self._device_meta(),
+                              time_base=meta.get('time_base')))]
+
+    def _device_meta(self) -> dict:
+        out = {}
+        for stream, dev in (self.meta.get('devices') or {}).items():
+            hw = dev.get('hardware') or {}
+            out[stream] = dict(kind=dev.get('kind'), frame_id=(self.meta.get('calibration') or {}).get(stream, {}).get('frame_id'),
+                               native_channels=dev.get('native_channels'), scan_period_ns=dev.get('scan_period_ns'),
+                               revision=hw.get('revision'), channels=hw.get('channels'), rotation_hz=hw.get('rotation_hz'),
+                               horizontal_resolution=hw.get('horizontal_resolution'), min_range_m=hw.get('min_range_m'))
+        return out
+
+    # ---- samples ---------------------------------------------------------------------------------------------------
+    def on_scan(self, scan: dict) -> list:
+        stream, entry, pts = scan['stream'], scan['entry'], scan['points']
+        dev = self.devices.get(stream)
+        if dev is None:                                  # stream not announced by the current meta
+            return []
+        latency = scan['received_wall'] - scan['published_wall'] if scan.get('published_wall') else None
+        dev.sample(sim_t=entry['t_start'], wall=scan['received_wall'], latency_s=latency)
+        dev.extra['points'] = int(len(pts))
+        calib = (self.meta.get('calibration') or {}).get(stream, {}).get('sensor_to_portal')
+        preview = scan_preview(pts, calib, self.cfg.browser.max_points_per_scan)
+        payload = dict(self.envelope(), stream=stream, t_start=entry['t_start'], t_end=entry['t_end'],
+                       published_wall=scan.get('published_wall'), received_wall=scan['received_wall'], **preview)
+        self.last_scans[stream] = payload
+        return [('scan', payload)]
+
+    def on_frame(self, frame: dict) -> list:
+        entry = frame['entry']
+        if entry.get('epoch') != self.epoch:             # a late frame of an earlier epoch is not shown as current
+            return []
+        dev = self.devices.get('presentation')
+        if dev is not None:
+            dev.sample(sim_t=entry.get('sim_t'), wall=frame['received_wall'],
+                       latency_s=frame['received_wall'] - entry['rendered_wall'], seq=entry.get('seq'))
+        payload = dict(self.envelope(), **entry, received_wall=frame['received_wall'],
+                       jpeg_b64=base64.b64encode(frame['jpeg']).decode())
+        self.last_frame = payload
+        return [('frame', payload)]
+
+    def on_status(self, status: dict) -> list:
+        self.status = dict(status)
+        return [('status', dict(self.envelope(), **status, sim_connected=self.sim_connected))]
+
+    def on_fusion(self, result: dict, cloud: dict | None) -> list:
+        self.fusion_last = dict(self.envelope(), **result)
+        events = [('fusion', self.fusion_last)]
+        if cloud is not None:
+            self.fusion_cloud = dict(self.envelope(), **cloud)
+            events.append(('fusion_cloud', self.fusion_cloud))
+        return events
+
+    def on_connection(self, connected: bool, reason: str | None = None) -> list:
+        self.sim_connected = connected
+        return [('connection', dict(self.envelope(), sim_connected=connected, reason=reason))]
+
+    # ---- health / snapshot -----------------------------------------------------------------------------------------
+    def health(self) -> dict:
+        now = self.now()
+        sim_state = (self.status or {}).get('state')
+        out = {s: d.summary(now, self.cfg.stale_after_s, sim_state) for s, d in self.devices.items()}
+        # Configured instruments that are not on the live channel are shown as missing, never filled in.
+        for inst in self.instruments:
+            if inst['id'] not in out:
+                out[inst['id']] = dict(stream=inst['id'], kind=inst['type'], instrument=True, state='not captured',
+                                       received=0, missing=None, rate_hz=None, last_sim_t=None, age_s=None,
+                                       latency_s=None, nominal_hz=None,
+                                       reason='not on the live channel (no capture code for this modality yet)')
+        if 'presentation' not in out:
+            out['presentation'] = dict(stream='presentation', kind='presentation', instrument=False, state='not captured',
+                                       received=0, missing=None, rate_hz=None, last_sim_t=None, age_s=None, latency_s=None,
+                                       nominal_hz=None, reason='this source carries no presentation frames'
+                                       if self.source == REPLAY else 'no presentation stream announced yet')
+        return dict(self.envelope(), devices=out, wall=now)
+
+    def snapshot(self) -> dict:
+        """Everything a (re)connecting browser needs to show the current state at once."""
+        return dict(self.envelope(), sim_connected=self.sim_connected, status=self.status,
+                    meta=None if self.meta is None else dict(streams=self.meta.get('streams'), devices=self._device_meta(),
+                                                             time_base=self.meta.get('time_base')),
+                    health=self.health(), fusion=self.fusion_last, fusion_cloud=self.fusion_cloud,
+                    frame=self.last_frame, scans=self.last_scans)

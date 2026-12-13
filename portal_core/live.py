@@ -1,8 +1,18 @@
-"""Live scan transport on localhost (TCP), and the common scan-source interface shared with replay.
+"""Live transport on localhost (TCP), and the common scan-source interface shared with replay.
 
 Wire format per message: 4-byte big-endian header length, UTF-8 JSON header, 8-byte big-endian payload length,
-payload (raw bytes of a LIDAR_DTYPE array). Header types: 'meta' (observation metadata, sent to every new
-subscriber), 'scan' (stream, entry), 'end'. Truth never travels on this channel.
+payload. Header types (V1 live viewer, SENSOR_FUSION §7, §9):
+
+  meta    observation metadata of the current acquisition epoch (allowlisted manifest keys); sent to every new
+          subscriber first, and again in stream order whenever a new epoch (pass) starts. 'epoch' in the header.
+  scan    one LiDAR scan: stream, entry; payload = raw bytes of a LIDAR_DTYPE array.
+  frame   one presentation-camera frame (not an instrument): entry; payload = JPEG bytes.
+  status  simulator state (state, epoch, pass_id, sim time, measured real-time factor, ...).
+  end     publisher closed.
+
+Every subscriber has one ordered queue with a bound per droppable kind (scan, frame, status). When a subscriber
+falls behind, the oldest message of the same kind is dropped and counted: previews never evict scans, and recording
+is never affected. Truth never travels on this channel.
 """
 from __future__ import annotations
 
@@ -18,6 +28,8 @@ import numpy as np
 
 from .config_schema import ISAAC_PYTHON_SERVER_PORT, LiveConfig
 from .run_io import LIDAR_DTYPE, OBSERVATION_MANIFEST_KEYS
+
+DROPPABLE_KINDS = ('scan', 'frame', 'status')
 
 
 def _send(sock: socket.socket, header: dict, payload: bytes = b'') -> None:
@@ -35,22 +47,64 @@ def _recv_exact(sock: socket.socket, n: int) -> bytes:
     return bytes(buf)
 
 
+def check_loopback(host: str, port: int, what: str) -> None:
+    """Every local server and client of this project stays on loopback and away from the Isaac python_server."""
+    if host not in ('127.0.0.1', 'localhost', '::1'):
+        raise ValueError(f'{what} must use localhost only, got {host!r}')
+    if port == ISAAC_PYTHON_SERVER_PORT:
+        raise ValueError(f'{what} cannot use the Isaac python_server port {ISAAC_PYTHON_SERVER_PORT}')
+
+
+class SubscriberQueue:
+    """Ordered message queue of one subscriber with a bound per droppable kind (pure; used by LivePublisher)."""
+
+    def __init__(self, limits: dict[str, int]):
+        self.limits = dict(limits)
+        self.items: deque = deque()
+        self.counts = {k: 0 for k in limits}
+        self.dropped = {k: 0 for k in limits}
+
+    def __len__(self) -> int:
+        return len(self.items)
+
+    def push(self, header: dict, payload: bytes = b'', *, front: bool = False) -> str | None:
+        """Append (or prepend) a message; returns the kind of a dropped message, if one had to go."""
+        kind, dropped = header['type'], None
+        if kind in self.limits:
+            if self.counts[kind] >= self.limits[kind]:
+                for i, (h, _) in enumerate(self.items):        # oldest message of the same kind
+                    if h['type'] == kind:
+                        del self.items[i]
+                        self.counts[kind] -= 1
+                        self.dropped[kind] += 1
+                        dropped = kind
+                        break
+            self.counts[kind] += 1
+        (self.items.appendleft if front else self.items.append)((header, payload))
+        return dropped
+
+    def pop(self) -> tuple[dict, bytes]:
+        header, payload = self.items.popleft()
+        if header['type'] in self.counts:
+            self.counts[header['type']] -= 1
+        return header, payload
+
+
 class LivePublisher:
-    """Accepts subscribers on host:port; each gets the meta message, then scans through a bounded queue."""
+    """Accepts subscribers on host:port; each gets the current meta (and latest status), then the live stream."""
 
     def __init__(self, host: str, port: int, queue_scans: int, *, settings: LiveConfig = LiveConfig()):
-        if host not in ('127.0.0.1', 'localhost', '::1'):
-            raise ValueError('live channel must bind to localhost only')
-        if port == ISAAC_PYTHON_SERVER_PORT:
-            raise ValueError('live channel cannot use the Isaac python_server port')
+        check_loopback(host, port, 'live channel')
         self.settings = settings
         family = socket.AF_INET6 if host == '::1' else socket.AF_INET
         self.server = socket.create_server((host, port), family=family)
         self.server.settimeout(settings.subscriber_poll_s)
-        self.queue_scans, self.meta = queue_scans, None
+        self.queue_scans, self.meta, self.meta_header, self.last_status = queue_scans, None, None, None
+        self.limits = dict(scan=queue_scans, frame=settings.queue_frames, status=settings.queue_status)
         self.clients: list[dict] = []
         self.lock = threading.Lock()
-        self.dropped = 0
+        self.dropped = 0                                  # scans (kept for compatibility)
+        self.dropped_by_kind = {k: 0 for k in DROPPABLE_KINDS}
         self.closed = False
         self.listener = threading.Thread(target=self._accept, daemon=True)
         self.listener.start()
@@ -64,13 +118,15 @@ class LivePublisher:
             except OSError:
                 return
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-            c = dict(sock=sock, q=deque(), cv=threading.Condition(), alive=True)
+            c = dict(sock=sock, q=SubscriberQueue(self.limits), cv=threading.Condition(), alive=True)
             with self.lock:
                 if self.closed:
                     sock.close()
                     return
-                if self.meta is not None:
-                    c['q'].append((dict(type='meta', meta=self.meta), b''))
+                if self.meta_header is not None:
+                    c['q'].push(self.meta_header)
+                if self.last_status is not None:
+                    c['q'].push(self.last_status)
                 c['thread'] = threading.Thread(target=self._pump, args=(c,), daemon=True)
                 self.clients.append(c)
                 c['thread'].start()
@@ -79,9 +135,9 @@ class LivePublisher:
         try:
             while True:
                 with c['cv']:
-                    while not c['q']:
+                    while not len(c['q']):
                         c['cv'].wait()
-                    header, payload = c['q'].popleft()
+                    header, payload = c['q'].pop()
                 _send(c['sock'], header, payload)
                 if header['type'] == 'end':
                     break
@@ -93,37 +149,44 @@ class LivePublisher:
                 c['alive'] = False
                 self.clients.remove(c)
 
+    def subscribers(self) -> int:
+        with self.lock:
+            return sum(c['alive'] for c in self.clients)
+
     def wait_for_subscriber(self, timeout_s: float) -> bool:
         t0 = time.perf_counter()
         while time.perf_counter() - t0 < timeout_s:
-            with self.lock:
-                if any(c['alive'] for c in self.clients):
-                    return True
+            if self.subscribers():
+                return True
             time.sleep(min(self.settings.subscriber_poll_s, max(0.0, timeout_s - (time.perf_counter() - t0))))
         return False
 
-    def set_meta(self, manifest: dict) -> None:
+    def set_meta(self, manifest: dict, epoch: int | None = None) -> None:
+        """Observation metadata of the current epoch. The first call releases the stream; later calls (a new pass)
+        are delivered in stream order, after everything already queued for the previous epoch."""
         with self.lock:
             first = self.meta is None
             self.meta = {k: manifest[k] for k in OBSERVATION_MANIFEST_KEYS if k in manifest}
-            if first and not self.closed:
-                for c in self.clients:
-                    with c['cv']:
-                        c['q'].appendleft((dict(type='meta', meta=self.meta), b''))
-                        c['cv'].notify()
+            self.meta_header = dict(type='meta', meta=self.meta, epoch=epoch)
+            if self.closed:
+                return
+            for c in self.clients:
+                with c['cv']:
+                    c['q'].push(self.meta_header, front=first)
+                    c['cv'].notify()
 
     def _push(self, header, payload=b''):
         with self.lock:
             if self.closed or self.meta is None:
                 return
+            if header['type'] == 'status':
+                self.last_status = header
             for c in self.clients:
                 with c['cv']:
-                    # A pending metadata header does not count against the scan queue.
-                    first_scan = int(bool(c['q']) and c['q'][0][0]['type'] == 'meta')
-                    if len(c['q']) - first_scan >= self.queue_scans:
-                        del c['q'][first_scan]   # drop the oldest scan, never block acquisition
-                        self.dropped += 1
-                    c['q'].append((header, payload))
+                    kind = c['q'].push(header, payload)     # drops the oldest of this kind, never blocks acquisition
+                    if kind is not None:
+                        self.dropped_by_kind[kind] += 1
+                        self.dropped += kind == 'scan'
                     c['cv'].notify()
 
     def publish_scan(self, stream: str, entry: dict, points: np.ndarray) -> None:
@@ -131,6 +194,13 @@ class LivePublisher:
             raise TypeError(f'publish_scan({stream!r}): points dtype {points.dtype}, expected LIDAR_DTYPE {LIDAR_DTYPE}')
         self._push(dict(type='scan', stream=stream, entry=entry, count=int(len(points)), published_wall=time.time()),
                    points.tobytes())
+
+    def publish_frame(self, entry: dict, jpeg: bytes) -> None:
+        """Presentation frame (JPEG). entry: epoch, pass_id, seq, sim_t, preset, width, height, ..."""
+        self._push(dict(type='frame', entry=entry, published_wall=time.time()), bytes(jpeg))
+
+    def publish_status(self, status: dict) -> None:
+        self._push(dict(type='status', status=status, published_wall=time.time()))
 
     def close(self) -> None:
         deadline = time.monotonic() + self.settings.drain_timeout_s
@@ -142,7 +212,7 @@ class LivePublisher:
             clients = list(self.clients)
             for c in clients:
                 with c['cv']:
-                    c['q'].append((dict(type='end'), b''))
+                    c['q'].push(dict(type='end'))
                     c['cv'].notify()
         for c in clients:
             c['thread'].join(max(0.0, deadline - time.monotonic()))
@@ -158,9 +228,11 @@ class LivePublisher:
 
 
 class LiveSource:
-    """Subscriber. Iterating yields dicts like Run.iter_scans: stream, entry, points, received_wall, published_wall."""
+    """Subscriber. iter_scans() yields dicts like Run.iter_scans: stream, entry, points, received_wall, published_wall.
+    iter_messages() yields every message type (meta, scan, frame, status)."""
 
     def __init__(self, host: str, port: int, connect_timeout_s: float | None = None, *, settings: LiveConfig = LiveConfig()):
+        check_loopback(host, port, 'live channel')
         timeout = settings.connect_timeout_s if connect_timeout_s is None else connect_timeout_s
         deadline = time.monotonic() + timeout
         while True:
@@ -175,7 +247,8 @@ class LiveSource:
                 time.sleep(min(settings.connect_poll_s, remaining))
         try:
             self.sock.settimeout(max(0.001, deadline - time.monotonic()))
-            self.manifest = self._read()[0]['meta']
+            header = self._read()[0]
+            self.manifest, self.epoch = header['meta'], header.get('epoch')
             self.sock.settimeout(None)
         except BaseException:
             self.sock.close()
@@ -187,15 +260,33 @@ class LiveSource:
         m = struct.unpack('>Q', _recv_exact(self.sock, 8))[0]
         return header, (_recv_exact(self.sock, m) if m else b'')
 
-    def iter_scans(self) -> Iterator[dict]:
+    def iter_messages(self) -> Iterator[dict]:
+        """Decoded messages after the initial meta: dict(type=..., ...); 'scan' as in iter_scans, 'frame' with jpeg."""
         try:
             while True:
                 header, payload = self._read()
-                if header['type'] == 'end':
+                kind, now = header['type'], time.time()
+                if kind == 'end':
                     return
-                if header['type'] == 'scan':
-                    yield dict(stream=header['stream'], entry=header['entry'], received_wall=time.time(),
+                if kind == 'scan':
+                    yield dict(type='scan', stream=header['stream'], entry=header['entry'], received_wall=now,
                                published_wall=header['published_wall'],
                                points=np.frombuffer(payload, LIDAR_DTYPE).copy())
+                elif kind == 'frame':
+                    yield dict(type='frame', entry=header['entry'], jpeg=payload, received_wall=now,
+                               published_wall=header['published_wall'])
+                elif kind == 'meta':
+                    self.manifest, self.epoch = header['meta'], header.get('epoch')
+                    yield dict(type='meta', meta=header['meta'], epoch=header.get('epoch'), received_wall=now)
+                elif kind == 'status':
+                    yield dict(type='status', status=header['status'], received_wall=now,
+                               published_wall=header['published_wall'])
         finally:
             self.sock.close()
+
+    def iter_scans(self) -> Iterator[dict]:
+        for msg in self.iter_messages():
+            if msg['type'] == 'scan':
+                msg = dict(msg)
+                del msg['type']
+                yield msg

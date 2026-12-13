@@ -1,0 +1,383 @@
+"""Live simulation session (V1 live viewer): one Isaac Sim process, one stage, browser-controlled passes.
+
+Needs a running SimulationApp: import only after sim.runtime.start_app() (sim/live.py does).
+
+Everything a standalone capture does still happens per pass (same CaptureSession stage setup, sensors, return
+processing and runs/<pass_id>/ output); in addition the session
+  * renders the presentation camera (config/presentation.yaml; never an instrument) every k timeline updates,
+    JPEG-encodes it in a worker thread (bounded queue, oldest dropped) and publishes it on the live channel,
+  * publishes status (state, epoch, sim time, measured real-time factor) at viewer.status_hz,
+  * takes control commands (portal_core.live_control) between updates and acknowledges each one only after the state
+    changed: start, pause, resume, reset, speed (requested sim rate cap), view (presentation preset), shutdown.
+
+Passes are acquisition epochs on one continuous timeline (sim/capture_plan.epoch_origin_ns): the timeline is paused,
+never stopped or rewound, between passes. Reset ends the current pass (the data acquired so far is written, marked
+end_reason=reset) and starts a new epoch with clean queues. Nothing is saved back to the scene file.
+"""
+from __future__ import annotations
+
+import io
+import threading
+import time
+from collections import deque
+from pathlib import Path
+
+import numpy as np
+import omni.replicator.core as rep
+import omni.timeline
+from pxr import Gf, Usd, UsdGeom
+
+from portal_core import LivePublisher, RunWriter
+from portal_core.config import Config, display_path
+from portal_core.live_control import (COMMANDS, IDLE, PASS_COMPLETE, PAUSED, RUNNING, STOPPED, CommandRejected, ControlServer, Pacer, ack, frame_every_updates,
+                                      next_state, parse_command)
+from portal_core.live_metrics import RtfMeter
+from sim import presentation as pres
+from sim import runtime as sim_runtime
+from sim.capture_plan import FLUSH_UPDATES, epoch_origin_ns, rebase_scan
+from sim.capture_session import CaptureSession
+from sim.lidar_returns import ReturnProcessor
+
+GENERATOR = 'sim/live.py'
+
+
+class _LiveCapture(CaptureSession):
+    """CaptureSession whose writer callbacks rebase device times to the current epoch and drop scans outside a pass."""
+
+    origin_ns = 0
+    capturing = False
+    outside_pass = 0
+    published: dict = {}
+
+    def on_scan(self, side: str, sc: dict, stable_ids: dict) -> None:
+        rebase_scan(sc, self.origin_ns)
+        if not self.capturing or self.returns is None:
+            self.outside_pass += 1
+            return
+        super().on_scan(side, sc, stable_ids)
+        if 'final' in sc:
+            self.published[side] = self.published.get(side, 0) + 1
+
+
+class FrameEncoder:
+    """JPEG encoding off the simulation thread. Bounded: when full, the oldest waiting frame is dropped and counted."""
+
+    def __init__(self, publisher: LivePublisher, quality: int, capacity: int):
+        from PIL import Image                                   # Isaac Sim's bundled Pillow
+        self.Image, self.publisher, self.quality = Image, publisher, quality
+        self.q, self.capacity, self.cv = deque(), capacity, threading.Condition()
+        self.dropped = self.encoded = 0
+        self.encode_ms: deque = deque(maxlen=200)
+        self.closed = False
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+
+    def submit(self, rgba: np.ndarray, entry: dict) -> None:
+        with self.cv:
+            if len(self.q) >= self.capacity:
+                self.q.popleft()
+                self.dropped += 1
+            self.q.append((rgba, entry))
+            self.cv.notify()
+
+    def _run(self):
+        while True:
+            with self.cv:
+                while not self.q and not self.closed:
+                    self.cv.wait()
+                if self.closed and not self.q:
+                    return
+                rgba, entry = self.q.popleft()
+            t0 = time.perf_counter()
+            buf = io.BytesIO()
+            self.Image.fromarray(np.ascontiguousarray(rgba[..., :3])).save(buf, 'JPEG', quality=self.quality)
+            ms = (time.perf_counter() - t0) * 1e3
+            self.encode_ms.append(ms)
+            self.encoded += 1
+            self.publisher.publish_frame(dict(entry, encode_ms=round(ms, 2), jpeg_bytes=buf.tell()), buf.getvalue())
+
+    def close(self):
+        with self.cv:
+            self.closed = True
+            self.cv.notify()
+        self.thread.join(2.0)
+
+
+class LiveSession:
+    def __init__(self, app, config: Config, root: Path, scene: Path):
+        self.app, self.config, self.root, self.scene = app, config, Path(root), Path(scene)
+        self.cfg = config.as_dict()
+        self.viewer = config.viewer
+        self.pc = self.cfg['presentation']
+        self.cap = _LiveCapture(app, config, root)
+        self.cap.scene_cfg['output'] = str(self.scene)       # manifest records the stage actually opened
+        self.plan = self.cap.plan
+        self.state, self.epoch, self.pass_id = IDLE, 0, None
+        self.preset = self.pc['default_preset']
+        self.pacer = Pacer(None)
+        self.rtf = RtfMeter(self.viewer.rtf_window_s)
+        self.frame_seq = 0
+        self.frames_rendered = 0
+        self.pass_ = None                                    # per-pass bookkeeping while a pass exists
+        self.last_status_wall = 0.0
+
+    # ---- setup ---------------------------------------------------------------------------------------------------
+    def setup(self) -> None:
+        cap, scene_cfg = self.cap, self.cap.scene_cfg
+        self.stage = stage = sim_runtime.open_stage(self.app, self.scene, warmup_updates=scene_cfg['stage_load']['warmup_updates'],
+                                                    timeout_s=scene_cfg['stage_load']['timeout_s'])
+        self.session_layer = sl = stage.GetSessionLayer()
+        cap.tcps = stage.GetTimeCodesPerSecond()
+        with Usd.EditContext(stage, sl):
+            cart = stage.GetPrimAtPath(cap.paths.cart)
+            self.cart_tr = cart.GetAttribute('xformOp:translate')
+            self.cart_tr.Set(Gf.Vec3d(self.plan.cart_x(0.0), 0, 0))
+            if not self.plan.cart_present:
+                UsdGeom.Imageable(cart).MakeInvisible()
+        self.hidden = cap._hide_sensor_bodies(stage, sl)
+        self.sensors = cap._create_sensors(stage, sl, self.hidden)
+        self.devices, self.calibration = cap._describe_devices(self.sensors)
+        cap.period_ns = self.period_ns = next(iter(self.devices.values()))['scan_period_ns']
+        self.raycast = cap._raycast_context(stage, self.sensors, self.calibration)
+        self.bodies = cap._body_context(stage, self.sensors, self.calibration)
+        # Presentation camera: separate render product, never part of the seven instruments.
+        self.camera = UsdGeom.Camera(stage.GetPrimAtPath(self.pc['camera_path']))
+        if not self.camera.GetPrim().IsValid():
+            raise RuntimeError(f"presentation camera {self.pc['camera_path']} not in {self.scene}")
+        self.render_product = rep.create.render_product(self.pc['camera_path'], tuple(self.pc['resolution']))
+        self.rgb = rep.AnnotatorRegistry.get_annotator('rgb')
+        self.rgb.attach(self.render_product)
+        self.frame_every = frame_every_updates(self.plan.updates_hz, self.pc['live']['rate_hz'])
+        self.timeline = omni.timeline.get_timeline_interface()
+        self.timeline.set_looping(False)
+        lv = self.config.runtime.live
+        self.publisher = LivePublisher(lv.host, lv.port, lv.queue_scans, settings=lv)
+        cap.publisher = self.publisher
+        self.encoder = FrameEncoder(self.publisher, self.pc['jpeg_quality'], self.pc['live']['encode_queue'])
+        self.control = ControlServer(lv.host, lv.control_port, poll_s=lv.subscriber_poll_s)
+        self._set_pose(self.plan.cart_x(0.0))
+        self._publish_meta()
+        print(f"[live] ready: live {lv.host}:{lv.port}, control {lv.host}:{lv.control_port}; presentation "
+              f"{self.pc['resolution'][0]}x{self.pc['resolution'][1]} every {self.frame_every} updates "
+              f"({self.plan.updates_hz / self.frame_every:g} frames per sim s), JPEG q{self.pc['jpeg_quality']}", flush=True)
+        self._render_still()
+
+    def _time_base(self, origin_ns: int) -> dict:
+        return dict(unit='s', dtype='float64', origin='acquisition epoch start (first LiDAR scan boundary after the start command)',
+                    lidar_clock='GMO timestampNs + timeOffsetNs minus lidar_clock_origin_ns', lidar_clock_origin_ns=origin_ns,
+                    timeline_origin_s=origin_ns * 1e-9, timeline_update_s=self.plan.dt,
+                    timecodes_per_second=self.cap.tcps)
+
+    def _publish_meta(self) -> None:
+        p = self.pass_
+        streams = {k: dict(kind='lidar') for k in self.devices}
+        streams['presentation'] = dict(kind='presentation', instrument=False, resolution=list(self.pc['resolution']),
+                                       frames_per_sim_s=self.plan.updates_hz / self.frame_every,
+                                       jpeg_quality=self.pc['jpeg_quality'], presets=list(self.pc['presets']))
+        self.publisher.set_meta(dict(pass_id=self.pass_id, time_base=self._time_base(p['origin_ns']) if p else None,
+                                     calibration=self.calibration, devices=self.devices, streams=streams,
+                                     software=dict(generator=GENERATOR)), epoch=self.epoch)
+
+    # ---- helpers -------------------------------------------------------------------------------------------------
+    def _set_pose(self, x: float) -> None:
+        with Usd.EditContext(self.stage, self.session_layer):
+            self.cart_tr.Set(Gf.Vec3d(x, 0, 0))
+            pres.set_pose(self.camera, self.pc, self.preset, x)
+        self.cart_x = x
+
+    def _sim_t(self) -> float | None:
+        if self.pass_ is None:
+            return None
+        return float(self.timeline.get_current_time()) - self.pass_['origin_ns'] * 1e-9
+
+    def _grab_frame(self) -> None:
+        data = np.asarray(self.rgb.get_data())
+        if data.ndim != 3 or not data.size:
+            return                                         # renderer not ready yet: missing, never substituted
+        self.frame_seq += 1
+        self.frames_rendered += 1
+        self.encoder.submit(data.copy(), dict(epoch=self.epoch, pass_id=self.pass_id, seq=self.frame_seq,
+                                              sim_t=self._sim_t(), preset=self.preset, state=self.state,
+                                              width=int(data.shape[1]), height=int(data.shape[0]),
+                                              rendered_wall=time.time()))
+
+    def _render_still(self) -> None:
+        """Timeline not advancing (idle, paused, completed): render the presentation view without moving time."""
+        if self.timeline.is_playing():
+            self.timeline.pause()
+        sim_runtime.update(self.app, self.pc['live']['still_updates'])
+        self._grab_frame()
+
+    def status(self) -> dict:
+        p = self.pass_
+        return dict(state=self.state, epoch=self.epoch, pass_id=self.pass_id, sim_t=self._sim_t(),
+                    rtf_measured=self.rtf.value(), rtf_window_s=self.rtf.span_s(), requested_rate=self.pacer.rate,
+                    preset=self.preset, progress=None if p is None else min(1.0, p['updates'] / self.plan.n_updates),
+                    pass_sim_s=self.plan.t_total, frames_rendered=self.frames_rendered, frames_encoded=self.encoder.encoded,
+                    frames_dropped_encode=self.encoder.dropped,
+                    encode_ms_mean=round(float(np.mean(self.encoder.encode_ms)), 2) if self.encoder.encode_ms else None,
+                    live_dropped=dict(self.publisher.dropped_by_kind), subscribers=self.publisher.subscribers(),
+                    scans_published=dict(self.cap.published),
+                    scans_outside_pass=self.cap.outside_pass, wall=time.time())
+
+    def _publish_status(self, force: bool = False) -> None:
+        now = time.perf_counter()
+        if force or now - self.last_status_wall >= 1.0 / self.viewer.status_hz:
+            self.last_status_wall = now
+            self.publisher.publish_status(self.status())
+
+    # ---- passes --------------------------------------------------------------------------------------------------
+    def _start_pass(self) -> None:
+        cap = self.cap
+        origin = epoch_origin_ns(float(self.timeline.get_current_time()), self.period_ns)
+        for s in self.sensors.values():
+            s['writer'].scans.clear()
+            s['writer'].empty = 0
+        cap.returns = ReturnProcessor.from_config(cap.cap['lidar']['return_processing'], cap.cap['lidar'], cap.lidar_cfg,
+                                                  seed=self.config.runtime.seed, raycast=self.raycast, bodies=self.bodies)
+        writer = RunWriter(self.config.resources.output, reserved_root=self.config.resources.runs)
+        self.epoch += 1
+        self.pass_id = writer.pass_id
+        self.pass_ = dict(origin_ns=origin, writer=writer, traj=[], updates=0, flush=0, wall_active=0.0,
+                          started_wall=time.time(), frames0=self.frames_rendered, encode_dropped0=self.encoder.dropped,
+                          live_dropped0=dict(self.publisher.dropped_by_kind))
+        cap.origin_ns, cap.published = origin, {}
+        self._set_pose(self.plan.cart_x(self._sim_t() + self.plan.dt))
+        self._publish_meta()
+        cap.capturing = True
+        self.rtf.reset()
+        self.pacer.reanchor()
+        self.timeline.play()
+        print(f'[live] epoch {self.epoch}: {self.pass_id} started, origin {origin * 1e-9:.3f} s timeline', flush=True)
+
+    def _step(self) -> None:
+        """One timeline update of the running pass."""
+        p, plan = self.pass_, self.plan
+        if p['updates'] < plan.n_updates:
+            t_next = self._sim_t() + plan.dt
+            x = plan.cart_x(t_next)
+            self._set_pose(x)
+        t0 = time.perf_counter()
+        self.app.update()
+        p['wall_active'] += time.perf_counter() - t0
+        sim_t = self._sim_t()
+        if p['updates'] < plan.n_updates:
+            p['traj'].append((sim_t, self.cart_x))
+            p['updates'] += 1
+        else:
+            p['flush'] += 1
+        self.rtf.add(sim_t, time.perf_counter())
+        if (p['updates'] + p['flush']) % self.frame_every == 0:
+            self._grab_frame()
+
+    def _finish_pass(self, end_reason: str) -> Path:
+        """Write runs/<pass_id>/ (complete or partial) and leave the timeline paused."""
+        cap, p = self.cap, self.pass_
+        if self.timeline.is_playing():
+            self.timeline.pause()
+        cap.capturing = False
+        writer = p['writer']
+        streams, diagnostics = cap._write_scans(writer, self.sensors, self.devices)
+        traj = np.asarray(p['traj']) if p['traj'] else np.zeros((1, 2))
+        writer.write_cart_trajectory('t,cart_x\n' + '\n'.join(f'{t:.6f},{x:.6f}' for t, x in traj) + '\n')
+        wall = max(p['wall_active'], 1e-9)
+        live_dropped = {k: v - p['live_dropped0'][k] for k, v in self.publisher.dropped_by_kind.items()}   # this pass
+        manifest = cap._manifest(writer, self._time_base(p['origin_ns']), streams, self.calibration, self.devices,
+                                 diagnostics, self.hidden, traj, wall, p['updates'], live_dropped['scan'])
+        manifest['software']['generator'] = GENERATOR
+        manifest['capture_diagnostics'].update(
+            live_published=True, end_reason=end_reason, completed=end_reason == 'completed', epoch=self.epoch,
+            wall_time_s_note='wall time of timeline updates while running (pauses and still renders excluded)',
+            live_dropped_by_kind=live_dropped, presentation_frames_rendered=self.frames_rendered - p['frames0'],
+            presentation_frames_dropped_encode=self.encoder.dropped - p['encode_dropped0'],
+            presentation_note='live only, not recorded (V1); rendered frames include still frames while paused')
+        path = writer.finish(manifest)
+        kept = {s: d['scans_kept'] for s, d in diagnostics.items()}
+        print(f'[live] epoch {self.epoch}: {self.pass_id} {end_reason}; wrote {display_path(path, self.root)}; scans kept {kept}; '
+              f'sim {traj[-1, 0]:.2f} s in {wall:.1f} s active wall', flush=True)
+        return path
+
+    # ---- commands ------------------------------------------------------------------------------------------------
+    def _apply(self, cmd) -> dict:
+        new = next_state(self.state, cmd.cmd)               # raises CommandRejected before anything changes
+        applied = {}
+        if cmd.cmd == 'start':
+            self._start_pass()
+        elif cmd.cmd == 'pause':
+            self.timeline.pause()
+            self.rtf.reset()
+        elif cmd.cmd == 'resume':
+            self.pacer.reanchor()
+            self.timeline.play()
+        elif cmd.cmd in ('reset', 'shutdown'):
+            if self.state in (RUNNING, PAUSED):
+                applied['written'] = str(self._finish_pass(cmd.cmd))
+            if cmd.cmd == 'reset':
+                self.epoch += 1                             # new epoch: clean queues, no pass until start
+                self.pass_id, self.pass_ = None, None
+                self.rtf.reset()
+                self._set_pose(self.plan.cart_x(0.0))
+                self._publish_meta()
+        elif cmd.cmd == 'speed':
+            self.pacer.set_rate(cmd.args['rate'])
+            applied['rate'] = cmd.args['rate']
+        elif cmd.cmd == 'view':
+            self.preset = cmd.args['preset']
+            self._set_pose(self.cart_x)
+            applied['preset'] = self.preset
+        self.state = new
+        if new != RUNNING and new != STOPPED and cmd.cmd in ('reset', 'view', 'pause'):
+            self._render_still()
+        return applied
+
+    def _handle(self, requests) -> None:
+        sp = self.viewer.speed
+        for req in requests:
+            try:
+                cmd = parse_command(req.msg, presets=self.pc['presets'], speed_choices=sp.choices,
+                                    allow_unthrottled=sp.allow_unthrottled, allowed=COMMANDS)
+            except CommandRejected as exc:
+                rid = req.msg.get('id') if isinstance(req.msg, dict) else None
+                req.reply(ack(None, ok=False, state=self.state, epoch=self.epoch, pass_id=self.pass_id, error=str(exc),
+                              request_id=rid))
+                continue
+            try:
+                applied = self._apply(cmd)
+                req.reply(ack(cmd, ok=True, state=self.state, epoch=self.epoch, pass_id=self.pass_id, applied=applied))
+                print(f'[live] {cmd.cmd} {cmd.args or ""} -> {self.state} (epoch {self.epoch}, {self.pass_id})', flush=True)
+            except CommandRejected as exc:
+                req.reply(ack(cmd, ok=False, state=self.state, epoch=self.epoch, pass_id=self.pass_id, error=str(exc)))
+            self._publish_status(force=True)
+
+    def run(self) -> None:
+        self.setup()
+        try:
+            while self.state != STOPPED:
+                if self.state == RUNNING:
+                    self._handle(self.control.poll())
+                    if self.state != RUNNING:
+                        continue
+                    self._step()
+                    p = self.pass_
+                    if p['updates'] >= self.plan.n_updates and p['flush'] >= FLUSH_UPDATES:
+                        self._finish_pass('completed')
+                        self.state = next_state(self.state, PASS_COMPLETE)
+                        self._publish_status(force=True)
+                        continue
+                    delay = self.pacer.delay(self._sim_t(), time.perf_counter())
+                    if delay > 0:
+                        self._handle(self.control.wait(delay))
+                    self._publish_status()
+                else:
+                    self._handle(self.control.wait(1.0 / self.viewer.status_hz))
+                    self._publish_status()
+        finally:
+            self.close()
+
+    def close(self) -> None:
+        if self.timeline.is_playing():
+            self.timeline.pause()
+        self.encoder.close()
+        self.control.close()
+        self.publisher.close()
+

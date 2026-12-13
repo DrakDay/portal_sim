@@ -1,0 +1,303 @@
+"""Live simulation control (V1): command contract, state machine and the loopback control channel. No Isaac imports.
+
+The browser never reaches the simulator: viewer -> gateway (HTTP) -> ControlClient -> ControlServer in the simulator
+process (runtime.live.control_port, loopback only, never the Isaac python_server port). The simulator applies a command
+between timeline updates and acknowledges it only after the state actually changed (SENSOR_FUSION §7 "Live").
+
+Wire format: one JSON object per line (UTF-8). Request {"id", "cmd", "args"}; reply {"type": "ack", "id", "cmd", "ok",
+"state", "epoch", "pass_id", "error", "applied"}.
+"""
+from __future__ import annotations
+
+import json
+import queue
+import socket
+import threading
+import time
+from dataclasses import dataclass, field
+
+from .live import check_loopback
+
+# States of the simulator's live session.
+IDLE, RUNNING, PAUSED, COMPLETED, STOPPED = 'idle', 'running', 'paused', 'completed', 'stopped'
+STATES = (IDLE, RUNNING, PAUSED, COMPLETED, STOPPED)
+# Commands a client may send. 'shutdown' ends the simulator process (operator / test harness; the gateway does not
+# expose it to the browser).
+COMMANDS = ('start', 'pause', 'resume', 'reset', 'speed', 'view', 'shutdown')
+BROWSER_COMMANDS = ('start', 'pause', 'resume', 'reset', 'speed', 'view')
+# Internal event, not a command: the planned pass reached its end and the run was written.
+PASS_COMPLETE = 'pass_complete'
+
+_TRANSITIONS = {
+    'start': {IDLE: RUNNING, COMPLETED: RUNNING},
+    'pause': {RUNNING: PAUSED},
+    'resume': {PAUSED: RUNNING},
+    'reset': {IDLE: IDLE, RUNNING: IDLE, PAUSED: IDLE, COMPLETED: IDLE},
+    'speed': {s: s for s in (IDLE, RUNNING, PAUSED, COMPLETED)},
+    'view': {s: s for s in (IDLE, RUNNING, PAUSED, COMPLETED)},
+    'shutdown': {s: STOPPED for s in (IDLE, RUNNING, PAUSED, COMPLETED)},
+    PASS_COMPLETE: {RUNNING: COMPLETED},
+}
+
+
+class CommandRejected(ValueError):
+    """The command is malformed or not allowed in the current state; the state is unchanged."""
+
+
+def next_state(state: str, cmd: str) -> str:
+    if state not in STATES:
+        raise CommandRejected(f'unknown state {state!r}')
+    table = _TRANSITIONS.get(cmd)
+    if table is None:
+        raise CommandRejected(f'unknown command {cmd!r}')
+    if state not in table:
+        raise CommandRejected(f'{cmd!r} not allowed in state {state!r}')
+    return table[state]
+
+
+@dataclass(frozen=True)
+class Command:
+    id: str
+    cmd: str
+    args: dict = field(default_factory=dict)
+
+
+def parse_command(msg: dict, *, presets, speed_choices, allow_unthrottled: bool, allowed=COMMANDS) -> Command:
+    """Validate a request against the configured presets and speed choices. Raises CommandRejected."""
+    if not isinstance(msg, dict):
+        raise CommandRejected('expected a JSON object')
+    cid, cmd, args = msg.get('id'), msg.get('cmd'), msg.get('args') or {}
+    if not isinstance(cid, str) or not cid:
+        raise CommandRejected('missing request id')
+    if cmd not in allowed:
+        raise CommandRejected(f'unknown command {cmd!r}')
+    if not isinstance(args, dict):
+        raise CommandRejected('args must be an object')
+    if cmd == 'view':
+        if set(args) != {'preset'} or args['preset'] not in presets:
+            raise CommandRejected(f'view needs preset, one of {sorted(presets)}')
+    elif cmd == 'speed':
+        rate = args.get('rate', 'missing')
+        if set(args) != {'rate'}:
+            raise CommandRejected('speed needs rate')
+        if rate is None:
+            if not allow_unthrottled:
+                raise CommandRejected('unthrottled speed is disabled (viewer.speed.allow_unthrottled)')
+        elif isinstance(rate, bool) or not isinstance(rate, (int, float)) or float(rate) not in tuple(map(float, speed_choices)):
+            raise CommandRejected(f'speed rate must be one of {list(speed_choices)} or null')
+        else:
+            args = dict(rate=float(rate))
+    elif args:
+        raise CommandRejected(f'{cmd!r} takes no arguments')
+    return Command(cid, cmd, dict(args))
+
+
+def ack(command: Command | None, *, ok: bool, state: str, epoch: int, pass_id: str | None, error: str | None = None,
+        applied: dict | None = None, request_id: str | None = None) -> dict:
+    return dict(type='ack', id=command.id if command else request_id, cmd=command.cmd if command else None, ok=ok,
+                state=state, epoch=epoch, pass_id=pass_id, error=error, applied=applied or {})
+
+
+# ---- pacing ----------------------------------------------------------------------------------------------------------
+class Pacer:
+    """Caps the simulation at a requested rate (sim s per wall s). rate None = as fast as possible.
+
+    Only an upper bound: when the simulator is slower than requested, delay() is 0 and the measured rate is lower.
+    Re-anchor after pause/resume and rate changes so a stall is not 'caught up' later.
+    """
+
+    def __init__(self, rate: float | None = None):
+        self.rate, self.anchor = rate, None
+
+    def set_rate(self, rate: float | None) -> None:
+        self.rate, self.anchor = rate, None
+
+    def reanchor(self) -> None:
+        self.anchor = None
+
+    def delay(self, sim_t: float, wall_t: float) -> float:
+        if self.rate is None:
+            return 0.0
+        if self.anchor is None:
+            self.anchor = (sim_t, wall_t)
+            return 0.0
+        sim0, wall0 = self.anchor
+        return max(0.0, wall0 + (sim_t - sim0) / self.rate - wall_t)
+
+
+def frame_every_updates(updates_hz: float, rate_hz: float) -> int:
+    """Presentation frame every k timeline updates (sim-time schedule); actual sim rate = updates_hz / k."""
+    if updates_hz <= 0 or rate_hz <= 0:
+        raise ValueError('updates_hz and rate_hz must be positive')
+    return max(1, round(updates_hz / rate_hz))
+
+
+# ---- control channel -------------------------------------------------------------------------------------------------
+class Request:
+    def __init__(self, msg, conn: _Conn):
+        self.msg, self._conn = msg, conn
+
+    def reply(self, message: dict) -> None:
+        self._conn.send(message)
+
+
+class _Conn:
+    def __init__(self, sock: socket.socket):
+        self.sock, self.lock = sock, threading.Lock()
+
+    def send(self, message: dict) -> None:
+        data = (json.dumps(message) + '\n').encode()
+        with self.lock:
+            try:
+                self.sock.sendall(data)
+            except OSError:
+                pass                                       # client went away; the state change stands
+
+
+class ControlServer:
+    """Simulator side. Requests are queued; the simulation loop takes them with poll() / wait() between updates."""
+
+    def __init__(self, host: str, port: int, *, poll_s: float = 0.05):
+        check_loopback(host, port, 'control channel')
+        family = socket.AF_INET6 if host == '::1' else socket.AF_INET
+        self.server = socket.create_server((host, port), family=family)
+        self.server.settimeout(poll_s)
+        self.requests: queue.Queue[Request] = queue.Queue()
+        self.closed = False
+        self.conns: list[socket.socket] = []
+        self.thread = threading.Thread(target=self._accept, daemon=True)
+        self.thread.start()
+
+    @property
+    def port(self) -> int:
+        return self.server.getsockname()[1]
+
+    def _accept(self):
+        while not self.closed:
+            try:
+                sock, _ = self.server.accept()
+            except TimeoutError:
+                continue
+            except OSError:
+                return
+            self.conns.append(sock)
+            threading.Thread(target=self._read, args=(sock,), daemon=True).start()
+
+    def _read(self, sock: socket.socket):
+        conn = _Conn(sock)
+        try:
+            with sock.makefile('r', encoding='utf-8') as f:
+                for line in f:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        msg = json.loads(line)
+                    except json.JSONDecodeError:
+                        msg = None
+                    self.requests.put(Request(msg, conn))
+        except OSError:
+            pass
+        finally:
+            sock.close()
+
+    def poll(self) -> list[Request]:
+        out = []
+        while True:
+            try:
+                out.append(self.requests.get_nowait())
+            except queue.Empty:
+                return out
+
+    def wait(self, timeout_s: float) -> list[Request]:
+        """Block up to timeout_s for the first request (idle / paused loop), then drain."""
+        try:
+            first = self.requests.get(timeout=timeout_s)
+        except queue.Empty:
+            return []
+        return [first] + self.poll()
+
+    def close(self) -> None:
+        self.closed = True
+        self.server.close()
+        for s in self.conns:
+            try:
+                s.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            s.close()
+        self.thread.join(1.0)
+
+
+class ControlClient:
+    """Gateway side. request() returns the simulator's ack, or raises TimeoutError / ConnectionError."""
+
+    def __init__(self, host: str, port: int, *, connect_timeout_s: float):
+        check_loopback(host, port, 'control channel')
+        self.host, self.port, self.connect_timeout_s = host, port, connect_timeout_s
+        self.sock: socket.socket | None = None
+        self.lock = threading.Lock()
+        self.pending: dict[str, dict] = {}
+        self.cv = threading.Condition()
+        self._seq = 0
+
+    def _connect(self) -> socket.socket:
+        with self.lock:
+            if self.sock is None:
+                sock = socket.create_connection((self.host, self.port), timeout=self.connect_timeout_s)
+                sock.settimeout(None)
+                self.sock = sock
+                threading.Thread(target=self._read, args=(sock,), daemon=True).start()
+            return self.sock
+
+    def _read(self, sock: socket.socket):
+        try:
+            with sock.makefile('r', encoding='utf-8') as f:
+                for line in f:
+                    msg = json.loads(line)
+                    with self.cv:
+                        self.pending[msg.get('id')] = msg
+                        self.cv.notify_all()
+        except (OSError, ValueError):
+            pass
+        finally:
+            with self.lock:
+                if self.sock is sock:
+                    self.sock = None
+            with self.cv:
+                self.cv.notify_all()
+
+    def next_id(self, prefix: str = 'gw') -> str:
+        with self.lock:
+            self._seq += 1
+            return f'{prefix}-{self._seq}-{time.time_ns()}'
+
+    def request(self, cmd: str, args: dict | None = None, *, timeout_s: float, request_id: str | None = None) -> dict:
+        rid = request_id or self.next_id()
+        try:
+            sock = self._connect()
+            sock.sendall((json.dumps(dict(id=rid, cmd=cmd, args=args or {})) + '\n').encode())
+        except OSError as exc:
+            with self.lock:
+                self.sock = None
+            raise ConnectionError(f'simulator control channel {self.host}:{self.port} unavailable: {exc}') from exc
+        deadline = time.monotonic() + timeout_s
+        with self.cv:
+            while rid not in self.pending:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError(f'no acknowledgement for {cmd!r} within {timeout_s} s')
+                if self.sock is None:
+                    raise ConnectionError('simulator control channel closed before acknowledging')
+                self.cv.wait(remaining)
+            return self.pending.pop(rid)
+
+    def close(self) -> None:
+        with self.lock:
+            sock, self.sock = self.sock, None
+        if sock is not None:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            sock.close()

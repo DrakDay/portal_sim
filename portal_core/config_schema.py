@@ -795,6 +795,15 @@ class PresentationPreset:
 
 
 @dataclass(frozen=True)
+class PresentationLive:
+    """Live presentation stream (V1): rendered by the simulator during a pass, never an instrument."""
+
+    rate_hz: Positive          # frames per simulated second; rounded to whole timeline updates
+    encode_queue: PositiveInt  # frames waiting for JPEG encoding; the oldest is dropped when full
+    still_updates: PositiveInt  # renderer updates for a still frame while time stands (paused, idle, view change)
+
+
+@dataclass(frozen=True)
 class PresentationConfig:
     camera_path: str
     resolution: Resolution
@@ -803,6 +812,7 @@ class PresentationConfig:
     jpeg_quality: Annotated[int, Bounds(1, 100)]
     default_preset: str
     presets: dict[str, PresentationPreset]
+    live: PresentationLive
 
 
 @dataclass(frozen=True)
@@ -852,6 +862,17 @@ class LiveConfig:
     fusion_connect_timeout_s: Positive = 300.0
     connect_attempt_timeout_s: Positive = 5.0
     drain_timeout_s: Positive = 5.0
+    queue_frames: PositiveInt = 2
+    queue_status: PositiveInt = 4
+    control_port: Annotated[int, Bounds(1, 65535)] = 8766
+
+
+@dataclass(frozen=True)
+class GatewayRuntime:
+    """Local viewer gateway (gateway/): HTTP + server-sent events for the browser, loopback only."""
+
+    host: Loopback = '127.0.0.1'
+    port: Annotated[int, Bounds(1, 65535)] = 8780
 
 
 @dataclass(frozen=True)
@@ -865,3 +886,47 @@ class RuntimeConfig:
     source_scan_root: str = 'assets/source'
     seed: Unsigned = 42
     live: LiveConfig = LiveConfig()
+    gateway: GatewayRuntime = GatewayRuntime()
+
+
+@dataclass(frozen=True)
+class BrowserQueues:
+    scan: PositiveInt
+    frame: PositiveInt
+    fusion: PositiveInt
+    status: PositiveInt
+
+
+@dataclass(frozen=True)
+class ViewerBrowser:
+    max_points_per_scan: PositiveInt
+    queues: BrowserQueues
+    keepalive_s: Positive
+
+
+@dataclass(frozen=True)
+class ViewerSpeed:
+    choices: Annotated[tuple[Positive, ...], 'nonempty', 'increasing_edges']
+    allow_unthrottled: bool
+
+
+@dataclass(frozen=True)
+class ViewerFusion:
+    enabled: bool
+    background_pass: str | None
+    cloud_every_scans: PositiveInt
+    cloud_max_points: PositiveInt
+
+
+@dataclass(frozen=True)
+class ViewerConfig:
+    """Live/replay viewer (gateway/, viewer/, sim/live_session.py). Rates are wall-clock unless named sim."""
+
+    status_hz: Positive
+    rtf_window_s: Positive
+    rate_window_s: Positive
+    stale_after_s: Positive
+    control_ack_timeout_s: Positive
+    browser: ViewerBrowser
+    speed: ViewerSpeed
+    fusion: ViewerFusion
