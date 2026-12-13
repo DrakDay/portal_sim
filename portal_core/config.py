@@ -69,6 +69,8 @@ def _convert(value, annotation, path: str):
                 _require(re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', result) is not None, path, 'invalid USD identifier')
             elif rule == 'warp_device':
                 _require(re.fullmatch(r'cpu|cuda(?::[0-9]+)?', result) is not None, path, 'expected cpu, cuda or cuda:<index>')
+            elif rule == 'hex_color':
+                _require(re.fullmatch(r'#[0-9a-fA-F]{6}', result) is not None, path, 'expected a #RRGGBB hex colour')
         return result
     if is_dataclass(annotation):
         _require(isinstance(value, dict), path, 'expected a mapping')

@@ -27,11 +27,93 @@ def build_fusion_factory(app_cfg, background_pass: str | None):
         background = Background.from_empty_run(Run(resources.run_input(background_pass)), lidar_cfg, fc['background_voxel_m'],
                                                fc['background_dilate_voxels'], resources=resources)
     vf = app_cfg.viewer.fusion
+    max_bg = app_cfg.viewer.display.max_background_points
 
     def factory(on_result):
         return FusionWorker(lidar_cfg, cfg['fusion'], portal_cfg, background, cloud_every_scans=vf.cloud_every_scans,
-                            cloud_max_points=vf.cloud_max_points, on_result=on_result)
+                            cloud_max_points=vf.cloud_max_points, max_background_points=max_bg, on_result=on_result)
     return factory, background
+
+
+def build_client_config(app_cfg, *, source_kind: str, bg_pass: str | None, replay_pass: str | None) -> dict:
+    """Assemble browser configuration strictly from typed config and calibration baseline (no hardcoded geometry/colors)."""
+    from portal_core.camera import all_presentation_presets_calibration
+    from portal_core.config import load_scene_calibration
+
+    cfg = app_cfg.as_dict()
+    viewer = app_cfg.viewer
+    disp = viewer.display
+    col = disp.colors
+    calib_base = load_scene_calibration(ROOT)
+    sensors_cfg = cfg['sensors']
+    instruments = []
+    for inst in app_cfg.sensors.instances:
+        tcfg = sensors_cfg[inst.type]
+        cal = calib_base.get(inst.id, {})
+        fov_deg = None
+        if inst.type == 'rgb':
+            w_px, h_px = tcfg['resolution']
+            hf = float(tcfg['hfov_deg'])
+            import math
+            vf = math.degrees(2.0 * math.atan(math.tan(math.radians(hf) / 2.0) * (h_px / w_px)))
+            fov_deg = [hf, round(vf, 1)]
+        elif inst.type == 'thermal':
+            fov_deg = list(tcfg['fov_deg'])
+        elif inst.type == 'lidar':
+            fov_deg = [360.0, float(tcfg['vertical_fov_deg'])]
+        nominal_hz = tcfg.get('fps') or tcfg.get('rotation_hz')
+        instruments.append(dict(
+            id=inst.id, type=inst.type, frame=inst.frame, mount=inst.mount, side=inst.side,
+            model=tcfg.get('model'), purpose=tcfg.get('purpose'),
+            origin=cal.get('origin'), rpy_deg=cal.get('rpy_deg'),
+            fov_deg=fov_deg, resolution=tcfg.get('resolution'),
+            nominal_hz=nominal_hz, min_range_m=tcfg.get('min_range_m'),
+            channels=tcfg.get('channels'), sample_rate_hz=tcfg.get('sample_rate_hz'),
+            bracket_offset_xyz=tcfg.get('bracket_offset_xyz'),
+        ))
+    presets = {k: dict(label=v.label, follow_cart=v.follow_cart, eye=list(v.eye),
+                       target=list(v.target), focal_mm=v.focal_mm)
+               for k, v in app_cfg.presentation.presets.items()}
+    portal_geom = dict(
+        rail_gauge=float(app_cfg.portal.rail.gauge),
+        usable_rail_x=list(app_cfg.lab_room.measured.usable_rail_x),
+        post_inner_y=dict(left=float(app_cfg.portal.portal.post_inner_y.left),
+                          right=float(app_cfg.portal.portal.post_inner_y.right)),
+        beam_underside_z=float(app_cfg.portal.portal.beam_underside_z),
+        cart_height=float(app_cfg.portal.cart.height),
+        cart_width_y=float(app_cfg.portal.cart.width_y),
+    )
+    display_cfg = dict(
+        alignment_warn_s=float(disp.alignment_warn_s),
+        max_background_points=int(disp.max_background_points),
+        range_color_m=list(disp.range_color_m),
+        colors=dict(
+            lidar_palette=list(col.lidar_palette),
+            fusion_accum=col.fusion_accum,
+            fusion_bbox=col.fusion_bbox,
+            rgb=col.rgb,
+            thermal=col.thermal,
+            acoustic=col.acoustic,
+            removed_bg=col.removed_bg,
+            alerts=col.alerts,
+            presentation=col.presentation,
+        ),
+    )
+    return dict(
+        source=source_kind, instruments=instruments, presets=presets,
+        default_preset=app_cfg.presentation.default_preset,
+        presentation=dict(
+            resolution=list(app_cfg.presentation.resolution),
+            horizontal_aperture_mm=float(app_cfg.presentation.horizontal_aperture_mm),
+            preset_cameras=all_presentation_presets_calibration(cfg['presentation']),
+        ),
+        portal=portal_geom,
+        speed=dict(choices=list(viewer.speed.choices), allow_unthrottled=viewer.speed.allow_unthrottled),
+        stale_after_s=viewer.stale_after_s, rate_window_s=viewer.rate_window_s,
+        display=display_cfg,
+        fusion=dict(enabled=viewer.fusion.enabled, background_pass=bg_pass),
+        replay_pass=replay_pass,
+    )
 
 
 def main(argv=None) -> int:
@@ -74,12 +156,8 @@ def main(argv=None) -> int:
         run = Run(app_cfg.resources.run_input(a.replay))
         source = ReplaySource(run, gateway.on_message, rate=a.rate, status_hz=viewer.status_hz, rtf_window_s=viewer.rtf_window_s)
         gateway.on_connection(True, None)
-    client_config = dict(source=source_kind, instruments=instruments, presets=presets,
-                         default_preset=app_cfg.presentation.default_preset,
-                         speed=dict(choices=list(viewer.speed.choices), allow_unthrottled=viewer.speed.allow_unthrottled),
-                         stale_after_s=viewer.stale_after_s, rate_window_s=viewer.rate_window_s,
-                         fusion=dict(enabled=viewer.fusion.enabled, background_pass=bg_pass if background else None),
-                         replay_pass=a.replay)
+    client_config = build_client_config(app_cfg, source_kind=source_kind,
+                                        bg_pass=bg_pass if background else None, replay_pass=a.replay)
     server = make_server(gateway, gw.host, gw.port, ROOT / 'viewer', client_config, keepalive_s=viewer.browser.keepalive_s)
     gateway.start(source)
     if a.replay and a.rate is not None:

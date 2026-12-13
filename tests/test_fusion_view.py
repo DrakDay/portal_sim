@@ -1,0 +1,274 @@
+"""Deterministic unit tests for the unified Fusion View (projection, alignment/stale, replay auto-switch, layers, config)."""
+from __future__ import annotations
+
+import base64
+import json
+import shutil
+import subprocess
+import unittest
+from pathlib import Path
+
+import numpy as np
+
+from portal_core import LIDAR_DTYPE
+from portal_core.camera import (all_presentation_presets_calibration, camera_intrinsics, look_at_pose,
+                                presentation_camera_calibration, project_point)
+from portal_core.config import ConfigError, load_config
+
+ROOT = Path(__file__).resolve().parents[1]
+CFG = load_config(environ={})
+
+
+def run_node(script: str, *args: str):
+    node = shutil.which('node')
+    if node is None:
+        raise unittest.SkipTest('node not installed')
+    proc = subprocess.run([node, '-e', script, *args], capture_output=True, text=True, check=True)
+    return json.loads(proc.stdout)
+
+
+class CameraCalibrationAndProjectionTests(unittest.TestCase):
+    def test_known_camera_projects_known_3d_points_to_exact_pixels(self):
+        # Camera at (+2, 0, 0) looking at (0, 0, 0) with world +Z up:
+        # forward = (-1, 0, 0), right = forward x up = (0, +1, 0), cam_up = (0, 0, +1).
+        intr = camera_intrinsics(1280, 720, focal_mm=12.0, horizontal_aperture_mm=20.955)
+        pose = look_at_pose([2.0, 0.0, 0.0], [0.0, 0.0, 0.0])
+        cam = dict(intrinsics=intr, pose=pose)
+        fx = 1280.0 * 12.0 / 20.955
+        self.assertAlmostEqual(intr['fx'], fx, places=9)
+        self.assertAlmostEqual(intr['fy'], fx, places=9)
+        self.assertEqual((intr['cx'], intr['cy']), (640.0, 360.0))
+
+        # Target at optical centre (depth = 2.0 m)
+        u, v, d = project_point([0.0, 0.0, 0.0], cam)
+        self.assertAlmostEqual(u, 640.0, places=9)
+        self.assertAlmostEqual(v, 360.0, places=9)
+        self.assertAlmostEqual(d, 2.0, places=9)
+
+        # +0.5 m along camera +right (world +Y) shifts pixel right by fx * 0.5 / 2.0
+        u_r, v_r, d_r = project_point([0.0, 0.5, 0.0], cam)
+        self.assertAlmostEqual(u_r, 640.0 + fx * 0.25, places=9)
+        self.assertAlmostEqual(v_r, 360.0, places=9)
+        self.assertAlmostEqual(d_r, 2.0, places=9)
+
+        # +0.5 m along world +Z shifts pixel UP (smaller v) by fy * 0.5 / 2.0
+        u_u, v_u, _ = project_point([0.0, 0.0, 0.5], cam)
+        self.assertAlmostEqual(u_u, 640.0, places=9)
+        self.assertAlmostEqual(v_u, 360.0 - fx * 0.25, places=9)
+
+        # Behind camera returns None
+        self.assertIsNone(project_point([2.5, 0.0, 0.0], cam))
+
+    def test_presentation_camera_calibration_uses_config_and_follow_offset(self):
+        pc = CFG.as_dict()['presentation']
+        ov0 = presentation_camera_calibration(pc, 'overview', offset_x=0.0)
+        ov1 = presentation_camera_calibration(pc, 'overview', offset_x=0.75)
+        self.assertEqual(ov0['pose'], ov1['pose'])                # stationary preset ignores offset_x
+        self.assertFalse(ov0['instrument'])
+        self.assertEqual(ov0['frame'], 'portal')
+
+        cf0 = presentation_camera_calibration(pc, 'cart_follow', offset_x=0.0)
+        cf1 = presentation_camera_calibration(pc, 'cart_follow', offset_x=0.75)
+        self.assertTrue(cf0['follow_cart'])
+        self.assertAlmostEqual(cf1['pose']['eye'][0] - cf0['pose']['eye'][0], 0.75, places=9)
+        self.assertAlmostEqual(cf1['pose']['target'][0] - cf0['pose']['target'][0], 0.75, places=9)
+        self.assertEqual(cf1['pose']['eye'][1:], cf0['pose']['eye'][1:])
+
+        all_cams = all_presentation_presets_calibration(pc)
+        self.assertEqual(set(all_cams), set(pc['presets']))
+        with self.assertRaises(KeyError):
+            presentation_camera_calibration(pc, 'no_such_preset')
+
+
+class FusionOverlayDataTests(unittest.TestCase):
+    def test_cart_bbox_portal_is_derived_from_fusion_estimate_only(self):
+        from gateway.fusion_worker import cart_bbox_portal
+        dims = dict(length_m=0.76, width_m=0.94, height_m=0.27, min=[-0.98, -0.47, 0.0], max=[-0.22, 0.47, 0.27])
+        bbox = cart_bbox_portal(dims, displacement=0.60, v_est=0.25, v_scan=0.24, t=2.8)
+        self.assertEqual(bbox['source'], 'fusion_estimate')
+        self.assertEqual(bbox['frame'], 'portal')
+        np.testing.assert_allclose(bbox['min'], [-0.38, -0.47, 0.0])
+        np.testing.assert_allclose(bbox['max'], [0.38, 0.47, 0.27])
+        np.testing.assert_allclose(bbox['center'], [0.0, 0.0, 0.135])
+        self.assertIsNone(cart_bbox_portal(None, 0.6, v_est=0.25, v_scan=0.25, t=1.0))
+        self.assertIsNone(cart_bbox_portal(dims, None, v_est=0.25, v_scan=0.25, t=1.0))
+
+    def test_scan_preview_includes_per_point_range_and_intensity(self):
+        from gateway.state import scan_preview
+        pts = np.zeros(4, LIDAR_DTYPE)
+        pts['x'] = [1.0, 0.0, 3.0, 0.0]
+        pts['y'] = [0.0, 2.0, 4.0, 0.0]
+        pts['z'] = [0.0, 0.0, 0.0, 0.5]
+        pts['intensity'] = [0.1, 0.2, 0.3, 0.4]
+        prev = scan_preview(pts, np.eye(4), max_points=10)
+        ranges = np.frombuffer(base64.b64decode(prev['range_b64']), '<f4')
+        intens = np.frombuffer(base64.b64decode(prev['intensity_b64']), '<f4')
+        np.testing.assert_allclose(ranges, [1.0, 2.0, 5.0, 0.5], atol=1e-6)
+        np.testing.assert_allclose(intens, [0.1, 0.2, 0.3, 0.4], atol=1e-6)
+
+    def test_client_config_and_display_schema_validation(self):
+        from gateway.__main__ import build_client_config
+        cc = build_client_config(CFG, source_kind='live', bg_pass='pass_0004', replay_pass=None)
+        self.assertEqual(len(cc['instruments']), len(CFG.sensors.instances))
+        self.assertIn('display', cc)
+        self.assertEqual(cc['display']['alignment_warn_s'], CFG.viewer.display.alignment_warn_s)
+        self.assertIn('preset_cameras', cc['presentation'])
+        self.assertIn('portal', cc)
+
+        with self.assertRaisesRegex(ConfigError, 'hex colour'):
+            load_config(environ={}, overrides={'viewer': {'display': {'colors': {'fusion_bbox': 'yellow'}}}})
+        with self.assertRaisesRegex(ConfigError, 'increasing'):
+            load_config(environ={}, overrides={'viewer': {'display': {'range_color_m': [3.0, 1.0]}}})
+
+
+class ViewerProjectionJsTests(unittest.TestCase):
+    def test_js_projection_matches_python_across_all_presets(self):
+        pc = CFG.as_dict()['presentation']
+        cams = all_presentation_presets_calibration(pc)
+        test_pts = [[0.0, 0.0, 0.15], [0.35, 0.42, 0.26], [-0.30, -0.40, 0.05], [0.0, 0.833, 1.084]]
+        expected = {}
+        for name, cam in cams.items():
+            expected[name] = [project_point(pt, cam) for pt in test_pts]
+        script = r"""
+const P = require(process.argv[1]);
+const payload = JSON.parse(process.argv[2]);
+const out = {};
+for (const [name, cam] of Object.entries(payload.cams)) {
+  out[name] = payload.pts.map(pt => {
+    const h = P.projectPoint(pt, cam);
+    return h ? [h.u, h.v, h.depth] : null;
+  });
+}
+const rect = P.fitAspectRect(1600, 900, 1280, 720);
+const behind = P.projectPoint([10, 0, 0], {
+  intrinsics: { width: 1280, height: 720, fx: 700, fy: 700, cx: 640, cy: 360 },
+  pose: P.lookAtPose([2, 0, 0], [0, 0, 0]),
+});
+const corners = P.sensorFrustumCorners([0, 0.79, 0.34], [0, 0, -90], 90, 60, 0.7);
+console.log(JSON.stringify({ out, rect, behind, cornersLen: corners.length }));
+"""
+        res = run_node(script, str(ROOT / 'viewer' / 'projection.js'), json.dumps(dict(cams=cams, pts=test_pts)))
+        for name, exp_list in expected.items():
+            for exp, got in zip(exp_list, res['out'][name]):
+                if exp is None:
+                    self.assertIsNone(got)
+                else:
+                    np.testing.assert_allclose(got, exp, atol=1e-9)
+        self.assertEqual(res['rect'], dict(x=0, y=0, w=1600, h=900))
+        self.assertIsNone(res['behind'])
+        self.assertEqual(res['cornersLen'], 4)
+
+
+class ViewerFusionLogicJsTests(unittest.TestCase):
+    def test_time_alignment_and_stale_logic(self):
+        script = r"""
+const L = require(process.argv[1]);
+const scans = {
+  lidar_left: { t_start: 2.80, t_end: 2.90, received_wall: 100.0 },
+  lidar_right: { t_start: 2.80, t_end: 2.90, received_wall: 100.02 },
+};
+const ok = L.computeTimeAlignment({
+  simState: 'running', source: 'live', baseMode: 'presentation',
+  frame: { sim_t: 2.867, received_wall: 100.05 }, scans, nowWall: 100.10, staleAfterS: 2.0, alignWarnS: 0.15,
+});
+const warn = L.computeTimeAlignment({
+  simState: 'running', source: 'live', baseMode: 'presentation',
+  frame: { sim_t: 3.20, received_wall: 100.05 }, scans, nowWall: 100.10, staleAfterS: 2.0, alignWarnS: 0.15,
+});
+const stale = L.computeTimeAlignment({
+  simState: 'running', source: 'live', baseMode: 'presentation',
+  frame: { sim_t: 2.867, received_wall: 100.05 }, scans, nowWall: 103.50, staleAfterS: 2.0, alignWarnS: 0.15,
+});
+const pausedStale = L.computeTimeAlignment({
+  simState: 'paused', source: 'live', baseMode: 'presentation',
+  frame: { sim_t: 2.867, received_wall: 100.05 }, scans, nowWall: 105.00, staleAfterS: 2.0, alignWarnS: 0.15,
+});
+const missFrame = L.computeTimeAlignment({
+  simState: 'running', source: 'replay', baseMode: 'presentation',
+  frame: null, scans, nowWall: 100.10, staleAfterS: 2.0, alignWarnS: 0.15,
+});
+const missRgb = L.computeTimeAlignment({
+  simState: 'running', source: 'live', baseMode: 'rgb_top',
+  frame: null, scans, nowWall: 100.10, staleAfterS: 2.0, alignWarnS: 0.15,
+});
+const idle = L.computeTimeAlignment({
+  simState: 'idle', source: 'live', baseMode: 'presentation',
+  frame: { sim_t: null, received_wall: 100.05 }, scans: {}, nowWall: 100.10, staleAfterS: 2.0, alignWarnS: 0.15,
+});
+console.log(JSON.stringify({ ok, warn, stale, pausedStale, missFrame, missRgb, idle }));
+"""
+        r = run_node(script, str(ROOT / 'viewer' / 'fusion_logic.js'))
+        self.assertEqual((r['ok']['status'], r['ok']['offsetMs']), ('ok', 17))
+        self.assertEqual(r['warn']['status'], 'warn')
+        self.assertEqual(r['stale']['status'], 'stale')
+        self.assertGreater(r['stale']['maxAgeS'], 2.0)
+        self.assertEqual(r['pausedStale']['status'], 'paused_stale')
+        self.assertEqual((r['missFrame']['status'], r['missFrame']['frameMissing']), ('missing', True))
+        self.assertEqual((r['missRgb']['status'], r['missRgb']['reason']), ('missing', 'rgb_not_captured'))
+        self.assertEqual((r['idle']['status'], r['idle']['scansMissing']), ('idle', True))
+
+    def test_replay_base_auto_switch_and_pip_auto_hide(self):
+        script = r"""
+const L = require(process.argv[1]);
+const replayAuto = L.resolveBaseMode({ currentBase: 'presentation', userChoseBase: false, source: 'replay', hasPresentationStream: false });
+const replayUserOverride = L.resolveBaseMode({ currentBase: 'presentation', userChoseBase: true, source: 'replay', hasPresentationStream: false });
+const replayWithPres = L.resolveBaseMode({ currentBase: 'presentation', userChoseBase: false, source: 'replay', hasPresentationStream: true });
+const liveMode = L.resolveBaseMode({ currentBase: 'presentation', userChoseBase: false, source: 'live', hasPresentationStream: false });
+const pip = {
+  presentation: L.shouldShowPiP('presentation'),
+  rgb_top: L.shouldShowPiP('rgb_top'),
+  pure3d: L.shouldShowPiP('pure3d'),
+};
+console.log(JSON.stringify({ replayAuto, replayUserOverride, replayWithPres, liveMode, pip }));
+"""
+        r = run_node(script, str(ROOT / 'viewer' / 'fusion_logic.js'))
+        self.assertEqual((r['replayAuto']['base'], r['replayAuto']['autoSwitched']), ('pure3d', True))
+        self.assertIsNotNone(r['replayAuto']['notice'])
+        self.assertEqual((r['replayUserOverride']['base'], r['replayUserOverride']['autoSwitched']), ('presentation', False))
+        self.assertIsNotNone(r['replayUserOverride']['notice'])
+        self.assertEqual((r['replayWithPres']['base'], r['replayWithPres']['notice']), ('presentation', None))
+        self.assertEqual((r['liveMode']['base'], r['liveMode']['autoSwitched']), ('presentation', False))
+        self.assertEqual(r['pip'], dict(presentation=True, rgb_top=True, pure3d=False))
+
+    def test_layer_state_and_planned_group_collapse(self):
+        script = r"""
+const L = require(process.argv[1]);
+const layers = L.createLayerState();
+L.setLayerEnabled(layers, 'removed_bg', true);
+L.setLayerEnabled(layers, 'thermal', true);        // planned: stays disabled
+L.setLayerOpacity(layers, 'lidar_scan', 1.5);      // clamped to 1
+L.setLayerOpacity(layers, 'lidar_accum', -0.2);    // clamped to 0
+L.setLidarColorMode(layers, 'range');
+L.setLidarColorMode(layers, 'invalid_mode');       // ignored
+const healthNotCap = {
+  thermal_left: { kind: 'thermal', state: 'not captured', received: 0 },
+  acoustic_left: { kind: 'acoustic', state: 'not captured', received: 0 },
+};
+const healthWithThermal = {
+  thermal_left: { kind: 'thermal', state: 'ok', received: 3 },
+  acoustic_left: { kind: 'acoustic', state: 'not captured', received: 0 },
+};
+console.log(JSON.stringify({
+  removed_bg_on: layers.removed_bg.on,
+  thermal_on: layers.thermal.on,
+  scan_opacity: layers.lidar_scan.opacity,
+  accum_opacity: layers.lidar_accum.opacity,
+  colorMode: layers.lidar_scan.colorMode,
+  plannedCollapsedDefault: L.isPlannedGroupCollapsed(healthNotCap, null),
+  plannedUserExpanded: L.isPlannedGroupCollapsed(healthNotCap, true),
+  plannedAutoExpandedOnData: L.isPlannedGroupCollapsed(healthWithThermal, false),
+}));
+"""
+        r = run_node(script, str(ROOT / 'viewer' / 'fusion_logic.js'))
+        self.assertTrue(r['removed_bg_on'])
+        self.assertFalse(r['thermal_on'])
+        self.assertEqual(r['scan_opacity'], 1.0)
+        self.assertEqual(r['accum_opacity'], 0.0)
+        self.assertEqual(r['colorMode'], 'range')
+        self.assertTrue(r['plannedCollapsedDefault'])
+        self.assertFalse(r['plannedUserExpanded'])
+        self.assertFalse(r['plannedAutoExpandedOnData'])
+
+
+if __name__ == '__main__':
+    unittest.main()

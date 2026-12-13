@@ -39,7 +39,11 @@ def scan_preview(points: np.ndarray, sensor_to_portal: np.ndarray | None, max_po
         xyz = xyz @ T[:3, :3].T + T[:3, 3]
         frame = 'portal'
     r = np.sqrt(points['x'].astype(float) ** 2 + points['y'] ** 2 + points['z'] ** 2) if n else np.zeros(0)
+    r_sel = np.sqrt(sel['x'].astype(float) ** 2 + sel['y'] ** 2 + sel['z'] ** 2) if len(sel) else np.zeros(0)
+    i_sel = sel['intensity'].astype(np.float32) if len(sel) else np.zeros(0, np.float32)
     return dict(points=n, shown=int(len(sel)), stride=k, frame=frame, xyz_b64=encode_f32(xyz),
+                range_b64=encode_f32(r_sel) if len(sel) else '',
+                intensity_b64=encode_f32(i_sel) if len(sel) else '',
                 range_m=[float(r.min()), float(r.max())] if n else None,
                 rings=int(len(np.unique(points['ring']))) if n else 0,
                 intensity=[float(points['intensity'].min()), float(points['intensity'].max())] if n else None)
@@ -103,6 +107,7 @@ class GatewayState:
         self.fusion_cloud: dict | None = None
         self.last_frame: dict | None = None
         self.last_scans: dict[str, dict] = {}
+        self.last_removed_bg: dict[str, dict] = {}
         self.sim_connected = False
 
     # ---- metadata --------------------------------------------------------------------------------------------------
@@ -116,7 +121,7 @@ class GatewayState:
     def _new_epoch(self, meta: dict, acq: dict) -> None:
         self.meta, self.pass_id = meta, meta.get('pass_id')
         self.generation, self.epoch = acq.get('generation'), acq.get('epoch')
-        self.devices, self.last_scans = {}, {}
+        self.devices, self.last_scans, self.last_removed_bg = {}, {}, {}
         self.fusion_last = self.fusion_cloud = self.last_frame = None
         w = self.cfg.rate_window_s
         for stream, dev in sorted((meta.get('devices') or {}).items()):
@@ -139,9 +144,16 @@ class GatewayState:
 
     def _device_meta(self) -> dict:
         out = {}
+        calibs = self.meta.get('calibration') or {}
         for stream, dev in (self.meta.get('devices') or {}).items():
             hw = dev.get('hardware') or {}
-            out[stream] = dict(kind=dev.get('kind'), frame_id=(self.meta.get('calibration') or {}).get(stream, {}).get('frame_id'),
+            cal = calibs.get(stream) or {}
+            T = cal.get('sensor_to_portal')
+            origin = cal.get('origin')
+            if origin is None and T is not None and len(T) >= 3:
+                origin = [float(T[0][3]), float(T[1][3]), float(T[2][3])]
+            out[stream] = dict(kind=dev.get('kind'), frame_id=cal.get('frame_id'),
+                               origin=origin, rpy_deg=cal.get('rpy_deg'),
                                native_channels=dev.get('native_channels'), scan_period_ns=dev.get('scan_period_ns'),
                                revision=hw.get('revision'), channels=hw.get('channels'), rotation_hz=hw.get('rotation_hz'),
                                horizontal_resolution=hw.get('horizontal_resolution'), min_range_m=hw.get('min_range_m'))
@@ -189,6 +201,9 @@ class GatewayState:
             self.rejected['fusion'] += 1
             return []
         self.fusion_last = dict(self.envelope(), **result)
+        rbg = result.get('removed_bg')
+        if rbg is not None and rbg.get('stream'):
+            self.last_removed_bg[rbg['stream']] = rbg
         events = [('fusion', self.fusion_last)]
         if cloud is not None:
             self.fusion_cloud = dict(self.envelope(), **cloud)
@@ -224,4 +239,4 @@ class GatewayState:
                     meta=None if self.meta is None else dict(streams=self.meta.get('streams'), devices=self._device_meta(),
                                                              time_base=self.meta.get('time_base')),
                     health=self.health(), fusion=self.fusion_last, fusion_cloud=self.fusion_cloud,
-                    frame=self.last_frame, scans=self.last_scans)
+                    frame=self.last_frame, scans=self.last_scans, removed_bg=self.last_removed_bg)

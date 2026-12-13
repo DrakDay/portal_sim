@@ -52,10 +52,16 @@ class OnlineLidarFusion:
         track = self._motion.track
         result = dict(stream=stream, t_start=scan['entry']['t_start'], t_end=scan['entry']['t_end'], points=int(len(points)),
                       profile_points=int(profile_points), foreground=int(len(foreground)), v_scan=v_scan, v_est=self.v_est,
-                      displacement=None if track is None else track[1], accumulated=len(self.acc_keys),
+                      displacement=None if track is None else float(track[1]),
+                      track_t=None if track is None else float(track[0]),
+                      accumulated=len(self.acc_keys),
                       new_accumulated=new_points, proc_s=proc, latency_s=time.time() - scan['published_wall'])
         self.results.append(result)
         return result
+
+    def removed_background(self, scan: dict) -> np.ndarray:
+        """Portal-frame points from one scan classified as static background (for display diagnostics only)."""
+        return self._preprocessor.removed_background(scan['stream'], scan['points'])
 
     def cart_cloud(self, min_observations: int | None = None) -> np.ndarray:
         """Return the accumulated cart-frame cloud as (x, y, z, source index) rows."""

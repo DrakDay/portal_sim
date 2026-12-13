@@ -27,3 +27,19 @@ fusion:
   background_pass: null      # 空轨对照 pass（runs_root 下的目录名），用于静态背景去除；null = 不去背景。命令行 --background 覆盖
   cloud_every_scans: 10      # 每处理多少圈重新计算一次车体累积点云的尺寸与浏览器预览
   cloud_max_points: 20000    # 发给浏览器的累积点云点数上限（显示用）
+
+display:
+  # 融合视图显示层参数（[CHOICE]，仅影响前端渲染与时间对齐告警，不改变融合计算）
+  alignment_warn_s: 0.15     # [CHOICE] 帧与最近扫描仿真时间偏移超过此值（秒）标示对齐警告
+  max_background_points: 4000  # [CHOICE] 发给浏览器的“已去除背景点”图层抽稀上限（全分辨率用于融合）
+  range_color_m: [0.2, 3.5]  # [CHOICE] 按距离着色色带范围（米，覆盖门架工作视野）
+  colors:                    # [CHOICE] 色盲友好传感器调色板（Okabe-Ito 适配深色监控主题）
+    lidar_palette: ['#38bdf8', '#fb923c', '#2dd4bf', '#c084fc']
+    fusion_accum: '#2dd4bf'
+    fusion_bbox: '#facc15'
+    rgb: '#818cf8'
+    thermal: '#e879f9'
+    acoustic: '#a78bfa'
+    removed_bg: '#64748b'
+    alerts: '#f43f5e'
+    presentation: '#f59e0b'

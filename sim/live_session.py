@@ -29,6 +29,7 @@ import omni.timeline
 from pxr import Gf, Usd, UsdGeom
 
 from portal_core import LivePublisher, RunWriter
+from portal_core.camera import all_presentation_presets_calibration, presentation_camera_calibration
 from portal_core.config import Config, display_path
 from portal_core.live_control import (COMMANDS, IDLE, PASS_COMPLETE, PAUSED, RUNNING, STOPPED, CommandRejected, ControlServer, Pacer, ack, frame_every_updates,
                                       next_state, parse_command)
@@ -170,12 +171,17 @@ class LiveSession:
                     timeline_origin_s=origin_ns * 1e-9, timeline_update_s=self.plan.dt,
                     timecodes_per_second=self.cap.tcps)
 
+    def _presentation_camera(self) -> dict:
+        return presentation_camera_calibration(self.pc, self.preset, offset_x=getattr(self, 'cart_x', 0.0))
+
     def _publish_meta(self) -> None:
         p = self.pass_
         streams = {k: dict(kind='lidar') for k in self.devices}
         streams['presentation'] = dict(kind='presentation', instrument=False, resolution=list(self.pc['resolution']),
                                        frames_per_sim_s=self.plan.updates_hz / self.frame_every,
-                                       jpeg_quality=self.pc['jpeg_quality'], presets=list(self.pc['presets']))
+                                       jpeg_quality=self.pc['jpeg_quality'], presets=list(self.pc['presets']),
+                                       camera=self._presentation_camera(),
+                                       preset_cameras=all_presentation_presets_calibration(self.pc))
         self.publisher.set_meta(dict(pass_id=self.pass_id, time_base=self._time_base(p['origin_ns']) if p else None,
                                      calibration=self.calibration, devices=self.devices, streams=streams,
                                      software=dict(generator=GENERATOR)), epoch=self.epoch, generation=self.generation)
@@ -201,6 +207,7 @@ class LiveSession:
         self.encoder.submit(data.copy(), dict(epoch=self.epoch, generation=self.generation, pass_id=self.pass_id, seq=self.frame_seq,
                                               sim_t=self._sim_t(), preset=self.preset, state=self.state,
                                               width=int(data.shape[1]), height=int(data.shape[0]),
+                                              camera=self._presentation_camera(),
                                               rendered_wall=time.time()))
 
     def _render_still(self) -> None:
@@ -214,7 +221,8 @@ class LiveSession:
         p = self.pass_
         return dict(state=self.state, epoch=self.epoch, generation=self.generation, pass_id=self.pass_id, sim_t=self._sim_t(),
                     rtf_measured=self.rtf.value(), rtf_window_s=self.rtf.span_s(), requested_rate=self.pacer.rate,
-                    preset=self.preset, progress=None if p is None else min(1.0, p['updates'] / p['n_updates']),
+                    preset=self.preset, camera=self._presentation_camera(),
+                    progress=None if p is None else min(1.0, p['updates'] / p['n_updates']),
                     pass_sim_s=self.plan.t_total, frames_rendered=self.frames_rendered, frames_encoded=self.encoder.encoded,
                     frames_dropped_encode=self.encoder.dropped,
                     encode_ms_mean=round(float(np.mean(self.encoder.encode_ms)), 2) if self.encoder.encode_ms else None,

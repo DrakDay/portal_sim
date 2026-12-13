@@ -33,3 +33,14 @@ class ScanPreprocessor:
             idx = np.flatnonzero(keep)
             keep[idx[self.background.contains(xyz[idx])]] = False
         return xyz[keep], selected['t'][keep], len(selected)
+
+    def removed_background(self, stream: str, points: np.ndarray) -> np.ndarray:
+        """Return portal-frame XYZ of device-selected points matched by the static background model."""
+        if self.background is None or len(points) == 0:
+            return np.zeros((0, 3), dtype=np.float64)
+        selected = select_points(points, self.profiles[stream])
+        if len(selected) == 0:
+            return np.zeros((0, 3), dtype=np.float64)
+        xyz = sensor_to_portal(selected, self.transforms[stream])
+        mask = self.background.contains(xyz)
+        return xyz[mask]

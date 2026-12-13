@@ -918,6 +918,34 @@ class ViewerFusion:
     cloud_max_points: PositiveInt
 
 
+HexColor = Annotated[str, 'hex_color']
+
+
+@dataclass(frozen=True)
+class ViewerDisplayColors:
+    """Colour-blind-safe sensor and overlay palette for the web viewer (config/viewer.yaml)."""
+
+    lidar_palette: Annotated[tuple[HexColor, ...], 'nonempty']
+    fusion_accum: HexColor
+    fusion_bbox: HexColor
+    rgb: HexColor
+    thermal: HexColor
+    acoustic: HexColor
+    removed_bg: HexColor
+    alerts: HexColor
+    presentation: HexColor
+
+
+@dataclass(frozen=True)
+class ViewerDisplay:
+    """Tunable display thresholds and layer defaults for the unified Fusion View."""
+
+    alignment_warn_s: Positive
+    max_background_points: PositiveInt
+    range_color_m: Annotated[tuple[Nonnegative, Positive], 'increasing']
+    colors: ViewerDisplayColors
+
+
 @dataclass(frozen=True)
 class ViewerConfig:
     """Live/replay viewer (gateway/, viewer/, sim/live_session.py). Rates are wall-clock unless named sim."""
@@ -930,3 +958,4 @@ class ViewerConfig:
     browser: ViewerBrowser
     speed: ViewerSpeed
     fusion: ViewerFusion
+    display: ViewerDisplay
