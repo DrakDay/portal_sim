@@ -47,15 +47,23 @@ class OnlineLidarFusion:
         return self._accumulator.keys
 
     def _update_window_displacement(self, stream: str, t_end: float, track: tuple[float, float] | None,
-                                    v_est: float | None) -> float | None:
+                                    v_est: float | None, *, v_scan: float | None = None,
+                                    registered: bool = True) -> float | None:
         """Align single-sensor track_t estimates to the common scan-window t_end and coalesce across streams.
 
         No monotonic clamp: a genuine cart direction reversal updates immediately on the next scan window.
+        When a scan is unregistered (track lost / cart exited), hold the last verified window displacement rather
+        than dead-reckoning indefinitely.
         """
-        if track is None:
+        if track is None or not registered:
             return self._window_displacement
         track_t, track_s = float(track[0]), float(track[1])
-        s_end = track_s + float(v_est) * (float(t_end) - track_t) if v_est is not None else track_s
+        min_v = self.c['min_accumulate_speed_mps']
+        if v_scan is not None and abs(float(v_scan)) < min_v:
+            v_proj = 0.0
+        else:
+            v_proj = float(v_est) if v_est is not None else 0.0
+        s_end = track_s + v_proj * (float(t_end) - track_t)
         wk = round(float(t_end), 6)
         if self._win_t_end is None or wk > self._win_t_end:
             if self._win_s_end and len(self._win_s_end) < self._expected_streams:
@@ -96,7 +104,8 @@ class OnlineLidarFusion:
             new_points = self._accumulator.add(foreground, displacement, self._source_index[stream])
         proc = time.perf_counter() - t0
         track = self._motion.track
-        win_disp = self._update_window_displacement(stream, t_end, track, self.v_est)
+        win_disp = self._update_window_displacement(stream, t_end, track, self.v_est,
+                                                    v_scan=v_scan, registered=self._motion.last_registered)
         if self._last_dims is None and len(self.acc_keys) > 0:
             self.cart_dimensions()
         bbox = cart_bbox_portal(self._last_dims, win_disp, v_est=self.v_est, v_scan=v_scan, t=t_end)

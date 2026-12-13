@@ -332,6 +332,8 @@ class Online:
     register_step_m: Positive
     register_min_hits: PositiveInt
     min_observations: PositiveInt
+    min_accumulate_speed_mps: Nonnegative
+    max_accumulate_register_delta_m: Positive
     extent_percentiles: Annotated[tuple[Percent, Percent], 'increasing']
     latency_budget_s: Positive
 

@@ -20,6 +20,8 @@ class MotionEstimator:
         self.v_est: float | None = None
         self.track: tuple[float, float] | None = None  # Time and displacement from the first detection.
         self.reg_prev: dict[str, tuple[float, float]] = {}
+        self.last_registered: bool = False
+        self.last_delta: float | None = None
 
     def _profile(self, xz: np.ndarray) -> np.ndarray:
         """Binary X-Z occupancy. Point counts would follow the sensor (densest where the surface is closest),
@@ -86,7 +88,9 @@ class MotionEstimator:
 
     def estimate(self, stream: str, fg: np.ndarray, times: np.ndarray,
                  model_keys: np.ndarray) -> tuple[float | None, np.ndarray | None]:
-        """Return this scan's velocity measurement and the displacement at each point's time."""
+        """Return this scan's velocity measurement and per-point displacement for accumulation (None if not safe to accumulate)."""
+        self.last_registered = False
+        self.last_delta = None
         if len(fg) < self.c['min_foreground_points']:
             self.prev.pop(stream, None)
             return None, None
@@ -100,12 +104,17 @@ class MotionEstimator:
         t_last, s_last = self.track
         displacement = s_last + self.v_est * (times - t_last)
         if not model_keys.size:
+            self.last_registered = True
             return v_scan, displacement
 
         delta = self._register(fg, displacement, model_keys)
         if delta is None:
-            return v_scan, displacement
+            # Registration failed (e.g. cart exited corridor or abrupt stop exceeded search window):
+            # never accumulate unverified dead-reckoned points into the cart model.
+            return v_scan, None
 
+        self.last_registered = True
+        self.last_delta = float(delta)
         tm = float(times.mean())
         s_tm = s_last + self.v_est * (tm - t_last) + delta
         prev = self.reg_prev.get(stream)
@@ -114,4 +123,11 @@ class MotionEstimator:
             v_scan = self._update_velocity((s_tm - prev[1]) / (tm - prev[0]))
         self.reg_prev[stream] = (tm, s_tm)
         self.track = (tm, s_tm)
+
+        # Freeze cart-model accumulation when the cart has stalled or registration jumped sharply (e.g. end-of-pass stop):
+        # stationary scans add no new cart aspect while allowing leaked background returns to cross min_observations.
+        min_v = self.c['min_accumulate_speed_mps']
+        max_d = self.c['max_accumulate_register_delta_m']
+        if abs(self.v_est) < min_v or (v_scan is not None and abs(v_scan) < min_v) or abs(delta) > max_d:
+            return v_scan, None
         return v_scan, s_tm + self.v_est * (times - tm)

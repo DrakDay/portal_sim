@@ -21,5 +21,7 @@ lidar_online:
   register_step_m: 0.0025
   register_min_hits: 100
   min_observations: 2              # 输出车体点云只保留至少两圈观测到的体素（剔除零星静态散点）
+  min_accumulate_speed_mps: 0.05   # [CHOICE] 低于此车速（停稳/退场减速）冻结车体点云累积，避免静止漏检背景点重复堆叠拉长外包
+  max_accumulate_register_delta_m: 0.02  # [CHOICE] 单圈配准修正量超过此值（急停过冲/失锁）跳过本圈累积，保留可靠车体模型
   extent_percentiles: [0.5, 99.5]  # [CHOICE] 车体累积点云稳健外包分位点（剔除孤立泄漏体素；在线融合与 M1 评估共用）
   latency_budget_s: 0.1            # A 方案：每圈（两台 LiDAR）处理须在一个扫描周期内完成

@@ -72,6 +72,127 @@ class MotionEstimatorTests(unittest.TestCase):
         self.assertIsNotNone(fast_speed)  # 30 ms > half of a 20 Hz period.
         self.assertAlmostEqual(fast_speed, 0.25 + 0.02 / 0.03)
 
+    def test_unregistered_scan_does_not_accumulate_or_advance_track(self):
+        self.motion.v_est = 0.5
+        self.motion.track = (1.0, 0.25)
+        model = voxel_keys(self.fg, 0.01)
+        with patch.object(self.motion, '_register', return_value=None):
+            v_scan, disp = self.motion.estimate('slow', self.fg, np.full(3, 1.1), model)
+        self.assertIsNone(v_scan)
+        self.assertIsNone(disp)
+        self.assertFalse(self.motion.last_registered)
+        self.assertEqual(self.motion.track, (1.0, 0.25))
+
+    def test_stall_and_large_register_delta_freeze_accumulation(self):
+        model = voxel_keys(self.fg, 0.01)
+        # Large registration jump (abrupt stop overshoot > max_accumulate_register_delta_m) updates track but skips accumulation
+        self.motion.v_est = 0.25
+        self.motion.track = (1.0, 0.25)
+        with patch.object(self.motion, '_register', return_value=-0.035):
+            _, disp_jump = self.motion.estimate('slow', self.fg, np.full(3, 1.1), model)
+        self.assertTrue(self.motion.last_registered)
+        self.assertIsNone(disp_jump)
+        self.assertAlmostEqual(self.motion.last_delta, -0.035)
+
+        # Near-zero speed (< min_accumulate_speed_mps) freezes accumulation so stationary noise cannot build false voxels
+        self.motion.v_hist = [0.01]
+        self.motion.v_est = 0.01
+        self.motion.track = (2.0, 0.50)
+        self.motion.reg_prev['slow'] = (2.0, 0.50)
+        with patch.object(self.motion, '_register', return_value=0.0):
+            v_stall, disp_stall = self.motion.estimate('slow', self.fg, np.full(3, 2.1), model)
+        self.assertTrue(self.motion.last_registered)
+        self.assertAlmostEqual(v_stall, 0.01)
+        self.assertIsNone(disp_stall)
+
+
+class EndOfPassAccumulationTests(unittest.TestCase):
+    def test_abrupt_stop_and_corridor_exit_keep_cart_length_and_pose_stable(self):
+        from fusion.online import OnlineLidarFusion
+        from portal_core.config import ConfigError
+
+        with self.assertRaises(ConfigError):
+            load_config(environ={}, overrides={'fusion': {'lidar_online': {'min_accumulate_speed_mps': -0.1}}})
+        with self.assertRaises(ConfigError):
+            load_config(environ={}, overrides={'fusion': {'lidar_online': {'max_accumulate_register_delta_m': 0.0}}})
+
+        cfg = load_config(environ={}).as_dict()
+        lidar_cfg = cfg['sensors']['lidar']
+        portal_cfg = dict(cart=dict(width_y=cfg['portal']['cart']['width_y'],
+                                    height=cfg['portal']['cart']['height']),
+                          envelope=cfg['portal']['envelope'])
+        elev = list(np.linspace(-44.5, 44.5, 64))
+        manifest = {
+            'pass_id': 'pass_exit_unit',
+            'devices': {
+                s: {'kind': 'lidar', 'scan_period_ns': 100_000_000, 'emitter_elevation_deg_attr': elev,
+                    'hardware': {'channels': 64, 'min_range_m': 0.0, 'rotation_hz': 10.0}}
+                for s in ('lidar_left', 'lidar_right')
+            },
+            'calibration': {
+                s: {'frame_id': f'portal/{s}', 'sensor_to_portal': np.eye(4).tolist()}
+                for s in ('lidar_left', 'lidar_right')
+            },
+        }
+        rng = np.random.default_rng(7)
+        body = np.column_stack([rng.uniform(-0.38, 0.38, 400),
+                                rng.uniform(-0.45, 0.45, 400),
+                                rng.uniform(0.02, 0.27, 400)])
+
+        # (a) Fast cart (0.6 m/s) abruptly stops for 2.5 s -> registration loses lock; cloud must NOT smear to 2.5 m
+        #     and window displacement must freeze rather than dead-reckon into space.
+        f_fast = OnlineLidarFusion(manifest, lidar_cfg, cfg['fusion'], portal_cfg, None)
+        mid_L = None
+        disp_at_stop = None
+        for w in range(45):
+            t0 = 1.0 + 0.1 * w
+            for stream, off in (('lidar_left', 0.085), ('lidar_right', 0.015)):
+                t_pts = t0 + off + np.linspace(-0.005, 0.005, len(body))
+                x_cart = np.where(t_pts <= 3.0, -0.8 + 0.6 * (t_pts - 1.0), -0.8 + 0.6 * 2.0)
+                pts = np.zeros(len(body), LIDAR_DTYPE)
+                pts['x'], pts['y'], pts['z'] = body[:, 0] + x_cart, body[:, 1], body[:, 2]
+                pts['t'], pts['ring'], pts['intensity'] = t_pts, np.arange(len(body)) % 64, 0.4
+                r = f_fast.process(dict(stream=stream, entry=dict(t_start=t0, t_end=t0 + 0.1), points=pts, published_wall=0.0))
+            if w == 15:
+                mid_L = f_fast.cart_dimensions()['length_m']
+            if w == 22:
+                disp_at_stop = r['displacement']
+        end_dims = f_fast.cart_dimensions()
+        self.assertIsNotNone(mid_L)
+        self.assertAlmostEqual(end_dims['length_m'], mid_L, delta=0.02)
+        self.assertAlmostEqual(f_fast.results[-1]['displacement'], disp_at_stop, delta=0.02)
+
+        # (b) Normal 0.25 m/s pass followed by 1.5 s stationary tail with stray corridor noise far from the cart:
+        #     accumulation freezes once stopped, so neither robust nor raw length grows.
+        f_stop = OnlineLidarFusion(manifest, lidar_cfg, cfg['fusion'], portal_cfg, None)
+        stray_rail = np.array([[-1.45, 0.40, 0.005], [-1.44, 0.40, 0.005], [-1.46, 0.40, 0.005]])
+        mid_L_s = None
+        vox_before_tail = None
+        for w in range(40):
+            t0 = 1.0 + 0.1 * w
+            for stream, off in (('lidar_left', 0.085), ('lidar_right', 0.015)):
+                t_pts = t0 + off + np.linspace(-0.005, 0.005, len(body))
+                x_cart = np.where(t_pts <= 3.5, -0.8 + 0.25 * (t_pts - 1.0), -0.8 + 0.25 * 2.5)
+                xyz = np.column_stack([body[:, 0] + x_cart, body[:, 1], body[:, 2]])
+                tt = t_pts
+                if w >= 26:  # stationary tail with leaked static rail hits 1.5 m behind the cart
+                    xyz = np.vstack([xyz, stray_rail])
+                    tt = np.concatenate([tt, np.full(len(stray_rail), t0 + off)])
+                pts = np.zeros(len(xyz), LIDAR_DTYPE)
+                pts['x'], pts['y'], pts['z'] = xyz[:, 0], xyz[:, 1], xyz[:, 2]
+                pts['t'], pts['ring'], pts['intensity'] = tt, np.arange(len(xyz)) % 64, 0.4
+                f_stop.process(dict(stream=stream, entry=dict(t_start=t0, t_end=t0 + 0.1), points=pts, published_wall=0.0))
+            if w == 20:
+                mid_L_s = f_stop.cart_dimensions()['length_m']
+            if w == 27:
+                vox_before_tail = len(f_stop.cart_cloud())
+        c_stop = f_stop.cart_cloud()
+        dims_stop = f_stop.cart_dimensions(c_stop)
+        raw_L_stop = float(c_stop[:, 0].max() - c_stop[:, 0].min())
+        self.assertAlmostEqual(dims_stop['length_m'], mid_L_s, delta=0.02)
+        self.assertAlmostEqual(raw_L_stop, mid_L_s, delta=0.03)
+        self.assertEqual(len(c_stop), vox_before_tail)               # zero voxels added while stopped
+
 
 class CartAccumulatorTests(unittest.TestCase):
     def test_counts_each_voxel_once_per_scan_and_preserves_first_observation(self):
