@@ -93,6 +93,7 @@ class LoaderTests(unittest.TestCase):
     def test_missing_invalid_and_cross_file_errors(self):
         for overrides, message in (
             ({'scene': {'camera_hidden_paths': None}}, 'scene.camera_hidden_paths: expected a sequence'),
+            ({'scene': {'shadow_excluded_paths': None}}, 'scene.shadow_excluded_paths: expected a sequence'),
             ({'portal': {'scene': {'output': 'x.usd'}}}, 'portal.scene: unknown key'),
             ({'capture': {'pass': {'speed_mps': True}}}, 'capture.pass.speed_mps: expected a finite number'),
             ({'capture': {'lidar': {'sides': ['left', 'left']}}}, 'capture.lidar.sides: expected unique'),
