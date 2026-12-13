@@ -807,5 +807,38 @@ console.log(JSON.stringify(out));
         self.assertEqual(late, [None, False, False])
 
 
+class LateEncodedFrameTests(unittest.TestCase):
+    """Review 2 (minor): a frame captured in epoch 1 but published after the epoch-2 meta (asynchronous JPEG encoding)
+    keeps its capture identity end to end and is rejected by the gateway before cache or health counters change."""
+
+    def test_late_frame_keeps_capture_identity_and_is_rejected(self):
+        from gateway.app import Gateway
+        settings = live_settings()
+        pub = LivePublisher('127.0.0.1', 0, 8, settings=settings)
+        self.addCleanup(pub.close)
+        pub.set_meta(META, epoch=1, generation='g1')
+        src = LiveSource('127.0.0.1', pub.server.getsockname()[1], settings=settings)
+        self.addCleanup(src.sock.close)
+        self.assertTrue(pub.wait_for_subscriber(2))
+        # Forced order: reset meta first, then the epoch-1 frame that was still in the encoder, then a current frame.
+        pub.set_meta(dict(META, pass_id=None), epoch=2, generation='g1')
+        pub.publish_frame(dict(generation='g1', epoch=1, pass_id='pass_0001', seq=40, sim_t=3.8, rendered_wall=time.time()), b'old')
+        pub.publish_frame(dict(generation='g1', epoch=2, pass_id=None, seq=41, sim_t=None, rendered_wall=time.time()), b'new')
+        threading.Thread(target=pub.close).start()
+        g = Gateway('live', viewer_cfg=CFG.viewer, presets=PRESETS, instruments=instruments())
+        g.on_message(dict(type='meta', meta=src.manifest, epoch=src.epoch, generation=src.generation,
+                          acq=dict(generation=src.generation, epoch=src.epoch)))
+        frames = []
+        for m in src.iter_messages():
+            if m['type'] == 'frame':
+                frames.append(m['acq'])
+            g.on_message(m)
+        self.assertEqual(frames, [dict(generation='g1', epoch=1), dict(generation='g1', epoch=2)])   # capture identity
+        snap = g.snapshot()
+        self.assertEqual((snap['epoch'], snap['frame']['seq']), (2, 41))       # only the current-epoch frame is cached
+        self.assertEqual(snap['health']['devices']['presentation']['received'], 1)
+        self.assertEqual(g.state.rejected['frame'], 1)
+
+
 if __name__ == '__main__':
     unittest.main()

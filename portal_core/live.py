@@ -249,8 +249,9 @@ def acquisition(generation, epoch) -> dict:
 
 class LiveSource:
     """Subscriber. iter_scans() yields dicts like Run.iter_scans: stream, entry, points, received_wall, published_wall.
-    iter_messages() yields every message type (meta, scan, frame, status); scan and frame messages carry 'acq', the
-    acquisition identity of the meta that preceded them on this ordered channel."""
+    iter_messages() yields every message type (meta, scan, frame, status) with 'acq', the acquisition identity: for
+    scans that of the meta preceding them on this ordered channel (published synchronously by the simulation loop), for
+    frames the identity recorded in the frame entry at capture time (encoding is asynchronous)."""
 
     def __init__(self, host: str, port: int, connect_timeout_s: float | None = None, *, settings: LiveConfig = LiveConfig()):
         check_loopback(host, port, 'live channel')
@@ -295,8 +296,12 @@ class LiveSource:
                                published_wall=header['published_wall'],
                                points=np.frombuffer(payload, LIDAR_DTYPE).copy())
                 elif kind == 'frame':
-                    yield dict(type='frame', acq=acq, entry=header['entry'], jpeg=payload, received_wall=now,
-                               published_wall=header['published_wall'])
+                    # Frames are encoded asynchronously: one captured before a reset can arrive after the new meta.
+                    # Its identity is the one recorded at capture time (entry), not the channel's current one.
+                    entry = header['entry']
+                    yield dict(type='frame', acq=acquisition(entry.get('generation', self.generation),
+                                                             entry.get('epoch', self.epoch)),
+                               entry=entry, jpeg=payload, received_wall=now, published_wall=header['published_wall'])
                 elif kind == 'meta':
                     self.manifest, self.epoch, self.generation = header['meta'], header.get('epoch'), header.get('generation')
                     yield dict(type='meta', meta=header['meta'], epoch=self.epoch, generation=self.generation,
