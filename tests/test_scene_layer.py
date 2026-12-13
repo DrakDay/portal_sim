@@ -4,7 +4,9 @@ from __future__ import annotations
 import ast
 import copy
 import json
+import os
 import shutil
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -239,6 +241,77 @@ class CartSourceTests(unittest.TestCase):
         self.assertEqual(target('a.usd', '/World/Cart/test', '/World/Cart/mesh', prims.__contains__), '/World/Cart/test')
         with self.assertRaisesRegex(cart_sources.CartAssetError, r"no cart component prim '/World/Cart/mesh'.*--rebuild-cart"):
             target('a.usd', None, '/World/Cart/mesh', prims.__contains__)
+
+
+def _load_pxr():
+    """Import pxr without starting Kit (uses Isaac Sim's bundled omni.usd.libs when present)."""
+    try:
+        from pxr import Sdf, Usd, UsdGeom, UsdLux
+        return Sdf, Usd, UsdGeom, UsdLux
+    except ModuleNotFoundError:
+        extscache = Path(sys.executable).resolve().parents[2] / 'extscache'
+        libs = sorted(extscache.glob('omni.usd.libs-*')) if extscache.is_dir() else []
+        if not libs:
+            return None
+        lib = libs[0]
+        if hasattr(os, 'add_dll_directory') and (lib / 'bin').is_dir():
+            os.add_dll_directory(str(lib / 'bin'))
+        if str(lib) not in sys.path:
+            sys.path.insert(0, str(lib))
+        from pxr import Sdf, Usd, UsdGeom, UsdLux
+        return Sdf, Usd, UsdGeom, UsdLux
+
+
+class ShadowLinkTests(unittest.TestCase):
+    """Layered-USD regression: session-layer overrides of scene.shadow_excluded_paths must replace baked exclusions."""
+
+    def test_session_layer_override_replaces_and_clears_baked_exclusions(self):
+        pxr = _load_pxr()
+        if pxr is None:
+            self.skipTest('pxr (omni.usd.libs) not available')
+        Sdf, Usd, UsdGeom, UsdLux = pxr
+        from sim.scene.rig import exclude_from_light_shadows
+
+        defaults = list(load_config(environ={}).scene.shadow_excluded_paths)
+        self.assertGreaterEqual(len(defaults), 2)
+
+        stage = Usd.Stage.CreateInMemory()
+        UsdGeom.Xform.Define(stage, '/World')
+        UsdGeom.Scope.Define(stage, '/World/Lights')
+        dome = UsdLux.DomeLight.Define(stage, '/World/Lights/dome').GetPrim()
+        sun = UsdLux.DistantLight.Define(stage, '/World/Lights/sun').GetPrim()
+        for p in defaults:
+            UsdGeom.Xform.Define(stage, p)
+
+        def targets_and_included(prim):
+            coll = UsdLux.LightAPI(prim).GetShadowLinkCollectionAPI()
+            q = coll.ComputeMembershipQuery()
+            return [str(t) for t in coll.GetExcludesRel().GetTargets()], {p: q.IsPathIncluded(Sdf.Path(p)) for p in defaults}
+
+        # Root layer: bake default exclusions.
+        self.assertEqual(exclude_from_light_shadows(stage, '/World/Lights', defaults), 2)
+        for light in (dome, sun):
+            tgts, inc = targets_and_included(light)
+            self.assertEqual(tgts, defaults)
+            self.assertTrue(all(not v for v in inc.values()), inc)
+
+        # Session layer: narrow to a single excluded path (must remove the other baked targets).
+        narrow = [defaults[0]]
+        with Usd.EditContext(stage, stage.GetSessionLayer()):
+            self.assertEqual(exclude_from_light_shadows(stage, '/World/Lights', narrow), 2)
+        for light in (dome, sun):
+            tgts, inc = targets_and_included(light)
+            self.assertEqual(tgts, narrow)
+            self.assertFalse(inc[defaults[0]])
+            self.assertTrue(all(inc[p] for p in defaults[1:]), inc)
+
+        # Session layer: empty list must clear all baked exclusions.
+        with Usd.EditContext(stage, stage.GetSessionLayer()):
+            self.assertEqual(exclude_from_light_shadows(stage, '/World/Lights', []), 2)
+        for light in (dome, sun):
+            tgts, inc = targets_and_included(light)
+            self.assertEqual(tgts, [])
+            self.assertTrue(all(inc.values()), inc)
 
 
 if __name__ == '__main__':

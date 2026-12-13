@@ -112,9 +112,11 @@ def hide_for_camera(stage, roots):
 
 
 def exclude_from_light_shadows(stage, lights_root: str, excluded_paths) -> int:
-    """Exclude proxy subtrees from scene lights' shadowLink collections without altering RTX LiDAR visibility."""
-    if not excluded_paths:
-        return 0
+    """Author scene lights' shadowLink exclusion targets explicitly without altering RTX LiDAR visibility.
+
+    Uses SetTargets() (including for an empty list) so stronger layers such as live_session.py's session layer
+    replace or clear baked root-layer exclusions when scene.shadow_excluded_paths is overridden.
+    """
     root = stage.GetPrimAtPath(lights_root)
     if not root.IsValid():
         return 0
@@ -124,8 +126,6 @@ def exclude_from_light_shadows(stage, lights_root: str, excluded_paths) -> int:
         if prim.HasAPI(UsdLux.LightAPI):
             coll = UsdLux.LightAPI(prim).GetShadowLinkCollectionAPI()
             coll.CreateIncludeRootAttr(True)
-            excl = coll.GetExcludesRel()
-            for target in targets:
-                excl.AddTarget(target)
+            coll.CreateExcludesRel().SetTargets(targets)
             count += 1
     return count
