@@ -22,8 +22,12 @@ CFG = load_config(environ={})
 def run_node(script: str, *args: str):
     node = shutil.which('node')
     if node is None:
-        raise unittest.SkipTest('node not installed')
-    proc = subprocess.run([node, '-e', script, *args], capture_output=True, text=True, check=True)
+        raise unittest.SkipTest('node not on PATH (optional test dependency for viewer JS unit tests)')
+    proc = subprocess.run([node, '-e', script, *args], capture_output=True, text=True,
+                          encoding='utf-8', errors='strict', check=False)
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or '').strip()
+        raise AssertionError(f'node exited with code {proc.returncode}: {detail}')
     return json.loads(proc.stdout)
 
 

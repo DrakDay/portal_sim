@@ -100,7 +100,7 @@ Follow the canonical layer dependency graph in [PROJECT_STRUCTURE.md §1](PROJEC
   ```powershell
   & "$env:ISAAC_SIM_DIR\python.bat" -m unittest discover -s tests
   ```
-  *(Isaac Sim's bundled Python supplies `numpy` and `unittest`; `pytest` is not installed.)*
+  *(Isaac Sim's bundled Python supplies `numpy` and `unittest`; `pytest` is not installed. Node.js is an **optional** test dependency used to run pure viewer JS unit tests under `unittest` with UTF-8 subprocess decoding; when `node` is not on `PATH`, those JS tests skip with an explicit reason rather than failing.)*
 - **Cadence:** run the full non-Isaac test suite after every refactoring step or code change, and report exact pass/fail counts.
 - **Pure-function testability:** keep geometric, mathematical, time-alignment, config-validation, and data-contract logic in pure, Isaac-free functions covered by unit tests.
 - **Regression protection:** the tracked non-Isaac unit suite under `tests/` (118 tests with the V1 live viewer after review, 2026-12-12; 79 before it) is the regression gate: boundary and truth-isolation checks, config contract and schema, fusion components, the capture layer (checked against frozen copies of the pre-P3 code), M1 evaluation, and end-to-end replay of synthetic runs through `tools/run_fusion.py`, `evaluation/m1_lidar.py` and `tools/pointcloud_view.py`. The local-only P0 safety net (recorded-run golden replay and scene snapshot) was deleted on 2026-12-12 after the refactoring was merged (see [PROJECT_STRUCTURE.md §5](PROJECT_STRUCTURE.md#5-version-control)).
