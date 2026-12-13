@@ -22,7 +22,7 @@ from portal_core.live_control import (BROWSER_COMMANDS, COMPLETED, IDLE, PASS_CO
                                       CommandRejected, ControlClient, ControlServer, Pacer, ack, frame_every_updates,
                                       next_state, parse_command)
 from portal_core.live_metrics import RateMeter, RtfMeter, missing_periods
-from sim.capture_plan import epoch_origin_ns, rebase_scan
+from sim.capture_plan import PassPlan, epoch_origin_ns, epoch_updates, rebase_scan
 
 ROOT = Path(__file__).resolve().parents[1]
 CFG = load_config(environ={})
@@ -84,6 +84,15 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual([h.get('i') for h in kinds if h['type'] == 'scan'], [1, 2])       # oldest scan dropped
         self.assertEqual([h.get('i') for h in kinds if h['type'] == 'frame'], [3])         # newest frame kept
         self.assertEqual(q.dropped, dict(scan=1, frame=3, status=0))
+
+    def test_latest_wins_key_never_evicts_another_stream(self):
+        q = SubscriberQueue(dict(scan=4))
+        q.push(dict(type='scan', i='r0'), key='right')
+        for i in range(6):
+            q.push(dict(type='scan', i=f'l{i}'), key='left')
+        got = [q.pop()[0]['i'] for _ in range(len(q))]
+        self.assertEqual(got, ['r0', 'l5'])                # the only right sample survives; left keeps its latest
+        self.assertEqual(q.dropped['scan'], 5)
 
     def test_round_trip_all_message_kinds_and_new_epoch_in_order(self):
         settings = live_settings()
@@ -260,6 +269,18 @@ class EpochTests(unittest.TestCase):
         self.assertEqual(epoch_origin_ns(7.8, 100_000_000), 7_800_000_000)
         self.assertEqual(epoch_origin_ns(7.8166666, 100_000_000), 7_900_000_000)
 
+    def test_pass_after_a_reset_still_reaches_the_end_of_its_window(self):
+        plan = PassPlan.from_config(CFG.as_dict()['capture'])
+        period_ns = round(1e9 / CFG.sensors.lidar.rotation_hz)
+        self.assertEqual(epoch_updates(plan, 0.0, epoch_origin_ns(0.0, period_ns)), plan.n_updates)   # first pass
+        # Smoke 2026-12-12: reset at timeline 3.8167 s -> origin 3.9 s; the pass must cover the window measured from 3.9.
+        for timeline_s in (3.8 + plan.dt, 7.75, 1.234):
+            origin = epoch_origin_ns(timeline_s, period_ns)
+            n = epoch_updates(plan, timeline_s, origin)
+            end_rel = timeline_s + n * plan.dt - origin * 1e-9          # pass-relative time after the last update
+            self.assertGreaterEqual(end_rel, plan.n_updates * plan.dt - 1e-9, timeline_s)
+            self.assertLess(end_rel, plan.n_updates * plan.dt + plan.dt, timeline_s)
+
     def test_rebase_keeps_raw_device_times(self):
         sc = dict(ts_ns=7_900_000_000, frame_start_ns=7_900_000_000, frame_end_ns=8_000_000_000, delivered_timeline_s=8.05)
         rebase_scan(sc, 7_800_000_000)
@@ -280,8 +301,11 @@ def instruments():
     return [dict(id=i.id, type=i.type, frame=i.frame) for i in CFG.sensors.instances]
 
 
-def scan_msg(stream, t, wall, n=10):
-    return dict(type='scan', stream=stream, entry=dict(t_start=t, t_end=t + 0.1), points=points(n, t), received_wall=wall,
+A1, A2 = dict(generation='g1', epoch=1), dict(generation='g1', epoch=2)
+
+
+def scan_msg(stream, t, wall, n=10, acq=A1):
+    return dict(type='scan', acq=acq, stream=stream, entry=dict(t_start=t, t_end=t + 0.1), points=points(n, t), received_wall=wall,
                 published_wall=wall - 0.002)
 
 
@@ -293,7 +317,7 @@ class GatewayStateTests(unittest.TestCase):
 
     def test_meta_scan_routing_and_portal_transform(self):
         import base64
-        ev = self.st.on_meta(META, 1)
+        ev = self.st.on_meta(META, A1)
         self.assertEqual(ev[0][0], 'meta')
         self.assertEqual(ev[0][1]['epoch'], 1)
         ev = self.st.on_scan(scan_msg('lidar_right', 0.0, 1000.0))
@@ -310,11 +334,11 @@ class GatewayStateTests(unittest.TestCase):
         self.assertLessEqual(p['shown'], 8000)
 
     def test_missing_scans_and_frames_are_counted_not_filled(self):
-        self.st.on_meta(META, 1)
+        self.st.on_meta(META, A1)
         for t in (0.0, 0.1, 0.4):                                   # 0.2 and 0.3 never arrive
             self.st.on_scan(scan_msg('lidar_left', t, 1000.0 + t))
         for seq in (1, 2, 5):
-            self.st.on_frame(dict(entry=dict(epoch=1, seq=seq, sim_t=seq / 15, rendered_wall=999.0), jpeg=b'x',
+            self.st.on_frame(dict(acq=A1, entry=dict(epoch=1, seq=seq, sim_t=seq / 15, rendered_wall=999.0), jpeg=b'x',
                                   received_wall=1000.0 + seq))
         h = self.st.health()['devices']
         self.assertEqual((h['lidar_left']['missing'], h['lidar_left']['received']), (2, 3))
@@ -325,7 +349,7 @@ class GatewayStateTests(unittest.TestCase):
             self.assertEqual(h[inst]['state'], 'not captured')
 
     def test_stale_after_configured_age(self):
-        self.st.on_meta(META, 1)
+        self.st.on_meta(META, A1)
         self.st.on_scan(scan_msg('lidar_left', 0.0, 1000.0))
         self.assertEqual(self.st.health()['devices']['lidar_left']['state'], 'ok')
         self.clock.t += CFG.viewer.stale_after_s + 0.01
@@ -336,19 +360,24 @@ class GatewayStateTests(unittest.TestCase):
         self.assertEqual(self.st.health()['devices']['lidar_left']['state'], 'stale')
 
     def test_late_frame_of_old_epoch_is_not_current_and_new_epoch_clears(self):
-        self.st.on_meta(META, 1)
+        self.st.on_meta(META, A1)
         self.st.on_scan(scan_msg('lidar_left', 0.0, 1000.0))
-        self.st.on_meta(dict(META, pass_id='pass_0002'), 2)
+        self.st.on_meta(dict(META, pass_id='pass_0002'), A2)
         self.assertEqual(self.st.last_scans, {})
         self.assertEqual(self.st.health()['devices']['lidar_left']['received'], 0)
-        ev = self.st.on_frame(dict(entry=dict(epoch=1, seq=9, rendered_wall=999.0), jpeg=b'x', received_wall=1000.0))
+        ev = self.st.on_frame(dict(acq=A1, entry=dict(epoch=1, seq=9, rendered_wall=999.0), jpeg=b'x', received_wall=1000.0))
         self.assertEqual(ev, [])
+        self.assertEqual(self.st.on_scan(scan_msg('lidar_left', 7.0, 1001.0, acq=A1)), [])     # late scan of epoch 1
+        self.assertEqual(self.st.on_fusion(dict(v_est=1.0), None, A1), [])                        # late fusion result
+        self.assertEqual(self.st.rejected, dict(scan=1, frame=1, fusion=1))
+        # A restarted simulator reuses epoch numbers: same epoch, different generation is not current either.
+        self.assertEqual(self.st.on_scan(scan_msg('lidar_left', 0.0, 1001.0, acq=dict(generation='g0', epoch=2))), [])
         self.assertIsNone(self.st.last_frame)
 
     def test_replay_without_presentation_shows_it_missing(self):
         from gateway.state import REPLAY, GatewayState
         st = GatewayState(REPLAY, instruments(), viewer_cfg=CFG.viewer, now=self.clock)
-        st.on_meta(dict(META, streams={'lidar_left': dict(kind='lidar')}), 0)
+        st.on_meta(dict(META, streams={'lidar_left': dict(kind='lidar')}), dict(generation='r', epoch=0))
         pres = st.health()['devices']['presentation']
         self.assertEqual((pres['state'], pres['instrument']), ('not captured', False))
 
@@ -442,12 +471,12 @@ class GatewayEndToEndTests(unittest.TestCase):
             def __init__(self, on_result):
                 self.on_result = on_result
 
-            def new_epoch(self, meta, epoch):
+            def new_epoch(self, meta, acq):
                 pass
 
-            def submit(self, scan, epoch):
+            def submit(self, scan, acq):
                 fused.append((scan['stream'], scan['entry']['t_start']))
-                self.on_result(dict(stream=scan['stream'], t_start=scan['entry']['t_start'], v_est=0.25), None)
+                self.on_result(dict(stream=scan['stream'], t_start=scan['entry']['t_start'], v_est=0.25), None, acq)
 
             def backlog(self):
                 return 0
@@ -473,8 +502,8 @@ class GatewayEndToEndTests(unittest.TestCase):
             if k == 4:
                 b1.close()                                    # browser disconnects mid-pass
                 self.assertTrue(wait_until(lambda: g.hub.stats()['browsers'] == 0))
-        b2 = SSEReader(base + '/api/events')                  # and reconnects
         self.assertTrue(wait_until(lambda: len(fused) == len(sent)))
+        b2 = SSEReader(base + '/api/events')                  # and reconnects
         self.assertEqual(fused, sent)                         # fusion saw every scan, in order
         self.assertTrue(wait_until(lambda: b2.kinds('snapshot')))
         snap = b2.kinds('snapshot')[0]
@@ -512,13 +541,13 @@ class FusionWorkerTests(unittest.TestCase):
                       envelope=cfg['portal']['envelope'])
         results = []
         w = FusionWorker(cfg['sensors']['lidar'], cfg['fusion'], portal, None, cloud_every_scans=4, cloud_max_points=100,
-                         on_result=lambda r, c: results.append((r, c)))
+                         on_result=lambda r, c, a: results.append((r, c)))
         self.addCleanup(w.close)
-        w.new_epoch(META, 1)
+        w.new_epoch(META, A1)
         for k in range(8):
             w.submit(dict(stream='lidar_left', entry=dict(t_start=0.1 * k, t_end=0.1 * k + 0.1), points=points(50, 0.1 * k),
-                          published_wall=time.time()), 1)
-        w.submit(dict(stream='lidar_left', entry=dict(t_start=9.0, t_end=9.1), points=points(), published_wall=time.time()), 0)
+                          published_wall=time.time()), A1)
+        w.submit(dict(stream='lidar_left', entry=dict(t_start=9.0, t_end=9.1), points=points(), published_wall=time.time()), A2)
         self.assertTrue(wait_until(lambda: len(results) == 8 and w.backlog() == 0))
         self.assertEqual(w.errors, 0)
         self.assertEqual([r['t_start'] for r, _ in results], [0.1 * k for k in range(8)])   # stale-epoch scan ignored
@@ -576,6 +605,206 @@ class LiveConfigTests(unittest.TestCase):
         self.assertEqual(tuple(CFG.presentation.resolution), tuple(CFG.as_dict()['presentation']['resolution']))
         with self.assertRaisesRegex(ConfigError, 'viewer.speed.choices'):
             load_config(environ={}, overrides={'viewer': {'speed': {'choices': [1.0, 0.5]}}})
+
+
+# ---- review round 1: forced interleavings ------------------------------------------------------------------------------
+def synthetic_run(tmp, scans=5):
+    w = RunWriter(Path(tmp))
+    for k in range(scans):
+        for st in ('lidar_left', 'lidar_right'):
+            w.write_lidar_scan(st, points(5, 0.1 * k), 0.1 * k, 0.1 * k + 0.1, {})
+    w.finish(dict(streams={st: dict(kind='lidar') for st in ('lidar_left', 'lidar_right')}, devices=META['devices'],
+                  calibration=META['calibration']))
+    return Run(w.dir)
+
+
+def drain(client):
+    out = []
+    while (item := client.get(0)) is not None:
+        out.append(item)
+    return out
+
+
+class ObsoleteFusionResultTests(unittest.TestCase):
+    """Review 1: a fusion result still in flight when a reset arrives must not appear as the new epoch's result."""
+
+    def test_result_finishing_after_reset_is_rejected(self):
+        from unittest.mock import patch
+
+        import gateway.fusion_worker as fw
+        from gateway.app import Gateway
+        entered, release = threading.Event(), threading.Event()
+
+        class BlockingFusion:                              # stands in for OnlineLidarFusion; blocks inside process()
+            _source_index = {'lidar_left': 0}
+
+            def __init__(self, *a, **k):
+                pass
+
+            def process(self, scan):
+                entered.set()
+                release.wait(5)
+                return dict(stream=scan['stream'], t_start=scan['entry']['t_start'], t_end=scan['entry']['t_end'],
+                            points=1, foreground=1, v_scan=1.0, v_est=1.0, accumulated=1, proc_s=0.001, latency_s=0.001)
+
+            def cart_cloud(self):
+                return np.zeros((0, 4))
+
+        cfg = CFG.as_dict()
+        portal = dict(cart=dict(width_y=1.0, height=0.3), envelope=cfg['portal']['envelope'])
+        with patch.object(fw, 'OnlineLidarFusion', BlockingFusion):
+            g = Gateway('live', viewer_cfg=CFG.viewer, presets=PRESETS, instruments=instruments(),
+                        fusion_factory=lambda cb: fw.FusionWorker(cfg['sensors']['lidar'], cfg['fusion'], portal, None,
+                                                                  cloud_every_scans=1, cloud_max_points=10, on_result=cb))
+            self.addCleanup(g.fusion.close)
+            g.on_message(dict(type='meta', meta=META, epoch=1, acq=A1))
+            g.on_message(scan_msg('lidar_left', 7.0, 1000.0, acq=A1))
+            self.assertTrue(entered.wait(5))               # epoch-1 scan is being fused
+            client = g.hub.connect()
+            g.on_message(dict(type='meta', meta=dict(META, pass_id=None), epoch=2, acq=A2))   # reset acknowledged meanwhile
+            release.set()
+            self.assertTrue(wait_until(lambda: g.fusion.backlog() == 0))
+            time.sleep(0.2)                                # let the (possibly late) result callback finish
+        snap = g.snapshot()
+        self.assertEqual((snap['epoch'], snap['fusion'], snap['fusion_cloud']), (2, None, None))
+        self.assertNotIn('fusion', [e for e, _ in drain(client)])
+
+
+class ReplayDeliveryOrderTests(unittest.TestCase):
+    """Review 2: a scan being delivered when reset / pause is requested is delivered before the acknowledgement."""
+
+    def run_case(self, cmd):
+        from gateway.sources import ReplaySource
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        run = synthetic_run(tmp.name)
+        msgs, entered, release = [], threading.Event(), threading.Event()
+
+        def on_message(m):
+            if m['type'] == 'scan' and not entered.is_set():
+                entered.set()
+                release.wait(5)                            # delivery of the first scan is held here
+            msgs.append(m)
+
+        src = ReplaySource(run, on_message, rate=None, status_hz=50, rtf_window_s=1)
+        src.start()
+        self.addCleanup(src.close)
+        src.control('start', {}, 'r1')
+        self.assertTrue(entered.wait(5))
+        result = {}
+        t = threading.Thread(target=lambda: result.update(src.control(cmd, {}, 'r2')))
+        t.start()
+        t.join(0.3)
+        self.assertTrue(t.is_alive(), f'{cmd} acknowledged while a scan was still being delivered')
+        release.set()
+        t.join(5)
+        self.assertTrue(result['ok'])
+        return msgs, result
+
+    def test_no_old_scan_after_reset_ack(self):
+        msgs, result = self.run_case('reset')
+        new_meta = next(i for i, m in enumerate(msgs) if m['type'] == 'meta' and m['epoch'] == result['epoch'])
+        late = [m for m in msgs[new_meta:] if m['type'] == 'scan' and m['acq']['epoch'] != result['epoch']]
+        self.assertEqual(late, [])
+        self.assertTrue(all(m['acq']['epoch'] == 1 for m in msgs[:new_meta] if m['type'] == 'scan'))
+
+    def test_no_scan_after_pause_ack(self):
+        msgs, _ = self.run_case('pause')
+        count = sum(m['type'] == 'scan' for m in msgs)
+        time.sleep(0.3)
+        self.assertEqual(sum(m['type'] == 'scan' for m in msgs), count)
+
+
+class AtomicSubscribeTests(unittest.TestCase):
+    """Review 3: a reconnecting browser gets a snapshot plus exactly the later events (none replayed, none missed)."""
+
+    def test_events_racing_a_reconnect_are_not_replayed_over_the_snapshot(self):
+        from gateway.app import Gateway
+        from gateway.server import make_server
+        g = Gateway('live', viewer_cfg=CFG.viewer, presets=PRESETS, instruments=instruments())
+        g.on_message(dict(type='meta', meta=META, epoch=1, acq=A1))
+        g.on_message(scan_msg('lidar_right', 0.0, 1000.0))
+        g.on_message(scan_msg('lidar_left', 0.0, 1000.0))
+        port = free_port()
+        server = make_server(g, '127.0.0.1', port, ROOT / 'viewer', dict(source='live'), keepalive_s=0.2)
+        threading.Thread(target=server.serve_forever, kwargs=dict(poll_interval=0.05), daemon=True).start()
+        self.addCleanup(lambda: (server.shutdown(), server.server_close()))
+        started = threading.Event()
+        n_left = CFG.viewer.browser.queues.scan + 1           # more than the browser scan queue holds
+
+        def new_epoch_traffic():                           # a reset and new samples racing the reconnect
+            started.set()
+            g.on_message(dict(type='meta', meta=dict(META, pass_id='pass_0002'), epoch=2, acq=A2))
+            g.on_message(scan_msg('lidar_right', 0.0, 1001.0, acq=A2))
+            for k in range(n_left):
+                g.on_message(scan_msg('lidar_left', 0.1 * k, 1001.0 + k, acq=A2))
+
+        connect = g.hub.connect
+        racer = threading.Thread(target=new_epoch_traffic)
+
+        def connect_while_racing():                        # traffic right after the browser queue is registered
+            client = connect()
+            racer.start()
+            self.assertTrue(started.wait(5))
+            racer.join(0.3)                                # finishes unless the snapshot boundary holds it back
+            return client
+
+        g.hub.connect = connect_while_racing
+        browser = SSEReader(f'http://127.0.0.1:{port}/api/events')
+        self.addCleanup(browser.close)
+        racer.join(5)
+        self.assertTrue(wait_until(lambda: browser.kinds('snapshot') and any(
+            e == 'scan' and p['stream'] == 'lidar_left' and p['t_start'] == round(0.1 * (n_left - 1), 10)
+            for e, p in browser.events)))
+        snap = browser.kinds('snapshot')[0]
+        after = browser.events[[e for e, _ in browser.events].index('snapshot') + 1:]
+        # Apply the stream the way the viewer does (a meta starts a new acquisition) and compare with the gateway.
+        state = dict(epoch=snap['epoch'], scans=set(snap['scans']))
+        for e, p in after:
+            if e == 'meta':
+                state = dict(epoch=p['epoch'], scans=set())
+            elif e == 'scan' and p['epoch'] == state['epoch']:
+                state['scans'].add(p['stream'])
+        current = g.snapshot()
+        self.assertEqual(state['epoch'], current['epoch'])
+        self.assertEqual(sorted(state['scans']), sorted(current['scans']), 'a cached sample was lost on reconnect')
+        self.assertEqual([p['epoch'] for e, p in after if e == 'meta'], [2] if snap['epoch'] == 1 else [],
+                         'an event already in the snapshot was replayed')
+
+
+class ViewerAcquisitionTests(unittest.TestCase):
+    """Review 4: the Sensors presentation image is cleared when the acquisition changes (viewer/acquisition.js)."""
+
+    def test_sensors_image_cleared_on_new_acquisition(self):
+        import shutil
+        import subprocess
+        node = shutil.which('node')
+        if node is None:
+            self.skipTest('node not installed (viewer logic test)')
+        script = r"""
+const Acq = require(process.argv[1]);
+const el = () => ({ src: '', hidden: true, removeAttribute(k) { if (k === 'src') this.src = ''; } });
+const els = { frame: el(), devFrame: el(), devWrap: el() };
+const S = { acqKey: null };
+const out = [];
+Acq.begin(S, { generation: 'g1', epoch: 1, pass_id: 'pass_0001' });
+S.frame = { generation: 'g1', epoch: 1, jpeg_b64: 'AAAA' };
+Acq.syncImages(S, els, true);
+out.push([els.devFrame.src, els.devWrap.hidden, els.frame.src]);
+Acq.begin(S, { generation: 'g1', epoch: 2, pass_id: null });      // reset: new acquisition, no frame yet
+Acq.syncImages(S, els, true);
+out.push([els.devFrame.src, els.devWrap.hidden, els.frame.src]);
+S.frame = { generation: 'g1', epoch: 1, jpeg_b64: 'BBBB' };        // a late frame of the old acquisition
+out.push([Acq.frameSrc(S), Acq.isCurrent(S, S.frame), Acq.isCurrent(S, { generation: 'g0', epoch: 2 })]);
+console.log(JSON.stringify(out));
+"""
+        proc = subprocess.run([node, '-e', script, str(ROOT / 'viewer' / 'acquisition.js')], capture_output=True, text=True,
+                              timeout=60)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        first, after_reset, late = json.loads(proc.stdout)
+        self.assertEqual(first, ['data:image/jpeg;base64,AAAA', False, 'data:image/jpeg;base64,AAAA'])
+        self.assertEqual(after_reset, ['', True, ''])
+        self.assertEqual(late, [None, False, False])
 
 
 if __name__ == '__main__':

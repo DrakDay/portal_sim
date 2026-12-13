@@ -9,9 +9,10 @@ from __future__ import annotations
 import logging
 import threading
 import time
+import uuid
 
 from portal_core import Run
-from portal_core.live import LiveSource
+from portal_core.live import LiveSource, acquisition
 from portal_core.live_control import (IDLE, PASS_COMPLETE, RUNNING, CommandRejected, ControlClient, Pacer,
                                       ack, next_state)
 from portal_core.live_metrics import RtfMeter
@@ -41,7 +42,8 @@ class LiveLink:
                 time.sleep(self.cfg.connect_poll_s)
                 continue
             self.on_connection(True, None)
-            self.on_message(dict(type='meta', meta=src.manifest, epoch=src.epoch, received_wall=time.time()))
+            self.on_message(dict(type='meta', meta=src.manifest, epoch=src.epoch, generation=src.generation,
+                                 acq=acquisition(src.generation, src.epoch), received_wall=time.time()))
             reason = 'simulator closed the live channel'
             try:
                 for msg in src.iter_messages():
@@ -63,6 +65,10 @@ class ReplaySource:
 
     Controls: start (from the beginning), pause, resume, reset (back to the beginning, new epoch), speed. 'view' is
     rejected: the recorded pass has no presentation frames (M1 recordings), and replay never renders new ones.
+
+    Every emission (meta, status, scan) happens while holding self.lock, the lock control() takes: a command is
+    acknowledged only after any scan already being delivered has been delivered, and no scan of an earlier epoch is
+    delivered after a reset or pause is acknowledged. Scans carry the acquisition identity they were read under.
     """
 
     def __init__(self, run: Run, on_message, *, rate: float | None, status_hz: float, rtf_window_s: float):
@@ -71,6 +77,7 @@ class ReplaySource:
         self.pacer = Pacer(rate)
         self.rtf = RtfMeter(rtf_window_s)
         self.state, self.epoch = IDLE, 0
+        self.generation = uuid.uuid4().hex[:12]              # this replay session (acquisition identity)
         self.items = sorted((e['t_end'], s, e) for s in run.lidar_streams for e in run.scans(s))
         self.cursor = 0
         self.sim_t: float | None = None
@@ -79,23 +86,26 @@ class ReplaySource:
         self.thread = threading.Thread(target=self._run, daemon=True, name='replay')
 
     def start(self):
-        self._emit_meta()
+        with self.lock:
+            self._emit_meta()
         self.thread.start()
 
     def _emit_meta(self):
         meta = dict(self.run.manifest)
         streams = dict(meta.get('streams') or {})
         meta['streams'] = streams
-        self.on_message(dict(type='meta', meta=meta, epoch=self.epoch, received_wall=time.time()))
+        self.on_message(dict(type='meta', meta=meta, epoch=self.epoch, generation=self.generation,
+                             acq=acquisition(self.generation, self.epoch), received_wall=time.time()))
 
     def status(self) -> dict:
-        return dict(state=self.state, epoch=self.epoch, pass_id=self.run.pass_id, sim_t=self.sim_t,
+        return dict(state=self.state, epoch=self.epoch, generation=self.generation, pass_id=self.run.pass_id, sim_t=self.sim_t,
                     rtf_measured=self.rtf.value(), rtf_window_s=self.rtf.span_s(), requested_rate=self.pacer.rate,
                     preset=None, progress=self.cursor / len(self.items) if self.items else None,
                     pass_sim_s=self.items[-1][0] if self.items else None, wall=time.time(),
                     presentation='not recorded in this pass')
 
     def _emit_status(self):
+        """Caller holds self.lock."""
         self.on_message(dict(type='status', status=self.status(), received_wall=time.time(), published_wall=time.time()))
 
     def control(self, cmd: str, args: dict, request_id: str) -> dict:
@@ -121,7 +131,7 @@ class ReplaySource:
                              applied=dict(args))
             except CommandRejected as exc:
                 result = ack(command, ok=False, state=self.state, epoch=self.epoch, pass_id=self.run.pass_id, error=str(exc))
-        self._emit_status()
+            self._emit_status()
         return result
 
     def _run(self):
@@ -146,17 +156,18 @@ class ReplaySource:
                             continue
                 points = self.run.load_scan(stream, entry)
                 now = time.time()
-                with self.lock:
+                with self.lock:                          # check and deliver atomically w.r.t. control()
                     if self.state != RUNNING or self.epoch != epoch:
                         continue
                     self.cursor += 1
                     self.sim_t = t_end
                     self.rtf.add(t_end, time.perf_counter())
-                self.on_message(dict(type='scan', stream=stream, entry=entry, points=points, received_wall=now,
-                                     published_wall=now))
+                    self.on_message(dict(type='scan', acq=acquisition(self.generation, epoch), stream=stream, entry=entry,
+                                         points=points, received_wall=now, published_wall=now))
             if time.perf_counter() - last_status >= self.status_period or item is None:
                 last_status = time.perf_counter()
-                self._emit_status()
+                with self.lock:
+                    self._emit_status()
 
     def close(self):
         self.stopped = True

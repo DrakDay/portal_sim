@@ -4,7 +4,7 @@
 const $ = id => document.getElementById(id);
 const DEVICE_COLORS = [[255, 120, 80], [80, 190, 255], [180, 230, 90], [230, 120, 230], [250, 210, 80]];
 const S = {
-  cfg: null, epoch: null, pass_id: null, status: null, meta: null, health: null, fusion: null, cloud: null,
+  cfg: null, acqKey: null, epoch: null, generation: null, pass_id: null, status: null, meta: null, health: null, fusion: null, cloud: null,
   frame: null, scans: {}, conn: false, pending: false, page: 'overview', selected: null, pcMode: 'scans',
   browser: { frames: [], lastSeq: null, missingSeq: 0, e2e: [] },
 };
@@ -89,8 +89,12 @@ function onFrame(f) {
   if (S.browser.lastSeq !== null && f.seq > S.browser.lastSeq + 1) S.browser.missingSeq += f.seq - S.browser.lastSeq - 1;
   S.browser.lastSeq = f.seq;
   S.browser.e2e.push(now - f.rendered_wall); if (S.browser.e2e.length > 100) S.browser.e2e.shift();
-  $('frame').src = 'data:image/jpeg;base64,' + f.jpeg_b64;
-  if (S.page === 'sensors' && S.selected === 'presentation') $('dev-frame').src = $('frame').src;
+  syncImages();
+}
+// Overview and Sensors images always show the current acquisition's frame or nothing (Acq.syncImages).
+function syncImages() {
+  return Acq.syncImages(S, { frame: $('frame'), devFrame: $('dev-frame'), devWrap: $('dev-frame-wrap') },
+    S.page === 'sensors' && S.selected === 'presentation');
 }
 function renderFrameInfo() {
   const f = S.frame, now = Date.now() / 1000, miss = $('frame-missing');
@@ -188,7 +192,7 @@ function renderSensors() {
   $('dev-title').textContent = `${id} · ${h.kind}${h.instrument ? '' : '（演示相机，不计入七路仪器）'}`;
   $('dev-badge').textContent = h.state; $('dev-badge').className = 'badge small ' + (h.state === 'ok' ? 'replay' : 'live');
   const isLidar = h.kind === 'lidar', isPres = id === 'presentation';
-  $('dev-pc').hidden = !isLidar; $('dev-frame-wrap').hidden = !isPres;
+  $('dev-pc').hidden = !isLidar; syncImages();
   const missing = $('dev-missing');
   missing.hidden = h.state === 'ok';
   missing.textContent = h.state === 'not captured' ? `未采集：${h.reason}` : h.state === 'no data' ? '本 epoch 尚无数据 · no data' :
@@ -210,8 +214,7 @@ function renderSensors() {
       ['强度范围', s.intensity ? `${s.intensity[0].toFixed(3)} – ${s.intensity[1].toFixed(3)}（无单位，仿真占位）` : '—'], ['有回波的线数', s.rings],
       ['显示坐标系', s.frame], ['发布（墙钟 UTC）', new Date(s.published_wall * 1000).toISOString().slice(11, 23)], ['接收（墙钟 UTC）', new Date(s.received_wall * 1000).toISOString().slice(11, 23)]);
   }
-  if (isPres && S.frame) {
-    $('dev-frame').src = $('frame').src;
+  if (isPres && Acq.frameSrc(S)) {
     rows.push(['视角', S.frame.preset], ['帧号', S.frame.seq], ['仿真 t', fmt(S.frame.sim_t, 3, ' s')], ['分辨率', `${S.frame.width}×${S.frame.height}`],
       ['渲染（墙钟 UTC）', new Date(S.frame.rendered_wall * 1000).toISOString().slice(11, 23)], ['JPEG', `${S.frame.jpeg_bytes} B`]);
   }
@@ -220,10 +223,10 @@ function renderSensors() {
 
 // ---------------------------------------------------------------- event stream
 function applySnapshot(s) {
-  S.epoch = s.epoch; S.pass_id = s.pass_id; S.status = s.status; S.meta = s.meta; S.health = s.health;
-  S.fusion = s.fusion; S.cloud = s.fusion_cloud; S.scans = s.scans || {}; S.conn = s.sim_connected;
-  S.frame = null; S.browser = { frames: [], lastSeq: null, missingSeq: 0, e2e: [] };
-  if (s.frame) onFrame(s.frame); else $('frame').removeAttribute('src');
+  Acq.begin(S, s);
+  S.status = s.status; S.meta = s.meta; S.health = s.health; S.conn = s.sim_connected;
+  S.fusion = s.fusion; S.cloud = s.fusion_cloud; S.scans = s.scans || {};
+  if (s.frame && Acq.isCurrent(S, s.frame)) onFrame(s.frame); else syncImages();
   renderAll();
 }
 function renderAll() { renderHeader(); renderControls(); renderFrameInfo(); renderCloud(); renderFusion(); renderHealth(); renderSensors(); }
@@ -231,18 +234,18 @@ function renderAll() { renderHeader(); renderControls(); renderFrameInfo(); rend
 function connect() {
   const es = new EventSource('/api/events');
   es.addEventListener('snapshot', e => applySnapshot(JSON.parse(e.data)));
-  es.addEventListener('meta', e => {   // new epoch: clean state, nothing carried over from the previous pass
+  // The gateway sends exactly the events after the snapshot (atomic subscribe), so a meta here is a new acquisition.
+  es.addEventListener('meta', e => {   // new acquisition: clean state, nothing carried over from the previous pass
     const m = JSON.parse(e.data);
-    S.epoch = m.epoch; S.pass_id = m.pass_id; S.meta = m; S.scans = {}; S.fusion = null; S.cloud = null; S.frame = null;
-    S.browser = { frames: [], lastSeq: null, missingSeq: 0, e2e: [] };
-    $('frame').removeAttribute('src'); renderAll();
+    Acq.begin(S, m); S.meta = m;
+    syncImages(); renderAll();
   });
   es.addEventListener('status', e => { S.status = JSON.parse(e.data); S.conn = S.status.sim_connected !== false; renderHeader(); renderControls(); });
   es.addEventListener('health', e => { S.health = JSON.parse(e.data); renderHealth(); renderFrameInfo(); renderSensors(); });
-  es.addEventListener('scan', e => { const s = JSON.parse(e.data); if (s.epoch !== S.epoch) return; S.scans[s.stream] = s; if (S.pcMode === 'scans') renderCloud(); });
-  es.addEventListener('frame', e => { const f = JSON.parse(e.data); if (f.epoch !== S.epoch) return; onFrame(f); });
-  es.addEventListener('fusion', e => { const f = JSON.parse(e.data); if (f.epoch !== S.epoch) return; S.fusion = f; renderFusion(); });
-  es.addEventListener('fusion_cloud', e => { const c = JSON.parse(e.data); if (c.epoch !== S.epoch) return; S.cloud = c; renderFusion(); if (S.pcMode === 'cart') renderCloud(); });
+  es.addEventListener('scan', e => { const s = JSON.parse(e.data); if (!Acq.isCurrent(S, s)) return; S.scans[s.stream] = s; if (S.pcMode === 'scans') renderCloud(); });
+  es.addEventListener('frame', e => { const f = JSON.parse(e.data); if (!Acq.isCurrent(S, f)) return; onFrame(f); });
+  es.addEventListener('fusion', e => { const f = JSON.parse(e.data); if (!Acq.isCurrent(S, f)) return; S.fusion = f; renderFusion(); });
+  es.addEventListener('fusion_cloud', e => { const c = JSON.parse(e.data); if (!Acq.isCurrent(S, c)) return; S.cloud = c; renderFusion(); if (S.pcMode === 'cart') renderCloud(); });
   es.addEventListener('connection', e => { const c = JSON.parse(e.data); S.conn = c.sim_connected; renderHeader(); renderControls(); });
   es.addEventListener('ack', e => { const a = JSON.parse(e.data); if (a.state && S.status) S.status.state = a.state; renderControls(); });
   es.onerror = () => { S.conn = false; renderHeader(); renderControls(); };

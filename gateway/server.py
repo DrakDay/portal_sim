@@ -88,14 +88,15 @@ def make_server(gateway, host: str, port: int, viewer_dir: Path, client_config: 
             self._json(code, result)
 
         def _events(self):
-            client = gateway.hub.connect()
+            # Snapshot and queue registration are atomic (Gateway.subscribe): the queue holds exactly the later events.
+            snapshot, client = gateway.subscribe()
             try:
                 self.send_response(200)
                 self.send_header('Content-Type', 'text/event-stream')
                 self.send_header('Cache-Control', 'no-store')
                 self.send_header('Connection', 'keep-alive')
                 self.end_headers()
-                self.wfile.write(b'event: snapshot\ndata: ' + json.dumps(gateway.snapshot()).encode() + b'\n\n')
+                self.wfile.write(b'event: snapshot\ndata: ' + json.dumps(snapshot).encode() + b'\n\n')
                 self.wfile.flush()
                 while True:
                     item = client.get(keepalive_s)

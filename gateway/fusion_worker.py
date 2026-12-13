@@ -1,7 +1,8 @@
 """Online dual-LiDAR fusion inside the gateway (fusion/online.py, unchanged algorithm).
 
 Scans reach the worker through an unbounded queue: fusion never loses a scan to a slow browser. One fusion instance per
-acquisition epoch (a new meta starts a new one). Results and periodic cart-cloud previews go to a callback.
+acquisition (a new meta starts a new one). Results and periodic cart-cloud previews go to a callback together with the
+acquisition identity they were computed for, so the gateway can reject results that finish after a reset.
 """
 from __future__ import annotations
 
@@ -36,18 +37,18 @@ class FusionWorker:
         self.cloud_every, self.cloud_max, self.on_result = cloud_every_scans, cloud_max_points, on_result
         self.q: queue.Queue = queue.Queue()
         self.fusion: OnlineLidarFusion | None = None
-        self.epoch = None
+        self.acq = None
         self.processed = 0
         self.errors = 0
         self.budget_s = fusion_cfg['lidar_online']['latency_budget_s']
         self.thread = threading.Thread(target=self._run, daemon=True, name='fusion')
         self.thread.start()
 
-    def new_epoch(self, meta: dict, epoch) -> None:
-        self.q.put(('meta', meta, epoch))
+    def new_epoch(self, meta: dict, acq: dict) -> None:
+        self.q.put(('meta', meta, acq))
 
-    def submit(self, scan: dict, epoch) -> None:
-        self.q.put(('scan', scan, epoch))
+    def submit(self, scan: dict, acq: dict) -> None:
+        self.q.put(('scan', scan, acq))
 
     def backlog(self) -> int:
         return self.q.qsize()
@@ -57,20 +58,20 @@ class FusionWorker:
             item = self.q.get()
             if item is _STOP:
                 return
-            kind, data, epoch = item
+            kind, data, acq = item
             try:
                 if kind == 'meta':
-                    self.epoch, self.processed = epoch, 0
+                    self.acq, self.processed = acq, 0
                     self.fusion = None
                     if data.get('pass_id') and data.get('devices'):
                         self.fusion = OnlineLidarFusion(data, self.lidar_cfg, self.fusion_cfg, self.portal_cfg, self.background)
-                elif self.fusion is not None and epoch == self.epoch:
-                    self._process(data)
+                elif self.fusion is not None and acq == self.acq:
+                    self._process(data, acq)
             except Exception:  # noqa: BLE001 - keep serving; the error is visible in the gateway log and health
                 self.errors += 1
                 logger.exception('fusion failed on %s', kind)
 
-    def _process(self, scan: dict) -> None:
+    def _process(self, scan: dict, acq: dict) -> None:
         r = self.fusion.process(scan)
         self.processed += 1
         result = dict(stream=r['stream'], t_start=r['t_start'], t_end=r['t_end'], points=r['points'],
@@ -86,7 +87,7 @@ class FusionWorker:
                          xyz_b64=encode_f32(sel[:, :3]) if len(sel) else '',
                          source_b64=encode_f32(sel[:, 3]) if len(sel) else '',
                          sources=list(self.fusion._source_index), dimensions=cloud_dimensions(c), t_end=r['t_end'])
-        self.on_result(result, cloud)
+        self.on_result(result, cloud, acq)
 
     def close(self):
         self.q.put(_STOP)

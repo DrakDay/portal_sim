@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import io
 import threading
+import uuid
 import time
 from collections import deque
 from pathlib import Path
@@ -34,7 +35,7 @@ from portal_core.live_control import (COMMANDS, IDLE, PASS_COMPLETE, PAUSED, RUN
 from portal_core.live_metrics import RtfMeter
 from sim import presentation as pres
 from sim import runtime as sim_runtime
-from sim.capture_plan import FLUSH_UPDATES, epoch_origin_ns, rebase_scan
+from sim.capture_plan import FLUSH_UPDATES, epoch_origin_ns, epoch_updates, rebase_scan
 from sim.capture_session import CaptureSession
 from sim.lidar_returns import ReturnProcessor
 
@@ -113,6 +114,7 @@ class LiveSession:
         self.cap.scene_cfg['output'] = str(self.scene)       # manifest records the stage actually opened
         self.plan = self.cap.plan
         self.state, self.epoch, self.pass_id = IDLE, 0, None
+        self.generation = uuid.uuid4().hex[:12]              # this simulator session (acquisition identity)
         self.preset = self.pc['default_preset']
         self.pacer = Pacer(None)
         self.rtf = RtfMeter(self.viewer.rtf_window_s)
@@ -176,7 +178,7 @@ class LiveSession:
                                        jpeg_quality=self.pc['jpeg_quality'], presets=list(self.pc['presets']))
         self.publisher.set_meta(dict(pass_id=self.pass_id, time_base=self._time_base(p['origin_ns']) if p else None,
                                      calibration=self.calibration, devices=self.devices, streams=streams,
-                                     software=dict(generator=GENERATOR)), epoch=self.epoch)
+                                     software=dict(generator=GENERATOR)), epoch=self.epoch, generation=self.generation)
 
     # ---- helpers -------------------------------------------------------------------------------------------------
     def _set_pose(self, x: float) -> None:
@@ -196,7 +198,7 @@ class LiveSession:
             return                                         # renderer not ready yet: missing, never substituted
         self.frame_seq += 1
         self.frames_rendered += 1
-        self.encoder.submit(data.copy(), dict(epoch=self.epoch, pass_id=self.pass_id, seq=self.frame_seq,
+        self.encoder.submit(data.copy(), dict(epoch=self.epoch, generation=self.generation, pass_id=self.pass_id, seq=self.frame_seq,
                                               sim_t=self._sim_t(), preset=self.preset, state=self.state,
                                               width=int(data.shape[1]), height=int(data.shape[0]),
                                               rendered_wall=time.time()))
@@ -210,9 +212,9 @@ class LiveSession:
 
     def status(self) -> dict:
         p = self.pass_
-        return dict(state=self.state, epoch=self.epoch, pass_id=self.pass_id, sim_t=self._sim_t(),
+        return dict(state=self.state, epoch=self.epoch, generation=self.generation, pass_id=self.pass_id, sim_t=self._sim_t(),
                     rtf_measured=self.rtf.value(), rtf_window_s=self.rtf.span_s(), requested_rate=self.pacer.rate,
-                    preset=self.preset, progress=None if p is None else min(1.0, p['updates'] / self.plan.n_updates),
+                    preset=self.preset, progress=None if p is None else min(1.0, p['updates'] / p['n_updates']),
                     pass_sim_s=self.plan.t_total, frames_rendered=self.frames_rendered, frames_encoded=self.encoder.encoded,
                     frames_dropped_encode=self.encoder.dropped,
                     encode_ms_mean=round(float(np.mean(self.encoder.encode_ms)), 2) if self.encoder.encode_ms else None,
@@ -229,7 +231,8 @@ class LiveSession:
     # ---- passes --------------------------------------------------------------------------------------------------
     def _start_pass(self) -> None:
         cap = self.cap
-        origin = epoch_origin_ns(float(self.timeline.get_current_time()), self.period_ns)
+        timeline_s = float(self.timeline.get_current_time())
+        origin = epoch_origin_ns(timeline_s, self.period_ns)
         for s in self.sensors.values():
             s['writer'].scans.clear()
             s['writer'].empty = 0
@@ -239,6 +242,7 @@ class LiveSession:
         self.epoch += 1
         self.pass_id = writer.pass_id
         self.pass_ = dict(origin_ns=origin, writer=writer, traj=[], updates=0, flush=0, wall_active=0.0,
+                          n_updates=epoch_updates(self.plan, timeline_s, origin),
                           started_wall=time.time(), frames0=self.frames_rendered, encode_dropped0=self.encoder.dropped,
                           live_dropped0=dict(self.publisher.dropped_by_kind))
         cap.origin_ns, cap.published = origin, {}
@@ -253,7 +257,7 @@ class LiveSession:
     def _step(self) -> None:
         """One timeline update of the running pass."""
         p, plan = self.pass_, self.plan
-        if p['updates'] < plan.n_updates:
+        if p['updates'] < p['n_updates']:
             t_next = self._sim_t() + plan.dt
             x = plan.cart_x(t_next)
             self._set_pose(x)
@@ -261,7 +265,7 @@ class LiveSession:
         self.app.update()
         p['wall_active'] += time.perf_counter() - t0
         sim_t = self._sim_t()
-        if p['updates'] < plan.n_updates:
+        if p['updates'] < p['n_updates']:
             p['traj'].append((sim_t, self.cart_x))
             p['updates'] += 1
         else:
@@ -286,7 +290,7 @@ class LiveSession:
                                  diagnostics, self.hidden, traj, wall, p['updates'], live_dropped['scan'])
         manifest['software']['generator'] = GENERATOR
         manifest['capture_diagnostics'].update(
-            live_published=True, end_reason=end_reason, completed=end_reason == 'completed', epoch=self.epoch,
+            live_published=True, end_reason=end_reason, completed=end_reason == 'completed', epoch=self.epoch, generation=self.generation,
             wall_time_s_note='wall time of timeline updates while running (pauses and still renders excluded)',
             live_dropped_by_kind=live_dropped, presentation_frames_rendered=self.frames_rendered - p['frames0'],
             presentation_frames_dropped_encode=self.encoder.dropped - p['encode_dropped0'],
@@ -359,7 +363,7 @@ class LiveSession:
                         continue
                     self._step()
                     p = self.pass_
-                    if p['updates'] >= self.plan.n_updates and p['flush'] >= FLUSH_UPDATES:
+                    if p['updates'] >= p['n_updates'] and p['flush'] >= FLUSH_UPDATES:
                         self._finish_pass('completed')
                         self.state = next_state(self.state, PASS_COMPLETE)
                         self._publish_status(force=True)

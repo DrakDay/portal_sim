@@ -4,7 +4,9 @@ Wire format per message: 4-byte big-endian header length, UTF-8 JSON header, 8-b
 payload. Header types (V1 live viewer, SENSOR_FUSION §7, §9):
 
   meta    observation metadata of the current acquisition epoch (allowlisted manifest keys); sent to every new
-          subscriber first, and again in stream order whenever a new epoch (pass) starts. 'epoch' in the header.
+          subscriber first, and again in stream order whenever a new epoch (pass) starts. The header carries the
+          acquisition identity: 'epoch' and 'generation' (one per simulator session, so epochs of a restarted
+          simulator never collide with earlier ones).
   scan    one LiDAR scan: stream, entry; payload = raw bytes of a LIDAR_DTYPE array.
   frame   one presentation-camera frame (not an instrument): entry; payload = JPEG bytes.
   status  simulator state (state, epoch, pass_id, sim time, measured real-time factor, ...).
@@ -67,9 +69,22 @@ class SubscriberQueue:
     def __len__(self) -> int:
         return len(self.items)
 
-    def push(self, header: dict, payload: bytes = b'', *, front: bool = False) -> str | None:
-        """Append (or prepend) a message; returns the kind of a dropped message, if one had to go."""
+    def push(self, header: dict, payload: bytes = b'', *, front: bool = False, key=None) -> str | None:
+        """Append (or prepend) a message; returns the kind of a dropped message, if one had to go.
+
+        key: latest-wins identity (e.g. a stream). A queued message of the same kind and key is superseded and counted
+        as dropped, so one busy stream can never evict another stream's only pending sample.
+        """
         kind, dropped = header['type'], None
+        if key is not None and kind in self.limits:
+            for i, (h, _) in enumerate(self.items):
+                if h['type'] == kind and h.get('_key') == key:
+                    del self.items[i]
+                    self.counts[kind] -= 1
+                    self.dropped[kind] += 1
+                    dropped = kind
+                    break
+            header = dict(header, _key=key)
         if kind in self.limits:
             if self.counts[kind] >= self.limits[kind]:
                 for i, (h, _) in enumerate(self.items):        # oldest message of the same kind
@@ -161,13 +176,13 @@ class LivePublisher:
             time.sleep(min(self.settings.subscriber_poll_s, max(0.0, timeout_s - (time.perf_counter() - t0))))
         return False
 
-    def set_meta(self, manifest: dict, epoch: int | None = None) -> None:
+    def set_meta(self, manifest: dict, epoch: int | None = None, generation: str | None = None) -> None:
         """Observation metadata of the current epoch. The first call releases the stream; later calls (a new pass)
         are delivered in stream order, after everything already queued for the previous epoch."""
         with self.lock:
             first = self.meta is None
             self.meta = {k: manifest[k] for k in OBSERVATION_MANIFEST_KEYS if k in manifest}
-            self.meta_header = dict(type='meta', meta=self.meta, epoch=epoch)
+            self.meta_header = dict(type='meta', meta=self.meta, epoch=epoch, generation=generation)
             if self.closed:
                 return
             for c in self.clients:
@@ -227,9 +242,15 @@ class LivePublisher:
         self.listener.join(max(0.0, deadline - time.monotonic()))
 
 
+def acquisition(generation, epoch) -> dict:
+    """Acquisition identity of a live or replayed pass: equal only for the same simulator session and epoch."""
+    return dict(generation=generation, epoch=epoch)
+
+
 class LiveSource:
     """Subscriber. iter_scans() yields dicts like Run.iter_scans: stream, entry, points, received_wall, published_wall.
-    iter_messages() yields every message type (meta, scan, frame, status)."""
+    iter_messages() yields every message type (meta, scan, frame, status); scan and frame messages carry 'acq', the
+    acquisition identity of the meta that preceded them on this ordered channel."""
 
     def __init__(self, host: str, port: int, connect_timeout_s: float | None = None, *, settings: LiveConfig = LiveConfig()):
         check_loopback(host, port, 'live channel')
@@ -248,7 +269,7 @@ class LiveSource:
         try:
             self.sock.settimeout(max(0.001, deadline - time.monotonic()))
             header = self._read()[0]
-            self.manifest, self.epoch = header['meta'], header.get('epoch')
+            self.manifest, self.epoch, self.generation = header['meta'], header.get('epoch'), header.get('generation')
             self.sock.settimeout(None)
         except BaseException:
             self.sock.close()
@@ -266,18 +287,20 @@ class LiveSource:
             while True:
                 header, payload = self._read()
                 kind, now = header['type'], time.time()
+                acq = acquisition(self.generation, self.epoch)
                 if kind == 'end':
                     return
                 if kind == 'scan':
-                    yield dict(type='scan', stream=header['stream'], entry=header['entry'], received_wall=now,
+                    yield dict(type='scan', acq=acq, stream=header['stream'], entry=header['entry'], received_wall=now,
                                published_wall=header['published_wall'],
                                points=np.frombuffer(payload, LIDAR_DTYPE).copy())
                 elif kind == 'frame':
-                    yield dict(type='frame', entry=header['entry'], jpeg=payload, received_wall=now,
+                    yield dict(type='frame', acq=acq, entry=header['entry'], jpeg=payload, received_wall=now,
                                published_wall=header['published_wall'])
                 elif kind == 'meta':
-                    self.manifest, self.epoch = header['meta'], header.get('epoch')
-                    yield dict(type='meta', meta=header['meta'], epoch=header.get('epoch'), received_wall=now)
+                    self.manifest, self.epoch, self.generation = header['meta'], header.get('epoch'), header.get('generation')
+                    yield dict(type='meta', meta=header['meta'], epoch=self.epoch, generation=self.generation,
+                               acq=acquisition(self.generation, self.epoch), received_wall=now)
                 elif kind == 'status':
                     yield dict(type='status', status=header['status'], received_wall=now,
                                published_wall=header['published_wall'])
@@ -288,5 +311,5 @@ class LiveSource:
         for msg in self.iter_messages():
             if msg['type'] == 'scan':
                 msg = dict(msg)
-                del msg['type']
+                del msg['type'], msg['acq']
                 yield msg

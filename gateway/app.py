@@ -1,11 +1,18 @@
 """Gateway composition: one source (live or replay) -> GatewayState + FusionWorker -> BrowserHub; browser control ->
-source. Holds one lock around the state so the link, fusion and HTTP threads see a consistent view."""
+source.
+
+One lock (self.lock) serialises every state mutation together with the broadcast of its events, and subscribe() takes a
+browser's snapshot and registers its queue under the same lock. A browser therefore receives exactly the events that
+happened after its snapshot: none twice (a replayed old meta would wipe valid cached samples), none missed.
+Hub pushes never block (bounded per-browser queues), so holding the lock while broadcasting is cheap.
+"""
 from __future__ import annotations
 
 import logging
 import threading
 import time
 
+from portal_core.live import acquisition
 from portal_core.live_control import BROWSER_COMMANDS, CommandRejected, ack, parse_command
 
 from .hub import BrowserHub
@@ -26,20 +33,26 @@ class Gateway:
         self._health_thread = threading.Thread(target=self._health_loop, daemon=True, name='health')
         self._stopped = False
 
+    def _publish(self, events) -> None:
+        """Caller holds self.lock."""
+        if events:
+            self.hub.broadcast(events)
+
     # ---- inbound ---------------------------------------------------------------------------------------------------
     def on_message(self, msg: dict) -> None:
         kind = msg['type']
         with self.lock:
             if kind == 'meta':
                 self.counts['meta'] += 1
-                events = self.state.on_meta(msg['meta'], msg.get('epoch'))
+                acq = msg.get('acq') or acquisition(msg.get('generation'), msg.get('epoch'))
+                events = self.state.on_meta(msg['meta'], acq)
                 if self.fusion is not None:
-                    self.fusion.new_epoch(msg['meta'], msg.get('epoch'))
+                    self.fusion.new_epoch(msg['meta'], acq)
             elif kind == 'scan':
                 self.counts['scans'] += 1
-                if self.fusion is not None:
-                    self.fusion.submit(msg, self.state.epoch)
                 events = self.state.on_scan(msg)
+                if events and self.fusion is not None:      # only scans of the current acquisition are fused
+                    self.fusion.submit(msg, msg['acq'])
             elif kind == 'frame':
                 self.counts['frames'] += 1
                 events = self.state.on_frame(msg)
@@ -48,21 +61,26 @@ class Gateway:
                 events = self.state.on_status(msg['status'])
             else:
                 return
-        self.hub.broadcast(events)
+            self._publish(events)
 
     def on_connection(self, connected: bool, reason: str | None) -> None:
         with self.lock:
             changed = connected != self.state.sim_connected or not connected
-            events = self.state.on_connection(connected, reason) if changed else []
-        if events and (connected or reason):
-            self.hub.broadcast(events)
+            if changed and (connected or reason):
+                self._publish(self.state.on_connection(connected, reason))
 
-    def _on_fusion(self, result: dict, cloud: dict | None) -> None:
-        with self.lock:
-            events = self.state.on_fusion(result, cloud)
-        self.hub.broadcast(events)
+    def _on_fusion(self, result: dict, cloud: dict | None, acq: dict) -> None:
+        with self.lock:                                       # obsolete results are rejected under the state lock
+            self._publish(self.state.on_fusion(result, cloud, acq))
 
     # ---- browser ---------------------------------------------------------------------------------------------------
+    def subscribe(self):
+        """(snapshot, client) taken atomically: the client's queue holds exactly the events after the snapshot."""
+        with self.lock:
+            snap = self.state.snapshot()
+            snap['gateway'] = self.stats()
+            return snap, self.hub.connect()
+
     def control(self, body: dict) -> tuple[int, dict]:
         """Validate a browser command, forward it, return (HTTP status, ack). Replies only after the source confirms."""
         self.counts['control'] += 1
@@ -80,18 +98,19 @@ class Gateway:
             return 504, dict(ok=False, error=str(exc), id=request_id, cmd=cmd.cmd)
         except ConnectionError as exc:
             return 503, dict(ok=False, error=str(exc), id=request_id, cmd=cmd.cmd)
-        self.hub.broadcast([('ack', result)])
+        with self.lock:
+            self._publish([('ack', result)])
         return (200 if result.get('ok') else 409), result
 
     def snapshot(self) -> dict:
         with self.lock:
             snap = self.state.snapshot()
-        snap['gateway'] = self.stats()
-        return snap
+            snap['gateway'] = self.stats()
+            return snap
 
     def stats(self) -> dict:
         f = self.fusion
-        return dict(counts=dict(self.counts), browsers=self.hub.stats(),
+        return dict(counts=dict(self.counts), browsers=self.hub.stats(), rejected_obsolete=dict(self.state.rejected),
                     fusion=None if f is None else dict(processed=f.processed, backlog=f.backlog(), errors=f.errors,
                                                        background=f.background is not None))
 
@@ -101,8 +120,8 @@ class Gateway:
             time.sleep(period)
             with self.lock:
                 health = self.state.health()
-            health['gateway'] = self.stats()
-            self.hub.broadcast([('health', health)])
+                health['gateway'] = self.stats()
+                self._publish([('health', health)])
 
     def start(self, source) -> None:
         self.source = source

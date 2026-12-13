@@ -148,3 +148,16 @@ def rebase_scan(scan: dict, origin_ns: int) -> dict:
         scan[key] = scan[key] - origin_ns
     scan['delivered_timeline_s'] = scan['delivered_timeline_s'] - origin_ns * 1e-9
     return scan
+
+
+def epoch_updates(plan: PassPlan, timeline_s: float, origin_ns: int) -> int:
+    """Timeline updates for one live pass started at timeline_s with its origin at origin_ns.
+
+    The origin is rounded up to the next scan boundary, so the first updates of the pass happen before t = 0 (cart held
+    at x_start). They are added to the plan's own count, so the pass still runs to the end of its window and delivers
+    its last scan, wherever the start command fell (V1 smoke 2026-12-12: without the lead a later pass lost its last
+    scan).
+    """
+    lead_s = origin_ns * 1e-9 - timeline_s
+    lead = max(0, math.ceil(lead_s / plan.dt - WINDOW_TOLERANCE_S * plan.updates_hz))
+    return plan.n_updates + lead

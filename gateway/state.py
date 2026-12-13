@@ -1,7 +1,9 @@
 """Gateway core (pure, no sockets, no Isaac): turns live-channel messages into browser events and device health.
 
 The same message format arrives from the simulator (live) and from a recorded pass (replay). Every event carries the
-source ('live' or 'replay'), the acquisition epoch and the pass ID. Missing data stays missing: health reports gaps,
+source ('live' or 'replay'), the acquisition identity (generation + epoch) and the pass ID. Samples and fusion results
+carry the identity they were produced under; anything from another acquisition is rejected and counted, never shown
+as current (a late epoch-1 result after a reset, a scan of a restarted simulator's earlier session). Missing data stays missing: health reports gaps,
 drops, age and state, never a neighbouring sample in place of a missing one.
 """
 from __future__ import annotations
@@ -93,7 +95,8 @@ class GatewayState:
         if source not in (LIVE, REPLAY):
             raise ValueError(f'unknown source {source!r}')
         self.source, self.instruments, self.cfg, self.now = source, instruments, viewer_cfg, now
-        self.epoch, self.pass_id, self.meta = None, None, None
+        self.epoch, self.generation, self.pass_id, self.meta = None, None, None, None
+        self.rejected = dict(scan=0, frame=0, fusion=0)      # samples of an obsolete acquisition
         self.status: dict | None = None
         self.devices: dict[str, DeviceHealth] = {}
         self.fusion_last: dict | None = None
@@ -103,8 +106,16 @@ class GatewayState:
         self.sim_connected = False
 
     # ---- metadata --------------------------------------------------------------------------------------------------
-    def _new_epoch(self, meta: dict, epoch) -> None:
-        self.meta, self.epoch, self.pass_id = meta, epoch, meta.get('pass_id')
+    @property
+    def acq(self) -> dict:
+        return dict(generation=self.generation, epoch=self.epoch)
+
+    def is_current(self, acq: dict | None) -> bool:
+        return self.meta is not None and acq == self.acq
+
+    def _new_epoch(self, meta: dict, acq: dict) -> None:
+        self.meta, self.pass_id = meta, meta.get('pass_id')
+        self.generation, self.epoch = acq.get('generation'), acq.get('epoch')
         self.devices, self.last_scans = {}, {}
         self.fusion_last = self.fusion_cloud = self.last_frame = None
         w = self.cfg.rate_window_s
@@ -119,10 +130,10 @@ class GatewayState:
                                                         nominal_period_s=1.0 / rate if rate else None)
 
     def envelope(self) -> dict:
-        return dict(source=self.source, epoch=self.epoch, pass_id=self.pass_id)
+        return dict(source=self.source, generation=self.generation, epoch=self.epoch, pass_id=self.pass_id)
 
-    def on_meta(self, meta: dict, epoch) -> list:
-        self._new_epoch(meta, epoch)
+    def on_meta(self, meta: dict, acq: dict) -> list:
+        self._new_epoch(meta, acq)
         return [('meta', dict(self.envelope(), streams=meta.get('streams'), devices=self._device_meta(),
                               time_base=meta.get('time_base')))]
 
@@ -138,6 +149,9 @@ class GatewayState:
 
     # ---- samples ---------------------------------------------------------------------------------------------------
     def on_scan(self, scan: dict) -> list:
+        if not self.is_current(scan.get('acq')):
+            self.rejected['scan'] += 1
+            return []
         stream, entry, pts = scan['stream'], scan['entry'], scan['points']
         dev = self.devices.get(stream)
         if dev is None:                                  # stream not announced by the current meta
@@ -154,7 +168,8 @@ class GatewayState:
 
     def on_frame(self, frame: dict) -> list:
         entry = frame['entry']
-        if entry.get('epoch') != self.epoch:             # a late frame of an earlier epoch is not shown as current
+        if not self.is_current(frame.get('acq')):        # a late frame of an earlier acquisition is not current
+            self.rejected['frame'] += 1
             return []
         dev = self.devices.get('presentation')
         if dev is not None:
@@ -169,7 +184,10 @@ class GatewayState:
         self.status = dict(status)
         return [('status', dict(self.envelope(), **status, sim_connected=self.sim_connected))]
 
-    def on_fusion(self, result: dict, cloud: dict | None) -> list:
+    def on_fusion(self, result: dict, cloud: dict | None, acq: dict | None) -> list:
+        if not self.is_current(acq):                     # computed for an earlier acquisition
+            self.rejected['fusion'] += 1
+            return []
         self.fusion_last = dict(self.envelope(), **result)
         events = [('fusion', self.fusion_last)]
         if cloud is not None:
