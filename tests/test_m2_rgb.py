@@ -86,12 +86,16 @@ class RgbContracts(unittest.TestCase):
                     self.assertGreater(depth, 0)
                     self.assertTrue(0 <= u <= prm['resolution'][0], (p.id, point, u))
                     self.assertTrue(0 <= v <= prm['resolution'][1], (p.id, point, v))
-                script = "const L=require('./viewer/fusion_logic.js');const a=JSON.parse(process.argv[1]);console.log(JSON.stringify(L.resolveBaseMode(a)));"
-                result = subprocess.run(['node', '-e', script, json.dumps(dict(currentBase=p.id, rgbIds=rgb_ids,
-                                         source='live', userChoseBase=True))], cwd=ROOT, capture_output=True,
-                                        text=True, timeout=10)
+                script = ("const L=require('./viewer/fusion_logic.js');const a=JSON.parse(process.argv[1]);"
+                          "const layers=L.createLayerState();L.syncRgbLayers(layers,a.rgbIds,0.85);"
+                          "console.log(JSON.stringify({mode:L.resolveViewMode({currentMode:a.camId,source:'live',userChoseMode:true}).mode,"
+                          "hasLayer:Boolean(layers.rgb_cameras[a.camId])}));")
+                result = subprocess.run(['node', '-e', script, json.dumps(dict(camId=p.id, rgbIds=rgb_ids))],
+                                        cwd=ROOT, capture_output=True, text=True, timeout=10)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(json.loads(result.stdout)['base'], p.id)
+                parsed = json.loads(result.stdout)
+                self.assertEqual(parsed['mode'], 'sim')
+                self.assertTrue(parsed['hasLayer'])
 
     def test_side_mount_parameters_are_independent(self):
         from sim.scene.placement import place_all

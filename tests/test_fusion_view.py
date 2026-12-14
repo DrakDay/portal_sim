@@ -184,6 +184,14 @@ class FusionOverlayDataTests(unittest.TestCase):
         self.assertEqual(cc['display']['fusion_bbox_fill_alpha'], CFG.viewer.display.fusion_bbox_fill_alpha)
         self.assertEqual(cc['display']['sensor_fov']['rgb_depth_m'], CFG.viewer.display.sensor_fov.rgb_depth_m)
         self.assertEqual(cc['display']['sensor_fov']['max_hfov_deg'], CFG.viewer.display.sensor_fov.max_hfov_deg)
+        self.assertEqual(cc['display']['rgb_frustum']['top_plane_depth_m'], CFG.viewer.display.rgb_frustum.top_plane_depth_m)
+        self.assertEqual(cc['display']['rgb_frustum']['side_plane_depth_m'], CFG.viewer.display.rgb_frustum.side_plane_depth_m)
+        self.assertEqual(cc['display']['rgb_frustum']['default_opacity'], CFG.viewer.display.rgb_frustum.default_opacity)
+        self.assertEqual(cc['display']['rgb_frustum']['grid_subdivisions'], CFG.viewer.display.rgb_frustum.grid_subdivisions)
+        rgb_insts = [i for i in cc['instruments'] if i['type'] == 'rgb']
+        self.assertGreater(len(rgb_insts), 0)
+        for ri in rgb_insts:
+            self.assertIsNotNone(ri['intrinsics'])
         self.assertIn('preset_cameras', cc['presentation'])
         self.assertIn('portal', cc)
 
@@ -197,6 +205,12 @@ class FusionOverlayDataTests(unittest.TestCase):
             load_config(environ={}, overrides={'viewer': {'display': {'fusion_bbox_fill_alpha': 1.5}}})
         with self.assertRaisesRegex(ConfigError, 'rgb_depth_m'):
             load_config(environ={}, overrides={'viewer': {'display': {'sensor_fov': {'rgb_depth_m': -0.5}}}})
+        with self.assertRaisesRegex(ConfigError, 'top_plane_depth_m'):
+            load_config(environ={}, overrides={'viewer': {'display': {'rgb_frustum': {'top_plane_depth_m': 0.0}}}})
+        with self.assertRaisesRegex(ConfigError, 'default_opacity'):
+            load_config(environ={}, overrides={'viewer': {'display': {'rgb_frustum': {'default_opacity': 1.5}}}})
+        with self.assertRaisesRegex(ConfigError, 'grid_subdivisions'):
+            load_config(environ={}, overrides={'viewer': {'display': {'rgb_frustum': {'grid_subdivisions': 0}}}})
 
     def test_fusion_worker_removed_bg_exception_still_emits_result(self):
         from gateway.fusion_worker import FusionWorker
@@ -705,6 +719,63 @@ console.log(JSON.stringify({
         self.assertAlmostEqual(r['rLow30'], 0.65 / np.tan(np.radians(30.0)), places=9)
         self.assertFalse(r['coverageDefaultOn'])
 
+    def test_js_rgb_image_plane_grid_matches_python_pixel_ray_and_distortion(self):
+        from portal_core.camera import instrument_camera_calibration, pixel_ray, rgb_acquisition_parameters
+        from sim.geometry import rotmat_rpy_deg
+
+        cdict = CFG.as_dict()
+        inst = next(i for i in cdict['sensors']['instances'] if i['id'] == 'rgb_left')
+        profile = rgb_acquisition_parameters(cdict['sensors'], inst, 'live')
+        origin = [0.16, 0.684, 0.133]
+        rpy = [0.0, 0.0, -90.0]
+        T = np.eye(4)
+        T[:3, :3] = rotmat_rpy_deg(*rpy)
+        T[:3, 3] = origin
+        cam_zero = instrument_camera_calibration(profile, cdict['sensors']['camera_defaults'], T, inst['frame'])
+
+        profile_dist = dict(profile, distortion=dict(model='opencv_pinhole', k1=-0.08, k2=0.015, p1=0.001, p2=-0.0015, k3=0.002))
+        cam_dist = instrument_camera_calibration(profile_dist, cdict['sensors']['camera_defaults'], T, inst['frame'])
+
+        depth_m = 0.18
+        subdiv = 4
+        script = r"""
+const P = require(process.argv[1]);
+const inp = JSON.parse(process.argv[2]);
+const rebuilt = P.cameraFromOriginRpy(inp.origin, inp.rpy, inp.camZero.intrinsics);
+const gZero = P.cameraImagePlaneGrid(inp.camZero, inp.depthM, inp.subdiv);
+const gDist = P.cameraImagePlaneGrid(inp.camDist, inp.depthM, inp.subdiv);
+const roundZero = gZero.vertices.map(v => P.projectPoint(v.world, inp.camZero));
+const roundDist = gDist.vertices.map(v => P.projectPoint(v.world, inp.camDist));
+const raysDist = gDist.vertices.map(v => P.pixelRay(v.u, v.v, inp.camDist));
+const mat = P.solveAffineTriangle([0, 0], [100, 0], [0, 80], [20, 30], [70, 55], [10, 90]);
+const degen = P.solveAffineTriangle([0, 0], [10, 0], [20, 0], [0, 0], [5, 5], [10, 10]);
+console.log(JSON.stringify({ rebuiltPose: rebuilt.pose, gZero, gDist, roundZero, roundDist, raysDist, mat, degen }));
+"""
+        r = run_node(script, str(ROOT / 'viewer' / 'projection.js'),
+                     json.dumps(dict(origin=origin, rpy=rpy, camZero=cam_zero, camDist=cam_dist,
+                                     depthM=depth_m, subdiv=subdiv)))
+        for k in ('eye', 'forward', 'right', 'up'):
+            np.testing.assert_allclose(r['rebuiltPose'][k], cam_zero['pose'][k], atol=1e-9)
+        self.assertEqual(len(r['gZero']['vertices']), (subdiv + 1) ** 2)
+        for v, proj in zip(r['gZero']['vertices'], r['roundZero']):
+            self.assertIsNotNone(proj)
+            self.assertAlmostEqual(proj['u'], v['u'], places=8)
+            self.assertAlmostEqual(proj['v'], v['v'], places=8)
+            self.assertAlmostEqual(proj['depth'], depth_m, places=9)
+        for v, proj, js_ray in zip(r['gDist']['vertices'], r['roundDist'], r['raysDist']):
+            py_ray = pixel_ray(v['u'], v['v'], cam_dist)
+            np.testing.assert_allclose(js_ray, py_ray, atol=1e-9)
+            self.assertIsNotNone(proj)
+            self.assertAlmostEqual(proj['u'], v['u'], places=6)
+            self.assertAlmostEqual(proj['v'], v['v'], places=6)
+            self.assertAlmostEqual(proj['depth'], depth_m, places=9)
+        # Verify exact affine triangle mapping and degenerate rejection
+        a, b, c, d, e, f = r['mat']
+        for (su, sv), (dx, dy) in (([0, 0], [20, 30]), ([100, 0], [70, 55]), ([0, 80], [10, 90])):
+            self.assertAlmostEqual(a * su + c * sv + e, dx, places=9)
+            self.assertAlmostEqual(b * su + d * sv + f, dy, places=9)
+        self.assertIsNone(r['degen'])
+
 
 class ViewerFusionLogicJsTests(unittest.TestCase):
     def test_time_alignment_and_stale_logic(self):
@@ -715,34 +786,38 @@ const scans = {
   lidar_right: { t_start: 2.80, t_end: 2.90, received_wall: 100.02 },
 };
 const ok = L.computeTimeAlignment({
-  simState: 'running', source: 'live', baseMode: 'presentation',
+  simState: 'running', source: 'live', viewMode: 'sim',
   frame: { sim_t: 2.867, received_wall: 100.05 }, scans, nowWall: 100.10, staleAfterS: 2.0, alignWarnS: 0.15,
 });
 const warn = L.computeTimeAlignment({
-  simState: 'running', source: 'live', baseMode: 'presentation',
+  simState: 'running', source: 'live', viewMode: 'sim',
   frame: { sim_t: 3.20, received_wall: 100.05 }, scans, nowWall: 100.10, staleAfterS: 2.0, alignWarnS: 0.15,
 });
 const stale = L.computeTimeAlignment({
-  simState: 'running', source: 'live', baseMode: 'presentation',
+  simState: 'running', source: 'live', viewMode: 'sim',
   frame: { sim_t: 2.867, received_wall: 100.05 }, scans, nowWall: 103.50, staleAfterS: 2.0, alignWarnS: 0.15,
 });
 const pausedStale = L.computeTimeAlignment({
-  simState: 'paused', source: 'live', baseMode: 'presentation',
+  simState: 'paused', source: 'live', viewMode: 'sim',
   frame: { sim_t: 2.867, received_wall: 100.05 }, scans, nowWall: 105.00, staleAfterS: 2.0, alignWarnS: 0.15,
 });
 const missFrame = L.computeTimeAlignment({
-  simState: 'running', source: 'replay', baseMode: 'presentation',
+  simState: 'running', source: 'replay', viewMode: 'sim',
   frame: null, scans, nowWall: 100.10, staleAfterS: 2.0, alignWarnS: 0.15,
 });
-const missRgb = L.computeTimeAlignment({
-  simState: 'running', source: 'live', baseMode: 'rgb_top',
+const fusionOk = L.computeTimeAlignment({
+  simState: 'running', source: 'replay', viewMode: 'fusion',
   frame: null, scans, nowWall: 100.10, staleAfterS: 2.0, alignWarnS: 0.15,
+});
+const fusionMissScans = L.computeTimeAlignment({
+  simState: 'running', source: 'live', viewMode: 'fusion',
+  frame: null, scans: {}, nowWall: 100.10, staleAfterS: 2.0, alignWarnS: 0.15,
 });
 const idle = L.computeTimeAlignment({
-  simState: 'idle', source: 'live', baseMode: 'presentation',
+  simState: 'idle', source: 'live', viewMode: 'sim',
   frame: { sim_t: null, received_wall: 100.05 }, scans: {}, nowWall: 100.10, staleAfterS: 2.0, alignWarnS: 0.15,
 });
-console.log(JSON.stringify({ ok, warn, stale, pausedStale, missFrame, missRgb, idle }));
+console.log(JSON.stringify({ ok, warn, stale, pausedStale, missFrame, fusionOk, fusionMissScans, idle }));
 """
         r = run_node(script, str(ROOT / 'viewer' / 'fusion_logic.js'))
         self.assertEqual((r['ok']['status'], r['ok']['offsetMs']), ('ok', 17))
@@ -751,55 +826,112 @@ console.log(JSON.stringify({ ok, warn, stale, pausedStale, missFrame, missRgb, i
         self.assertGreater(r['stale']['maxAgeS'], 2.0)
         self.assertEqual(r['pausedStale']['status'], 'paused_stale')
         self.assertEqual((r['missFrame']['status'], r['missFrame']['frameMissing']), ('missing', True))
-        self.assertEqual((r['missRgb']['status'], r['missRgb']['reason']), ('missing', 'rgb_not_captured'))
+        self.assertEqual((r['fusionOk']['status'], r['fusionOk']['frameMissing']), ('ok', False))
+        self.assertEqual((r['fusionMissScans']['status'], r['fusionMissScans']['reason']), ('missing', 'scans_missing'))
         self.assertEqual((r['idle']['status'], r['idle']['scansMissing']), ('idle', True))
 
-    def test_replay_base_auto_switch_and_pip_auto_hide(self):
+    def test_two_mode_state_machine_replay_default_and_pip(self):
         script = r"""
 const L = require(process.argv[1]);
-const replayAuto = L.resolveBaseMode({ currentBase: 'presentation', userChoseBase: false, source: 'replay', metaKnown: true, hasPresentationStream: false });
-const replayUserOverride = L.resolveBaseMode({ currentBase: 'presentation', userChoseBase: true, source: 'replay', metaKnown: true, hasPresentationStream: false });
-const replayWithPres = L.resolveBaseMode({ currentBase: 'presentation', userChoseBase: false, source: 'replay', metaKnown: true, hasPresentationStream: true });
-const liveMode = L.resolveBaseMode({ currentBase: 'presentation', userChoseBase: false, source: 'live', metaKnown: true, hasPresentationStream: false });
+const replayAuto = L.resolveViewMode({ currentMode: 'sim', userChoseMode: false, source: 'replay', metaKnown: true, hasPresentationStream: false });
+const replayUserOverride = L.resolveViewMode({ currentMode: 'sim', userChoseMode: true, source: 'replay', metaKnown: true, hasPresentationStream: false });
+const replayWithPres = L.resolveViewMode({ currentMode: 'sim', userChoseMode: false, source: 'replay', metaKnown: true, hasPresentationStream: true });
+const liveMode = L.resolveViewMode({ currentMode: 'sim', userChoseMode: false, source: 'live', metaKnown: true, hasPresentationStream: false });
+const liveUserFusion = L.resolveViewMode({ currentMode: 'fusion', userChoseMode: true, source: 'live', metaKnown: true, hasPresentationStream: true });
+// RGB cameras and legacy base names are no longer valid view modes
+const invalidRgb = L.resolveViewMode({ currentMode: 'rgb_top', userChoseMode: true, source: 'live', metaKnown: true, hasPresentationStream: true });
+const invalidPure = L.resolveViewMode({ currentMode: 'pure3d', userChoseMode: true, source: 'live', metaKnown: true, hasPresentationStream: true });
 const pip = {
-  presentation: L.shouldShowPiP('presentation'),
-  rgb_top: L.shouldShowPiP('rgb_top'),
-  pure3d: L.shouldShowPiP('pure3d'),
+  sim: L.shouldShowPiP('sim'),
+  fusion: L.shouldShowPiP('fusion'),
 };
-console.log(JSON.stringify({ replayAuto, replayUserOverride, replayWithPres, liveMode, pip }));
+console.log(JSON.stringify({ modes: L.VIEW_MODES, replayAuto, replayUserOverride, replayWithPres, liveMode, liveUserFusion, invalidRgb, invalidPure, pip }));
 """
         r = run_node(script, str(ROOT / 'viewer' / 'fusion_logic.js'))
-        self.assertEqual((r['replayAuto']['base'], r['replayAuto']['autoSwitched']), ('pure3d', True))
+        self.assertEqual(r['modes'], ['sim', 'fusion'])
+        self.assertEqual((r['replayAuto']['mode'], r['replayAuto']['autoSwitched']), ('fusion', True))
         self.assertIsNotNone(r['replayAuto']['notice'])
-        self.assertEqual((r['replayUserOverride']['base'], r['replayUserOverride']['autoSwitched']), ('presentation', False))
+        self.assertEqual((r['replayUserOverride']['mode'], r['replayUserOverride']['autoSwitched']), ('sim', False))
         self.assertIsNotNone(r['replayUserOverride']['notice'])
-        self.assertEqual((r['replayWithPres']['base'], r['replayWithPres']['notice']), ('presentation', None))
-        self.assertEqual((r['liveMode']['base'], r['liveMode']['autoSwitched']), ('presentation', False))
-        self.assertEqual(r['pip'], dict(presentation=True, rgb_top=True, pure3d=False))
+        self.assertEqual((r['replayWithPres']['mode'], r['replayWithPres']['notice']), ('sim', None))
+        self.assertEqual((r['liveMode']['mode'], r['liveMode']['autoSwitched']), ('sim', False))
+        self.assertEqual((r['liveUserFusion']['mode'], r['liveUserFusion']['autoSwitched']), ('fusion', False))
+        self.assertEqual(r['invalidRgb']['mode'], 'sim')
+        self.assertEqual(r['invalidPure']['mode'], 'sim')
+        self.assertEqual(r['pip'], dict(sim=True, fusion=False))
 
-    def test_replay_base_before_meta_to_after_meta_sequence(self):
+    def test_replay_mode_before_meta_to_after_meta_sequence(self):
         script = r"""
 const L = require(process.argv[1]);
-// Case A: replay recording WITHOUT presentation stream
-const aBefore = L.resolveBaseMode({ currentBase: 'presentation', userChoseBase: false, source: 'replay', metaKnown: false, hasPresentationStream: false });
-const aAfter = L.resolveBaseMode({ currentBase: aBefore.base, userChoseBase: false, source: 'replay', metaKnown: true, hasPresentationStream: false });
+// Case A: replay recording WITHOUT presentation stream -> auto-switches to Fusion view
+const aBefore = L.resolveViewMode({ currentMode: 'sim', userChoseMode: false, source: 'replay', metaKnown: false, hasPresentationStream: false });
+const aAfter = L.resolveViewMode({ currentMode: aBefore.mode, userChoseMode: false, source: 'replay', metaKnown: true, hasPresentationStream: false });
 
-// Case B: replay recording WITH presentation stream
-const bBefore = L.resolveBaseMode({ currentBase: 'presentation', userChoseBase: false, source: 'replay', metaKnown: false, hasPresentationStream: false });
-const bAfter = L.resolveBaseMode({ currentBase: bBefore.base, userChoseBase: false, source: 'replay', metaKnown: true, hasPresentationStream: true });
+// Case B: replay recording WITH presentation stream -> stays in Sim view
+const bBefore = L.resolveViewMode({ currentMode: 'sim', userChoseMode: false, source: 'replay', metaKnown: false, hasPresentationStream: false });
+const bAfter = L.resolveViewMode({ currentMode: bBefore.mode, userChoseMode: false, source: 'replay', metaKnown: true, hasPresentationStream: true });
 
-// Case C: replay recording WITH presentation stream even if currentBase started as pure3d (no user choice)
-const cAfter = L.resolveBaseMode({ currentBase: 'pure3d', userChoseBase: false, source: 'replay', metaKnown: true, hasPresentationStream: true });
+// Case C: replay recording WITH presentation stream even if currentMode started as fusion (no user choice)
+const cAfter = L.resolveViewMode({ currentMode: 'fusion', userChoseMode: false, source: 'replay', metaKnown: true, hasPresentationStream: true });
 
 console.log(JSON.stringify({ aBefore, aAfter, bBefore, bAfter, cAfter }));
 """
         r = run_node(script, str(ROOT / 'viewer' / 'fusion_logic.js'))
-        self.assertEqual((r['aBefore']['base'], r['aBefore']['autoSwitched'], r['aBefore']['notice']), ('presentation', False, None))
-        self.assertEqual((r['aAfter']['base'], r['aAfter']['autoSwitched']), ('pure3d', True))
+        self.assertEqual((r['aBefore']['mode'], r['aBefore']['autoSwitched'], r['aBefore']['notice']), ('sim', False, None))
+        self.assertEqual((r['aAfter']['mode'], r['aAfter']['autoSwitched']), ('fusion', True))
         self.assertIsNotNone(r['aAfter']['notice'])
-        self.assertEqual((r['bBefore']['base'], r['bBefore']['autoSwitched'], r['bBefore']['notice']), ('presentation', False, None))
-        self.assertEqual((r['bAfter']['base'], r['bAfter']['autoSwitched'], r['bAfter']['notice']), ('presentation', False, None))
-        self.assertEqual((r['cAfter']['base'], r['cAfter']['notice']), ('presentation', None))
+        self.assertEqual((r['bBefore']['mode'], r['bBefore']['autoSwitched'], r['bBefore']['notice']), ('sim', False, None))
+        self.assertEqual((r['bAfter']['mode'], r['bAfter']['autoSwitched'], r['bAfter']['notice']), ('sim', False, None))
+        self.assertEqual((r['cAfter']['mode'], r['cAfter']['notice']), ('sim', None))
+
+    def test_rgb_camera_layers_state_and_missing_frame_handling(self):
+        script = r"""
+const L = require(process.argv[1]);
+const layers = L.createLayerState();
+L.syncRgbLayers(layers, ['rgb_top', 'rgb_left', 'rgb_right'], 0.85);
+L.setRgbLayerEnabled(layers, 'rgb_left', false);
+L.setRgbLayerOpacity(layers, 'rgb_right', 1.4);
+L.setRgbLayerOpacity(layers, 'rgb_top', -0.2);
+// Subsequent sync preserves existing toggles/opacities and prunes removed IDs
+L.syncRgbLayers(layers, ['rgb_top', 'rgb_left'], 0.5);
+
+const cal = { intrinsics: { width: 2448, height: 2048, fx: 1277, fy: 1277, cx: 1224, cy: 1024 }, pose: { eye: [0, 0, 1], forward: [0, 0, -1], right: [0, -1, 0], up: [1, 0, 0] } };
+const ok = L.evaluateRgbLayerStatus({
+  camId: 'rgb_top', frame: { seq: 12, sim_t: 2.5, received_wall: 100.0 }, isCurrentAcq: true,
+  health: { state: 'ok' }, simState: 'running', nowWall: 100.2, staleAfterS: 2.0, calibration: cal,
+});
+const missingNoFrame = L.evaluateRgbLayerStatus({
+  camId: 'rgb_left', frame: null, isCurrentAcq: false,
+  health: { state: 'no data' }, simState: 'running', nowWall: 100.2, staleAfterS: 2.0, calibration: cal,
+});
+const missingStaleEpoch = L.evaluateRgbLayerStatus({
+  camId: 'rgb_right', frame: { seq: 5, sim_t: 1.0, received_wall: 100.0 }, isCurrentAcq: false,
+  health: { state: 'ok' }, simState: 'running', nowWall: 100.2, staleAfterS: 2.0, calibration: cal,
+});
+const notCaptured = L.evaluateRgbLayerStatus({
+  camId: 'rgb_top', frame: null, isCurrentAcq: false,
+  health: { state: 'not captured', reason: 'M1 recording' }, simState: 'running', nowWall: 100.2, staleAfterS: 2.0, calibration: null,
+});
+const staleFrame = L.evaluateRgbLayerStatus({
+  camId: 'rgb_top', frame: { seq: 12, sim_t: 2.5, received_wall: 100.0 }, isCurrentAcq: true,
+  health: { state: 'stale' }, simState: 'running', nowWall: 104.0, staleAfterS: 2.0, calibration: cal,
+});
+const pausedOldFrame = L.evaluateRgbLayerStatus({
+  camId: 'rgb_top', frame: { seq: 12, sim_t: 2.5, received_wall: 100.0 }, isCurrentAcq: true,
+  health: { state: 'paused' }, simState: 'paused', nowWall: 104.0, staleAfterS: 2.0, calibration: cal,
+});
+console.log(JSON.stringify({ rgbLayers: layers.rgb_cameras, ok, missingNoFrame, missingStaleEpoch, notCaptured, staleFrame, pausedOldFrame }));
+"""
+        r = run_node(script, str(ROOT / 'viewer' / 'fusion_logic.js'))
+        self.assertEqual(set(r['rgbLayers'].keys()), {'rgb_top', 'rgb_left'})
+        self.assertEqual(r['rgbLayers']['rgb_top'], dict(on=True, opacity=0.0))
+        self.assertEqual(r['rgbLayers']['rgb_left'], dict(on=False, opacity=0.85))
+        self.assertEqual((r['ok']['state'], r['ok']['hasFrame'], r['ok']['seq']), ('ok', True, 12))
+        self.assertEqual((r['missingNoFrame']['state'], r['missingNoFrame']['hasFrame'], r['missingNoFrame']['hasCalibration']), ('missing', False, True))
+        self.assertEqual((r['missingStaleEpoch']['state'], r['missingStaleEpoch']['hasFrame']), ('missing', False))
+        self.assertEqual((r['notCaptured']['state'], r['notCaptured']['hasFrame'], r['notCaptured']['hasCalibration']), ('not_captured', False, False))
+        self.assertEqual((r['staleFrame']['state'], r['staleFrame']['hasFrame'], r['staleFrame']['stale']), ('stale', True, True))
+        self.assertEqual((r['pausedOldFrame']['state'], r['pausedOldFrame']['hasFrame']), ('paused_stale', True))
 
     def test_validate_display_config_fails_visibly_when_missing(self):
         from gateway.__main__ import build_client_config
@@ -812,6 +944,7 @@ const noDisp = L.validateDisplayConfig({ source: 'live' });
 const partial = JSON.parse(JSON.stringify(validCfg));
 delete partial.display.intensity_color_range;
 delete partial.display.sensor_fov;
+delete partial.display.rgb_frustum;
 const partialRes = L.validateDisplayConfig(partial);
 console.log(JSON.stringify({ okRes: okRes.ok, noDisp, partialRes }));
 """
@@ -823,6 +956,7 @@ console.log(JSON.stringify({ okRes: okRes.ok, noDisp, partialRes }));
         self.assertFalse(r['partialRes']['ok'])
         self.assertIn('display.intensity_color_range', r['partialRes']['missing'])
         self.assertIn('display.sensor_fov', r['partialRes']['missing'])
+        self.assertIn('display.rgb_frustum', r['partialRes']['missing'])
 
     def test_layer_state_and_planned_group_collapse(self):
         script = r"""

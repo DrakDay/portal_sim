@@ -174,7 +174,7 @@ class GatewayState:
             elev = [float(v) for v in raw_elev if v is not None]
             vfov_bounds_deg = [round(min(elev), 2), round(max(elev), 2)] if len(elev) >= 2 else None
             out[stream] = dict(kind=dev.get('kind'), frame_id=cal.get('frame_id'),
-                               profile=dev.get('profile'), intrinsics=cal.get('intrinsics'),
+                               profile=dev.get('profile'), intrinsics=cal.get('intrinsics'), pose=cal.get('pose'),
                                origin=origin, rpy_deg=rpy_deg, vfov_bounds_deg=vfov_bounds_deg,
                                native_channels=dev.get('native_channels'), scan_period_ns=dev.get('scan_period_ns'),
                                revision=hw.get('revision'), channels=hw.get('channels'), rotation_hz=hw.get('rotation_hz'),

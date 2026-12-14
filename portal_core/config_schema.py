@@ -1054,6 +1054,16 @@ class ViewerSensorFov:
 
 
 @dataclass(frozen=True)
+class ViewerRgbFrustum:
+    """Display-only RGB camera frustum & textured image-plane parameters in Fusion view (config/viewer.yaml)."""
+
+    top_plane_depth_m: Positive
+    side_plane_depth_m: Positive
+    default_opacity: Fraction
+    grid_subdivisions: Annotated[int, Bounds(1, 16)]
+
+
+@dataclass(frozen=True)
 class ViewerDisplay:
     """Tunable display thresholds and layer defaults for the unified Fusion View."""
 
@@ -1064,6 +1074,7 @@ class ViewerDisplay:
     fusion_bbox_fill_alpha: Fraction
     sensor_fov: ViewerSensorFov
     coverage: ViewerCoverage
+    rgb_frustum: ViewerRgbFrustum
     colors: ViewerDisplayColors
 
 

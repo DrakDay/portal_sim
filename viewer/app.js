@@ -9,15 +9,15 @@ const S = {
   status: null, meta: null, health: null, fusion: null, cloud: null,
   frame: null, instrumentFrames: {}, scans: {}, removedBg: {}, conn: false, pending: false,
   page: 'overview', selected: null,
-  baseMode: 'presentation', userChoseBase: false, autoReplayNotice: null,
+  viewMode: 'sim', userChoseMode: false, autoReplayNotice: null,
   layers: FusionLogic.createLayerState(),
   scanPointBudget: null,
   layerPanelCollapsed: false,
   plannedUserExpanded: null,
   inspectorOpen: false,
   inspectedDevice: null,
-  pure3dCam: null,
-  userOrbitedPure3d: false,
+  fusionCam: null,
+  userOrbitedFusion: false,
   hitTargets: [],
   decodedScans: {},      // stream -> {key, xyz, range, intensity}
   decodedBg: {},         // stream -> {key, xyz}
@@ -101,50 +101,63 @@ function applyPaletteTokens() {
   }
 }
 
-// ---------------------------------------------------------------- base mode & presentation camera
+// ---------------------------------------------------------------- two-mode view & presentation camera
 function hasPresentationStream() {
   return Boolean(S.meta && S.meta.streams && S.meta.streams.presentation);
 }
 
 function rgbInstruments() { return ((S.cfg && S.cfg.instruments) || []).filter(i => i.type === 'rgb'); }
-function isRgbBase() { return rgbInstruments().some(i => i.id === S.baseMode); }
-function syncBaseModeResolution() {
-  for (const inst of rgbInstruments()) {
-    let button = document.querySelector(`#base-switch [data-base="${inst.id}"]`);
-    if (!button) {
-      button = document.createElement('button');
-      button.className = 'seg-btn'; button.dataset.base = inst.id;
-      button.textContent = inst.id + ' ';
-      const tag = document.createElement('span'); tag.className = 'mini-tag'; button.appendChild(tag);
-      $('base-switch').insertBefore(button, document.querySelector('[data-base="pure3d"]'));
-    }
-    const health = S.health && S.health.devices && S.health.devices[inst.id];
-    const frame = (S.instrumentFrames || {})[inst.id];
-    button.querySelector('span').textContent = frame && Acq.isCurrent(S, frame)
-      ? (health && health.state === 'ok' ? 'Calibrated' : (health ? health.state : 'Retained')) : 'Missing';
-  }
+
+function syncViewModeResolution() {
   const metaKnown = S.meta !== null;
   const hasPres = hasPresentationStream();
-  const res = FusionLogic.resolveBaseMode({
-    currentBase: S.baseMode,
-    rgbIds: rgbInstruments().map(i => i.id),
-    userChoseBase: S.userChoseBase,
+  const res = FusionLogic.resolveViewMode({
+    currentMode: S.viewMode,
+    userChoseMode: S.userChoseMode,
     source: S.cfg ? S.cfg.source : 'live',
     metaKnown,
     hasPresentationStream: hasPres,
   });
-  S.baseMode = res.base;
+  S.viewMode = res.mode;
   S.autoReplayNotice = res.notice;
-  document.querySelectorAll('#base-switch .seg-btn').forEach(b => {
-    b.classList.toggle('active', b.dataset.base === S.baseMode);
+  document.querySelectorAll('#mode-switch .seg-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.mode === S.viewMode);
   });
-  const presTag = $('base-pres-tag');
-  if (S.cfg && S.cfg.source === 'replay' && metaKnown && !hasPres) {
-    presTag.textContent = '未录制'; presTag.className = 'mini-tag miss';
-  } else {
-    presTag.textContent = '非仪器'; presTag.className = 'mini-tag';
+  const simTag = $('mode-sim-tag');
+  if (simTag) {
+    if (S.cfg && S.cfg.source === 'replay' && metaKnown && !hasPres) {
+      simTag.textContent = '未录制'; simTag.className = 'mini-tag miss';
+    } else {
+      simTag.textContent = '演示·非仪器'; simTag.className = 'mini-tag';
+    }
   }
+}
 
+function rgbCameraCalibration(camId) {
+  const f = (S.instrumentFrames || {})[camId];
+  if (f && Acq.isCurrent(S, f) && f.camera && f.camera.intrinsics && f.camera.pose) {
+    return f.camera;
+  }
+  const devMeta = S.meta && S.meta.devices && S.meta.devices[camId];
+  if (devMeta && devMeta.intrinsics) {
+    if (devMeta.pose) return { intrinsics: devMeta.intrinsics, pose: devMeta.pose };
+    if (devMeta.origin && devMeta.rpy_deg) {
+      return Projection.cameraFromOriginRpy(devMeta.origin, devMeta.rpy_deg, devMeta.intrinsics);
+    }
+  }
+  const inst = rgbInstruments().find(i => i.id === camId);
+  if (inst && inst.intrinsics) {
+    if (inst.pose) return { intrinsics: inst.intrinsics, pose: inst.pose };
+    if (inst.origin && inst.rpy_deg) {
+      return Projection.cameraFromOriginRpy(inst.origin, inst.rpy_deg, inst.intrinsics);
+    }
+  }
+  return null;
+}
+
+function rgbPlaneDepthM(inst, disp) {
+  const rf = disp.rgb_frustum;
+  return (inst && inst.mount === 'beam_center') ? rf.top_plane_depth_m : rf.side_plane_depth_m;
 }
 
 function activePresentationCamera() {
@@ -158,19 +171,19 @@ function activePresentationCamera() {
   return (cfgCams && presetName && cfgCams[presetName]) || null;
 }
 
-function syncPure3dOrbitFromPreset() {
-  if (S.userOrbitedPure3d) return;
+function syncFusionOrbitFromPreset() {
+  if (S.userOrbitedFusion) return;
   const cam = activePresentationCamera();
   if (cam && cam.pose && cam.pose.eye && cam.pose.target) {
     const orb = Projection.orbitFromPose(cam.pose.eye, cam.pose.target);
-    if (orb) { S.pure3dCam = orb; return; }
+    if (orb) { S.fusionCam = orb; return; }
   }
   const presets = S.cfg && S.cfg.presets;
   const presetName = (S.status && S.status.preset) || (S.cfg && S.cfg.default_preset);
   const p = presets && presetName && presets[presetName];
   if (p && p.eye && p.target) {
     const orb = Projection.orbitFromPose(p.eye, p.target);
-    if (orb) S.pure3dCam = orb;
+    if (orb) S.fusionCam = orb;
   }
 }
 
@@ -211,15 +224,15 @@ document.querySelectorAll('[data-cmd]').forEach(b => b.addEventListener('click',
 $('speed').addEventListener('change', e => send('speed', { rate: e.target.value === 'max' ? null : +e.target.value }));
 $('dev-select').addEventListener('change', e => { S.selected = e.target.value; renderSensors(); });
 
-$('base-switch').addEventListener('click', e => {
-  const b = e.target.closest('[data-base]');
+$('mode-switch').addEventListener('click', e => {
+  const b = e.target.closest('[data-mode]');
   if (!b) return;
-  S.baseMode = b.dataset.base; S.userChoseBase = true;
+  S.viewMode = b.dataset.mode; S.userChoseMode = true;
   renderControls(); renderFusionChrome(); renderStage(); renderPiP();
 });
 
 function renderControls() {
-  syncBaseModeResolution();
+  syncViewModeResolution();
   const st = S.status ? S.status.state : null;
   const live = S.cfg && S.cfg.source === 'live';
   const allowed = { start: ['idle', 'completed'], pause: ['running'], resume: ['paused'], reset: ['idle', 'running', 'paused', 'completed'] };
@@ -229,12 +242,12 @@ function renderControls() {
     b.classList.toggle('primary', (cmd === 'start' && st === 'idle') || (cmd === 'resume' && st === 'paused'));
   });
   $('speed').disabled = S.pending || !S.conn;
-  const presetsEnabled = !S.pending && S.conn && live && st !== 'stopped' && S.baseMode === 'presentation';
+  const presetsEnabled = !S.pending && S.conn && live && st !== 'stopped' && S.viewMode === 'sim';
   document.querySelectorAll('#views button').forEach(b => {
     b.disabled = !presetsEnabled;
     b.classList.toggle('active', S.status && S.status.preset === b.dataset.preset);
     b.title = !live ? '回放：已录制视角不可实时切换'
-      : (S.baseMode !== 'presentation' ? '仅在演示渲染底图下可切换预设视角' : `切换演示相机至 ${b.textContent}（不影响仪器外参）`);
+      : (S.viewMode !== 'sim' ? '仅在仿真视图 Sim View 下可切换演示相机预设' : `切换演示相机至 ${b.textContent}（不影响仪器外参）`);
   });
   const rate = S.status ? S.status.requested_rate : undefined;
   if (rate !== undefined && document.activeElement !== $('speed')) $('speed').value = rate === null ? 'max' : String(rate);
@@ -287,19 +300,20 @@ function renderHeader() {
     : (st === 'idle' ? 'LIVE 空闲 · 点击启动开始过车' : 'LIVE 实时写入 runs/');
 }
 
-// ---------------------------------------------------------------- presentation image sync
-function rgbFrame() {
-  const f = (S.instrumentFrames || {})[S.baseMode];
-  return f && Acq.isCurrent(S, f) ? f : null;
-}
-function baseFrame() { return isRgbBase() ? rgbFrame() : S.frame; }
+// ---------------------------------------------------------------- presentation & RGB image sync
 const rgbImages = {};
+function clearRgbImages() {
+  for (const k of Object.keys(rgbImages)) delete rgbImages[k];
+}
 function onFrame(f) {
   if (f.instrument) {
     S.instrumentFrames[f.stream] = f;
     const image = new Image();
     image.addEventListener('load', () => {
-      if (S.instrumentFrames[f.stream] === f) { rgbImages[f.stream] = { image, frame: f }; renderStage(); }
+      if (S.instrumentFrames[f.stream] === f && Acq.isCurrent(S, f)) {
+        rgbImages[f.stream] = { image, frame: f };
+        if (S.page === 'overview' && S.viewMode === 'fusion') { renderStage(); }
+      }
     });
     image.src = 'data:image/jpeg;base64,' + f.jpeg_b64;
     syncImages();
@@ -386,6 +400,105 @@ function renderLayerPanel() {
     const val = document.querySelector(`[data-opacity-val="${k}"]`); if (val) val.textContent = Math.round(L[k].opacity * 100) + '%';
   }
   $('active-layer-count').textContent = dispMissing ? '配置缺失' : `${onCount}/${ACTIVE_LAYERS.length}`;
+
+  // Per-camera RGB frustum layers (Fusion view only; discovered dynamically from instrument config)
+  const rgbInsts = rgbInstruments();
+  const rgbIds = rgbInsts.map(i => i.id);
+  const defRgbOp = disp && disp.rgb_frustum ? disp.rgb_frustum.default_opacity : 0.85;
+  FusionLogic.syncRgbLayers(L, rgbIds, defRgbOp);
+  const rgbSec = $('rgb-layers-section');
+  const rgbList = $('rgb-layers-list');
+  if (rgbSec && rgbList) {
+    const showRgbSec = S.viewMode === 'fusion' && rgbInsts.length > 0;
+    rgbSec.hidden = !showRgbSec;
+    const sig = rgbIds.join(',');
+    if (rgbList.dataset.sig !== sig) {
+      rgbList.dataset.sig = sig;
+      const rgbHex = (disp && disp.colors && disp.colors.rgb) || '#818cf8';
+      rgbList.innerHTML = rgbInsts.map(inst => {
+        const layer = L.rgb_cameras[inst.id];
+        const pct = Math.round(layer.opacity * 100);
+        return `<div class="layer-card ${layer.on ? 'active' : ''}" data-rgb-card="${inst.id}">` +
+          `<div class="layer-top">` +
+          `<input type="checkbox" class="layer-toggle" data-rgb-toggle="${inst.id}" ${layer.on ? 'checked' : ''}>` +
+          `<span class="swatch" data-rgb-swatch="${inst.id}" style="background:${rgbHex};"></span>` +
+          `<div class="layer-name-wrap">` +
+          `<span class="layer-name mono">${inst.id}</span>` +
+          `<span class="layer-sub" data-rgb-sub="${inst.id}">视锥像平面 · Frustum Plane</span>` +
+          `</div>` +
+          `<span class="status-chip empty" data-rgb-chip="${inst.id}">—</span>` +
+          `</div>` +
+          `<div class="layer-opacity-row">` +
+          `<span class="opacity-lbl">透明度</span>` +
+          `<input type="range" class="opacity-slider" data-rgb-opacity="${inst.id}" min="0" max="100" value="${pct}">` +
+          `<span class="opacity-val mono" data-rgb-opacity-val="${inst.id}">${pct}%</span>` +
+          `</div></div>`;
+      }).join('');
+      rgbList.querySelectorAll('[data-rgb-toggle]').forEach(cb => {
+        cb.addEventListener('change', e => {
+          FusionLogic.setRgbLayerEnabled(S.layers, e.target.dataset.rgbToggle, e.target.checked);
+          renderLayerPanel(); renderFusionChrome(); renderStage();
+        });
+      });
+      rgbList.querySelectorAll('[data-rgb-opacity]').forEach(sl => {
+        sl.addEventListener('input', e => {
+          const cid = e.target.dataset.rgbOpacity;
+          FusionLogic.setRgbLayerOpacity(S.layers, cid, (+e.target.value) / 100);
+          const vEl = rgbList.querySelector(`[data-rgb-opacity-val="${cid}"]`);
+          if (vEl) vEl.textContent = e.target.value + '%';
+          renderStage();
+        });
+      });
+    }
+    const nowWall = Date.now() / 1000;
+    const stNow = (S.status && S.status.state) || null;
+    const staleS = (S.cfg && S.cfg.stale_after_s) || 2.0;
+    let rgbOnCount = 0;
+    for (const inst of rgbInsts) {
+      const layer = L.rgb_cameras[inst.id];
+      const active = !dispMissing && layer.on;
+      if (active) rgbOnCount++;
+      const card = rgbList.querySelector(`[data-rgb-card="${inst.id}"]`);
+      const cb = rgbList.querySelector(`[data-rgb-toggle="${inst.id}"]`);
+      const sl = rgbList.querySelector(`[data-rgb-opacity="${inst.id}"]`);
+      const vEl = rgbList.querySelector(`[data-rgb-opacity-val="${inst.id}"]`);
+      const sw = rgbList.querySelector(`[data-rgb-swatch="${inst.id}"]`);
+      const chip = rgbList.querySelector(`[data-rgb-chip="${inst.id}"]`);
+      const sub = rgbList.querySelector(`[data-rgb-sub="${inst.id}"]`);
+      if (sw && disp) sw.style.background = disp.colors.rgb;
+      if (cb) { cb.checked = active; cb.disabled = dispMissing; }
+      if (sl) { if (document.activeElement !== sl) sl.value = String(Math.round(layer.opacity * 100)); sl.disabled = dispMissing; }
+      if (vEl) vEl.textContent = Math.round(layer.opacity * 100) + '%';
+      const f = (S.instrumentFrames || {})[inst.id];
+      const h = S.health && S.health.devices && S.health.devices[inst.id];
+      const cal = rgbCameraCalibration(inst.id);
+      const rSt = FusionLogic.evaluateRgbLayerStatus({
+        camId: inst.id, frame: f, isCurrentAcq: Boolean(f && Acq.isCurrent(S, f)),
+        health: h, simState: stNow, nowWall, staleAfterS: staleS, calibration: cal,
+      });
+      if (card) {
+        card.classList.toggle('active', active);
+        card.classList.toggle('not-captured', rSt.state === 'not_captured');
+      }
+      if (chip) {
+        if (rSt.state === 'ok') { chip.className = 'status-chip ok'; chip.textContent = rSt.seq !== null ? `#${rSt.seq}` : 'OK'; }
+        else if (rSt.state === 'stale' || rSt.state === 'paused_stale') { chip.className = 'status-chip warn'; chip.textContent = rSt.state === 'stale' ? 'STALE' : '暂停'; }
+        else if (rSt.state === 'not_captured') { chip.className = 'status-chip notcap'; chip.textContent = '未采集'; }
+        else { chip.className = 'status-chip err'; chip.textContent = '缺失'; }
+      }
+      if (sub) {
+        if (rSt.hasFrame) {
+          sub.textContent = `${f.width}×${f.height} · ${rSt.simT !== null ? rSt.simT.toFixed(3) + ' s' : '—'}`;
+        } else if (rSt.state === 'not_captured') {
+          sub.textContent = rSt.hasCalibration ? '未采集 · 缺失不填充' : '未采集 · 无录制标定';
+        } else {
+          sub.textContent = rSt.hasCalibration ? '无帧 Missing · 绝不填充' : '无帧 · 无标定';
+        }
+      }
+    }
+    const cntEl = $('rgb-layer-count');
+    if (cntEl) cntEl.textContent = dispMissing ? '配置缺失' : `${rgbOnCount}/${rgbInsts.length}`;
+  }
 
   // Point budget control (config-driven bounds; live sampling ratio from received scans)
   const budEl = $('scan-budget'), budVal = $('scan-budget-val'), sampEl = $('scan-sampling-info');
@@ -497,78 +610,69 @@ function renderLayerPanel() {
 }
 
 function renderFusionChrome() {
-  syncBaseModeResolution();
+  syncViewModeResolution();
   renderLayerPanel();
 
-  // Decision #2: PiP auto-hides in Pure 3D base
-  $('hud-pip').hidden = !FusionLogic.shouldShowPiP(S.baseMode);
+  // PiP 3D cart-frame cloud shows in Sim view and auto-hides in Fusion view
+  $('hud-pip').hidden = !FusionLogic.shouldShowPiP(S.viewMode);
 
   const dispCheck = displayConfigCheck();
   const disp = dispCheck.ok ? dispCheck.display : null;
   const now = Date.now() / 1000;
   const st = (S.status && S.status.state) || null;
-  const currentFrame = baseFrame();
-  const hasCurFrame = Boolean(currentFrame && Acq.isCurrent(S, currentFrame));
+  const hasCurFrame = Boolean(S.frame && Acq.isCurrent(S, S.frame));
   const align = FusionLogic.computeTimeAlignment({
     simState: st,
     source: S.cfg ? S.cfg.source : 'live',
-    baseMode: S.baseMode,
-    frame: hasCurFrame ? currentFrame : null,
+    viewMode: S.viewMode,
+    frame: hasCurFrame ? S.frame : null,
     scans: S.scans,
     nowWall: now,
     staleAfterS: (S.cfg && S.cfg.stale_after_s) || 2.0,
     alignWarnS: disp ? disp.alignment_warn_s : undefined,
   });
 
-  // Base provenance banner + empty/not-captured card
+  // Top-left provenance banner + honest missing-frame card
   const hb = $('hud-base'), hbt = $('hud-base-tag'), hbTitle = $('hud-base-title'), hbSub = $('hud-base-sub');
   const card = $('stage-empty-card');
   const alertEl = $('hud-stage-alert');
   card.hidden = true;
   alertEl.hidden = true;
 
-  if (S.baseMode === 'presentation') {
+  if (S.viewMode === 'sim') {
     if (!hasCurFrame) {
       hb.className = 'hud hud-base-banner missing';
       hbt.className = 'base-tag missing'; hbt.textContent = S.cfg && S.cfg.source === 'replay' ? '未录制演示画面' : '无画面 · 非仪器';
       hbTitle.textContent = S.cfg && S.cfg.source === 'replay'
         ? `REPLAY ${S.pass_id || S.cfg.replay_pass || ''} · 无演示帧 (Not Recorded)`
         : 'Isaac Sim Presentation · 尚未收到画面';
-      hbSub.textContent = '演示相机不计入配置的仪器 · 缺失画面绝不填充静态图';
+      hbSub.textContent = '演示渲染相机（非仪器数据）· 缺失画面绝不填充静态图';
       card.hidden = false;
       card.className = 'missing-frame-card';
       $('empty-card-title').textContent = S.cfg && S.cfg.source === 'replay'
         ? '本录制不含演示画面 · NOT RECORDED'
         : '无演示画面 · No Presentation Frame';
       $('empty-card-body').textContent = S.cfg && S.cfg.source === 'replay'
-        ? '当前回放录制仅含双 LiDAR 扫描，不含演示视频帧。界面不借用静态图冒充录制帧；请切换至“纯 3D”查看同步点云与融合结果。'
-        : '尚未收到 Isaac Sim 演示相机渲染帧（非仪器数据）。可切换至“纯 3D”查看已接收的 LiDAR 与融合结果。';
-      $('empty-card-actions').innerHTML = `<button class="btn primary" id="btn-empty-pure3d">切换至纯 3D 视图</button>`;
-      $('btn-empty-pure3d').addEventListener('click', () => { S.baseMode = 'pure3d'; S.userChoseBase = true; renderControls(); renderFusionChrome(); renderStage(); renderPiP(); });
+        ? '当前回放录制不含演示视频帧。界面不借用静态图冒充录制帧；请切换至“融合视图 Fusion View”查看 3D 点云、融合追踪与 RGB 视锥图层。'
+        : '尚未收到 Isaac Sim 演示相机渲染帧（非仪器数据）。可切换至“融合视图 Fusion View”查看已接收的 LiDAR、RGB 与融合结果。';
+      $('empty-card-actions').innerHTML = `<button class="btn primary" id="btn-empty-fusion">切换至融合视图 Fusion View</button>`;
+      $('btn-empty-fusion').addEventListener('click', () => {
+        S.viewMode = 'fusion'; S.userChoseMode = true;
+        renderControls(); renderFusionChrome(); renderStage(); renderPiP();
+      });
     } else {
       const f = S.frame;
       const presetInfo = S.cfg && S.cfg.presets && S.cfg.presets[f.preset];
       hb.className = 'hud hud-base-banner demo';
       hbt.className = 'base-tag demo'; hbt.textContent = '演示渲染 · 非仪器';
-      hbTitle.textContent = `Isaac Sim Presentation · ${presetInfo ? presetInfo.label : f.preset} (${f.width}×${f.height})`;
-      hbSub.textContent = '独立演示相机（Demo Render，非仪器数据）· 叠加层按当前演示相机外参投影';
-    }
-  } else if (isRgbBase()) {
-    hb.className = 'hud hud-base-banner rgb';
-    hbt.className = 'base-tag rgb'; hbt.textContent = 'RGB - Instrument data';
-    hbTitle.textContent = currentFrame ? `${currentFrame.stream} - ${currentFrame.width}x${currentFrame.height}` : 'RGB instrument - Missing';
-    hbSub.textContent = 'Instrument image - overlays use recorded intrinsics and sensor_to_portal calibration';
-    if (!hasCurFrame) {
-      card.hidden = false; card.className = 'missing-frame-card notcap';
-      $('empty-card-title').textContent = 'RGB instrument frame missing';
-      $('empty-card-body').textContent = 'No RGB frame in this acquisition. M1 recordings have no RGB; missing frames are never substituted.';
-      $('empty-card-actions').innerHTML = '';
+      hbTitle.textContent = `Sim View · ${presetInfo ? presetInfo.label : f.preset} (${f.width}×${f.height})`;
+      hbSub.textContent = 'Isaac Sim 演示渲染（Demo Render，非仪器数据）· 叠加层按演示相机标定投影';
     }
   } else {
-    hb.className = 'hud hud-base-banner pure3d';
-    hbt.className = 'base-tag pure3d'; hbt.textContent = '纯 3D · 门架坐标系';
-    hbTitle.textContent = 'Pure 3D Viewport · world = portal (+X 行进, +Y 左, +Z 上)';
-    hbSub.textContent = '拖拽旋转 · Shift+拖拽平移 · 滚轮缩放（画中画已在纯 3D 下自动隐藏）';
+    hb.className = 'hud hud-base-banner fusion';
+    hbt.className = 'base-tag fusion'; hbt.textContent = '融合视图 · 3D Fused';
+    hbTitle.textContent = 'Fusion View · world = portal (+X 行进, +Y 左, +Z 上)';
+    hbSub.textContent = '拖拽旋转 · Shift+拖拽平移 · 滚轮缩放 · 左侧可切换各 RGB 相机视锥图层';
     if (S.autoReplayNotice) {
       alertEl.hidden = false;
       alertEl.className = 'hud hud-stage-alert info';
@@ -590,25 +694,41 @@ function renderFusionChrome() {
     warn: `偏移偏大 Δt ${align.offsetMs >= 0 ? '+' : ''}${align.offsetMs} ms`,
     stale: `数据过期 STALE · ${fmt(align.maxAgeS, 1, ' s')}`,
     paused_stale: `已暂停 · 龄 ${fmt(align.maxAgeS, 1, ' s')}`,
-    missing: align.reason === 'rgb_not_captured' ? '底图未采集' : (align.frameMissing ? '底图缺失' : '扫描缺失'),
+    missing: align.frameMissing ? '演示帧缺失' : '扫描缺失',
     idle: '空闲 · 等待启动',
   };
   badge.textContent = badgeLabels[align.status] || align.status;
 
   const rows = [];
-  if (S.baseMode === 'presentation') {
+  if (S.viewMode === 'sim') {
     const fStr = hasCurFrame
       ? `#${S.frame.seq} · ${S.frame.sim_t === null || S.frame.sim_t === undefined ? '静帧' : S.frame.sim_t.toFixed(3) + ' s'}`
       : (S.cfg && S.cfg.source === 'replay' ? '未录制 · missing' : '无画面 · missing');
-    rows.push(['底图帧 Frame', fStr, hasCurFrame ? '' : 'err']);
-  } else if (isRgbBase()) {
-    rows.push(['RGB frame', hasCurFrame ? `#${currentFrame.seq} - ${currentFrame.sim_t.toFixed(3)} s` : 'missing', hasCurFrame ? '' : 'err']);
+    rows.push(['演示帧 Sim', fStr, hasCurFrame ? '' : 'err']);
   } else {
-    rows.push(['底图模式', '纯 3D (无光学帧)', '']);
+    rows.push(['视图模式', '融合视图 Fusion (3D)', '']);
   }
   for (const id of lidarStreamIds()) {
     const sc = S.scans[id];
     rows.push([id, sc ? `${sc.t_start.toFixed(3)}–${sc.t_end.toFixed(3)} s` : '无数据 · no data', sc ? (align.status === 'stale' ? 'warn' : '') : '']);
+  }
+  if (S.viewMode === 'fusion') {
+    const staleS = (S.cfg && S.cfg.stale_after_s) || 2.0;
+    for (const inst of rgbInstruments()) {
+      const layer = S.layers.rgb_cameras && S.layers.rgb_cameras[inst.id];
+      if (!layer || !layer.on) continue;
+      const f = (S.instrumentFrames || {})[inst.id];
+      const h = S.health && S.health.devices && S.health.devices[inst.id];
+      const rSt = FusionLogic.evaluateRgbLayerStatus({
+        camId: inst.id, frame: f, isCurrentAcq: Boolean(f && Acq.isCurrent(S, f)),
+        health: h, simState: st, nowWall: now, staleAfterS: staleS, calibration: rgbCameraCalibration(inst.id),
+      });
+      if (rSt.hasFrame) {
+        rows.push([inst.id, `#${rSt.seq ?? '—'} · ${rSt.simT !== null ? rSt.simT.toFixed(3) + ' s' : '—'}`, rSt.state === 'stale' ? 'warn' : '']);
+      } else {
+        rows.push([inst.id, rSt.state === 'not_captured' ? '未采集 · not cap' : '缺失 · missing', rSt.state === 'not_captured' ? '' : 'err']);
+      }
+    }
   }
   const deltaText = align.offsetMs !== null
     ? `${align.offsetMs >= 0 ? '+' : ''}${align.offsetMs} ms · 龄 ${fmt(align.maxAgeS, 2, ' s')}`
@@ -684,7 +804,7 @@ function renderStage() {
   let camera = null;
   let rect = { x: 0, y: 0, w: W, h: H };
 
-  if (S.baseMode === 'presentation') {
+  if (S.viewMode === 'sim') {
     canvas.classList.remove('orbit-cursor');
     const imgEl = $('frame');
     if (Acq.frameSrc(S) && imgEl.complete && imgEl.naturalWidth > 0) {
@@ -694,25 +814,13 @@ function renderStage() {
     } else {
       drawHatchedBackground(ctx, W, H, 'rgba(239, 68, 68, 0.10)', '#120a0c');
     }
-  } else if (isRgbBase()) {
-    canvas.classList.remove('orbit-cursor');
-    const f = rgbFrame();
-    const cached = rgbImages[S.baseMode];
-    const rgbImage = cached && cached.frame === f ? cached.image : null;
-    if (f && rgbImage && rgbImage.complete && rgbImage.naturalWidth > 0) {
-      rect = Projection.fitAspectRect(W, H, rgbImage.naturalWidth, rgbImage.naturalHeight);
-      ctx.drawImage(rgbImage, rect.x, rect.y, rect.w, rect.h);
-      camera = f.camera;
-    } else {
-      drawHatchedBackground(ctx, W, H, 'rgba(143, 160, 181, 0.08)', '#0d1117');
-    }
   } else {
     canvas.classList.add('orbit-cursor');
-    if (!S.pure3dCam) syncPure3dOrbitFromPreset();
-    if (S.pure3dCam) {
-      camera = Projection.makeOrbitCamera(S.pure3dCam, W, H);
+    if (!S.fusionCam) syncFusionOrbitFromPreset();
+    if (S.fusionCam) {
+      camera = Projection.makeOrbitCamera(S.fusionCam, W, H);
       rect = { x: 0, y: 0, w: W, h: H };
-      drawPure3DGridAndPortal(ctx, camera, rect);
+      drawFusion3DGridAndPortal(ctx, camera, rect);
     }
   }
 
@@ -745,6 +853,11 @@ function renderStage() {
     // 2b. Coverage & Vertical-FOV Blind Zone annotations (off by default; config/manifest only, never fakes points)
     if (L.coverage.on) {
       drawCoverageAnnotations(ctx, project, L.coverage.opacity, disp);
+    }
+
+    // 2c. Per-camera RGB frusta with textured image planes (Fusion view only; display-only, missing frames stay missing)
+    if (S.viewMode === 'fusion') {
+      drawRgbCameraLayers(ctx, camera, rect, disp);
     }
 
     // 3. LiDAR Fused Accumulation (cart-frame voxels shifted into portal frame by fusion displacement)
@@ -816,7 +929,7 @@ function drawHatchedBackground(ctx, W, H, stroke, fill) {
   ctx.restore();
 }
 
-function drawPure3DGridAndPortal(ctx, camera, rect) {
+function drawFusion3DGridAndPortal(ctx, camera, rect) {
   const project = (x, y, z) => Projection.projectToCanvas([x, y, z], camera, rect);
   const disp = displayCfg();
   const [gr, gg, gb] = disp ? Projection.hexToRgb(disp.colors.ref_grid) : [148, 163, 184];
@@ -979,6 +1092,10 @@ function drawConfiguredSensorFOVs(ctx, project, opacity, disp) {
   const sf = disp.sensor_fov;
   ctx.save();
   for (const inst of insts) {
+    // In Fusion view, enabled RGB cameras render their own calibrated frustum + image plane layer.
+    if (S.viewMode === 'fusion' && inst.type === 'rgb' && S.layers.rgb_cameras && S.layers.rgb_cameras[inst.id] && S.layers.rgb_cameras[inst.id].on) {
+      continue;
+    }
     const devMeta = S.meta && S.meta.devices && S.meta.devices[inst.id];
     const origin = (devMeta && devMeta.origin) || inst.origin;
     const rpy = (devMeta && devMeta.rpy_deg) || inst.rpy_deg;
@@ -1005,6 +1122,191 @@ function drawConfiguredSensorFOVs(ctx, project, opacity, disp) {
     ctx.fillStyle = col; ctx.fill();
   }
   ctx.restore();
+}
+
+// Draw enabled RGB instrument camera frusta in the 3D Fusion viewport with the latest frame textured onto
+// each camera's calibrated image plane (recorded intrinsics, extrinsics, distortion). Missing frames stay missing.
+function drawRgbCameraLayers(ctx, orbitCamera, rect, disp) {
+  const rgbInsts = rgbInstruments();
+  if (!rgbInsts.length || !S.layers.rgb_cameras) return;
+  const nowWall = Date.now() / 1000;
+  const stNow = (S.status && S.status.state) || null;
+  const staleS = (S.cfg && S.cfg.stale_after_s) || 2.0;
+  const subdiv = disp.rgb_frustum.grid_subdivisions;
+  const rgbCol = disp.colors.rgb;
+  const [rr, rg, rb] = Projection.hexToRgb(rgbCol);
+  const eye3d = orbitCamera.pose.eye;
+
+  const items = [];
+  for (const inst of rgbInsts) {
+    const layer = S.layers.rgb_cameras[inst.id];
+    if (!layer || !layer.on || layer.opacity <= 0) continue;
+    const cal = rgbCameraCalibration(inst.id);
+    if (!cal) continue;
+    const depthM = rgbPlaneDepthM(inst, disp);
+    const grid = Projection.cameraImagePlaneGrid(cal, depthM, subdiv);
+    if (!grid) continue;
+    const f = (S.instrumentFrames || {})[inst.id];
+    const h = S.health && S.health.devices && S.health.devices[inst.id];
+    const rSt = FusionLogic.evaluateRgbLayerStatus({
+      camId: inst.id, frame: f, isCurrentAcq: Boolean(f && Acq.isCurrent(S, f)),
+      health: h, simState: stNow, nowWall, staleAfterS: staleS, calibration: cal,
+    });
+    const dx = grid.center[0] - eye3d[0], dy = grid.center[1] - eye3d[1], dz = grid.center[2] - eye3d[2];
+    items.push({ inst, layer, cal, grid, frame: f, rSt, distSq: dx * dx + dy * dy + dz * dz });
+  }
+  // Painter's order: farthest image plane first
+  items.sort((a, b) => b.distSq - a.distSq);
+
+  const project = p => Projection.projectToCanvas(p, orbitCamera, rect);
+  const expandTri = (p0, p1, p2, pad = 0.65) => {
+    const cx = (p0[0] + p1[0] + p2[0]) / 3;
+    const cy = (p0[1] + p1[1] + p2[1]) / 3;
+    const push = pt => {
+      const vx = pt[0] - cx, vy = pt[1] - cy, len = Math.hypot(vx, vy);
+      return len > 1e-6 ? [pt[0] + (vx / len) * pad, pt[1] + (vy / len) * pad] : [pt[0], pt[1]];
+    };
+    return [push(p0), push(p1), push(p2)];
+  };
+
+  for (const item of items) {
+    const { inst, layer, cal, grid, frame, rSt } = item;
+    const opacity = layer.opacity;
+    const cols = grid.cols, rows = grid.rows, n = cols - 1;
+    const projVerts = grid.vertices.map(v => project(v.world));
+    const eyePx = project(grid.eye);
+    const cornerIdx = [0, n, n * cols + n, n * cols];
+    const cornerPx = cornerIdx.map(idx => projVerts[idx]);
+    if (cornerPx.some(p => !p)) continue;
+
+    // Perimeter polygon walking all boundary grid points (respects curved distortion border)
+    const perim = [];
+    for (let i = 0; i <= n; i++) perim.push(projVerts[i]);
+    for (let j = 1; j <= n; j++) perim.push(projVerts[j * cols + n]);
+    for (let i = n - 1; i >= 0; i--) perim.push(projVerts[n * cols + i]);
+    for (let j = n - 1; j >= 1; j--) perim.push(projVerts[j * cols]);
+    if (perim.some(p => !p)) continue;
+
+    const cached = rgbImages[inst.id];
+    const img = (rSt.hasFrame && cached && cached.frame === frame && cached.image.complete && cached.image.naturalWidth > 0)
+      ? cached.image : null;
+
+    ctx.save();
+    // 1. Frustum rays from optical center to image-plane corners
+    if (eyePx) {
+      ctx.strokeStyle = img ? `rgba(${rr}, ${rg}, ${rb}, ${(opacity * 0.72).toFixed(3)})`
+        : (rSt.state === 'not_captured' ? `rgba(143, 160, 181, ${(opacity * 0.45).toFixed(3)})` : `rgba(239, 68, 68, ${(opacity * 0.65).toFixed(3)})`);
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash(img ? [] : [4, 4]);
+      for (const cp of cornerPx) {
+        ctx.beginPath(); ctx.moveTo(eyePx[0], eyePx[1]); ctx.lineTo(cp[0], cp[1]); ctx.stroke();
+      }
+      ctx.setLineDash([]);
+    }
+
+    // 2. Textured image plane (if frame present) OR honest missing-frame plane (never filled)
+    if (img) {
+      const sxImg = img.naturalWidth / cal.intrinsics.width;
+      const syImg = img.naturalHeight / cal.intrinsics.height;
+      ctx.imageSmoothingEnabled = true;
+      for (let j = 0; j < n; j++) {
+        for (let i = 0; i < n; i++) {
+          const i00 = j * cols + i, i10 = i00 + 1, i01 = i00 + cols, i11 = i01 + 1;
+          const tris = [[i00, i10, i11], [i00, i11, i01]];
+          for (const [ia, ib, ic] of tris) {
+            const pa = projVerts[ia], pb = projVerts[ib], pc = projVerts[ic];
+            if (!pa || !pb || !pc) continue;
+            const va = grid.vertices[ia], vb = grid.vertices[ib], vc = grid.vertices[ic];
+            const mat = Projection.solveAffineTriangle(
+              [va.u * sxImg, va.v * syImg], [vb.u * sxImg, vb.v * syImg], [vc.u * sxImg, vc.v * syImg],
+              pa, pb, pc
+            );
+            if (!mat) continue;
+            const [ea, eb, ec] = expandTri(pa, pb, pc);
+            ctx.save();
+            ctx.globalAlpha = opacity;
+            ctx.beginPath();
+            ctx.moveTo(ea[0], ea[1]); ctx.lineTo(eb[0], eb[1]); ctx.lineTo(ec[0], ec[1]);
+            ctx.closePath();
+            ctx.clip();
+            ctx.transform(mat[0], mat[1], mat[2], mat[3], mat[4], mat[5]);
+            ctx.drawImage(img, 0, 0);
+            ctx.restore();
+          }
+        }
+      }
+      // Perimeter border
+      ctx.beginPath();
+      ctx.moveTo(perim[0][0], perim[0][1]);
+      for (let k = 1; k < perim.length; k++) ctx.lineTo(perim[k][0], perim[k][1]);
+      ctx.closePath();
+      ctx.strokeStyle = rSt.state === 'stale' ? `rgba(245, 158, 11, ${Math.min(1, opacity + 0.15).toFixed(3)})`
+        : `rgba(${rr}, ${rg}, ${rb}, ${Math.min(1, opacity + 0.15).toFixed(3)})`;
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+    } else {
+      // Missing / not-captured image plane: translucent hatch + dashed outline, never fabricated pixels
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(perim[0][0], perim[0][1]);
+      for (let k = 1; k < perim.length; k++) ctx.lineTo(perim[k][0], perim[k][1]);
+      ctx.closePath();
+      const isNotCap = rSt.state === 'not_captured';
+      ctx.fillStyle = isNotCap ? `rgba(143, 160, 181, ${(opacity * 0.10).toFixed(3)})` : `rgba(239, 68, 68, ${(opacity * 0.12).toFixed(3)})`;
+      ctx.fill();
+      ctx.clip();
+      const xs = perim.map(p => p[0]), ys = perim.map(p => p[1]);
+      const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
+      const span = maxY - minY;
+      ctx.strokeStyle = isNotCap ? `rgba(143, 160, 181, ${(opacity * 0.22).toFixed(3)})` : `rgba(239, 68, 68, ${(opacity * 0.26).toFixed(3)})`;
+      ctx.lineWidth = 3;
+      for (let hx = minX - span; hx < maxX + span; hx += 14) {
+        ctx.beginPath(); ctx.moveTo(hx, minY); ctx.lineTo(hx + span, maxY); ctx.stroke();
+      }
+      ctx.restore();
+
+      ctx.beginPath();
+      ctx.moveTo(perim[0][0], perim[0][1]);
+      for (let k = 1; k < perim.length; k++) ctx.lineTo(perim[k][0], perim[k][1]);
+      ctx.closePath();
+      ctx.strokeStyle = isNotCap ? `rgba(143, 160, 181, ${(opacity * 0.72).toFixed(3)})` : `rgba(248, 113, 113, ${(opacity * 0.85).toFixed(3)})`;
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([5, 4]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      const centerPx = project(grid.center);
+      if (centerPx) {
+        const missTxt = `${inst.id} · ${isNotCap ? '未采集' : 'MISSING 无帧'}`;
+        ctx.font = '700 10px "JetBrains Mono", Consolas, monospace';
+        const tw = ctx.measureText(missTxt).width + 12;
+        const bx = centerPx[0] - tw / 2, by = centerPx[1] - 9;
+        ctx.fillStyle = 'rgba(15, 10, 14, 0.90)';
+        ctx.strokeStyle = isNotCap ? 'rgba(143, 160, 181, 0.7)' : 'rgba(248, 113, 113, 0.85)';
+        ctx.lineWidth = 1;
+        roundRect(ctx, bx, by, tw, 18, 3); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = isNotCap ? '#cbd5e1' : '#fca5a5';
+        ctx.fillText(missTxt, bx + 6, by + 12);
+      }
+    }
+
+    // 3. Top-edge plane badge (clickable to inspect RGB camera)
+    const topMidPx = projVerts[Math.floor(n / 2)];
+    if (topMidPx && img) {
+      const tagTxt = rSt.state === 'stale' ? `${inst.id} · STALE` : `${inst.id} #${rSt.seq ?? '—'}`;
+      ctx.font = '600 10px "JetBrains Mono", Consolas, monospace';
+      const tw = ctx.measureText(tagTxt).width + 10;
+      const bx = topMidPx[0] - tw / 2, by = topMidPx[1] - 20;
+      ctx.fillStyle = 'rgba(11, 14, 19, 0.88)';
+      ctx.strokeStyle = rSt.state === 'stale' ? 'rgba(245, 158, 11, 0.85)' : `rgba(${rr}, ${rg}, ${rb}, 0.85)`;
+      ctx.lineWidth = 1;
+      roundRect(ctx, bx, by, tw, 16, 3); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = rSt.state === 'stale' ? '#fcd34d' : '#e0e7ff';
+      ctx.fillText(tagTxt, bx + 5, by + 11.5);
+      S.hitTargets.push({ x: topMidPx[0], y: by + 8, r: 24, device: inst.id, label: `${inst.id}（RGB 像平面 · 点击检视）` });
+    }
+    ctx.restore();
+  }
 }
 
 function drawSensorNodes(ctx, project) {
@@ -1115,7 +1417,7 @@ function drawFusionBBox(ctx, project, bbox, opacity, color, fillAlpha) {
 
 // ---------------------------------------------------------------- PiP 3D Cart-Frame Point Cloud
 function renderPiP() {
-  if (S.page !== 'overview' || !FusionLogic.shouldShowPiP(S.baseMode)) return;
+  if (S.page !== 'overview' || !FusionLogic.shouldShowPiP(S.viewMode)) return;
   pipPc.layers.clear();
   const c = S.cloud;
   const disp = displayCfg();
@@ -1442,27 +1744,27 @@ document.querySelectorAll('[data-inspect-kind]').forEach(b => {
   });
 });
 
-// Stage interactive orbit (Pure 3D) + click-to-inspect overlays
+// Stage interactive orbit (Fusion view) + click-to-inspect overlays
 const stageCanvas = $('stage-canvas'), tooltip = $('stage-tooltip');
 let stageDrag = null;
 stageCanvas.addEventListener('mousedown', e => {
-  if (S.baseMode === 'pure3d') stageDrag = { x: e.clientX, y: e.clientY, pan: e.button !== 0 || e.shiftKey };
+  if (S.viewMode === 'fusion') stageDrag = { x: e.clientX, y: e.clientY, pan: e.button !== 0 || e.shiftKey };
 });
 stageCanvas.addEventListener('contextmenu', e => e.preventDefault());
 window.addEventListener('mouseup', () => { stageDrag = null; });
 stageCanvas.addEventListener('mousemove', e => {
   const r = stageCanvas.getBoundingClientRect();
   const mx = e.clientX - r.left, my = e.clientY - r.top;
-  if (stageDrag && S.baseMode === 'pure3d' && S.pure3dCam) {
-    S.userOrbitedPure3d = true;
+  if (stageDrag && S.viewMode === 'fusion' && S.fusionCam) {
+    S.userOrbitedFusion = true;
     const dx = e.clientX - stageDrag.x, dy = e.clientY - stageDrag.y;
     stageDrag.x = e.clientX; stageDrag.y = e.clientY;
     if (stageDrag.pan) {
-      const s = S.pure3dCam.dist * 0.0015, cy = Math.cos(S.pure3dCam.yaw), sy = Math.sin(S.pure3dCam.yaw);
-      S.pure3dCam.target[0] -= -sy * dx * s; S.pure3dCam.target[1] -= cy * dx * s; S.pure3dCam.target[2] += dy * s;
+      const s = S.fusionCam.dist * 0.0015, cy = Math.cos(S.fusionCam.yaw), sy = Math.sin(S.fusionCam.yaw);
+      S.fusionCam.target[0] -= -sy * dx * s; S.fusionCam.target[1] -= cy * dx * s; S.fusionCam.target[2] += dy * s;
     } else {
-      S.pure3dCam.yaw -= dx * 0.008;
-      S.pure3dCam.pitch = Math.max(-1.45, Math.min(1.45, S.pure3dCam.pitch + dy * 0.008));
+      S.fusionCam.yaw -= dx * 0.008;
+      S.fusionCam.pitch = Math.max(-1.45, Math.min(1.45, S.fusionCam.pitch + dy * 0.008));
     }
     renderStage();
     return;
@@ -1475,7 +1777,7 @@ stageCanvas.addEventListener('mousemove', e => {
     stageCanvas.style.cursor = 'pointer';
   } else {
     tooltip.hidden = true;
-    stageCanvas.style.cursor = S.baseMode === 'pure3d' ? 'grab' : 'crosshair';
+    stageCanvas.style.cursor = S.viewMode === 'fusion' ? 'grab' : 'crosshair';
   }
 });
 stageCanvas.addEventListener('click', e => {
@@ -1485,10 +1787,10 @@ stageCanvas.addEventListener('click', e => {
   if (hit) openInspector(hit.device);
 });
 stageCanvas.addEventListener('wheel', e => {
-  if (S.baseMode !== 'pure3d' || !S.pure3dCam) return;
+  if (S.viewMode !== 'fusion' || !S.fusionCam) return;
   e.preventDefault();
-  S.userOrbitedPure3d = true;
-  S.pure3dCam.dist = Math.max(0.8, Math.min(12.0, S.pure3dCam.dist * Math.exp(e.deltaY * 0.001)));
+  S.userOrbitedFusion = true;
+  S.fusionCam.dist = Math.max(0.8, Math.min(12.0, S.fusionCam.dist * Math.exp(e.deltaY * 0.001)));
   renderStage();
 }, { passive: false });
 window.addEventListener('resize', () => { renderStage(); renderPiP(); });
@@ -1496,6 +1798,7 @@ window.addEventListener('resize', () => { renderStage(); renderPiP(); });
 // ---------------------------------------------------------------- SSE Event Stream
 function applySnapshot(s) {
   Acq.begin(S, s);
+  clearRgbImages();
   S.decodedScans = {}; S.decodedBg = {}; S.decodedCloud = null;
   S.status = s.status; S.meta = s.meta; S.health = s.health; S.conn = s.sim_connected;
   S.fusion = s.fusion; S.cloud = s.fusion_cloud; S.scans = s.scans || {}; S.removedBg = s.removed_bg || {};
@@ -1514,7 +1817,7 @@ function applySnapshot(s) {
 }
 
 function renderAll() {
-  syncPure3dOrbitFromPreset();
+  syncFusionOrbitFromPreset();
   applyPaletteTokens();
   renderHeader();
   renderControls();
@@ -1531,13 +1834,13 @@ function connect() {
   es.addEventListener('snapshot', e => applySnapshot(JSON.parse(e.data)));
   es.addEventListener('meta', e => {
     const m = JSON.parse(e.data);
-    Acq.begin(S, m); S.decodedScans = {}; S.decodedBg = {}; S.decodedCloud = null;
+    Acq.begin(S, m); clearRgbImages(); S.decodedScans = {}; S.decodedBg = {}; S.decodedCloud = null;
     S.meta = m;
     syncImages(); renderAll();
   });
   es.addEventListener('status', e => {
     S.status = JSON.parse(e.data); S.conn = S.status.sim_connected !== false;
-    syncPure3dOrbitFromPreset();
+    syncFusionOrbitFromPreset();
     renderHeader(); renderControls(); renderFusionChrome();
   });
   es.addEventListener('health', e => {
@@ -1580,7 +1883,7 @@ async function init() {
   if (disp && disp.scan_point_budget && S.scanPointBudget === null) {
     S.scanPointBudget = disp.scan_point_budget.default;
   }
-  syncPure3dOrbitFromPreset();
+  syncFusionOrbitFromPreset();
   applyPaletteTokens();
   const sp = $('speed');
   sp.innerHTML = S.cfg.speed.choices.map(c => `<option value="${c}">≤ ${c}×</option>`).join('')

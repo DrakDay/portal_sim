@@ -293,6 +293,9 @@ html, body {
 .cov-legend { display: flex; flex-direction: column; gap: 3px; padding-top: 4px; border-top: 1px solid var(--border-subtle); font-size: 9.5px; color: var(--text-secondary); }
 .cov-legend-item { display: flex; align-items: center; gap: 6px; line-height: 1.25; }
 
+.rgb-layers-section { display: flex; flex-direction: column; gap: 5px; margin-bottom: 2px; }
+.rgb-layers-list { display: flex; flex-direction: column; gap: 5px; }
+
 /* Collapsible Planned Group (Decision #3) */
 .planned-group { margin-top: 4px; border: 1px dashed var(--border-default); border-radius: var(--radius-md); background: rgba(16, 21, 29, 0.7); }
 .planned-summary {
@@ -320,14 +323,12 @@ html, body {
   backdrop-filter: blur(10px); border: 1px solid var(--border-default); box-shadow: var(--shadow-float); max-width: 540px;
 }
 .hud-base-banner.demo { border-left: 3px solid var(--status-warn); }
-.hud-base-banner.rgb { border-left: 3px solid var(--accent-rgb); }
-.hud-base-banner.pure3d { border-left: 3px solid var(--accent-primary); }
+.hud-base-banner.fusion { border-left: 3px solid var(--accent-primary); }
 .hud-base-banner.missing { border-left: 3px solid var(--status-err); }
 
 .base-tag { font-size: var(--text-2xs); font-weight: 700; padding: 2px 6px; border-radius: 3px; white-space: nowrap; }
 .base-tag.demo { background: var(--status-warn-bg); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.35); }
-.base-tag.rgb { background: rgba(129, 140, 248, 0.18); color: #c7d2fe; border: 1px solid rgba(129, 140, 248, 0.38); }
-.base-tag.pure3d { background: rgba(56, 189, 248, 0.16); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.35); }
+.base-tag.fusion { background: rgba(56, 189, 248, 0.16); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.35); }
 .base-tag.missing { background: var(--status-err-bg); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.4); }
 
 .base-meta { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
@@ -356,7 +357,7 @@ html, body {
 .ta-note.err { color: #fca5a5; }
 
 .hud-stage-alert {
-  top: 70px; left: 50%; transform: translateX(-50%);
+  top: 84px; left: 50%; transform: translateX(-50%);
   display: flex; align-items: center; gap: 8px; padding: 7px 14px; border-radius: var(--radius-md);
   background: rgba(38, 25, 6, 0.92); border: 1px solid rgba(245, 158, 11, 0.55); color: #fde68a;
   font-size: var(--text-xs); font-weight: 500; box-shadow: var(--shadow-float); max-width: calc(100% - 40px);

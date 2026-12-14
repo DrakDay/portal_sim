@@ -86,13 +86,13 @@
     <div class="ctrl-sep"></div>
 
     <div class="ctrl-group">
-      <span class="ctrl-label">底图 Base</span>
-      <div class="seg" id="base-switch" role="radiogroup" aria-label="Base image mode">
-        <button class="seg-btn active" data-base="presentation" title="Isaac Sim 演示渲染相机，不是仪器数据">
-          演示渲染 <span class="mini-tag" id="base-pres-tag">非仪器</span>
+      <span class="ctrl-label">视图 Mode</span>
+      <div class="seg" id="mode-switch" role="radiogroup" aria-label="View mode">
+        <button class="seg-btn active" data-mode="sim" title="Isaac Sim 演示渲染视图（非仪器数据）叠加标定图层">
+          仿真视图 Sim <span class="mini-tag" id="mode-sim-tag">演示·非仪器</span>
         </button>
-        <button class="seg-btn" data-base="pure3d" title="纯 3D 门架坐标系视图（交互式旋转缩放）">
-          纯 3D
+        <button class="seg-btn" data-mode="fusion" title="3D 融合视图：门架坐标系交互点云、追踪框与 RGB 相机视锥图层">
+          融合视图 Fusion
         </button>
       </div>
     </div>
@@ -130,6 +130,15 @@
         <div class="layer-notice">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="8" cy="8" r="6"/><path d="M8 7v4M8 4.8v.4"/></svg>
           <span>仅控制<strong>显示层</strong>开关与透明度，不改变融合计算输入。点击画面叠加层可检视对应设备。</span>
+        </div>
+
+        <!-- Fusion View Only: Per-Camera RGB Frustum + Textured Image Plane Layers -->
+        <div id="rgb-layers-section" class="rgb-layers-section" hidden>
+          <div class="layer-section-hdr">
+            <span>RGB 相机视锥 · RGB Cameras (3D)</span>
+            <span class="mono" id="rgb-layer-count">0/0</span>
+          </div>
+          <div id="rgb-layers-list" class="rgb-layers-list"></div>
         </div>
 
         <div class="layer-section-hdr">
@@ -394,7 +403,7 @@
         </div>
       </div>
 
-      <!-- Bottom-right: PiP 3D Point Cloud in Cart Frame (auto-hides in Pure 3D base) -->
+      <!-- Bottom-right: PiP 3D Point Cloud in Cart Frame (auto-hides in Fusion view) -->
       <div id="hud-pip" class="hud hud-pip">
         <div class="pip-head">
           <div class="pip-title">

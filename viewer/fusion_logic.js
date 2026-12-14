@@ -1,40 +1,43 @@
-// Pure state/logic helpers for the unified Fusion View (browser + Node unit tests).
-// Covers: base-image resolution (REPLAY auto-switch to Pure 3D), PiP auto-hide, time alignment & stale/missing status,
-// overlay layer state, and planned (M3/M4) modality collapse state. Never fabricates or interpolates missing data.
+// Pure state/logic helpers for the two-mode Portal Viewer (browser + Node unit tests).
+// Exactly two modes: 'sim' (Isaac Sim presentation demo render with calibrated overlays) and
+// 'fusion' (3D fused view as the main stage, with per-camera RGB frustum layers).
+// Covers: two-mode resolution (REPLAY auto-switch to Fusion view), PiP auto-hide, time alignment & stale/missing
+// status, overlay layer state, per-camera RGB layer state & missing-frame handling, and planned (M3/M4) collapse.
+// Never fabricates or interpolates missing data.
 'use strict';
 
 const FusionLogic = (() => {
-  const BASE_MODES = ['presentation', 'pure3d'];
+  const VIEW_MODES = ['sim', 'fusion'];
   const LIDAR_COLOR_MODES = ['device', 'range', 'intensity'];
   const PLANNED_KINDS = new Set(['thermal', 'acoustic']);
 
-  // Decision #1: In REPLAY mode, decide only after meta/snapshot is known.
-  // Without a user base choice, set base = 'presentation' if the recording has a presentation stream,
-  // otherwise auto-switch to 'pure3d' and show a notice.
-  function resolveBaseMode(opts) {
+  // Two-mode state machine: only 'sim' and 'fusion' are valid modes (RGB cameras are Fusion-view layers, never modes).
+  // In REPLAY mode, decide only after meta/snapshot is known: without a user mode choice, select 'sim' if the
+  // recording has a presentation stream, otherwise auto-switch to 'fusion' and surface an explicit notice.
+  function resolveViewMode(opts) {
     const source = opts.source || 'live';
     const metaKnown = Boolean(opts.metaKnown);
     const hasPresentation = Boolean(opts.hasPresentationStream);
-    const userChoseBase = Boolean(opts.userChoseBase);
-    let base = [...BASE_MODES, ...(opts.rgbIds || [])].includes(opts.currentBase) ? opts.currentBase : 'presentation';
+    const userChoseMode = Boolean(opts.userChoseMode);
+    let mode = VIEW_MODES.includes(opts.currentMode) ? opts.currentMode : 'sim';
     let autoSwitched = false;
     let notice = null;
 
     if (source === 'replay') {
       if (!metaKnown) {
-        return { base, autoSwitched: false, notice: null };
+        return { mode, autoSwitched: false, notice: null };
       }
       if (!hasPresentation) {
-        notice = '回放模式：本录制不含演示画面，不填充静态预览（已支持纯 3D 点云与融合追踪）';
-        if (!userChoseBase) {
-          autoSwitched = base !== 'pure3d';
-          base = 'pure3d';
+        notice = '回放模式：本录制不含演示画面，已自动切换至融合视图（缺失演示帧不填充静态图）';
+        if (!userChoseMode) {
+          autoSwitched = mode !== 'fusion';
+          mode = 'fusion';
         }
-      } else if (!userChoseBase) {
-        base = 'presentation';
+      } else if (!userChoseMode) {
+        mode = 'sim';
       }
     }
-    return { base, autoSwitched, notice };
+    return { mode, autoSwitched, notice };
   }
 
   // Validate viewer.display from /api/config (single source of truth; no silent hardcoded fallbacks).
@@ -79,6 +82,23 @@ const FusionLogic = (() => {
       if (typeof cov.circle_segments !== 'number' || cov.circle_segments < 3) missing.push('display.coverage.circle_segments');
       if (typeof cov.fill_alpha !== 'number' || cov.fill_alpha < 0 || cov.fill_alpha > 1) missing.push('display.coverage.fill_alpha');
     }
+    const rf = disp.rgb_frustum;
+    if (!rf || typeof rf !== 'object') {
+      missing.push('display.rgb_frustum');
+    } else {
+      if (typeof rf.top_plane_depth_m !== 'number' || !Number.isFinite(rf.top_plane_depth_m) || rf.top_plane_depth_m <= 0) {
+        missing.push('display.rgb_frustum.top_plane_depth_m');
+      }
+      if (typeof rf.side_plane_depth_m !== 'number' || !Number.isFinite(rf.side_plane_depth_m) || rf.side_plane_depth_m <= 0) {
+        missing.push('display.rgb_frustum.side_plane_depth_m');
+      }
+      if (typeof rf.default_opacity !== 'number' || !Number.isFinite(rf.default_opacity) || rf.default_opacity < 0 || rf.default_opacity > 1) {
+        missing.push('display.rgb_frustum.default_opacity');
+      }
+      if (typeof rf.grid_subdivisions !== 'number' || !Number.isInteger(rf.grid_subdivisions) || rf.grid_subdivisions < 1) {
+        missing.push('display.rgb_frustum.grid_subdivisions');
+      }
+    }
     const col = disp.colors;
     if (!col || typeof col !== 'object') {
       missing.push('display.colors');
@@ -98,12 +118,12 @@ const FusionLogic = (() => {
     return { ok: true, display: disp };
   }
 
-  // Decision #2: PiP 3D cart-frame cloud auto-hides when the main stage is in Pure 3D mode.
-  function shouldShowPiP(baseMode) {
-    return baseMode !== 'pure3d';
+  // PiP 3D cart-frame cloud shows in Sim view and auto-hides in Fusion view (where 3D is the main stage).
+  function shouldShowPiP(viewMode) {
+    return viewMode === 'sim';
   }
 
-  // Decision #3: Planned M3/M4 (thermal & acoustic) group starts collapsed until at least one stream is captured.
+  // Planned M3/M4 (thermal & acoustic) group starts collapsed until at least one stream is captured.
   function hasPlannedData(healthDevices) {
     if (!healthDevices) return false;
     return Object.values(healthDevices).some(d =>
@@ -139,7 +159,7 @@ const FusionLogic = (() => {
   // Evaluate overall time-alignment HUD status from real timestamps and wall-clock ages (never interpolates).
   function computeTimeAlignment(opts) {
     const simState = opts.simState || null;
-    const baseMode = opts.baseMode || 'presentation';
+    const viewMode = VIEW_MODES.includes(opts.viewMode) ? opts.viewMode : 'sim';
     const frame = opts.frame || null;
     const scans = opts.scans || {};
     const nowWall = opts.nowWall;
@@ -158,20 +178,12 @@ const FusionLogic = (() => {
     if (simState === 'idle') {
       return {
         status: 'idle', offsetMs: null, maxAgeS: frameAgeS, frameAgeS, maxScanAgeS,
-        nearest: null, frameMissing: !frame && baseMode === 'presentation',
+        nearest: null, frameMissing: !frame && viewMode === 'sim',
         scansMissing: scanList.length === 0,
       };
     }
 
-    if (baseMode !== 'presentation' && baseMode !== 'pure3d' && !frame) {
-      return {
-        status: 'missing', offsetMs: null, maxAgeS: maxScanAgeS, frameAgeS: null, maxScanAgeS,
-        nearest: null, frameMissing: true, scansMissing: scanList.length === 0,
-        reason: 'rgb_not_captured',
-      };
-    }
-
-    if (baseMode === 'presentation' && !frame) {
+    if (viewMode === 'sim' && !frame) {
       return {
         status: 'missing', offsetMs: null, maxAgeS: maxScanAgeS, frameAgeS: null, maxScanAgeS,
         nearest: null, frameMissing: true, scansMissing: scanList.length === 0,
@@ -179,12 +191,12 @@ const FusionLogic = (() => {
       };
     }
 
-    const activeAges = baseMode === 'pure3d'
+    const activeAges = viewMode === 'fusion'
       ? [maxScanAgeS].filter(v => v !== null)
       : [frameAgeS, maxScanAgeS].filter(v => v !== null);
     const maxAgeS = activeAges.length ? Math.max(...activeAges) : null;
 
-    const nearest = (baseMode !== 'pure3d' && frame && frame.sim_t !== null && frame.sim_t !== undefined)
+    const nearest = (viewMode === 'sim' && frame && frame.sim_t !== null && frame.sim_t !== undefined)
       ? nearestScanAlignment(frame.sim_t, scans) : null;
     const offsetMs = nearest ? Math.round(nearest.offsetS * 1000) : null;
 
@@ -229,6 +241,7 @@ const FusionLogic = (() => {
       sensor_fov:  { on: true,  opacity: 0.50 },
       removed_bg:  { on: false, opacity: 0.45 },
       coverage:    { on: false, opacity: 0.70 },
+      rgb_cameras: {},                                     // camId -> { on, opacity } discovered dynamically
       thermal:     { on: false, opacity: 0.00, planned: true },
       acoustic:    { on: false, opacity: 0.00, planned: true },
     };
@@ -254,10 +267,80 @@ const FusionLogic = (() => {
     return layers;
   }
 
+  // Per-camera RGB frustum layers (Fusion view only; discovered from instrument config).
+  function syncRgbLayers(layers, rgbIds, defaultOpacity = 0.85) {
+    if (!layers.rgb_cameras) layers.rgb_cameras = {};
+    const defOp = Number.isFinite(Number(defaultOpacity)) ? Math.max(0, Math.min(1, Number(defaultOpacity))) : 0.85;
+    const idSet = new Set(rgbIds || []);
+    for (const id of Object.keys(layers.rgb_cameras)) {
+      if (!idSet.has(id)) delete layers.rgb_cameras[id];
+    }
+    for (const id of rgbIds || []) {
+      if (!layers.rgb_cameras[id]) {
+        layers.rgb_cameras[id] = { on: true, opacity: defOp };
+      }
+    }
+    return layers.rgb_cameras;
+  }
+
+  function setRgbLayerEnabled(layers, camId, on) {
+    if (!layers.rgb_cameras || !layers.rgb_cameras[camId]) return layers;
+    layers.rgb_cameras[camId].on = Boolean(on);
+    return layers;
+  }
+
+  function setRgbLayerOpacity(layers, camId, opacity) {
+    if (!layers.rgb_cameras || !layers.rgb_cameras[camId]) return layers;
+    const v = Number(opacity);
+    if (!Number.isFinite(v)) return layers;
+    layers.rgb_cameras[camId].opacity = Math.max(0, Math.min(1, v));
+    return layers;
+  }
+
+  // Honest status for one RGB camera layer: missing or obsolete frames are never filled or carried over.
+  function evaluateRgbLayerStatus(opts) {
+    const camId = opts.camId;
+    const frame = opts.frame || null;
+    const isCurrentAcq = Boolean(opts.isCurrentAcq);
+    const health = opts.health || null;
+    const simState = opts.simState || null;
+    const nowWall = opts.nowWall;
+    const staleAfterS = opts.staleAfterS ?? 2.0;
+    const calibration = opts.calibration || null;
+    const hasCalibration = Boolean(calibration && calibration.intrinsics && calibration.pose);
+
+    if (health && health.state === 'not captured') {
+      return {
+        camId, state: 'not_captured', hasFrame: false, stale: false, hasCalibration,
+        seq: null, simT: null, ageS: null, reason: health.reason || 'not captured',
+      };
+    }
+    if (!frame || !isCurrentAcq) {
+      return {
+        camId, state: 'missing', hasFrame: false, stale: false, hasCalibration,
+        seq: null, simT: null, ageS: null, reason: 'no_frame',
+      };
+    }
+    const ageS = (frame.received_wall !== null && frame.received_wall !== undefined && nowWall !== undefined)
+      ? Math.max(0, nowWall - frame.received_wall) : null;
+    const isStale = ageS !== null && ageS > staleAfterS;
+    if (isStale && (simState === 'running' || simState === null)) {
+      return {
+        camId, state: 'stale', hasFrame: true, stale: true, hasCalibration,
+        seq: frame.seq ?? null, simT: frame.sim_t ?? null, ageS, reason: 'stale',
+      };
+    }
+    return {
+      camId, state: isStale ? 'paused_stale' : 'ok', hasFrame: true, stale: isStale, hasCalibration,
+      seq: frame.seq ?? null, simT: frame.sim_t ?? null, ageS, reason: null,
+    };
+  }
+
   return {
-    BASE_MODES, LIDAR_COLOR_MODES, resolveBaseMode, validateDisplayConfig, shouldShowPiP,
+    VIEW_MODES, LIDAR_COLOR_MODES, resolveViewMode, validateDisplayConfig, shouldShowPiP,
     hasPlannedData, isPlannedGroupCollapsed, nearestScanAlignment, computeTimeAlignment,
     createLayerState, setLayerEnabled, setLayerOpacity, setLidarColorMode,
+    syncRgbLayers, setRgbLayerEnabled, setRgbLayerOpacity, evaluateRgbLayerStatus,
   };
 })();
 

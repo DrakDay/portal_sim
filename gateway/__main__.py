@@ -40,8 +40,8 @@ def build_client_config(app_cfg, *, source_kind: str, bg_pass: str | None, repla
                         replay_manifest: dict | None = None) -> dict:
     """Assemble browser configuration strictly from typed config and (for replay) the recorded run manifest."""
     import math
-    from portal_core.camera import (all_presentation_presets_calibration, rgb_acquisition_parameters, rotmat_to_rpy_deg,
-                                    sensor_parameters)
+    from portal_core.camera import (all_presentation_presets_calibration, camera_intrinsics, rgb_acquisition_parameters,
+                                    rotmat_to_rpy_deg, sensor_parameters)
     from portal_core.config import load_scene_calibration
 
     cfg = app_cfg.as_dict()
@@ -93,6 +93,7 @@ def build_client_config(app_cfg, *, source_kind: str, bg_pass: str | None, repla
                 id=inst.id, type=inst.type, frame=frame_id, mount=inst.mount, side=inst.side,
                 model=tcfg.get('model'), purpose=tcfg.get('purpose'),
                 origin=origin, rpy_deg=rpy_deg,
+                intrinsics=(mcal or {}).get('intrinsics'), pose=(mcal or {}).get('pose'),
                 calibration_source='manifest' if mcal is not None else 'not_recorded',
                 fov_deg=fov_deg, vfov_bounds_deg=vfov_bounds_deg, resolution=rgb_profile['resolution'] if rgb_profile else None,
                 nominal_hz=nominal_hz, min_range_m=hw.get('min_range_m'),
@@ -103,11 +104,15 @@ def build_client_config(app_cfg, *, source_kind: str, bg_pass: str | None, repla
             cal = calib_base.get(inst.id, {})
             fov_deg = None
             vfov_bounds_deg = None
+            intr_cfg = None
             if inst.type == 'rgb':
                 w_px, h_px = tcfg['resolution']
                 hf = float(tcfg['hfov_deg'])
                 vf = math.degrees(2.0 * math.atan(math.tan(math.radians(hf) / 2.0) * (h_px / w_px)))
                 fov_deg = [hf, round(vf, 1)]
+                intr_cfg = camera_intrinsics(int(w_px), int(h_px), float(tcfg['focal_mm']), float(tcfg['horizontal_aperture_mm']))
+                if tcfg.get('distortion') is not None:
+                    intr_cfg['distortion'] = dict(tcfg['distortion'])
             elif inst.type == 'thermal':
                 fov_deg = list(tcfg['fov_deg'])
             elif inst.type == 'lidar':
@@ -119,6 +124,7 @@ def build_client_config(app_cfg, *, source_kind: str, bg_pass: str | None, repla
                 id=inst.id, type=inst.type, frame=inst.frame, mount=inst.mount, side=inst.side,
                 model=tcfg.get('model'), purpose=tcfg.get('purpose'),
                 origin=cal.get('origin'), rpy_deg=cal.get('rpy_deg'),
+                intrinsics=intr_cfg, pose=None,
                 calibration_source='config_baseline',
                 fov_deg=fov_deg, vfov_bounds_deg=vfov_bounds_deg, resolution=tcfg.get('resolution'),
                 nominal_hz=nominal_hz, min_range_m=tcfg.get('min_range_m'),
@@ -140,6 +146,7 @@ def build_client_config(app_cfg, *, source_kind: str, bg_pass: str | None, repla
         cart_width_y=float(app_cfg.portal.cart.width_y),
     )
     cov_cfg = disp.coverage
+    rgb_f = disp.rgb_frustum
     br = viewer.browser
     display_cfg = dict(
         alignment_warn_s=float(disp.alignment_warn_s),
@@ -165,6 +172,12 @@ def build_client_config(app_cfg, *, source_kind: str, bg_pass: str | None, repla
             upper_cone_height_m=float(cov_cfg.upper_cone_height_m),
             circle_segments=int(cov_cfg.circle_segments),
             fill_alpha=float(cov_cfg.fill_alpha),
+        ),
+        rgb_frustum=dict(
+            top_plane_depth_m=float(rgb_f.top_plane_depth_m),
+            side_plane_depth_m=float(rgb_f.side_plane_depth_m),
+            default_opacity=float(rgb_f.default_opacity),
+            grid_subdivisions=int(rgb_f.grid_subdivisions),
         ),
         colors=dict(
             lidar_palette=list(col.lidar_palette),

@@ -49,6 +49,11 @@ display:
     upper_cone_height_m: 0.90
     circle_segments: 48
     fill_alpha: 0.12
+  rgb_frustum:               # [CHOICE] 融合视图 3D 场景中 RGB 相机视锥像平面绘制参数（仅显示）
+    top_plane_depth_m: 0.28  # [CHOICE] 顶部 RGB 像平面沿光轴深度（米；位于车顶 z=0.266 m 上方，避免遮挡车体点云）
+    side_plane_depth_m: 0.18 # [CHOICE] 侧面 RGB 像平面沿光轴深度（米；小于侧架工作距离 0.227 m，避免穿透车体）
+    default_opacity: 0.85    # [CHOICE] RGB 相机像平面默认不透明度
+    grid_subdivisions: 6     # [CHOICE] 像平面透视纹理分片网格（N×N，兼顾畸变模型与透视精度）
   colors:                    # [CHOICE] 色盲友好传感器调色板（Okabe-Ito 适配深色监控主题）
     lidar_palette: ['#38bdf8', '#fb923c', '#2dd4bf', '#c084fc']
     fusion_accum: '#2dd4bf'

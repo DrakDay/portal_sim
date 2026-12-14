@@ -60,6 +60,109 @@ const Projection = (() => {
     return [xd, yd];
   }
 
+  // Inverse of distortNormalized by fixed-point iteration, identical to portal_core/camera.py undistort_normalized.
+  function undistortNormalized(xd, yd, d, iterations = 50, tolerance = 1e-14) {
+    if (distortionIsZero(d)) return [xd, yd];
+    const k1 = Number(d.k1), k2 = Number(d.k2), p1 = Number(d.p1), p2 = Number(d.p2), k3 = Number(d.k3);
+    let x = xd, y = yd;
+    for (let it = 0; it < iterations; it++) {
+      const r2 = x * x + y * y;
+      const radial = 1.0 + r2 * (k1 + r2 * (k2 + r2 * k3));
+      const dx = 2.0 * p1 * x * y + p2 * (r2 + 2.0 * x * x);
+      const dy = p1 * (r2 + 2.0 * y * y) + 2.0 * p2 * x * y;
+      const nx = (xd - dx) / radial;
+      const ny = (yd - dy) / radial;
+      const done = Math.abs(nx - x) < tolerance && Math.abs(ny - y) < tolerance;
+      x = nx; y = ny;
+      if (done) break;
+    }
+    return [x, y];
+  }
+
+  // Unit portal-frame ray through pixel (u, v), inverting projectPoint including OpenCV distortion.
+  function pixelRay(u, v, camera) {
+    if (!camera || !camera.intrinsics || !camera.pose) return null;
+    const intr = camera.intrinsics;
+    const pose = camera.pose;
+    const [x, y] = undistortNormalized((u - intr.cx) / intr.fx, (v - intr.cy) / intr.fy, intr.distortion);
+    const f = pose.forward, r = pose.right, up = pose.up;
+    return vNorm([
+      f[0] + x * r[0] - y * up[0],
+      f[1] + x * r[1] - y * up[1],
+      f[2] + x * r[2] - y * up[2],
+    ]);
+  }
+
+  // Build { intrinsics, pose } from calibrated origin + RPY (body +X forward, -Y image right, +Z image up).
+  function cameraFromOriginRpy(origin, rpyDeg, intrinsics) {
+    if (!origin || !rpyDeg || !intrinsics) return null;
+    const R = rpyToRotationMatrix(rpyDeg);
+    const forward = [R[0][0], R[1][0], R[2][0]];
+    const right = [-R[0][1], -R[1][1], -R[2][1]];
+    const up = [R[0][2], R[1][2], R[2][2]];
+    const eye = [origin[0], origin[1], origin[2]];
+    const target = [eye[0] + forward[0], eye[1] + forward[1], eye[2] + forward[2]];
+    return { intrinsics, pose: { eye, target, forward, right, up } };
+  }
+
+  // Subdivided 3D image-plane mesh at distance depthM along camera forward, using recorded intrinsics/pose/distortion.
+  // Every vertex P(u, v) lies on the exact optical ray pixelRay(u, v) intersected with the plane z_cam = depthM.
+  function cameraImagePlaneGrid(camera, depthM, subdivisions = 4) {
+    if (!camera || !camera.intrinsics || !camera.pose || !Number.isFinite(depthM) || depthM <= 0) return null;
+    const intr = camera.intrinsics;
+    const pose = camera.pose;
+    const w = intr.width, h = intr.height;
+    if (!w || !h || !intr.fx || !intr.fy) return null;
+    const n = Math.max(1, Math.round(subdivisions || 4));
+    const eye = pose.eye, f = pose.forward, r = pose.right, up = pose.up;
+    const dist = intr.distortion;
+    const vertices = [];
+    for (let j = 0; j <= n; j++) {
+      const v = (j / n) * h;
+      const yn = (v - intr.cy) / intr.fy;
+      for (let i = 0; i <= n; i++) {
+        const u = (i / n) * w;
+        const xn = (u - intr.cx) / intr.fx;
+        const [x, y] = undistortNormalized(xn, yn, dist);
+        const world = [
+          eye[0] + depthM * (f[0] + x * r[0] - y * up[0]),
+          eye[1] + depthM * (f[1] + x * r[1] - y * up[1]),
+          eye[2] + depthM * (f[2] + x * r[2] - y * up[2]),
+        ];
+        vertices.push({ u, v, world });
+      }
+    }
+    const cols = n + 1;
+    const corners = [
+      vertices[0].world,
+      vertices[n].world,
+      vertices[n * cols + n].world,
+      vertices[n * cols].world,
+    ];
+    const center = [
+      eye[0] + depthM * f[0],
+      eye[1] + depthM * f[1],
+      eye[2] + depthM * f[2],
+    ];
+    return { eye: [...eye], cols, rows: cols, vertices, corners, center };
+  }
+
+  // Exact 2D affine matrix [a, b, c, d, e, f] mapping source triangle (s0,s1,s2) -> canvas triangle (d0,d1,d2).
+  // Matches CanvasRenderingContext2D.transform(a, b, c, d, e, f), or null if source triangle is degenerate.
+  function solveAffineTriangle(s0, s1, s2, d0, d1, d2) {
+    const u0 = s0[0], v0 = s0[1], u1 = s1[0], v1 = s1[1], u2 = s2[0], v2 = s2[1];
+    const x0 = d0[0], y0 = d0[1], x1 = d1[0], y1 = d1[1], x2 = d2[0], y2 = d2[1];
+    const det = (u0 - u2) * (v1 - v2) - (u1 - u2) * (v0 - v2);
+    if (Math.abs(det) < 1e-9) return null;
+    const a = ((x0 - x2) * (v1 - v2) - (x1 - x2) * (v0 - v2)) / det;
+    const c = ((u0 - u2) * (x1 - x2) - (u1 - u2) * (x0 - x2)) / det;
+    const e = x2 - a * u2 - c * v2;
+    const b = ((y0 - y2) * (v1 - v2) - (y1 - y2) * (v0 - v2)) / det;
+    const d = ((u0 - u2) * (y1 - y2) - (u1 - u2) * (y0 - y2)) / det;
+    const f = y2 - b * u2 - d * v2;
+    return [a, b, c, d, e, f];
+  }
+
   // Compute letterboxed image rectangle inside canvas W x H preserving aspect ratio imgW / imgH.
   function fitAspectRect(canvasW, canvasH, imgW, imgH) {
     if (!canvasW || !canvasH || !imgW || !imgH) return { x: 0, y: 0, w: canvasW || 0, h: canvasH || 0 };
@@ -232,7 +335,9 @@ const Projection = (() => {
   }
 
   return {
-    lookAtPose, projectPoint, distortNormalized, fitAspectRect, projectToCanvas, orbitFromPose, makeOrbitCamera,
+    lookAtPose, projectPoint, distortNormalized, undistortNormalized, pixelRay,
+    cameraFromOriginRpy, cameraImagePlaneGrid, solveAffineTriangle,
+    fitAspectRect, projectToCanvas, orbitFromPose, makeOrbitCamera,
     rpyToRotationMatrix, sensorFrustumCorners, lidarBlindZoneGeometry, hexToRgb, colorByRange, colorByIntensity,
   };
 })();
