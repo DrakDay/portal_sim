@@ -7,7 +7,7 @@ const fmt = (v, d = 2, unit = '') => (v === null || v === undefined || Number.is
 const S = {
   cfg: null, acqKey: null, epoch: null, generation: null, pass_id: null,
   status: null, meta: null, health: null, fusion: null, cloud: null,
-  frame: null, scans: {}, removedBg: {}, conn: false, pending: false,
+  frame: null, instrumentFrames: {}, scans: {}, removedBg: {}, conn: false, pending: false,
   page: 'overview', selected: null,
   baseMode: 'presentation', userChoseBase: false, autoReplayNotice: null,
   layers: FusionLogic.createLayerState(),
@@ -281,7 +281,19 @@ function renderHeader() {
 }
 
 // ---------------------------------------------------------------- presentation image sync
+function rgbFrame() {
+  return Object.values(S.instrumentFrames || {}).find(f => Acq.isCurrent(S, f) && f.instrument) || null;
+}
+function baseFrame() { return S.baseMode === 'rgb_top' ? rgbFrame() : S.frame; }
+const rgbImage = new Image();
+rgbImage.addEventListener('load', () => renderStage());
 function onFrame(f) {
+  if (f.instrument) {
+    S.instrumentFrames[f.stream] = f;
+    rgbImage.src = 'data:image/jpeg;base64,' + f.jpeg_b64;
+    syncImages();
+    return;
+  }
   S.frame = f;
   const now = Date.now() / 1000;
   const win = (S.cfg && S.cfg.rate_window_s) || 5.0;
@@ -297,11 +309,17 @@ function onFrame(f) {
 }
 
 function syncImages() {
-  return Acq.syncImages(
+  const src = Acq.syncImages(
     S,
     { frame: $('frame'), devFrame: $('dev-frame'), devWrap: $('dev-frame-wrap') },
     S.page === 'sensors' && S.selected === 'presentation'
   );
+  const f = (S.instrumentFrames || {})[S.selected];
+  if (S.page === 'sensors' && f && Acq.isCurrent(S, f)) {
+    $('dev-frame').src = 'data:image/jpeg;base64,' + f.jpeg_b64;
+    $('dev-frame-wrap').hidden = false;
+  }
+  return src;
 }
 $('frame').addEventListener('load', () => { if (S.page === 'overview') renderStage(); });
 
@@ -478,12 +496,13 @@ function renderFusionChrome() {
   const disp = dispCheck.ok ? dispCheck.display : null;
   const now = Date.now() / 1000;
   const st = (S.status && S.status.state) || null;
-  const hasCurFrame = Boolean(Acq.frameSrc(S));
+  const currentFrame = baseFrame();
+  const hasCurFrame = Boolean(currentFrame && Acq.isCurrent(S, currentFrame));
   const align = FusionLogic.computeTimeAlignment({
     simState: st,
     source: S.cfg ? S.cfg.source : 'live',
     baseMode: S.baseMode,
-    frame: hasCurFrame ? S.frame : null,
+    frame: hasCurFrame ? currentFrame : null,
     scans: S.scans,
     nowWall: now,
     staleAfterS: (S.cfg && S.cfg.stale_after_s) || 2.0,
@@ -525,21 +544,15 @@ function renderFusionChrome() {
     }
   } else if (S.baseMode === 'rgb_top') {
     hb.className = 'hud hud-base-banner rgb';
-    hbt.className = 'base-tag rgb'; hbt.textContent = '顶部 RGB · 仪器未采集';
-    hbTitle.textContent = '顶部 RGB 仪器相机 · portal/rgb_top (未采集 Not Captured)';
-    hbSub.textContent = '真机唯一光学底图（按相机标定投影）；当前版本尚未接入 rgb_top 采集，不展示伪造画面';
-    card.hidden = false;
-    card.className = 'missing-frame-card notcap';
-    $('empty-card-title').textContent = '顶部 RGB 仪器相机 · 未采集 (Not Captured)';
-    $('empty-card-body').textContent = 'portal/rgb_top 属于 M2 阶段采集通道。真机部署时仅存在顶部 RGB 仪器相机，所有叠加层将按标定内/外参投影至该画面。当前未采集，不显示静态替代图。';
-    $('empty-card-actions').innerHTML =
-      `<button class="btn primary" id="btn-rgb-pure3d">切至纯 3D</button>` +
-      `<button class="btn" id="btn-rgb-insp">查看 rgb_top 标定</button>`;
-    $('btn-rgb-pure3d').addEventListener('click', () => { S.baseMode = 'pure3d'; S.userChoseBase = true; renderControls(); renderFusionChrome(); renderStage(); renderPiP(); });
-    $('btn-rgb-insp').addEventListener('click', () => {
-      const rgb = (S.cfg && S.cfg.instruments || []).find(i => i.type === 'rgb');
-      if (rgb) openInspector(rgb.id);
-    });
+    hbt.className = 'base-tag rgb'; hbt.textContent = 'RGB - Instrument data';
+    hbTitle.textContent = currentFrame ? `${currentFrame.stream} - ${currentFrame.width}x${currentFrame.height}` : 'RGB instrument - Missing';
+    hbSub.textContent = 'Instrument image - overlays use recorded intrinsics and sensor_to_portal calibration';
+    if (!hasCurFrame) {
+      card.hidden = false; card.className = 'missing-frame-card notcap';
+      $('empty-card-title').textContent = 'RGB instrument frame missing';
+      $('empty-card-body').textContent = 'No RGB frame in this acquisition. M1 recordings have no RGB; missing frames are never substituted.';
+      $('empty-card-actions').innerHTML = '';
+    }
   } else {
     hb.className = 'hud hud-base-banner pure3d';
     hbt.className = 'base-tag pure3d'; hbt.textContent = '纯 3D · 门架坐标系';
@@ -578,7 +591,7 @@ function renderFusionChrome() {
       : (S.cfg && S.cfg.source === 'replay' ? '未录制 · missing' : '无画面 · missing');
     rows.push(['底图帧 Frame', fStr, hasCurFrame ? '' : 'err']);
   } else if (S.baseMode === 'rgb_top') {
-    rows.push(['顶部 RGB 帧', '未采集 · not captured', 'err']);
+    rows.push(['RGB frame', hasCurFrame ? `#${currentFrame.seq} - ${currentFrame.sim_t.toFixed(3)} s` : 'missing', hasCurFrame ? '' : 'err']);
   } else {
     rows.push(['底图模式', '纯 3D (无光学帧)', '']);
   }
@@ -672,7 +685,14 @@ function renderStage() {
     }
   } else if (S.baseMode === 'rgb_top') {
     canvas.classList.remove('orbit-cursor');
-    drawHatchedBackground(ctx, W, H, 'rgba(143, 160, 181, 0.08)', '#0d1117');
+    const f = rgbFrame();
+    if (f && rgbImage.complete && rgbImage.naturalWidth > 0) {
+      rect = Projection.fitAspectRect(W, H, rgbImage.naturalWidth, rgbImage.naturalHeight);
+      ctx.drawImage(rgbImage, rect.x, rect.y, rect.w, rect.h);
+      camera = f.camera;
+    } else {
+      drawHatchedBackground(ctx, W, H, 'rgba(143, 160, 181, 0.08)', '#0d1117');
+    }
   } else {
     canvas.classList.add('orbit-cursor');
     if (!S.pure3dCam) syncPure3dOrbitFromPreset();
@@ -1212,6 +1232,18 @@ function buildDeviceDetailRows(id) {
     } else {
       raw.push(['当前样本 Sample', '本 epoch 尚无扫描 · no data', '']);
     }
+  } else if (h.kind === 'rgb') {
+    const f = (S.instrumentFrames || {})[id];
+    if (f && Acq.isCurrent(S, f)) {
+      raw.push(['Source', 'RGB instrument data'],
+        ['Frame / resolution', `#${f.seq} · ${f.width}×${f.height}`],
+        ['Acquisition time', fmt(f.sim_t, 6, ' s')],
+        ['Exposure', fmt(f.exposure_s, 6, ' s')],
+        ['Profile', meta.profile ? meta.profile.name : 'recorded'],
+        ['JPEG preview', fmt(f.jpeg_bytes / 1024, 1, ' KB')]);
+    } else {
+      raw.push(['RGB frame', 'Missing in this acquisition', 'err']);
+    }
   } else if (id === 'presentation') {
     if (Acq.frameSrc(S)) {
       raw.push(
@@ -1458,6 +1490,7 @@ function applySnapshot(s) {
     S.scanPointBudget = s.display_options.max_points_per_scan;
   }
   if (s.frame && Acq.isCurrent(S, s.frame)) onFrame(s.frame); else syncImages();
+  for (const f of Object.values(s.frames || {})) if (f.instrument && Acq.isCurrent(S, f)) onFrame(f);
   const dispPatch = {};
   if (S.layers.removed_bg.on) dispPatch.removed_bg = true;
   if (S.scanPointBudget !== null && (!s.display_options || s.display_options.max_points_per_scan !== S.scanPointBudget)) {

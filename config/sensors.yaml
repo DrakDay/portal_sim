@@ -54,6 +54,11 @@ rgb:                        # 类型参数（实例 rgb_top）
   size_xyz: [0.149, 0.06, 0.06]   # [PLACEHOLDER] 截面；长度 = body_length
   resolution: [3840, 2160]  # [DOC] ~8 MP，长边横跨轨道
   fps: 30                   # [DOC]
+  exposure_s: 0.0            # [USER 2026-12-13] Ideal instantaneous exposure, no motion blur; set from real camera later.
+  jpeg_quality: 80           # [USER 2026-12-13] Live/replay display JPEG only; recorded instrument frames are lossless PNG.
+  profiles:                 # [DOC SENSOR_FUSION performance profiles; USER 2026-12-13] Explicit acquisition workloads.
+    live: {resolution: [1920, 1080], fps: 30}
+    dataset: {resolution: [3840, 2160], fps: 30}
   pixel_format: bayer8      # [DOC]
   hfov_deg: 90.0            # [CHOICE] 车顶处要求 1.10 × 0.73 m；工作距离 0.669 时最小 78.9° × 57.2°，
                             #   16:9 传感器受垂直方向限制，需 HFOV ≥ 88.3°（VFOV 随之 = 58.7°）。取 90°，镜头待选型

@@ -40,6 +40,35 @@ class Run:
     def load_scan(self, stream: str, entry: dict) -> np.ndarray:
         return np.load(self.dir / stream / entry['file'])
 
+    @property
+    def rgb_streams(self) -> list[str]:
+        return sorted(k for k, v in self.manifest.get('streams', {}).items() if v.get('kind') == 'rgb')
+
+    def _rgb_path(self, stream: str, name: str) -> Path:
+        if stream not in self.rgb_streams:
+            raise ValueError(f'{stream}: not a recorded RGB observation stream')
+        directory = self.manifest['streams'][stream]['directory']
+        if any(Path(v).name != v or v in ('.', '..') for v in (directory, name)):
+            raise ValueError('RGB observation paths must be single relative components')
+        return self.dir / directory / name
+
+    def frames(self, stream: str) -> list[dict]:
+        return json.loads(self._rgb_path(stream, 'frames.json').read_text(encoding='utf-8'))
+
+    def load_rgb(self, stream: str, entry: dict) -> np.ndarray:
+        from PIL import Image
+        with Image.open(self._rgb_path(stream, entry['file'])) as image:
+            return np.asarray(image.convert('RGB')).copy()
+
+    def frame_jpeg(self, stream: str, entry: dict) -> bytes:
+        """Display encoding only, using the recorded profile, never current sensor configuration."""
+        import io
+        from PIL import Image
+        buffer = io.BytesIO()
+        Image.fromarray(self.load_rgb(stream, entry)).save(
+            buffer, 'JPEG', quality=self.manifest['devices'][stream]['profile']['jpeg_quality'])
+        return buffer.getvalue()
+
     def iter_scans(self, rate: float | None = None):
         """All LiDAR scans in acquisition order (by t_end), same dict layout as portal_core.live.LiveSource.
 

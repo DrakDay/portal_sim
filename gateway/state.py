@@ -72,6 +72,8 @@ class DeviceHealth:
         self.extra: dict = {}
 
     def sample(self, *, sim_t: float | None, wall: float, latency_s: float | None, seq: int | None = None) -> None:
+        if self.kind == 'rgb' and seq is not None and self.last_seq is None:
+            self.missing += max(0, seq - 1)
         if self.kind == 'lidar' and sim_t is not None:
             self.missing += missing_periods(self.last_t, sim_t, self.nominal_period_s or 0.0)
         if seq is not None and self.last_seq is not None and seq > self.last_seq + 1:
@@ -112,6 +114,7 @@ class GatewayState:
         self.fusion_last: dict | None = None
         self.fusion_cloud: dict | None = None
         self.last_frame: dict | None = None
+        self.last_frames: dict[str, dict] = {}
         self.last_scans: dict[str, dict] = {}
         self._last_raw_scans: dict[str, dict] = {}
         self.last_removed_bg: dict[str, dict] = {}
@@ -131,9 +134,12 @@ class GatewayState:
         self.generation, self.epoch = acq.get('generation'), acq.get('epoch')
         self.devices, self.last_scans, self._last_raw_scans, self.last_removed_bg = {}, {}, {}, {}
         self.fusion_last = self.fusion_cloud = self.last_frame = None
+        self.last_frames = {}
         w = self.cfg.rate_window_s
         for stream, dev in sorted((meta.get('devices') or {}).items()):
             period = dev.get('scan_period_ns')
+            if dev.get('kind') == 'rgb':
+                period = 1e9 / dev['profile']['fps']
             self.devices[stream] = DeviceHealth(stream, dev.get('kind', 'unknown'), w,
                                                 nominal_period_s=period * 1e-9 if period else None)
         pres = (meta.get('streams') or {}).get('presentation')
@@ -168,6 +174,7 @@ class GatewayState:
             elev = [float(v) for v in raw_elev if v is not None]
             vfov_bounds_deg = [round(min(elev), 2), round(max(elev), 2)] if len(elev) >= 2 else None
             out[stream] = dict(kind=dev.get('kind'), frame_id=cal.get('frame_id'),
+                               profile=dev.get('profile'), intrinsics=cal.get('intrinsics'),
                                origin=origin, rpy_deg=rpy_deg, vfov_bounds_deg=vfov_bounds_deg,
                                native_channels=dev.get('native_channels'), scan_period_ns=dev.get('scan_period_ns'),
                                revision=hw.get('revision'), channels=hw.get('channels'), rotation_hz=hw.get('rotation_hz'),
@@ -214,13 +221,18 @@ class GatewayState:
         if not self.is_current(frame.get('acq')):        # a late frame of an earlier acquisition is not current
             self.rejected['frame'] += 1
             return []
-        dev = self.devices.get('presentation')
+        stream = entry.get('stream', 'presentation')  # V1 presentation entries have no stream field
+        dev = self.devices.get(stream)
+        if dev is None:
+            return []
         if dev is not None:
             dev.sample(sim_t=entry.get('sim_t'), wall=frame['received_wall'],
                        latency_s=frame['received_wall'] - entry['rendered_wall'], seq=entry.get('seq'))
         payload = dict(self.envelope(), **entry, received_wall=frame['received_wall'],
                        jpeg_b64=base64.b64encode(frame['jpeg']).decode())
-        self.last_frame = payload
+        self.last_frames[stream] = payload
+        if stream == 'presentation':
+            self.last_frame = payload
         return [('frame', payload)]
 
     def on_status(self, status: dict) -> list:
@@ -270,5 +282,5 @@ class GatewayState:
                     meta=None if self.meta is None else dict(streams=self.meta.get('streams'), devices=self._device_meta(),
                                                              time_base=self.meta.get('time_base')),
                     health=self.health(), fusion=self.fusion_last, fusion_cloud=self.fusion_cloud,
-                    frame=self.last_frame, scans=self.last_scans, removed_bg=self.last_removed_bg,
+                    frame=self.last_frame, frames=self.last_frames, scans=self.last_scans, removed_bg=self.last_removed_bg,
                     display_options=dict(max_points_per_scan=self.max_points_per_scan))

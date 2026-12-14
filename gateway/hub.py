@@ -20,7 +20,7 @@ class BrowserClient:
         kind = 'fusion' if event == 'fusion_cloud' else event
         # Scans are latest-wins per stream so one busy stream never evicts another stream's only pending sample;
         # fusion results are latest-wins overall ('fusion') so a slow browser never receives an older stream's pose out of order.
-        if event == 'scan':
+        if event in ('scan', 'frame'):
             key = (event, payload.get('stream')) if isinstance(payload, dict) else event
         else:
             key = event

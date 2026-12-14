@@ -33,6 +33,22 @@ def camera_intrinsics(width: int, height: int, focal_mm: float, horizontal_apert
     )
 
 
+def instrument_camera_calibration(profile: dict, defaults: dict, sensor_to_portal, frame_id: str) -> dict:
+    """RGB body +X forward, -Y image right, +Z image up; no presentation pose or scene truth."""
+    T = np.asarray(sensor_to_portal, dtype=np.float64)
+    if T.shape != (4, 4) or not np.isfinite(T).all():
+        raise ValueError('instrument camera sensor_to_portal must be a finite 4x4 matrix')
+    w, h = profile['resolution']
+    ha = defaults['horizontal_aperture_mm']
+    focal = ha / (2 * math.tan(math.radians(profile['hfov_deg']) / 2))
+    eye, forward = T[:3, 3], T[:3, 0]
+    return dict(instrument=True, frame='portal', frame_id=frame_id,
+                sensor_to_portal=T.tolist(),
+                intrinsics=camera_intrinsics(w, h, focal, ha),
+                pose=dict(eye=eye.tolist(), target=(eye + forward).tolist(),
+                          forward=forward.tolist(), right=(-T[:3, 1]).tolist(), up=T[:3, 2].tolist()))
+
+
 def look_at_pose(eye, target, up=(0.0, 0.0, 1.0)) -> dict:
     """Orthonormal camera basis (right, up, forward) in portal coordinates matching sim/presentation.look_at_matrix."""
     e = np.asarray(eye, dtype=np.float64)

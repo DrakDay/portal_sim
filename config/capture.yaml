@@ -14,6 +14,8 @@ pass:
 timeline:
   updates_hz: 60             # 每次 app.update() 推进 1/60 s。更新前在会话层显式设置下一步的小车位姿
 
+rgb_enabled: true            # [M2] Disable only for the matched no-RGB performance baseline; never backfill a pass.
+
 lidar:
   sides: [left, right]       # 设备参数见 sensors.yaml lidar
   prim_name: os0             # 创建于 /World/Portal/sensors/lidar_<side>/<prim_name>（仅本次会话，不写回场景文件）

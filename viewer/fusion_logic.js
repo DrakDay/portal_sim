@@ -163,7 +163,7 @@ const FusionLogic = (() => {
       };
     }
 
-    if (baseMode === 'rgb_top') {
+    if (baseMode === 'rgb_top' && !frame) {
       return {
         status: 'missing', offsetMs: null, maxAgeS: maxScanAgeS, frameAgeS: null, maxScanAgeS,
         nearest: null, frameMissing: true, scansMissing: scanList.length === 0,
@@ -184,7 +184,7 @@ const FusionLogic = (() => {
       : [frameAgeS, maxScanAgeS].filter(v => v !== null);
     const maxAgeS = activeAges.length ? Math.max(...activeAges) : null;
 
-    const nearest = (baseMode === 'presentation' && frame && frame.sim_t !== null && frame.sim_t !== undefined)
+    const nearest = (baseMode !== 'pure3d' && frame && frame.sim_t !== null && frame.sim_t !== undefined)
       ? nearestScanAlignment(frame.sim_t, scans) : null;
     const offsetMs = nearest ? Math.round(nearest.offsetS * 1000) : null;
 

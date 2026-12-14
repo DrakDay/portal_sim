@@ -78,6 +78,11 @@ def build_client_config(app_cfg, *, source_kind: str, bg_pass: str | None, repla
                     vfov_bounds_deg = [round(min(elev), 2), round(max(elev), 2)]
                     fov_deg = [360.0, round(max(elev) - min(elev), 1)]
             nominal_hz = hw.get('rotation_hz')
+            rgb_profile = mdev.get('profile') if inst.type == 'rgb' else None
+            if rgb_profile:
+                nominal_hz = rgb_profile['fps']
+                intr = mcal['intrinsics']
+                fov_deg = [intr['hfov_deg'], math.degrees(2 * math.atan(intr['height'] / (2 * intr['fy'])))]
             if nominal_hz is None and mdev.get('scan_period_ns'):
                 nominal_hz = 1e9 / float(mdev['scan_period_ns'])
             instruments.append(dict(
@@ -85,7 +90,7 @@ def build_client_config(app_cfg, *, source_kind: str, bg_pass: str | None, repla
                 model=tcfg.get('model'), purpose=tcfg.get('purpose'),
                 origin=origin, rpy_deg=rpy_deg,
                 calibration_source='manifest' if mcal is not None else 'not_recorded',
-                fov_deg=fov_deg, vfov_bounds_deg=vfov_bounds_deg, resolution=None,
+                fov_deg=fov_deg, vfov_bounds_deg=vfov_bounds_deg, resolution=rgb_profile['resolution'] if rgb_profile else None,
                 nominal_hz=nominal_hz, min_range_m=hw.get('min_range_m'),
                 channels=hw.get('channels'), sample_rate_hz=None,
                 bracket_offset_xyz=None,

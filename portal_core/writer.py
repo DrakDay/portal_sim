@@ -32,6 +32,25 @@ class RunWriter:
             except FileExistsError:
                 number += 1
         self.index: dict[str, list] = {}
+        self.frame_index: dict[str, list] = {}
+
+    def write_rgb_frame(self, stream: str, rgb: np.ndarray, entry: dict) -> None:
+        """Append a lossless instrument observation; never replace an existing sample."""
+        from PIL import Image
+        t = float(entry['sim_t'])
+        if Path(stream).name != stream or stream in ('.', '..'):
+            raise ValueError('RGB stream must be a single path component')
+        if not np.isfinite(t) or rgb.dtype != np.uint8 or rgb.ndim != 3 or rgb.shape[2] != 3:
+            raise ValueError('RGB frame requires finite float64 time and uint8 HxWx3 pixels')
+        index = self.frame_index.setdefault(stream, [])
+        if index and t <= index[-1]['sim_t']:
+            raise ValueError(f'{stream}: frame times must increase strictly')
+        d = self.dir / stream
+        d.mkdir(exist_ok=True)
+        name = f'{t:020.9f}.png'
+        with (d / name).open('xb') as output:
+            Image.fromarray(rgb).save(output, 'PNG')
+        index.append(dict(entry, file=name, sim_t=t, width=rgb.shape[1], height=rgb.shape[0]))
 
     def write_lidar_scan(self, stream: str, points: np.ndarray, t_start: float, t_end: float, raw: dict) -> None:
         if points.dtype != LIDAR_DTYPE:
@@ -74,6 +93,9 @@ class RunWriter:
         return sorted(f.name for f in truth_dir(self.dir).glob('*'))
 
     def finish(self, manifest: dict) -> Path:
+        for stream, frames in self.frame_index.items():
+            with (self.dir / stream / 'frames.json').open('x', encoding='utf-8') as output:
+                json.dump(frames, output, indent=1)
         for stream, scans in self.index.items():
             (self.dir / stream / 'scans.json').write_text(json.dumps(scans, indent=1), encoding='utf-8')
         manifest = dict(pass_id=self.pass_id, schema=SCHEMA, **manifest)

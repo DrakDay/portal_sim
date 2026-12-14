@@ -79,6 +79,8 @@ class ReplaySource:
         self.state, self.epoch = IDLE, 0
         self.generation = uuid.uuid4().hex[:12]              # this replay session (acquisition identity)
         self.items = sorted((e['t_end'], s, e) for s in run.lidar_streams for e in run.scans(s))
+        self.items += [(e['sim_t'], s, e) for s in run.rgb_streams for e in run.frames(s)]
+        self.items.sort(key=lambda item: (item[0], item[1]))
         self.cursor = 0
         self.sim_t: float | None = None
         self.lock = threading.Condition()
@@ -154,7 +156,8 @@ class ReplaySource:
                         self.lock.wait(delay)
                         if self.state != RUNNING or self.epoch != epoch:
                             continue
-                points = self.run.load_scan(stream, entry)
+                is_rgb = stream in self.run.rgb_streams
+                data = self.run.frame_jpeg(stream, entry) if is_rgb else self.run.load_scan(stream, entry)
                 now = time.time()
                 with self.lock:                          # check and deliver atomically w.r.t. control()
                     if self.state != RUNNING or self.epoch != epoch:
@@ -162,8 +165,16 @@ class ReplaySource:
                     self.cursor += 1
                     self.sim_t = t_end
                     self.rtf.add(t_end, time.perf_counter())
-                    self.on_message(dict(type='scan', acq=acquisition(self.generation, epoch), stream=stream, entry=entry,
-                                         points=points, received_wall=now, published_wall=now))
+                    if is_rgb:
+                        frame_entry = dict(entry, stream=stream, generation=self.generation, epoch=epoch,
+                                           pass_id=self.run.pass_id, rendered_wall=now,
+                                           camera=self.run.manifest['calibration'][stream],
+                                           jpeg_bytes=len(data), instrument=True)
+                        self.on_message(dict(type='frame', acq=acquisition(self.generation, epoch),
+                                             entry=frame_entry, jpeg=data, received_wall=now, published_wall=now))
+                    else:
+                        self.on_message(dict(type='scan', acq=acquisition(self.generation, epoch), stream=stream, entry=entry,
+                                             points=data, received_wall=now, published_wall=now))
             if time.perf_counter() - last_status >= self.status_period or item is None:
                 last_status = time.perf_counter()
                 with self.lock:

@@ -360,6 +360,14 @@ def _sections() -> dict:
 
 def _validate(cfg: Config) -> None:
     p, s, c, lab = cfg.portal, cfg.sensors, cfg.capture, cfg.lab_room
+    _require(s.rgb.fps <= c.timeline.updates_hz, 'sensors.rgb.fps', 'must not exceed capture.timeline.updates_hz')
+    _require(s.rgb.exposure_s <= 1.0 / s.rgb.fps, 'sensors.rgb.exposure_s', 'must not exceed the frame period')
+    for name in ('live', 'dataset'):
+        profile = getattr(s.rgb.profiles, name)
+        _require(profile.fps <= c.timeline.updates_hz, f'sensors.rgb.profiles.{name}.fps',
+                 'must not exceed capture.timeline.updates_hz')
+        _require(s.rgb.exposure_s <= 1.0 / profile.fps, 'sensors.rgb.exposure_s',
+                 f'must not exceed the {name} frame period')
     lidar = s.lidar
     variant = re.fullmatch(r'OS0_REV\d+_(\d+)ch(\d+)hz(\d+)res', lidar.sim_variant)
     _require(variant is not None, 'sensors.lidar.sim_variant', 'expected an OS0 revision/channel/rate/resolution profile')

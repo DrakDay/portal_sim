@@ -38,7 +38,7 @@ from sim import presentation as pres
 from sim import runtime as sim_runtime
 from sim.scene import rig as scene_rig
 from sim.capture_plan import FLUSH_UPDATES, epoch_origin_ns, epoch_updates, rebase_scan
-from sim.capture_session import CaptureSession
+from sim.capture_session import CaptureSession, matrix_col
 from sim.lidar_returns import ReturnProcessor
 
 GENERATOR = 'sim/live.py'
@@ -143,6 +143,10 @@ class LiveSession:
         self.sensors = cap._create_sensors(stage, sl, self.hidden)
         self.devices, self.calibration = cap._describe_devices(self.sensors)
         cap.period_ns = self.period_ns = next(iter(self.devices.values()))['scan_period_ns']
+        if cap.cap['rgb_enabled']:
+            from sim.rgb_capture import RgbCapture
+            cap.rgb_capture = RgbCapture(stage, self.cfg, cap.paths, self.plan, matrix_col, profile_name='live')
+            cap.rgb_capture.metadata(self.devices, self.calibration)
         self.raycast = cap._raycast_context(stage, self.sensors, self.calibration)
         self.bodies = cap._body_context(stage, self.sensors, self.calibration)
         # Presentation camera: separate render product, never part of the seven instruments.
@@ -178,7 +182,7 @@ class LiveSession:
 
     def _publish_meta(self) -> None:
         p = self.pass_
-        streams = {k: dict(kind='lidar') for k in self.devices}
+        streams = {k: dict(kind=v['kind']) for k, v in self.devices.items()}
         streams['presentation'] = dict(kind='presentation', instrument=False, resolution=list(self.pc['resolution']),
                                        frames_per_sim_s=self.plan.updates_hz / self.frame_every,
                                        jpeg_quality=self.pc['jpeg_quality'], presets=list(self.pc['presets']),
@@ -256,6 +260,8 @@ class LiveSession:
                           started_wall=time.time(), frames0=self.frames_rendered, encode_dropped0=self.encoder.dropped,
                           live_dropped0=dict(self.publisher.dropped_by_kind))
         cap.origin_ns, cap.published = origin, {}
+        if cap.rgb_capture is not None:
+            cap.rgb_capture.start(writer, origin_s=origin * 1e-9, generation=self.generation, epoch=self.epoch)
         self._set_pose(self.plan.cart_x(self._sim_t() + self.plan.dt))
         self._publish_meta()
         cap.capturing = True
@@ -273,6 +279,8 @@ class LiveSession:
             self._set_pose(x)
         t0 = time.perf_counter()
         self.app.update()
+        if self.cap.rgb_capture is not None:
+            self.cap.rgb_capture.capture(self.publisher)
         p['wall_active'] += time.perf_counter() - t0
         sim_t = self._sim_t()
         if p['updates'] < p['n_updates']:
@@ -292,6 +300,8 @@ class LiveSession:
         cap.capturing = False
         writer = p['writer']
         streams, diagnostics = cap._write_scans(writer, self.sensors, self.devices)
+        if cap.rgb_capture is not None:
+            cap.rgb_capture.finish(streams, diagnostics)
         traj = np.asarray(p['traj']) if p['traj'] else np.zeros((1, 2))
         writer.write_cart_trajectory('t,cart_x\n' + '\n'.join(f'{t:.6f},{x:.6f}' for t, x in traj) + '\n')
         wall = max(p['wall_active'], 1e-9)
@@ -306,7 +316,7 @@ class LiveSession:
             presentation_frames_dropped_encode=self.encoder.dropped - p['encode_dropped0'],
             presentation_note='live only, not recorded (V1); rendered frames include still frames while paused')
         path = writer.finish(manifest)
-        kept = {s: d['scans_kept'] for s, d in diagnostics.items()}
+        kept = {s: d['scans_kept'] for s, d in diagnostics.items() if 'scans_kept' in d}
         print(f'[live] epoch {self.epoch}: {self.pass_id} {end_reason}; wrote {display_path(path, self.root)}; scans kept {kept}; '
               f'sim {traj[-1, 0]:.2f} s in {wall:.1f} s active wall', flush=True)
         return path
@@ -391,6 +401,8 @@ class LiveSession:
     def close(self) -> None:
         if self.timeline.is_playing():
             self.timeline.pause()
+        if self.cap.rgb_capture is not None:
+            self.cap.rgb_capture.close()
         self.encoder.close()
         self.control.close()
         self.publisher.close()

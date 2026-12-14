@@ -8,6 +8,7 @@ gets its session as an init argument.
 from __future__ import annotations
 
 import hashlib
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -91,6 +92,8 @@ class CaptureSession:
         self.period_ns: int | None = None
         self.returns: ReturnProcessor | None = None
         self.publisher: LivePublisher | None = None
+        self.generation = uuid.uuid4().hex[:12]
+        self.rgb_capture = None
 
     # ---- writer callback -------------------------------------------------------------------------------------------
     def on_scan(self, side: str, sc: dict, stable_ids: dict) -> None:
@@ -209,7 +212,8 @@ class CaptureSession:
     def _prepare_live(self, publisher: LivePublisher, writer: RunWriter, time_base: dict, calibration: dict, devices: dict) -> None:
         lv = self.config.runtime.live
         publisher.set_meta(dict(pass_id=writer.pass_id, time_base=time_base, calibration=calibration, devices=devices,
-                                streams={k: dict(kind='lidar') for k in devices}))
+                                streams={k: dict(kind=v['kind']) for k, v in devices.items()}),
+                           epoch=1, generation=self.generation)
         print(f"[capture] live channel {lv.host}:{lv.port} ({writer.pass_id}); waiting up to {lv.wait_subscriber_s} s", flush=True)
         print(f"[capture] subscriber connected: {publisher.wait_for_subscriber(lv.wait_subscriber_s)}", flush=True)
 
@@ -235,6 +239,11 @@ class CaptureSession:
 
         writer = RunWriter(self.config.resources.output, reserved_root=self.config.resources.runs)
         devices, calibration = self._describe_devices(sensors)
+        if self.cap['rgb_enabled']:
+            from sim.rgb_capture import RgbCapture
+            self.rgb_capture = RgbCapture(stage, self.cfg, paths, plan, matrix_col)
+            self.rgb_capture.metadata(devices, calibration)
+            self.rgb_capture.start(writer, origin_s=0.0, generation=self.generation, epoch=1)
         time_base = dict(unit='s', dtype='float64', origin='timeline start (t = 0)', lidar_clock='GMO timestampNs + timeOffsetNs, same origin',
                          timeline_update_s=dt, timecodes_per_second=tcps)
         self.period_ns = next(iter(devices.values()))['scan_period_ns']
@@ -249,10 +258,21 @@ class CaptureSession:
 
         live = dict(open_live=self._open_live,
                     prepare_live=lambda pub: self._prepare_live(pub, writer, time_base, calibration, devices)) if self.live else {}
-        result = drive_pass(plan, omni.timeline.get_timeline_interface(), app.update, set_cart_x, **live)
+        def update():
+            app.update()
+            if self.rgb_capture is not None:
+                self.rgb_capture.capture(self.publisher)
+
+        try:
+            result = drive_pass(plan, omni.timeline.get_timeline_interface(), update, set_cart_x, **live)
+        finally:
+            if self.rgb_capture is not None:
+                self.rgb_capture.close()
         wall = result.wall_s
 
         streams, diagnostics = self._write_scans(writer, sensors, devices)
+        if self.rgb_capture is not None:
+            self.rgb_capture.finish(streams, diagnostics)
         traj = np.asarray(result.traj)
         writer.write_cart_trajectory('t,cart_x\n' + '\n'.join(f'{t:.6f},{x:.6f}' for t, x in traj) + '\n')
         manifest = self._manifest(writer, time_base, streams, calibration, devices, diagnostics, hidden, traj, wall,
@@ -334,10 +354,13 @@ class CaptureSession:
     def _print_summary(self, writer, path, diagnostics, devices, traj, wall) -> None:
         print(f'[capture] {writer.pass_id}: wrote {display_path(path, self.root)}', flush=True)
         for stream, dgn in diagnostics.items():
+            if devices.get(stream, {}).get('kind') == 'rgb':
+                print(f'[capture] {stream}: {dgn}', flush=True)
+                continue
             scans = writer.index.get(stream, [])
             pts = [s['points'] for s in scans]
             print(f"[capture] {stream}: scans {dgn['scans_kept']} kept / {dgn['scans_dropped_warmup_or_boundary']} dropped, "
                   f"t {scans[0]['t_start'] if scans else None}..{scans[-1]['t_end'] if scans else None} s, "
                   f"points/scan {min(pts) if pts else 0}..{max(pts) if pts else 0}, monotonic {dgn['times_monotonic']}, "
                   f"empty outputs {dgn['empty_outputs']}, rings without returns {devices[stream]['rings_without_returns']}", flush=True)
-        print(f'[capture] sim {traj[-1, 0]:.2f} s in {wall:.1f} s wall. RGB, thermal, acoustic, presentation: NOT CAPTURED (M1).', flush=True)
+        print(f'[capture] sim {traj[-1, 0]:.2f} s in {wall:.1f} s wall. Thermal, acoustic, presentation: NOT CAPTURED.', flush=True)

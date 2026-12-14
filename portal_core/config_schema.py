@@ -176,6 +176,18 @@ class SensorInstance:
 
 
 @dataclass(frozen=True)
+class RgbProfile:
+    resolution: Resolution
+    fps: Positive
+
+
+@dataclass(frozen=True)
+class RgbProfiles:
+    live: RgbProfile
+    dataset: RgbProfile
+
+
+@dataclass(frozen=True)
 class Rgb:
     model: str
     purpose: str
@@ -191,6 +203,9 @@ class Rgb:
     distortion: tuple[float, ...] | None
     coverage_requirement: Coverage
     body_length_sweep: tuple[Nonnegative, ...]
+    exposure_s: Nonnegative
+    jpeg_quality: Annotated[int, Bounds(1, 100)]
+    profiles: RgbProfiles
 
 
 @dataclass(frozen=True)
@@ -314,6 +329,7 @@ class CaptureConfig:
     pass_: PassPlan
     timeline: Timeline
     lidar: LidarCapture
+    rgb_enabled: bool = True
 
 
 @dataclass(frozen=True)
