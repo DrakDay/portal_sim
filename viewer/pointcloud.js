@@ -96,6 +96,12 @@ class PointCloudView {
     }
   }
 }
+function b64ToU8(b64) {
+  if (!b64) return new Uint8Array(0);
+  const bin = atob(b64), u8 = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+  return u8;
+}
 function b64ToF32(b64) {
   if (!b64) return new Float32Array(0);
   const bin = atob(b64), buf = new ArrayBuffer(bin.length), u8 = new Uint8Array(buf);

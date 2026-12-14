@@ -57,6 +57,9 @@ class Gateway:
             elif kind == 'frame':
                 self.counts['frames'] += 1
                 events = self.state.on_frame(msg)
+                entry = msg.get('entry') or {}
+                if events and self.fusion is not None and entry.get('instrument') and msg.get('jpeg') is not None:
+                    self.fusion.submit_frame(msg, msg.get('acq'))   # current instrument frames only, in arrival order
             elif kind == 'status':
                 self.counts['status'] += 1
                 events = self.state.on_status(msg['status'])

@@ -25,3 +25,20 @@ lidar_online:
   max_accumulate_register_delta_m: 0.02  # [CHOICE] 单圈配准修正量超过此值（急停过冲/失锁）跳过本圈累积，保留可靠车体模型
   extent_percentiles: [0.5, 99.5]  # [CHOICE] 车体累积点云稳健外包分位点（剔除孤立泄漏体素；在线融合与 M1 评估共用）
   latency_budget_s: 0.1            # A 方案：每圈（两台 LiDAR）处理须在一个扫描周期内完成
+
+# 数据级 RGB→LiDAR 着色（fusion/rgb_colour.py；用户决定 2026-12-14：融合视图默认显示彩色 3D 小车）。
+# 每圈 LiDAR 取各 RGB 相机时间最近帧，用融合估计车速做运动补偿后按记录的内参/外参/畸变投影取色，
+# 深度缓冲判遮挡；无相机看到的点保持未着色并标记，不插值、不编造。颜色按小车坐标系体素滑动平均累积。
+rgb_colour:
+  enabled: true
+  max_frame_offset_s: 0.05       # [CHOICE] 扫描（前景点平均时刻）与相机帧的最大仿真时间差；23 Hz 帧间隔 43 ms，半间隔约 22 ms
+  frame_buffer_s: 0.5            # [CHOICE] 每台相机保留最近帧的仿真时长（实时帧可能晚于扫描到达）
+  selection: nearest             # [CHOICE] 多相机取色规则：nearest 最近（深度最小、像素足迹最细）/ centre 最靠主点（畸变最小）/ weighted 按 1/深度² 加权平均
+  min_depth_m: 0.05              # [CHOICE] 光轴方向最小深度（相机后方或贴近镜头的点不投影）
+  image_margin_px: 2             # [CHOICE] 全分辨率像素边距，边缘外的点不取色
+  occlusion: true                # 深度缓冲遮挡判断（被更近表面挡住的点不从该相机取色）
+  zbuffer_width_cells: 128       # [CHOICE] 深度缓冲横向格数（纵向按图像宽高比）；侧面相机 0.25 m 处每格约 3 mm
+  zbuffer_dilate_cells: 1        # [CHOICE] 深度缓冲最小值滤波半径（格），填补 1 cm 体素之间的空隙
+  occlusion_tolerance_m: 0.03    # [CHOICE] 比该格最近深度远出此值即视为被遮挡（含体素尺寸与斜面深度差）
+  sample_width_px: 600           # [CHOICE] 取色图像最小宽度：取宽度仍 >= 此值的最大 JPEG DCT 缩放（1/2、1/4、1/8）或整数方框缩小；2448/1224 宽均解码为 612，颜色取最近像素
+  decode_threads: 2              # [CHOICE] 帧到达即在后台线程解码（不占每圈融合路径）；0 = 每圈首次使用时在融合线程解码

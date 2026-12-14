@@ -62,6 +62,7 @@ display:
     thermal: '#e879f9'
     acoustic: '#a78bfa'
     removed_bg: '#64748b'
+    uncoloured: '#9ca3af'     # [CHOICE] 融合点云中无相机观测（未着色）体素的中性灰
     alerts: '#f43f5e'
     presentation: '#f59e0b'
     coverage: '#f472b6'

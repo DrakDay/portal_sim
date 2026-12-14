@@ -425,8 +425,27 @@ class Online:
 
 
 @dataclass(frozen=True)
+class RgbColour:
+    """Data-level RGB-to-LiDAR colouring of the fused cart cloud (fusion/rgb_colour.py)."""
+
+    enabled: bool
+    max_frame_offset_s: Positive
+    frame_buffer_s: Positive
+    selection: Literal['nearest', 'centre', 'weighted']
+    min_depth_m: Positive
+    image_margin_px: Nonnegative
+    occlusion: bool
+    zbuffer_width_cells: Annotated[int, Bounds(8, 4096)]
+    zbuffer_dilate_cells: Annotated[int, Bounds(0, 8)]
+    occlusion_tolerance_m: Nonnegative
+    sample_width_px: Annotated[int, Bounds(16, 8192)]
+    decode_threads: Annotated[int, Bounds(0, 16)]
+
+
+@dataclass(frozen=True)
 class FusionConfig:
     lidar_online: Online
+    rgb_colour: RgbColour
 
 
 @dataclass(frozen=True)
@@ -1026,6 +1045,7 @@ class ViewerDisplayColors:
     thermal: HexColor
     acoustic: HexColor
     removed_bg: HexColor
+    uncoloured: HexColor
     alerts: HexColor
     presentation: HexColor
     coverage: HexColor

@@ -2,8 +2,10 @@
 
 Scans reach the worker through an unbounded queue: fusion never loses a scan to a slow browser. One fusion instance per
 acquisition (a new meta starts a new one). All fusion quantities (v_est, robust L/W/H dimensions, portal bbox, and
-window-aligned displacement) are computed inside fusion/; this module only relays results and downsampled display
-clouds together with the acquisition identity so the gateway can reject results that finish after a reset.
+window-aligned displacement, per-voxel RGB colour, observed flag and colour coverage) are computed inside fusion/; this
+module only hands current-acquisition RGB frames to fusion in arrival order (same queue as the scans) and relays results
+and downsampled display clouds together with the acquisition identity so the gateway can reject results that finish
+after a reset.
 """
 from __future__ import annotations
 
@@ -14,7 +16,7 @@ import time
 
 from fusion.online import OnlineLidarFusion
 
-from .state import downsample_stride, encode_f32
+from .state import downsample_stride, encode_f32, encode_u8
 
 logger = logging.getLogger(__name__)
 _STOP = object()
@@ -44,6 +46,10 @@ class FusionWorker:
     def submit(self, scan: dict, acq: dict) -> None:
         self.q.put(('scan', scan, acq))
 
+    def submit_frame(self, frame: dict, acq: dict) -> None:
+        """Instrument RGB frame of the current acquisition (entry with sim_t and recorded camera, JPEG bytes)."""
+        self.q.put(('frame', frame, acq))
+
     def backlog(self) -> int:
         return self.q.qsize()
 
@@ -56,9 +62,12 @@ class FusionWorker:
             try:
                 if kind == 'meta':
                     self.acq, self.processed = acq, 0
-                    self.fusion = None
+                    self._close_fusion()
                     if data.get('pass_id') and data.get('devices'):
                         self.fusion = OnlineLidarFusion(data, self.lidar_cfg, self.fusion_cfg, self.portal_cfg, self.background)
+                elif kind == 'frame':
+                    if self.fusion is not None and acq == self.acq and hasattr(self.fusion, 'add_frame'):
+                        self.fusion.add_frame(data['entry']['stream'], data['entry'], jpeg=data.get('jpeg'))
                 elif self.fusion is not None and acq == self.acq:
                     self._process(data, acq)
             except Exception:  # noqa: BLE001 - keep serving; the error is visible in the gateway log and health
@@ -72,7 +81,10 @@ class FusionWorker:
         cloud = None
         bbox = r.get('bbox_portal')
         if self.processed % self.cloud_every == 0:
-            c = self.fusion.cart_cloud()
+            if hasattr(self.fusion, 'coloured_cart_cloud'):
+                c, colour = self.fusion.coloured_cart_cloud()
+            else:
+                c, colour = self.fusion.cart_cloud(), None
             dims = self.fusion.cart_dimensions(c) if hasattr(self.fusion, 'cart_dimensions') else None
             if hasattr(self.fusion, 'cart_bbox_portal'):
                 bbox = self.fusion.cart_bbox_portal(t=r['t_end'], v_scan=r['v_scan'])
@@ -83,6 +95,11 @@ class FusionWorker:
                          source_b64=encode_f32(sel[:, 3]) if len(sel) else '',
                          sources=list(self.fusion._source_index), dimensions=dims,
                          displacement=r.get('displacement'), t_end=r['t_end'])
+            if colour is not None:                        # relay fusion's per-voxel colour; nothing computed here
+                cloud.update(rgb_b64=encode_u8(colour['rgb'][::k]) if len(sel) else '',
+                             coloured_b64=encode_u8(colour['coloured'][::k]) if len(sel) else '',
+                             range_b64=encode_f32(colour['range_m'][::k]) if len(sel) else '',
+                             colour=colour['summary'])
         removed_bg = None
         want_bg = True if self._want_removed_bg is None else bool(self._want_removed_bg())
         if want_bg and self.background is not None and hasattr(self.fusion, 'last_removed_background'):
@@ -103,7 +120,7 @@ class FusionWorker:
                       foreground=r['foreground'], v_scan=r['v_scan'], v_est=r['v_est'],
                       displacement=r.get('displacement'), track_displacement=r.get('track_displacement'),
                       track_t=r.get('track_t'), bbox_portal=bbox, alerts=[], removed_bg=removed_bg,
-                      accumulated=r['accumulated'],
+                      accumulated=r['accumulated'], colour=r.get('colour'),
                       proc_ms=(r['proc_s'] + extra_s) * 1e3, latency_ms=latency_ms, budget_ms=self.budget_s * 1e3,
                       processed=self.processed, backlog=self.backlog(), background=self.background is not None)
         self.on_result(result, cloud, acq)
@@ -111,3 +128,10 @@ class FusionWorker:
     def close(self):
         self.q.put(_STOP)
         self.thread.join(5.0)
+        self._close_fusion()
+
+    def _close_fusion(self) -> None:
+        fusion, self.fusion = self.fusion, None
+        close = getattr(fusion, 'close', None)
+        if close is not None:
+            close()

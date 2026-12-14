@@ -187,6 +187,7 @@ def build_client_config(app_cfg, *, source_kind: str, bg_pass: str | None, repla
             thermal=col.thermal,
             acoustic=col.acoustic,
             removed_bg=col.removed_bg,
+            uncoloured=col.uncoloured,
             alerts=col.alerts,
             presentation=col.presentation,
             coverage=col.coverage,

@@ -284,6 +284,33 @@ def project_point(point_xyz, camera_calib: dict, *, min_depth_m: float = 0.05) -
     return float(intr['cx'] + intr['fx'] * xd), float(intr['cy'] + intr['fy'] * yd), float(depth)
 
 
+def project_points(points_xyz, camera_calib: dict, *, min_depth_m: float = 0.05) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Vectorised project_point: portal-frame (N, 3) points -> (u, v, depth, valid) arrays.
+
+    Same arithmetic as project_point (ideal pinhole when the distortion is zero, OpenCV Brown-Conrady otherwise);
+    valid is False for points closer than min_depth_m along the optical axis (u, v are NaN there).
+    """
+    p = np.asarray(points_xyz, np.float64).reshape(-1, 3)
+    intr, pose = camera_calib['intrinsics'], camera_calib['pose']
+    rel = p - np.asarray(pose['eye'], np.float64)
+    depth = rel @ np.asarray(pose['forward'], np.float64)
+    x_cam = rel @ np.asarray(pose['right'], np.float64)
+    y_cam = rel @ np.asarray(pose['up'], np.float64)
+    valid = depth >= min_depth_m
+    safe = np.where(valid, depth, 1.0)
+    x, y = x_cam / safe, -y_cam / safe                       # normalized, OpenCV y down
+    distortion = intr.get('distortion')
+    if not distortion_is_zero(distortion):
+        k1, k2, p1, p2, k3 = (float(distortion[k]) for k in DISTORTION_KEYS)
+        r2 = x * x + y * y
+        radial = 1.0 + r2 * (k1 + r2 * (k2 + r2 * k3))
+        x, y = (x * radial + 2.0 * p1 * x * y + p2 * (r2 + 2.0 * x * x),
+                y * radial + p1 * (r2 + 2.0 * y * y) + 2.0 * p2 * x * y)
+    u = np.where(valid, intr['cx'] + intr['fx'] * x, np.nan)
+    v = np.where(valid, intr['cy'] + intr['fy'] * y, np.nan)
+    return u, v, depth, valid
+
+
 def sensor_parameters(sensors: dict, instance: dict) -> dict:
     """Resolve a configured instrument's shared type settings and side RGB optics/mount.
 

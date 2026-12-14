@@ -3,7 +3,10 @@
   live:    python tools/run_fusion.py --live --background runs/pass_0002      (start before sim/capture.py --live)
   replay:  python tools/run_fusion.py --replay runs/pass_0003 --rate 1.0 --background runs/pass_0002
            --rate: 1.0 = deliver scans at simulation pace (real-time test), 0 = as fast as possible
-Writes <output root>/<pass_id>/fusion_online_<live|replay>/results.json and cart_cloud.npy.
+           RGB frames of the replayed pass are fed in acquisition order for RGB colouring (--no-rgb disables;
+           --rgb-lossless samples the recorded PNG instead of the display JPEG the gateway uses).
+Writes <output root>/<pass_id>/fusion_online_<live|replay>/results.json, cart_cloud.npy and, with RGB colouring,
+cart_cloud_rgb.npz (rows, rgb, count, coloured, range_m).
 """
 from __future__ import annotations
 
@@ -27,6 +30,27 @@ from fusion.online import OnlineLidarFusion  # noqa: E402
 logger = logging.getLogger(__name__)
 
 
+def iter_scans_and_frames(run: Run, rate: float | None, *, lossless: bool):
+    """Scans (by t_end) and RGB frames (by sim_t) of a recorded pass in acquisition order, like the gateway replay."""
+    items = sorted([(e['t_end'], 1, s, e) for s in run.lidar_streams for e in run.scans(s)]
+                   + [(e['sim_t'], 0, s, e) for s in run.rgb_streams for e in run.frames(s)], key=lambda i: i[:3])
+    wall0, t0 = time.time(), items[0][0] if items else 0.0
+    for t, is_scan, stream, entry in items:
+        if rate:
+            delay = wall0 + (t - t0) / rate - time.time()
+            if delay > 0:
+                time.sleep(delay)
+        now = time.time()
+        if is_scan:
+            yield dict(stream=stream, entry=entry, points=run.load_scan(stream, entry), received_wall=now,
+                       published_wall=now if not rate else wall0 + (t - t0) / rate)
+        elif lossless:
+            yield dict(kind='frame', stream=stream, entry=entry, rgb=run.load_rgb(stream, entry))
+        else:
+            yield dict(kind='frame', stream=stream, entry=dict(entry, camera=run.manifest['calibration'][stream]),
+                       jpeg=run.frame_jpeg(stream, entry))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     src = ap.add_mutually_exclusive_group(required=True)
@@ -35,6 +59,8 @@ def main():
     ap.add_argument('--rate', type=float, default=1.0)
     ap.add_argument('--background', help='empty-track pass for static background removal')
     ap.add_argument('--quiet', action='store_true')
+    ap.add_argument('--no-rgb', action='store_true', help='replay: do not feed RGB frames (no colouring)')
+    ap.add_argument('--rgb-lossless', action='store_true', help='replay: sample colour from the PNG, not the display JPEG')
     ap.add_argument('--connect-timeout', type=float, help='live: seconds to wait for sim/capture.py --live')
     ap.add_argument('--output-root', help='override runtime.output_root')
     ap.add_argument('--use-current-lidar-config', action='store_true', help='override recorded LiDAR hardware with the resolved sensors config')
@@ -60,14 +86,22 @@ def main():
         manifest, scans, mode = source.manifest, source.iter_scans(), 'live'
     else:
         run = Run(resources.run_input(a.replay))
-        manifest, scans, mode = run.manifest, run.iter_scans(rate=a.rate or None), f'replay_x{a.rate:g}'
+        manifest, mode = run.manifest, f'replay_x{a.rate:g}'
+        scans = (run.iter_scans(rate=a.rate or None) if a.no_rgb or not run.rgb_streams
+                 else iter_scans_and_frames(run, a.rate or None, lossless=a.rgb_lossless))
     log = logging.LoggerAdapter(logger, {'run_id': manifest['pass_id']})
     if a.live:
         log.info('Connected to %s:%s', live.host, live.port)
     fusion = OnlineLidarFusion(manifest, lidar_cfg, fusion_config['fusion'], fusion_config['portal'], bg,
                                override_lidar=a.use_current_lidar_config)
     wall0 = time.perf_counter()
+    frame_s = []
     for scan in scans:
+        if scan.get('kind') == 'frame':
+            f0 = time.perf_counter()
+            fusion.add_frame(scan['stream'], scan['entry'], jpeg=scan.get('jpeg'), rgb=scan.get('rgb'))
+            frame_s.append(time.perf_counter() - f0)
+            continue
         r = fusion.process(scan)
         if not a.quiet:
             v = '   -  ' if r['v_est'] is None else f"{r['v_est']:+.3f}"
@@ -91,11 +125,23 @@ def main():
                    latency_ms_p50=round(float(np.median(lat)) * 1e3, 1), latency_ms_p95=round(float(np.percentile(lat, 95)) * 1e3, 1),
                    v_est_final=fusion.v_est, accumulated_points=len(fusion.acc_keys),
                    lidar_devices=lidar_provenance(fusion.devices), lidar_config_override=a.use_current_lidar_config)
+    rows, colour = fusion.coloured_cart_cloud()
+    fusion.close()
+    if colour is not None:
+        cs = np.array([r['colour']['colour_s'] for r in res if r.get('colour')])
+        summary['rgb_colour'] = dict(colour['summary'], frames_fed=len(frame_s),
+                                     colour_ms_p50=round(float(np.median(cs)) * 1e3, 2) if len(cs) else None,
+                                     colour_ms_p95=round(float(np.percentile(cs, 95)) * 1e3, 2) if len(cs) else None,
+                                     colour_ms_max=round(float(cs.max()) * 1e3, 2) if len(cs) else None,
+                                     source='png' if a.rgb_lossless else 'display_jpeg')
     out = resources.result_dir(manifest['pass_id'], f'fusion_online_{mode}')
     out.mkdir(parents=True, exist_ok=True)
     resources.writable(out / 'results.json').write_text(
         json.dumps(dict(summary=summary, scans=res, resolved_config=fusion_config), indent=1), encoding='utf-8')
     np.save(resources.writable(out / 'cart_cloud.npy'), fusion.cart_cloud())
+    if colour is not None:
+        np.savez(resources.writable(out / 'cart_cloud_rgb.npz'), rows=rows, rgb=colour['rgb'], count=colour['count'],
+                 coloured=colour['coloured'], range_m=colour['range_m'])
     log.info('Fusion summary %s', json.dumps(summary))
 
 

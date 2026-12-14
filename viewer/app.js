@@ -376,7 +376,10 @@ function getDecodedCloud(c) {
   if (!c || !c.xyz_b64) return null;
   const key = `${c.t_end}:${c.shown}`;
   if (S.decodedCloud && S.decodedCloud.key === key) return S.decodedCloud;
-  S.decodedCloud = { key, xyz: b64ToF32(c.xyz_b64), src: b64ToF32(c.source_b64) };
+  // rgb / coloured / range are fusion/ outputs relayed by the gateway; the viewer only maps them to pixels.
+  S.decodedCloud = { key, xyz: b64ToF32(c.xyz_b64), src: b64ToF32(c.source_b64),
+                     rgb: c.rgb_b64 ? b64ToU8(c.rgb_b64) : null, coloured: c.coloured_b64 ? b64ToU8(c.coloured_b64) : null,
+                     range: c.range_b64 ? b64ToF32(c.range_b64) : null };
   return S.decodedCloud;
 }
 
@@ -572,6 +575,26 @@ function renderLayerPanel() {
   const chipScan = $('chip-lidar_scan');
   chipScan.className = 'status-chip ' + (hasScans ? 'ok' : 'empty');
   chipScan.textContent = hasScans ? 'OK' : (st === 'idle' ? '空闲' : '无数据');
+
+  // Fused cloud colour mode + legend (coverage reported by fusion/, never computed here)
+  const acm = L.lidar_accum.colorMode;
+  document.querySelectorAll('#accum-color-mode button').forEach(b => {
+    b.classList.toggle('active', b.dataset.amode === acm);
+    b.disabled = dispMissing;
+  });
+  const ci = FusionLogic.fusedCloudColourInfo(S.cloud);
+  const legEl = $('accum-colour-legend');
+  if (legEl) {
+    const neutral = disp ? disp.colors.uncoloured : '';
+    const sw = `<span class="swatch circle" style="background:${neutral};"></span>`;
+    let txt;
+    if (acm !== 'rgb') txt = acm === 'device' ? '按首个观测 LiDAR 着色' : '按融合报告的观测距离着色（range_color_m 色带）';
+    else if (ci.state === 'ok') txt = `RGB 着色 ${(100 * ci.coverage).toFixed(1)}% · ${ci.coloured.toLocaleString()} / ${ci.voxels.toLocaleString()} 体素<br>${sw}未着色 ${ci.uncoloured.toLocaleString()}（无相机可见，不插值）· 规则 ${ci.selection}`;
+    else if (ci.state === 'no_rgb') txt = `${sw}本采集无 RGB 相机数据 · 全部未着色`;
+    else if (ci.state === 'no_colour') txt = `${sw}融合未输出颜色（RGB 着色关闭）· 全部未着色`;
+    else txt = '等待融合点云';
+    legEl.innerHTML = txt;
+  }
 
   const vox = (S.fusion && S.fusion.accumulated) || (S.cloud && S.cloud.points) || 0;
   const chipAccum = $('chip-lidar_accum');
@@ -867,12 +890,18 @@ function renderStage() {
       const dec = getDecodedCloud(S.cloud);
       if (dec) {
         ctx.save();
-        ctx.globalAlpha = L.lidar_accum.opacity * 0.85;
-        ctx.fillStyle = disp.colors.fusion_accum;
+        ctx.globalAlpha = L.lidar_accum.opacity;
+        const fills = fusedPointFills(dec, S.cloud, L.lidar_accum.colorMode, disp);
         const pts = dec.xyz;
-        for (let i = 0; i < pts.length; i += 3) {
-          const q = project(pts[i] + dx, pts[i + 1], pts[i + 2]);
-          if (q) ctx.fillRect(q[0] - 1.1, q[1] - 1.1, 2.2, 2.2);
+        // Uncoloured voxels first, coloured on top, so measured colour is never hidden by the neutral style.
+        for (const pass of [0, 1]) {
+          for (let i = 0, n = pts.length / 3; i < n; i++) {
+            if ((fills.isColoured(i) ? 1 : 0) !== pass) continue;
+            const q = project(pts[3 * i] + dx, pts[3 * i + 1], pts[3 * i + 2]);
+            if (!q) continue;
+            ctx.fillStyle = fills.fill(i);
+            ctx.fillRect(q[0] - 1.3, q[1] - 1.3, 2.6, 2.6);
+          }
         }
         ctx.restore();
       }
@@ -1416,6 +1445,23 @@ function drawFusionBBox(ctx, project, bbox, opacity, color, fillAlpha) {
 }
 
 // ---------------------------------------------------------------- PiP 3D Cart-Frame Point Cloud
+// Fill style per fused voxel for the selected colour mode. Colours, the observed flag and ranges come from fusion/.
+function fusedPointFills(dec, cloud, mode, disp) {
+  const neutral = disp.colors.uncoloured;
+  if (mode === 'device') {
+    const hex = (cloud.sources || []).map(s => hexForLidar(s));
+    return { isColoured: () => true, fill: i => hex[dec.src[i]] || neutral };
+  }
+  if (mode === 'range') {
+    const rng = disp.range_color_m;
+    return { isColoured: i => Boolean(dec.range && Number.isFinite(dec.range[i])),
+             fill: i => (dec.range && Number.isFinite(dec.range[i])) ? Projection.colorByRange(dec.range[i], rng[0], rng[1]) : neutral };
+  }
+  if (!dec.rgb || !dec.coloured) return { isColoured: () => false, fill: () => neutral };
+  return { isColoured: i => dec.coloured[i] === 1,
+           fill: i => dec.coloured[i] === 1 ? `rgb(${dec.rgb[3 * i]},${dec.rgb[3 * i + 1]},${dec.rgb[3 * i + 2]})` : neutral };
+}
+
 function renderPiP() {
   if (S.page !== 'overview' || !FusionLogic.shouldShowPiP(S.viewMode)) return;
   pipPc.layers.clear();
@@ -1426,9 +1472,11 @@ function renderPiP() {
     emptyEl.hidden = true;
     const dec = getDecodedCloud(c);
     const cols = new Uint8Array(dec.src.length * 3);
+    const useRgb = S.layers.lidar_accum.colorMode === 'rgb' && dec.rgb && dec.coloured;
+    const neutralRgb = Projection.hexToRgb(disp.colors.uncoloured);
     for (let i = 0; i < dec.src.length; i++) {
-      const stream = c.sources[dec.src[i]] || '';
-      cols.set(rgbForLidar(stream), 3 * i);
+      if (useRgb) cols.set(dec.coloured[i] === 1 ? dec.rgb.subarray(3 * i, 3 * i + 3) : neutralRgb, 3 * i);
+      else cols.set(rgbForLidar(c.sources[dec.src[i]] || ''), 3 * i);
     }
     // Recenter cart cloud around its X center for clear framing in PiP
     const dims = c.dimensions;
@@ -1734,6 +1782,9 @@ if (scanBudgetEl) {
     postDisplayOptions({ max_points_per_scan: v });
   });
 }
+document.querySelectorAll('#accum-color-mode button').forEach(b => {
+  b.addEventListener('click', () => { FusionLogic.setFusedColorMode(S.layers, b.dataset.amode); renderLayerPanel(); renderStage(); renderPiP(); });
+});
 document.querySelectorAll('#lidar-color-mode button').forEach(b => {
   b.addEventListener('click', () => { FusionLogic.setLidarColorMode(S.layers, b.dataset.cmode); renderLayerPanel(); renderStage(); });
 });

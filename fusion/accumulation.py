@@ -13,12 +13,17 @@ class CartAccumulator:
         self.keys: set[int] = set()
         self.model_keys = np.zeros(0, np.int64)
         self._voxels: dict[int, tuple[tuple, int]] = {}
+        self._new_xyz: list[np.ndarray] = []           # first cart-frame point of each new voxel, in insertion order
+        self._xyz_cache = np.zeros((0, 3))
+        self._new_src: list[np.ndarray] = []
+        self._src_cache = np.zeros(0)
 
     def add(self, xyz: np.ndarray, displacement: np.ndarray, source: int) -> int:
         cart = xyz.copy()
         cart[:, 0] -= displacement
         keys, first = np.unique(voxel_keys(cart, self.voxel_m), return_index=True)
         new = 0
+        new_rows = []
         for key, i in zip(keys.tolist(), first.tolist()):
             if key in self._voxels:
                 row, count = self._voxels[key]
@@ -26,10 +31,34 @@ class CartAccumulator:
             else:
                 self.keys.add(key)
                 self._voxels[key] = ((*cart[i], source), 1)
+                new_rows.append(i)
                 new += 1
         if new:
             self.model_keys = np.union1d(self.model_keys, keys)
+            self._new_xyz.append(cart[new_rows, :3])
+            self._new_src.append(np.full(len(new_rows), float(source)))
         return new
+
+    def positions(self) -> np.ndarray:
+        """Cart-frame position (first point) of every accumulated voxel regardless of observation count, (N, 3)."""
+        if self._new_xyz:
+            self._xyz_cache = np.concatenate([self._xyz_cache] + self._new_xyz)
+            self._src_cache = np.concatenate([self._src_cache] + self._new_src)
+            self._new_xyz, self._new_src = [], []
+        return self._xyz_cache
+
+    def cloud_keys(self, min_observations: int | None = None) -> tuple[np.ndarray, np.ndarray]:
+        """cloud() rows plus their voxel keys in the same order (for per-voxel attributes such as colour)."""
+        minimum = self.min_observations if min_observations is None else min_observations
+        n = len(self._voxels)
+        counts = np.fromiter((c for _, c in self._voxels.values()), np.int64, n)
+        keep = counts >= minimum
+        if not keep.any():
+            return np.zeros((0, 4)), np.zeros(0, np.int64)
+        keys = np.fromiter(self._voxels.keys(), np.int64, n)[keep]
+        xyz = self.positions()                         # insertion order == dict order (rows appended as inserted)
+        rows = np.column_stack([xyz, self._src_cache])[keep]
+        return rows, keys
 
     def cloud(self, min_observations: int | None = None) -> np.ndarray:
         """Return the first point per voxel, keeping voxels seen in enough distinct scans."""

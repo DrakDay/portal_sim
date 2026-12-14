@@ -9,6 +9,9 @@
 const FusionLogic = (() => {
   const VIEW_MODES = ['sim', 'fusion'];
   const LIDAR_COLOR_MODES = ['device', 'range', 'intensity'];
+  // Fused cart cloud colour modes (display-only): 'rgb' = colour computed by fusion/ from the RGB cameras (uncoloured
+  // voxels drawn in the neutral configured colour), 'device' = first-observing LiDAR, 'range' = fusion-reported range.
+  const FUSED_COLOR_MODES = ['rgb', 'device', 'range'];
   const PLANNED_KINDS = new Set(['thermal', 'acoustic']);
 
   // Two-mode state machine: only 'sim' and 'fusion' are valid modes (RGB cameras are Fusion-view layers, never modes).
@@ -104,7 +107,7 @@ const FusionLogic = (() => {
       missing.push('display.colors');
     } else {
       if (!Array.isArray(col.lidar_palette) || col.lidar_palette.length === 0) missing.push('display.colors.lidar_palette');
-      for (const k of ['fusion_accum', 'fusion_bbox', 'rgb', 'thermal', 'acoustic', 'removed_bg', 'alerts', 'presentation', 'coverage', 'ref_grid']) {
+      for (const k of ['fusion_accum', 'fusion_bbox', 'rgb', 'thermal', 'acoustic', 'removed_bg', 'uncoloured', 'alerts', 'presentation', 'coverage', 'ref_grid']) {
         if (typeof col[k] !== 'string' || !col[k]) missing.push(`display.colors.${k}`);
       }
     }
@@ -234,8 +237,10 @@ const FusionLogic = (() => {
   // Layer state management (display-only; never changes fusion inputs).
   function createLayerState() {
     return {
-      lidar_scan:  { on: true,  opacity: 0.88, colorMode: 'device', hiddenStreams: {} },
-      lidar_accum: { on: true,  opacity: 0.65 },
+      // User decision 2026-12-14: the Fusion view opens on the coloured fused cart cloud; the current scan overlay
+      // and the RGB frustum textures stay available but start OFF.
+      lidar_scan:  { on: false, opacity: 0.88, colorMode: 'device', hiddenStreams: {} },
+      lidar_accum: { on: true,  opacity: 0.90, colorMode: 'rgb' },
       fusion_bbox: { on: true,  opacity: 1.00 },
       alerts:      { on: true,  opacity: 1.00 },
       sensor_fov:  { on: true,  opacity: 0.50 },
@@ -267,6 +272,22 @@ const FusionLogic = (() => {
     return layers;
   }
 
+  function setFusedColorMode(layers, mode) {
+    if (!FUSED_COLOR_MODES.includes(mode)) return layers;
+    layers.lidar_accum.colorMode = mode;
+    return layers;
+  }
+
+  // Display summary of a fused-cloud payload: colour availability and the fusion-reported coverage (no computation).
+  function fusedCloudColourInfo(cloud) {
+    const c = cloud && cloud.colour;
+    if (!cloud || !cloud.points) return { state: 'empty', coverage: null, coloured: 0, uncoloured: 0, voxels: 0, cameras: [] };
+    if (!c || !cloud.rgb_b64) return { state: 'no_colour', coverage: null, coloured: 0, uncoloured: cloud.points, voxels: cloud.points, cameras: [] };
+    if (!c.cameras || c.cameras.length === 0) return { state: 'no_rgb', coverage: 0, coloured: 0, uncoloured: c.voxels, voxels: c.voxels, cameras: [] };
+    return { state: 'ok', coverage: c.coverage, coloured: c.coloured, uncoloured: c.voxels - c.coloured, voxels: c.voxels,
+             cameras: c.cameras, selection: c.selection };
+  }
+
   // Per-camera RGB frustum layers (Fusion view only; discovered from instrument config).
   function syncRgbLayers(layers, rgbIds, defaultOpacity = 0.85) {
     if (!layers.rgb_cameras) layers.rgb_cameras = {};
@@ -277,7 +298,7 @@ const FusionLogic = (() => {
     }
     for (const id of rgbIds || []) {
       if (!layers.rgb_cameras[id]) {
-        layers.rgb_cameras[id] = { on: true, opacity: defOp };
+        layers.rgb_cameras[id] = { on: false, opacity: defOp };     // texture layers available, default OFF
       }
     }
     return layers.rgb_cameras;
@@ -337,9 +358,9 @@ const FusionLogic = (() => {
   }
 
   return {
-    VIEW_MODES, LIDAR_COLOR_MODES, resolveViewMode, validateDisplayConfig, shouldShowPiP,
+    VIEW_MODES, LIDAR_COLOR_MODES, FUSED_COLOR_MODES, resolveViewMode, validateDisplayConfig, shouldShowPiP,
     hasPlannedData, isPlannedGroupCollapsed, nearestScanAlignment, computeTimeAlignment,
-    createLayerState, setLayerEnabled, setLayerOpacity, setLidarColorMode,
+    createLayerState, setLayerEnabled, setLayerOpacity, setLidarColorMode, setFusedColorMode, fusedCloudColourInfo,
     syncRgbLayers, setRgbLayerEnabled, setRgbLayerOpacity, evaluateRgbLayerStatus,
   };
 })();

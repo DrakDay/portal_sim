@@ -924,7 +924,7 @@ console.log(JSON.stringify({ rgbLayers: layers.rgb_cameras, ok, missingNoFrame, 
 """
         r = run_node(script, str(ROOT / 'viewer' / 'fusion_logic.js'))
         self.assertEqual(set(r['rgbLayers'].keys()), {'rgb_top', 'rgb_left'})
-        self.assertEqual(r['rgbLayers']['rgb_top'], dict(on=True, opacity=0.0))
+        self.assertEqual(r['rgbLayers']['rgb_top'], dict(on=False, opacity=0.0))   # frustum textures default OFF (2026-12-14)
         self.assertEqual(r['rgbLayers']['rgb_left'], dict(on=False, opacity=0.85))
         self.assertEqual((r['ok']['state'], r['ok']['hasFrame'], r['ok']['seq']), ('ok', True, 12))
         self.assertEqual((r['missingNoFrame']['state'], r['missingNoFrame']['hasFrame'], r['missingNoFrame']['hasCalibration']), ('missing', False, True))

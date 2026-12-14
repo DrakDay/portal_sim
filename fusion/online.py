@@ -15,6 +15,7 @@ from .accumulation import CartAccumulator, cart_bbox_portal, cloud_dimensions
 from .background import Background
 from .motion import MotionEstimator
 from .preprocessing import ScanPreprocessor
+from .rgb_colour import RgbColouriser
 
 
 class OnlineLidarFusion:
@@ -30,6 +31,9 @@ class OnlineLidarFusion:
                                        self._preprocessor.z_range,
                                        {s: d.values['rotation_hz'] for s, d in self.devices.items()})
         self._accumulator = CartAccumulator(c['accumulate_voxel_m'], c['min_observations'])
+        rc = fusion_cfg.get('rgb_colour') or {}
+        self._colour = (RgbColouriser(manifest, rc, c['accumulate_voxel_m'], {s: T[:3, 3] for s, T in transforms.items()})
+                        if rc.get('enabled') else None)
         self._extent_percentiles = tuple(c['extent_percentiles'])
         self._expected_streams = max(1, len(profiles))
         self._win_t_end: float | None = None
@@ -93,6 +97,19 @@ class OnlineLidarFusion:
             self.cart_dimensions()
         return cart_bbox_portal(self._last_dims, self._window_displacement, v_est=self.v_est, v_scan=v_scan, t=t)
 
+    @property
+    def rgb_cameras(self) -> list[str]:
+        return [] if self._colour is None else list(self._colour.cameras)
+
+    def add_frame(self, stream: str, entry: dict, *, jpeg: bytes | None = None, rgb: np.ndarray | None = None) -> bool:
+        """Buffer one RGB instrument frame (current acquisition) for colouring later scans. False if not used."""
+        return False if self._colour is None else self._colour.add_frame(stream, entry, jpeg=jpeg, rgb=rgb)
+
+    def close(self) -> None:
+        """Release the RGB decode workers of this acquisition."""
+        if self._colour is not None:
+            self._colour.close()
+
     def process(self, scan: dict) -> dict:
         t0 = time.perf_counter()
         stream, points = scan['stream'], scan['points']
@@ -100,8 +117,12 @@ class OnlineLidarFusion:
         foreground, times, profile_points = self._preprocessor.process(stream, points)
         v_scan, displacement = self._motion.estimate(stream, foreground, times, self._accumulator.model_keys)
         new_points = 0
+        colour = None
         if displacement is not None:
             new_points = self._accumulator.add(foreground, displacement, self._source_index[stream])
+            if self._colour is not None and len(foreground):
+                colour = self._colour.colour_scan(stream, foreground, times, displacement, float(self.v_est),
+                                                  self._accumulator.positions())
         proc = time.perf_counter() - t0
         track = self._motion.track
         win_disp = self._update_window_displacement(stream, t_end, track, self.v_est,
@@ -116,7 +137,8 @@ class OnlineLidarFusion:
                       track_t=None if track is None else float(track[0]),
                       bbox_portal=bbox,
                       accumulated=len(self.acc_keys),
-                      new_accumulated=new_points, proc_s=proc, latency_s=time.time() - scan['published_wall'])
+                      new_accumulated=new_points, proc_s=proc,
+                      colour=colour, latency_s=time.time() - scan['published_wall'])
         self.results.append(result)
         return result
 
@@ -127,3 +149,9 @@ class OnlineLidarFusion:
     def cart_cloud(self, min_observations: int | None = None) -> np.ndarray:
         """Return the accumulated cart-frame cloud as (x, y, z, source index) rows."""
         return self._accumulator.cloud(min_observations)
+
+    def coloured_cart_cloud(self, min_observations: int | None = None) -> tuple[np.ndarray, dict | None]:
+        """cart_cloud() rows plus per-voxel colour (rgb uint8, count, coloured flag, observation range) and a summary
+        with the colour coverage of the fused voxels. Colour is None when RGB colouring is disabled."""
+        rows, keys = self._accumulator.cloud_keys(min_observations)
+        return rows, (None if self._colour is None else self._colour.cloud_colours(keys))

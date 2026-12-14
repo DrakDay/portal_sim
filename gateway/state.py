@@ -23,6 +23,10 @@ def encode_f32(array: np.ndarray) -> str:
     return base64.b64encode(np.ascontiguousarray(array, dtype='<f4').tobytes()).decode()
 
 
+def encode_u8(array: np.ndarray) -> str:
+    return base64.b64encode(np.ascontiguousarray(array, dtype=np.uint8).tobytes()).decode()
+
+
 def downsample_stride(n: int, max_points: int) -> int:
     return max(1, -(-n // max_points))
 
