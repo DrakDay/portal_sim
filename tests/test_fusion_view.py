@@ -188,6 +188,8 @@ class FusionOverlayDataTests(unittest.TestCase):
         self.assertEqual(cc['display']['rgb_frustum']['side_plane_depth_m'], CFG.viewer.display.rgb_frustum.side_plane_depth_m)
         self.assertEqual(cc['display']['rgb_frustum']['default_opacity'], CFG.viewer.display.rgb_frustum.default_opacity)
         self.assertEqual(cc['display']['rgb_frustum']['grid_subdivisions'], CFG.viewer.display.rgb_frustum.grid_subdivisions)
+        self.assertEqual(cc['display']['overlays'], dict(
+            lidar_fov=False, rgb_frustum_outlines=False, coverage=False, sensor_markers=True))
         rgb_insts = [i for i in cc['instruments'] if i['type'] == 'rgb']
         self.assertGreater(len(rgb_insts), 0)
         for ri in rgb_insts:
@@ -211,6 +213,16 @@ class FusionOverlayDataTests(unittest.TestCase):
             load_config(environ={}, overrides={'viewer': {'display': {'rgb_frustum': {'default_opacity': 1.5}}}})
         with self.assertRaisesRegex(ConfigError, 'grid_subdivisions'):
             load_config(environ={}, overrides={'viewer': {'display': {'rgb_frustum': {'grid_subdivisions': 0}}}})
+        with self.assertRaisesRegex(ConfigError, 'lidar_fov'):
+            load_config(environ={}, overrides={'viewer': {'display': {'overlays': {'lidar_fov': 'yes'}}}})
+        with self.assertRaisesRegex(ConfigError, 'unknown key'):
+            load_config(environ={}, overrides={'viewer': {'display': {'overlays': {'unknown_toggle': True}}}})
+        ov_cfg = load_config(environ={}, overrides={'viewer': {'display': {'overlays': {
+            'lidar_fov': True, 'rgb_frustum_outlines': True, 'coverage': True, 'sensor_markers': False,
+        }}}})
+        cc_ov = build_client_config(ov_cfg, source_kind='live', bg_pass=None, replay_pass=None)
+        self.assertEqual(cc_ov['display']['overlays'], dict(
+            lidar_fov=True, rgb_frustum_outlines=True, coverage=True, sensor_markers=False))
 
     def test_fusion_worker_removed_bg_exception_still_emits_result(self):
         from gateway.fusion_worker import FusionWorker
@@ -945,8 +957,12 @@ const partial = JSON.parse(JSON.stringify(validCfg));
 delete partial.display.intensity_color_range;
 delete partial.display.sensor_fov;
 delete partial.display.rgb_frustum;
+delete partial.display.overlays;
 const partialRes = L.validateDisplayConfig(partial);
-console.log(JSON.stringify({ okRes: okRes.ok, noDisp, partialRes }));
+const badOv = JSON.parse(JSON.stringify(validCfg));
+badOv.display.overlays.lidar_fov = 'off';
+const badOvRes = L.validateDisplayConfig(badOv);
+console.log(JSON.stringify({ okRes: okRes.ok, noDisp, partialRes, badOvRes }));
 """
         r = run_node(script, str(ROOT / 'viewer' / 'fusion_logic.js'), json.dumps(cc))
         self.assertTrue(r['okRes'])
@@ -957,6 +973,9 @@ console.log(JSON.stringify({ okRes: okRes.ok, noDisp, partialRes }));
         self.assertIn('display.intensity_color_range', r['partialRes']['missing'])
         self.assertIn('display.sensor_fov', r['partialRes']['missing'])
         self.assertIn('display.rgb_frustum', r['partialRes']['missing'])
+        self.assertIn('display.overlays', r['partialRes']['missing'])
+        self.assertFalse(r['badOvRes']['ok'])
+        self.assertIn('display.overlays.lidar_fov', r['badOvRes']['missing'])
 
     def test_layer_state_and_planned_group_collapse(self):
         script = r"""
@@ -996,6 +1015,71 @@ console.log(JSON.stringify({
         self.assertTrue(r['plannedCollapsedDefault'])
         self.assertFalse(r['plannedUserExpanded'])
         self.assertFalse(r['plannedAutoExpandedOnData'])
+
+    def test_wireframe_overlay_toggles_defaults_per_device_and_sim_vs_fusion(self):
+        from gateway.__main__ import build_client_config
+        cc = build_client_config(CFG, source_kind='live', bg_pass=None, replay_pass=None)
+        script = r"""
+const L = require(process.argv[1]);
+const cfgOverlays = JSON.parse(process.argv[2]);
+const defLayers = L.createLayerState();
+L.applyDisplayOverlayDefaults(defLayers, cfgOverlays);
+const defaults = {
+  lidar_fov: defLayers.lidar_fov.on,
+  rgb_frustum_outlines: defLayers.rgb_frustum_outlines.on,
+  coverage: defLayers.coverage.on,
+  sensor_markers: defLayers.sensor_markers.on,
+};
+// Config override flips all four defaults.
+const custom = L.createLayerState();
+L.applyDisplayOverlayDefaults(custom, { lidar_fov: true, rgb_frustum_outlines: true, coverage: true, sensor_markers: false });
+const flipped = {
+  lidar_fov: custom.lidar_fov.on,
+  rgb_frustum_outlines: custom.rgb_frustum_outlines.on,
+  coverage: custom.coverage.on,
+  sensor_markers: custom.sensor_markers.on,
+};
+// Per-device disable within a group only hides that device in that group.
+L.setLayerEnabled(defLayers, 'lidar_fov', true);
+L.setLayerDeviceEnabled(defLayers, 'lidar_fov', 'lidar_left', false);
+L.setLayerDeviceEnabled(defLayers, 'sensor_markers', 'rgb_top', false);
+const perDevice = {
+  lidarFovLeft: L.isLayerDeviceVisible(defLayers, 'lidar_fov', 'lidar_left'),
+  lidarFovRight: L.isLayerDeviceVisible(defLayers, 'lidar_fov', 'lidar_right'),
+  markerTop: L.isLayerDeviceVisible(defLayers, 'sensor_markers', 'rgb_top'),
+  markerLeft: L.isLayerDeviceVisible(defLayers, 'sensor_markers', 'lidar_left'),
+  coverageLeftOff: L.isLayerDeviceVisible(defLayers, 'coverage', 'lidar_left'),
+};
+// RGB frustum outlines vs RGB texture layers in Sim view and Fusion view.
+L.syncRgbLayers(defLayers, ['rgb_top', 'rgb_left'], 0.85);
+const rgbOffBoth = {
+  simTop: L.shouldDrawRgbFrustumOutline(defLayers, 'rgb_top', 'sim'),
+  fusionTop: L.shouldDrawRgbFrustumOutline(defLayers, 'rgb_top', 'fusion'),
+};
+L.setLayerEnabled(defLayers, 'rgb_frustum_outlines', true);
+L.setRgbLayerEnabled(defLayers, 'rgb_top', true);        // texture layer ON for rgb_top only
+L.setLayerDeviceEnabled(defLayers, 'rgb_frustum_outlines', 'rgb_left', false);
+const rgbMixed = {
+  simTopOutlineWithTexOn: L.shouldDrawRgbFrustumOutline(defLayers, 'rgb_top', 'sim'),
+  fusionTopOutlineWithTexOn: L.shouldDrawRgbFrustumOutline(defLayers, 'rgb_top', 'fusion'),
+  fusionLeftHidden: L.shouldDrawRgbFrustumOutline(defLayers, 'rgb_left', 'fusion'),
+  simLeftHidden: L.shouldDrawRgbFrustumOutline(defLayers, 'rgb_left', 'sim'),
+};
+L.setLayerDeviceEnabled(defLayers, 'rgb_frustum_outlines', 'rgb_left', true);
+const rgbLeftReenabled = {
+  fusionLeft: L.shouldDrawRgbFrustumOutline(defLayers, 'rgb_left', 'fusion'),
+  simLeft: L.shouldDrawRgbFrustumOutline(defLayers, 'rgb_left', 'sim'),
+};
+console.log(JSON.stringify({ defaults, flipped, perDevice, rgbOffBoth, rgbMixed, rgbLeftReenabled }));
+"""
+        r = run_node(script, str(ROOT / 'viewer' / 'fusion_logic.js'), json.dumps(cc['display']['overlays']))
+        self.assertEqual(r['defaults'], dict(lidar_fov=False, rgb_frustum_outlines=False, coverage=False, sensor_markers=True))
+        self.assertEqual(r['flipped'], dict(lidar_fov=True, rgb_frustum_outlines=True, coverage=True, sensor_markers=False))
+        self.assertEqual(r['perDevice'], dict(lidarFovLeft=False, lidarFovRight=True, markerTop=False, markerLeft=True, coverageLeftOff=False))
+        self.assertEqual(r['rgbOffBoth'], dict(simTop=False, fusionTop=False))
+        # When rgb_top texture layer is ON in Fusion view, standalone outline yields to texture layer; in Sim view it still follows rgb_frustum_outlines.
+        self.assertEqual(r['rgbMixed'], dict(simTopOutlineWithTexOn=True, fusionTopOutlineWithTexOn=False, fusionLeftHidden=False, simLeftHidden=False))
+        self.assertEqual(r['rgbLeftReenabled'], dict(fusionLeft=True, simLeft=True))
 
 
 if __name__ == '__main__':

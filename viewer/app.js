@@ -85,7 +85,9 @@ function applyPaletteTokens() {
   setBg('swatch-lidar_accum', c.fusion_accum);
   setCol('swatch-fusion_bbox', c.fusion_bbox);
   setBg('swatch-alerts', c.alerts);
-  setCol('swatch-sensor_fov', c.rgb);
+  setBg('swatch-sensor_markers', c.lidar_palette[0]);
+  setCol('swatch-lidar_fov', c.lidar_palette[0]);
+  setCol('swatch-rgb_frustum_outlines', c.rgb);
   setBg('swatch-removed_bg', c.removed_bg);
   setCol('swatch-coverage', c.coverage);
   setBg('leg-obs-dot', c.lidar_palette[0]);
@@ -390,7 +392,10 @@ function renderLayerPanel() {
   const dispCheck = displayConfigCheck();
   const disp = dispCheck.ok ? dispCheck.display : null;
   const dispMissing = S.cfg !== null && !dispCheck.ok;
-  const ACTIVE_LAYERS = ['lidar_scan', 'lidar_accum', 'fusion_bbox', 'alerts', 'sensor_fov', 'removed_bg', 'coverage'];
+  const ACTIVE_LAYERS = [
+    'lidar_scan', 'lidar_accum', 'fusion_bbox', 'alerts',
+    'sensor_markers', 'lidar_fov', 'rgb_frustum_outlines', 'coverage', 'removed_bg',
+  ];
   let onCount = 0;
   for (const k of ACTIVE_LAYERS) {
     const active = !dispMissing && L[k].on;
@@ -611,7 +616,47 @@ function renderLayerPanel() {
   $('chip-alerts').textContent = `${alerts.length} 条`;
   $('sub-alerts').textContent = alerts.length ? `${alerts.length} 条异常告警` : '0 条告警 · defects: [] (M4 接入)';
 
-  $('chip-sensor_fov').textContent = `${(S.cfg && S.cfg.instruments || []).length} 台`;
+  const allInsts = (S.cfg && S.cfg.instruments) || [];
+  const lidarInsts = allInsts.filter(i => i.type === 'lidar');
+  const syncOverlayDevices = (rowId, layerId, insts) => {
+    const row = $(rowId);
+    if (!row) return;
+    const ids = insts.map(i => i.id);
+    const sig = ids.join(',');
+    if (row.dataset.sig !== sig) {
+      row.dataset.sig = sig;
+      row.innerHTML = ids.map(id =>
+        `<label><input type="checkbox" data-ov-layer="${layerId}" data-ov-dev="${id}" ${L[layerId].hiddenDevices[id] ? '' : 'checked'}>` +
+        `<span class="swatch circle" style="background:${colorForDevice(id)};"></span>${id}</label>`
+      ).join('');
+      row.querySelectorAll('[data-ov-dev]').forEach(cb => {
+        cb.addEventListener('change', e => {
+          FusionLogic.setLayerDeviceEnabled(S.layers, e.target.dataset.ovLayer, e.target.dataset.ovDev, e.target.checked);
+          renderLayerPanel(); renderStage();
+        });
+      });
+    }
+    row.querySelectorAll('[data-ov-dev]').forEach(cb => {
+      cb.checked = !L[layerId].hiddenDevices[cb.dataset.ovDev];
+      cb.disabled = dispMissing || !L[layerId].on;
+    });
+  };
+  syncOverlayDevices('markers-device-row', 'sensor_markers', allInsts);
+  syncOverlayDevices('lidar-fov-device-row', 'lidar_fov', lidarInsts);
+  syncOverlayDevices('rgb-outline-device-row', 'rgb_frustum_outlines', rgbInsts);
+  syncOverlayDevices('coverage-device-row', 'coverage', lidarInsts);
+
+  const setOverlayChip = (chipId, layerId, insts) => {
+    const el = $(chipId);
+    if (!el) return;
+    const vis = insts.filter(i => FusionLogic.isLayerDeviceVisible(L, layerId, i.id)).length;
+    el.className = 'status-chip ' + (L[layerId].on && vis > 0 ? 'ok' : 'empty');
+    el.textContent = L[layerId].on ? `${vis}/${insts.length}` : 'OFF';
+  };
+  setOverlayChip('chip-sensor_markers', 'sensor_markers', allInsts);
+  setOverlayChip('chip-lidar_fov', 'lidar_fov', lidarInsts);
+  setOverlayChip('chip-rgb_frustum_outlines', 'rgb_frustum_outlines', rgbInsts);
+  setOverlayChip('chip-coverage', 'coverage', lidarInsts);
 
   const hasBg = Boolean(S.cfg && S.cfg.fusion && S.cfg.fusion.background_pass);
   $('sub-removed_bg').textContent = hasBg ? `基准 ${S.cfg.fusion.background_pass}` : '未配置空轨 pass';
@@ -619,8 +664,6 @@ function renderLayerPanel() {
   $('chip-removed_bg').textContent = !hasBg ? '无基准' : (L.removed_bg.on ? 'ON' : 'OFF');
 
   const pg = S.cfg && S.cfg.portal;
-  $('chip-coverage').className = 'status-chip ' + (L.coverage.on ? 'ok' : 'empty');
-  $('chip-coverage').textContent = L.coverage.on ? 'ON' : 'OFF';
   if (pg && pg.ground_z !== undefined) {
     $('leg-blind-txt').innerHTML = `<strong>垂直盲区</strong> FOV 盲锥 · 地面 z=${(+pg.ground_z).toFixed(3)} m`;
     $('leg-grid-txt').innerHTML = `<strong>参考网格</strong> 轨面高度 z=${(+pg.rail_top_z || 0).toFixed(2)} m（非观测地面）`;
@@ -868,12 +911,17 @@ function renderStage() {
       ctx.restore();
     }
 
-    // 2. Sensor FOV frusta (from config/sensors.yaml + scene_calibration.json or replay manifest)
-    if (L.sensor_fov.on) {
-      drawConfiguredSensorFOVs(ctx, project, L.sensor_fov.opacity, disp);
+    // 2. LiDAR FOV frusta wireframes (Sim & Fusion; default OFF via config/viewer.yaml)
+    if (L.lidar_fov.on) {
+      drawLidarFOVs(ctx, project, L.lidar_fov.opacity, disp);
     }
 
-    // 2b. Coverage & Vertical-FOV Blind Zone annotations (off by default; config/manifest only, never fakes points)
+    // 2a. RGB camera frusta wireframes (separate from RGB texture layers; Sim & Fusion; default OFF)
+    if (L.rgb_frustum_outlines.on) {
+      drawRgbFrustumOutlines(ctx, project, L.rgb_frustum_outlines.opacity, disp);
+    }
+
+    // 2b. Coverage & Vertical-FOV Blind Zone annotations (Sim & Fusion; default OFF)
     if (L.coverage.on) {
       drawCoverageAnnotations(ctx, project, L.coverage.opacity, disp);
     }
@@ -937,9 +985,9 @@ function renderStage() {
       drawFusionBBox(ctx, project, S.fusion.bbox_portal, L.fusion_bbox.opacity, disp.colors.fusion_bbox, disp.fusion_bbox_fill_alpha);
     }
 
-    // 6. Clickable Sensor Mount Nodes
-    if (L.sensor_fov.on || S.inspectorOpen) {
-      drawSensorNodes(ctx, project);
+    // 6. Clickable Sensor Mount Markers & Labels (Sim & Fusion; default ON via config/viewer.yaml)
+    if (L.sensor_markers.on) {
+      drawSensorNodes(ctx, project, L.sensor_markers.opacity);
     }
   }
 
@@ -1029,6 +1077,7 @@ function drawCoverageAnnotations(ctx, project, opacity, disp) {
 
   ctx.save();
   for (const inst of insts) {
+    if (!FusionLogic.isLayerDeviceVisible(S.layers, 'coverage', inst.id)) continue;
     const devMeta = S.meta && S.meta.devices && S.meta.devices[inst.id];
     const origin = (devMeta && devMeta.origin) || inst.origin;
     const rpy = (devMeta && devMeta.rpy_deg) || inst.rpy_deg;
@@ -1116,39 +1165,50 @@ function drawCoverageAnnotations(ctx, project, opacity, disp) {
   ctx.restore();
 }
 
-function drawConfiguredSensorFOVs(ctx, project, opacity, disp) {
-  const insts = (S.cfg && S.cfg.instruments) || [];
+function drawSensorFrustumWireframe(ctx, project, inst, opacity, disp) {
   const sf = disp.sensor_fov;
+  const devMeta = S.meta && S.meta.devices && S.meta.devices[inst.id];
+  const origin = (devMeta && devMeta.origin) || inst.origin;
+  const rpy = (devMeta && devMeta.rpy_deg) || inst.rpy_deg;
+  if (!origin || !rpy) return;
+  const h = S.health && S.health.devices && S.health.devices[inst.id];
+  const isNotCap = !h || h.state === 'not captured';
+  const hfov = inst.fov_deg ? Math.min(inst.fov_deg[0], sf.max_hfov_deg) : sf.default_hfov_deg;
+  const vfov = inst.fov_deg ? Math.min(inst.fov_deg[1], sf.max_vfov_deg) : sf.default_vfov_deg;
+  const depth = inst.type === 'rgb' ? sf.rgb_depth_m : sf.side_depth_m;
+  const corners = Projection.sensorFrustumCorners(origin, rpy, hfov, vfov, depth);
+  const o = project(origin[0], origin[1], origin[2]);
+  const ps = corners && corners.map(c => project(c[0], c[1], c[2]));
+  if (!o || !ps || ps.some(p => !p)) return;
+  const col = colorForDevice(inst.id);
+  ctx.strokeStyle = col;
+  ctx.lineWidth = 1.1;
+  ctx.setLineDash(isNotCap ? [4, 4] : []);
+  ctx.globalAlpha = opacity * (isNotCap ? 0.45 : 0.72);
+  for (const p of ps) { ctx.beginPath(); ctx.moveTo(o[0], o[1]); ctx.lineTo(p[0], p[1]); ctx.stroke(); }
+  ctx.beginPath(); ctx.moveTo(ps[0][0], ps[0][1]);
+  for (let i = 1; i < ps.length; i++) ctx.lineTo(ps[i][0], ps[i][1]);
+  ctx.closePath(); ctx.stroke();
+  ctx.globalAlpha = opacity * (isNotCap ? 0.04 : 0.07);
+  ctx.fillStyle = col; ctx.fill();
+}
+
+function drawLidarFOVs(ctx, project, opacity, disp) {
+  const insts = ((S.cfg && S.cfg.instruments) || []).filter(i => i.type === 'lidar');
   ctx.save();
   for (const inst of insts) {
-    // In Fusion view, enabled RGB cameras render their own calibrated frustum + image plane layer.
-    if (S.viewMode === 'fusion' && inst.type === 'rgb' && S.layers.rgb_cameras && S.layers.rgb_cameras[inst.id] && S.layers.rgb_cameras[inst.id].on) {
-      continue;
-    }
-    const devMeta = S.meta && S.meta.devices && S.meta.devices[inst.id];
-    const origin = (devMeta && devMeta.origin) || inst.origin;
-    const rpy = (devMeta && devMeta.rpy_deg) || inst.rpy_deg;
-    if (!origin || !rpy) continue;
-    const h = S.health && S.health.devices && S.health.devices[inst.id];
-    const isNotCap = !h || h.state === 'not captured';
-    const hfov = inst.fov_deg ? Math.min(inst.fov_deg[0], sf.max_hfov_deg) : sf.default_hfov_deg;
-    const vfov = inst.fov_deg ? Math.min(inst.fov_deg[1], sf.max_vfov_deg) : sf.default_vfov_deg;
-    const depth = inst.type === 'rgb' ? sf.rgb_depth_m : sf.side_depth_m;
-    const corners = Projection.sensorFrustumCorners(origin, rpy, hfov, vfov, depth);
-    const o = project(origin[0], origin[1], origin[2]);
-    const ps = corners && corners.map(c => project(c[0], c[1], c[2]));
-    if (!o || !ps || ps.some(p => !p)) continue;
-    const col = colorForDevice(inst.id);
-    ctx.strokeStyle = col;
-    ctx.lineWidth = 1.1;
-    ctx.setLineDash(isNotCap ? [4, 4] : []);
-    ctx.globalAlpha = opacity * (isNotCap ? 0.45 : 0.72);
-    for (const p of ps) { ctx.beginPath(); ctx.moveTo(o[0], o[1]); ctx.lineTo(p[0], p[1]); ctx.stroke(); }
-    ctx.beginPath(); ctx.moveTo(ps[0][0], ps[0][1]);
-    for (let i = 1; i < ps.length; i++) ctx.lineTo(ps[i][0], ps[i][1]);
-    ctx.closePath(); ctx.stroke();
-    ctx.globalAlpha = opacity * (isNotCap ? 0.04 : 0.07);
-    ctx.fillStyle = col; ctx.fill();
+    if (!FusionLogic.isLayerDeviceVisible(S.layers, 'lidar_fov', inst.id)) continue;
+    drawSensorFrustumWireframe(ctx, project, inst, opacity, disp);
+  }
+  ctx.restore();
+}
+
+function drawRgbFrustumOutlines(ctx, project, opacity, disp) {
+  const rgbInsts = rgbInstruments();
+  ctx.save();
+  for (const inst of rgbInsts) {
+    if (!FusionLogic.shouldDrawRgbFrustumOutline(S.layers, inst.id, S.viewMode)) continue;
+    drawSensorFrustumWireframe(ctx, project, inst, opacity, disp);
   }
   ctx.restore();
 }
@@ -1338,12 +1398,14 @@ function drawRgbCameraLayers(ctx, orbitCamera, rect, disp) {
   }
 }
 
-function drawSensorNodes(ctx, project) {
+function drawSensorNodes(ctx, project, opacity = 1.0) {
   const insts = (S.cfg && S.cfg.instruments) || [];
   const bboxCenter = S.fusion && S.fusion.bbox_portal ? S.fusion.bbox_portal.center : [0, 0, 0.2];
   const centerPx = project(bboxCenter[0], bboxCenter[1], bboxCenter[2]);
   ctx.save();
+  ctx.globalAlpha = opacity;
   for (const inst of insts) {
+    if (!FusionLogic.isLayerDeviceVisible(S.layers, 'sensor_markers', inst.id)) continue;
     const devMeta = S.meta && S.meta.devices && S.meta.devices[inst.id];
     const origin = (devMeta && devMeta.origin) || inst.origin;
     if (!origin) continue;
@@ -1750,7 +1812,7 @@ async function postDisplayOptions(patch) {
   }
 }
 
-for (const k of ['lidar_scan', 'lidar_accum', 'fusion_bbox', 'alerts', 'sensor_fov', 'removed_bg', 'coverage']) {
+for (const k of ['lidar_scan', 'lidar_accum', 'fusion_bbox', 'alerts', 'sensor_markers', 'lidar_fov', 'rgb_frustum_outlines', 'coverage', 'removed_bg']) {
   const chk = $('chk-' + k);
   if (chk) chk.addEventListener('change', e => {
     FusionLogic.setLayerEnabled(S.layers, k, e.target.checked);
@@ -1931,6 +1993,9 @@ function connect() {
 async function init() {
   S.cfg = await (await fetch('/api/config')).json();
   const disp = displayCfg();
+  if (disp && disp.overlays) {
+    FusionLogic.applyDisplayOverlayDefaults(S.layers, disp.overlays);
+  }
   if (disp && disp.scan_point_budget && S.scanPointBudget === null) {
     S.scanPointBudget = disp.scan_point_budget.default;
   }

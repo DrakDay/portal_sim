@@ -1085,6 +1085,16 @@ class ViewerRgbFrustum:
 
 
 @dataclass(frozen=True)
+class ViewerDisplayOverlays:
+    """Default on/off visibility of 3D projection wireframe and sensor marker overlays (Sim & Fusion; display only)."""
+
+    lidar_fov: bool
+    rgb_frustum_outlines: bool
+    coverage: bool
+    sensor_markers: bool
+
+
+@dataclass(frozen=True)
 class ViewerDisplay:
     """Tunable display thresholds and layer defaults for the unified Fusion View."""
 
@@ -1096,6 +1106,7 @@ class ViewerDisplay:
     sensor_fov: ViewerSensorFov
     coverage: ViewerCoverage
     rgb_frustum: ViewerRgbFrustum
+    overlays: ViewerDisplayOverlays
     colors: ViewerDisplayColors
 
 

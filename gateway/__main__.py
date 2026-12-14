@@ -147,6 +147,7 @@ def build_client_config(app_cfg, *, source_kind: str, bg_pass: str | None, repla
     )
     cov_cfg = disp.coverage
     rgb_f = disp.rgb_frustum
+    ov_cfg = disp.overlays
     br = viewer.browser
     display_cfg = dict(
         alignment_warn_s=float(disp.alignment_warn_s),
@@ -178,6 +179,12 @@ def build_client_config(app_cfg, *, source_kind: str, bg_pass: str | None, repla
             side_plane_depth_m=float(rgb_f.side_plane_depth_m),
             default_opacity=float(rgb_f.default_opacity),
             grid_subdivisions=int(rgb_f.grid_subdivisions),
+        ),
+        overlays=dict(
+            lidar_fov=bool(ov_cfg.lidar_fov),
+            rgb_frustum_outlines=bool(ov_cfg.rgb_frustum_outlines),
+            coverage=bool(ov_cfg.coverage),
+            sensor_markers=bool(ov_cfg.sensor_markers),
         ),
         colors=dict(
             lidar_palette=list(col.lidar_palette),

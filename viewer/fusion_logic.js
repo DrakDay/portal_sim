@@ -102,6 +102,14 @@ const FusionLogic = (() => {
         missing.push('display.rgb_frustum.grid_subdivisions');
       }
     }
+    const ov = disp.overlays;
+    if (!ov || typeof ov !== 'object') {
+      missing.push('display.overlays');
+    } else {
+      for (const k of ['lidar_fov', 'rgb_frustum_outlines', 'coverage', 'sensor_markers']) {
+        if (typeof ov[k] !== 'boolean') missing.push(`display.overlays.${k}`);
+      }
+    }
     const col = disp.colors;
     if (!col || typeof col !== 'object') {
       missing.push('display.colors');
@@ -234,22 +242,69 @@ const FusionLogic = (() => {
     };
   }
 
+  const OVERLAY_KEYS = ['lidar_fov', 'rgb_frustum_outlines', 'coverage', 'sensor_markers'];
+  const OVERLAY_DEFAULTS = {
+    lidar_fov: false,
+    rgb_frustum_outlines: false,
+    coverage: false,
+    sensor_markers: true,
+  };
+
   // Layer state management (display-only; never changes fusion inputs).
-  function createLayerState() {
+  function createLayerState(displayOverlays) {
+    const ov = displayOverlays && typeof displayOverlays === 'object' ? displayOverlays : OVERLAY_DEFAULTS;
+    const boolOr = (k, fallback) => (typeof ov[k] === 'boolean' ? ov[k] : fallback);
     return {
-      // User decision 2026-12-14: the Fusion view opens on the coloured fused cart cloud; the current scan overlay
-      // and the RGB frustum textures stay available but start OFF.
-      lidar_scan:  { on: false, opacity: 0.88, colorMode: 'device', hiddenStreams: {} },
-      lidar_accum: { on: true,  opacity: 0.90, colorMode: 'rgb' },
-      fusion_bbox: { on: true,  opacity: 1.00 },
-      alerts:      { on: true,  opacity: 1.00 },
-      sensor_fov:  { on: true,  opacity: 0.50 },
-      removed_bg:  { on: false, opacity: 0.45 },
-      coverage:    { on: false, opacity: 0.70 },
-      rgb_cameras: {},                                     // camId -> { on, opacity } discovered dynamically
-      thermal:     { on: false, opacity: 0.00, planned: true },
-      acoustic:    { on: false, opacity: 0.00, planned: true },
+      // User decision 2026-12-14: Fusion view opens on the coloured fused cart cloud; all 3D projection wireframes
+      // default OFF while sensor mount markers & labels default ON (configurable via viewer.display.overlays).
+      lidar_scan:           { on: false, opacity: 0.88, colorMode: 'device', hiddenStreams: {} },
+      lidar_accum:          { on: true,  opacity: 0.90, colorMode: 'rgb' },
+      fusion_bbox:          { on: true,  opacity: 1.00 },
+      alerts:               { on: true,  opacity: 1.00 },
+      sensor_markers:       { on: boolOr('sensor_markers', true),        opacity: 1.00, hiddenDevices: {} },
+      lidar_fov:            { on: boolOr('lidar_fov', false),            opacity: 0.55, hiddenDevices: {} },
+      rgb_frustum_outlines: { on: boolOr('rgb_frustum_outlines', false), opacity: 0.60, hiddenDevices: {} },
+      coverage:             { on: boolOr('coverage', false),             opacity: 0.70, hiddenDevices: {} },
+      removed_bg:           { on: false, opacity: 0.45 },
+      rgb_cameras:          {},                            // camId -> { on, opacity } discovered dynamically
+      thermal:              { on: false, opacity: 0.00, planned: true },
+      acoustic:             { on: false, opacity: 0.00, planned: true },
     };
+  }
+
+  function applyDisplayOverlayDefaults(layers, displayOverlays) {
+    if (!layers || !displayOverlays || typeof displayOverlays !== 'object') return layers;
+    for (const k of OVERLAY_KEYS) {
+      if (layers[k] && typeof displayOverlays[k] === 'boolean') {
+        layers[k].on = displayOverlays[k];
+      }
+    }
+    return layers;
+  }
+
+  function setLayerDeviceEnabled(layers, layerId, deviceId, enabled) {
+    const layer = layers && layers[layerId];
+    if (!layer || layer.planned || !layer.hiddenDevices || !deviceId) return layers;
+    if (enabled) delete layer.hiddenDevices[deviceId];
+    else layer.hiddenDevices[deviceId] = true;
+    return layers;
+  }
+
+  function isLayerDeviceVisible(layers, layerId, deviceId) {
+    const layer = layers && layers[layerId];
+    if (!layer || !layer.on) return false;
+    return !(layer.hiddenDevices && layer.hiddenDevices[deviceId]);
+  }
+
+  // Separate RGB frustum wireframe outline from RGB texture planes: when a camera's texture layer is ON in Fusion view,
+  // that layer draws its own calibrated outline; otherwise the wireframe outline follows rgb_frustum_outlines in both
+  // Sim view and Fusion view.
+  function shouldDrawRgbFrustumOutline(layers, camId, viewMode) {
+    if (!layers || !camId) return false;
+    if (viewMode === 'fusion' && layers.rgb_cameras && layers.rgb_cameras[camId] && layers.rgb_cameras[camId].on) {
+      return false;
+    }
+    return isLayerDeviceVisible(layers, 'rgb_frustum_outlines', camId);
   }
 
   function setLayerEnabled(layers, id, on) {
@@ -358,9 +413,12 @@ const FusionLogic = (() => {
   }
 
   return {
-    VIEW_MODES, LIDAR_COLOR_MODES, FUSED_COLOR_MODES, resolveViewMode, validateDisplayConfig, shouldShowPiP,
+    VIEW_MODES, LIDAR_COLOR_MODES, FUSED_COLOR_MODES, OVERLAY_KEYS, OVERLAY_DEFAULTS,
+    resolveViewMode, validateDisplayConfig, shouldShowPiP,
     hasPlannedData, isPlannedGroupCollapsed, nearestScanAlignment, computeTimeAlignment,
-    createLayerState, setLayerEnabled, setLayerOpacity, setLidarColorMode, setFusedColorMode, fusedCloudColourInfo,
+    createLayerState, applyDisplayOverlayDefaults, setLayerEnabled, setLayerOpacity,
+    setLayerDeviceEnabled, isLayerDeviceVisible, shouldDrawRgbFrustumOutline,
+    setLidarColorMode, setFusedColorMode, fusedCloudColourInfo,
     syncRgbLayers, setRgbLayerEnabled, setRgbLayerOpacity, evaluateRgbLayerStatus,
   };
 })();

@@ -102,6 +102,10 @@ Copy this block for the next development session. Use actual evidence and leave 
 
 ## Session log
 
+- 2026-12-14 — **Web Viewer 3D 投影线框与传感器标注可配置拆分（仅显示，用户请求）**。分支 `feat/rgb-colour-fusion-fix` 独立提交，未推送、未合并；未改动 `fusion/`、`sim/`。
+  - **新增 / 修改**：`config/viewer.yaml` `display.overlays` + `portal_core/config_schema.py::ViewerDisplayOverlays` + `gateway/__main__.py::build_client_config()` 强类型配置与透传（默认 `lidar_fov: false`、`rgb_frustum_outlines: false`、`coverage: false`、`sensor_markers: true`）；`viewer/fusion_logic.js`（校验 `display.overlays`、拆分为独立图层状态、提供 `applyDisplayOverlayDefaults`/`setLayerDeviceEnabled`/`isLayerDeviceVisible`/`shouldDrawRgbFrustumOutline`）；`viewer/index.html` + `viewer/app.js` 将原合并的 `sensor_fov` 拆分为 **传感器标记与标签**、**LiDAR 视场视锥**、**RGB 相机视锥线框**（独立于 RGB 纹理层；Fusion 视图下若对应纹理层开启则由纹理层绘制其轮廓）及 **覆盖与盲区标注** 四个独立开关、透明度滑块与组内按设备开关，Sim view 与 Fusion view 共享同一套开关。
+  - **验证**：`tests/test_fusion_view.py` 增补配置默认值/强类型校验、`validateDisplayConfig`、组内按设备开关及 Sim/Fusion 行为单测；全套 `& "$env:ISAAC_SIM_DIR\python.bat" -m unittest discover -s tests` → **214/214 OK**（31.5 s，含分层边界测试）；仅重启本会话网关进程（新 PID `6652`，`sim/live.py` PID `22260` 保持运行），在 `http://127.0.0.1:8780/` 实拍 `wireframes_off.png` 与 `wireframes_on.png`（0 控制台报错，已注册会话 artifacts）。
+
 - 2026-12-14 — **RGB→LiDAR 着色融合独立审查第 1 轮修复（4 项全修）**。分支 `feat/rgb-colour-fusion-fix`（自 `0259775`），仅本地提交、未推送、未合并；只读使用共享 `E:/work/portal_sim/assets`、`runs/` 与 `portal_sim-30/wip/basler/output`，输出与日志全部在本工作树 `wip/`。
   - **修复**：
     1. **按相机与深度换算的深度缓冲遮挡膨胀（MAJOR）**：`config/fusion.yaml` + `portal_core/config_schema.py::RgbColour` 将固定格数 `zbuffer_dilate_cells: 1` 替换为 `zbuffer_dilate_voxels: 0.75` 与 `zbuffer_max_dilate_cells: 12`；`fusion/rgb_colour.py` 新增 `dilate_cells_for_depth()` 与可分离 2D 最小值滤波 `_min_filter_2d()`，按各相机焦距与每个遮挡点深度投影 `accumulate_voxel_m` 足迹（侧面 `rgb_left` 0.227 m 处 3 格、顶部 `rgb_top` 0.669 m 处 1 格），消除侧面相机 1 cm 体素遮挡泄漏（实测基准 `0259775` 在 `rgb_left` 1 cm 平面后 5 cm 泄漏 87/204 点，修复后 `rgb_left`/`rgb_right`/`rgb_top` 规则与体素内随机抖动平面均为 0 泄漏）。残留局限：LiDAR 累积模型中未观测到的 RGB 可见遮挡物不进入深度缓冲，仍在 `SENSOR_FUSION.md` 说明。

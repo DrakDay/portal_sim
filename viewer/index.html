@@ -143,7 +143,7 @@
 
         <div class="layer-section-hdr">
           <span>实时可用层 · Active Layers</span>
-          <span class="mono" id="active-layer-count">5/7</span>
+          <span class="mono" id="active-layer-count">4/9</span>
         </div>
 
         <!-- Layer 1: LiDAR Current Scan -->
@@ -246,25 +246,96 @@
           </div>
         </div>
 
-        <!-- Layer 5: Sensor FOV -->
-        <div class="layer-card active" data-layer-card="sensor_fov">
+        <!-- Layer 5: Sensor Mount Markers & Labels (default ON, configurable in config/viewer.yaml) -->
+        <div class="layer-card active" data-layer-card="sensor_markers">
           <div class="layer-top">
-            <input type="checkbox" class="layer-toggle" id="chk-sensor_fov" checked>
-            <span class="swatch hollow" id="swatch-sensor_fov"></span>
+            <input type="checkbox" class="layer-toggle" id="chk-sensor_markers" checked>
+            <span class="swatch circle" id="swatch-sensor_markers"></span>
             <div class="layer-name-wrap">
-              <span class="layer-name">传感器视场与安装位</span>
-              <span class="layer-sub">Sensor FOV · 已配置标定外参</span>
+              <span class="layer-name">传感器标记与标签</span>
+              <span class="layer-sub">Sensor Markers &amp; Labels · 点击检视</span>
             </div>
-            <span class="status-chip empty" id="chip-sensor_fov">—</span>
+            <span class="status-chip ok" id="chip-sensor_markers">—</span>
           </div>
           <div class="layer-opacity-row">
             <span class="opacity-lbl">透明度</span>
-            <input type="range" class="opacity-slider" data-opacity="sensor_fov" min="0" max="100" value="50">
-            <span class="opacity-val mono" data-opacity-val="sensor_fov">50%</span>
+            <input type="range" class="opacity-slider" data-opacity="sensor_markers" min="0" max="100" value="100">
+            <span class="opacity-val mono" data-opacity-val="sensor_markers">100%</span>
+          </div>
+          <div class="layer-subcontrols">
+            <div class="side-checks" id="markers-device-row"></div>
           </div>
         </div>
 
-        <!-- Layer 6: Removed Background Points -->
+        <!-- Layer 6: LiDAR FOV Frusta Wireframes (default OFF, configurable in config/viewer.yaml) -->
+        <div class="layer-card" data-layer-card="lidar_fov">
+          <div class="layer-top">
+            <input type="checkbox" class="layer-toggle" id="chk-lidar_fov">
+            <span class="swatch hollow" id="swatch-lidar_fov"></span>
+            <div class="layer-name-wrap">
+              <span class="layer-name">LiDAR 视场视锥</span>
+              <span class="layer-sub">LiDAR FOV Frusta · 投影线框</span>
+            </div>
+            <span class="status-chip empty" id="chip-lidar_fov">OFF</span>
+          </div>
+          <div class="layer-opacity-row">
+            <span class="opacity-lbl">透明度</span>
+            <input type="range" class="opacity-slider" data-opacity="lidar_fov" min="0" max="100" value="55">
+            <span class="opacity-val mono" data-opacity-val="lidar_fov">55%</span>
+          </div>
+          <div class="layer-subcontrols">
+            <div class="side-checks" id="lidar-fov-device-row"></div>
+          </div>
+        </div>
+
+        <!-- Layer 7: RGB Camera Frustum Outlines (separate from RGB texture planes; default OFF) -->
+        <div class="layer-card" data-layer-card="rgb_frustum_outlines">
+          <div class="layer-top">
+            <input type="checkbox" class="layer-toggle" id="chk-rgb_frustum_outlines">
+            <span class="swatch hollow" id="swatch-rgb_frustum_outlines"></span>
+            <div class="layer-name-wrap">
+              <span class="layer-name">RGB 相机视锥线框</span>
+              <span class="layer-sub">RGB Frustum Outlines · 独立于纹理层</span>
+            </div>
+            <span class="status-chip empty" id="chip-rgb_frustum_outlines">OFF</span>
+          </div>
+          <div class="layer-opacity-row">
+            <span class="opacity-lbl">透明度</span>
+            <input type="range" class="opacity-slider" data-opacity="rgb_frustum_outlines" min="0" max="100" value="60">
+            <span class="opacity-val mono" data-opacity-val="rgb_frustum_outlines">60%</span>
+          </div>
+          <div class="layer-subcontrols">
+            <div class="side-checks" id="rgb-outline-device-row"></div>
+          </div>
+        </div>
+
+        <!-- Layer 8: Coverage & Blind Zone Lines (default OFF, configurable in config/viewer.yaml) -->
+        <div class="layer-card" data-layer-card="coverage">
+          <div class="layer-top">
+            <input type="checkbox" class="layer-toggle" id="chk-coverage">
+            <span class="swatch dashed" id="swatch-coverage"></span>
+            <div class="layer-name-wrap">
+              <span class="layer-name">覆盖与盲区标注</span>
+              <span class="layer-sub" id="sub-coverage">Coverage · 垂直视场盲锥 &amp; 轨面参考</span>
+            </div>
+            <span class="status-chip empty" id="chip-coverage">OFF</span>
+          </div>
+          <div class="layer-opacity-row">
+            <span class="opacity-lbl">透明度</span>
+            <input type="range" class="opacity-slider" data-opacity="coverage" min="0" max="100" value="70">
+            <span class="opacity-val mono" data-opacity-val="coverage">70%</span>
+          </div>
+          <div class="layer-subcontrols">
+            <div class="side-checks" id="coverage-device-row"></div>
+          </div>
+          <div class="cov-legend" id="coverage-legend">
+            <div class="cov-legend-item"><span class="swatch circle" id="leg-obs-dot"></span><span><strong>观测点</strong> 真实回波（缺失不填充）</span></div>
+            <div class="cov-legend-item"><span class="swatch dashed" id="leg-blind-dot"></span><span id="leg-blind-txt"><strong>垂直盲区</strong> FOV 盲锥与地面足迹</span></div>
+            <div class="cov-legend-item"><span class="swatch grid-sw" id="leg-grid-dot"></span><span id="leg-grid-txt"><strong>参考网格</strong> 轨面高度 z=0（非观测地面）</span></div>
+          </div>
+        </div>
+
+        <!-- Layer 9: Removed Background Points -->
         <div class="layer-card" data-layer-card="removed_bg">
           <div class="layer-top">
             <input type="checkbox" class="layer-toggle" id="chk-removed_bg">
@@ -279,29 +350,6 @@
             <span class="opacity-lbl">透明度</span>
             <input type="range" class="opacity-slider" data-opacity="removed_bg" min="0" max="100" value="45">
             <span class="opacity-val mono" data-opacity-val="removed_bg">45%</span>
-          </div>
-        </div>
-
-        <!-- Layer 7: Coverage & Blind Zone Annotation (off by default) -->
-        <div class="layer-card" data-layer-card="coverage">
-          <div class="layer-top">
-            <input type="checkbox" class="layer-toggle" id="chk-coverage">
-            <span class="swatch dashed" id="swatch-coverage"></span>
-            <div class="layer-name-wrap">
-              <span class="layer-name">覆盖与盲区标注</span>
-              <span class="layer-sub" id="sub-coverage">Coverage · 垂直视场盲锥 & 轨面参考</span>
-            </div>
-            <span class="status-chip empty" id="chip-coverage">OFF</span>
-          </div>
-          <div class="layer-opacity-row">
-            <span class="opacity-lbl">透明度</span>
-            <input type="range" class="opacity-slider" data-opacity="coverage" min="0" max="100" value="70">
-            <span class="opacity-val mono" data-opacity-val="coverage">70%</span>
-          </div>
-          <div class="cov-legend" id="coverage-legend">
-            <div class="cov-legend-item"><span class="swatch circle" id="leg-obs-dot"></span><span><strong>观测点</strong> 真实回波（缺失不填充）</span></div>
-            <div class="cov-legend-item"><span class="swatch dashed" id="leg-blind-dot"></span><span id="leg-blind-txt"><strong>垂直盲区</strong> FOV 盲锥与地面足迹</span></div>
-            <div class="cov-legend-item"><span class="swatch grid-sw" id="leg-grid-dot"></span><span id="leg-grid-txt"><strong>参考网格</strong> 轨面高度 z=0（非观测地面）</span></div>
           </div>
         </div>
 

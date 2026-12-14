@@ -54,6 +54,11 @@ display:
     side_plane_depth_m: 0.18 # [CHOICE] 侧面 RGB 像平面沿光轴深度（米；小于侧架工作距离 0.227 m，避免穿透车体）
     default_opacity: 0.85    # [CHOICE] RGB 相机像平面默认不透明度
     grid_subdivisions: 6     # [CHOICE] 像平面透视纹理分片网格（N×N，兼顾畸变模型与透视精度）
+  overlays:                  # [CHOICE] 3D 投影线框与传感器标注默认开关（仅显示，同时作用于仿真视图与融合视图）
+    lidar_fov: false         # [CHOICE] LiDAR 视场视锥线框（默认关闭）
+    rgb_frustum_outlines: false  # [CHOICE] RGB 相机视锥线框（独立于 RGB 纹理像平面层；默认关闭）
+    coverage: false          # [CHOICE] 覆盖与垂直盲区线（默认关闭）
+    sensor_markers: true     # [CHOICE] 传感器安装位标记与文字标签（默认开启）
   colors:                    # [CHOICE] 色盲友好传感器调色板（Okabe-Ito 适配深色监控主题）
     lidar_palette: ['#38bdf8', '#fb923c', '#2dd4bf', '#c084fc']
     fusion_accum: '#2dd4bf'
