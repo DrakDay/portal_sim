@@ -12,6 +12,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from sim.geometry import rotmat_rpy_deg
+from portal_core.camera import sensor_parameters
 
 SIGNS = {'left': 1, 'right': -1}
 
@@ -52,7 +53,7 @@ def _beam_underside(portal: dict, sensors: dict, inst: dict):
 @mount('post_inner_face')
 def _post_inner_face(portal: dict, sensors: dict, inst: dict):
     """On the post inner face (facing the track); right side mirrors yaw and the bracket offset."""
-    prm, side = sensors[inst['type']], inst['side']
+    prm, side = sensor_parameters(sensors, inst), inst['side']
     sgn = SIGNS[side]
     rr, pp, yy = prm['rpy_deg']
     rpy = (rr, pp, yy) if side == 'left' else (rr, pp, -yy)

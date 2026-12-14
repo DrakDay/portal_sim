@@ -4,7 +4,7 @@
 
 在 Isaac Sim 6.2 中复现实验室轨道小车检测门架。以 **Web Viewer** 为主要操作入口，以 **Fusion Lab** 为多传感器融合实验工作区。让使用者能跟随一次小车过门过程，查看原始观测、选择传感器组合、对比融合结果、定位异常部件并追溯告警证据。
 
-固定实验台共有 **7 台传感器、4 种模态**，即 2 × LiDAR、2 × 热像、2 × 被动声学相机、1 × 顶部 RGB。演示相机独立，不计入七路。仿真先行，真机正在采购。未来真机沿用相同的配置结构、坐标约定、处理算法和可视化模块，按实物更新标定。
+固定实验台共有 **9 台传感器、4 种模态**，即 2 × LiDAR、2 × 热像、2 × 被动声学相机、3 × RGB（顶部、左侧、右侧）。演示相机独立，不计入九路。仿真先行，真机正在采购。未来真机沿用相同的配置结构、坐标约定、处理算法和可视化模块，按实物更新标定。
 
 ## 当前架构决定（V4 · 2026-12-11）
 
@@ -29,8 +29,8 @@ V5 将原 V4 的 CLAUDE.md 正文移至本文件，沿用 V4 的 Single Pass 决
 
 1. **可复现场景**。对齐实验室实测几何、采购型号与实际标定，提供可配置的速度、随机种子、安装姿态、采样率和缺陷场景。
 2. **Interactive Web Viewer**。查看 Headless Isaac Sim 演示画面，切换总览、轨旁、门架近景和跟随小车视角。支持启动、暂停、继续、重置、调速、录制、按时间轴回放和逐帧检查。清晰区分 Live、Replay 与离线分析。
-3. **Sensors**。查看七路原始输出、标定、FOV、型号、实际帧率、时间、数据吞吐、丢帧和异常。支持 RGB、交互点云、热图、温度读数、波形、频谱、声源图。
-4. **Fusion Lab**。从配置发现七路输入，动态勾选传感器，分别设置算法和显示层。在同一过车、同一时刻做 A/B 对比，查看双 LiDAR、RGB 着色、温度映射、声源定位和部件级联合证据。保存、复现和导出实验配置与结果。
+3. **Sensors**。查看九路原始输出、标定、FOV、型号、实际帧率、时间、数据吞吐、丢帧和异常。支持 RGB、交互点云、热图、温度读数、波形、频谱、声源图。
+4. **Fusion Lab**。从配置发现九路输入，动态勾选传感器，分别设置算法和显示层。在同一过车、同一时刻做 A/B 对比，查看双 LiDAR、RGB 着色、温度映射、声源定位和部件级联合证据。保存、复现和导出实验配置与结果。
 5. **3D Reconstruction 与 Tracking**。多帧运动补偿、三维点云累积、旋转缩放平移、尺寸测量、覆盖率、3D 框、俯视图、位置、速度、轨迹和部件定位。
 6. **Calibration 与安装几何验证**。显示视场、重叠、遮挡、近场盲区、工作距离和通过包络，支持安装参数扫参与空间标定检查。
 7. **同步测试**。注入时钟偏移、抖动和漂移，展示对齐前后误差及对融合的影响。与真机 PTP 或硬件触发实验复用分析方法。
@@ -75,7 +75,7 @@ V5 将原 V4 的 CLAUDE.md 正文移至本文件，沿用 V4 的 Single Pass 决
 
 世界坐标等于门架坐标。+X 沿轨道行进，Y 横跨轨道，Z 向上，单位米。原点在门架截面与轨道中心线交点，轨面 z = 0。left 在 +Y，right 在 −Y。时间统一用 sim time（秒，float64），每路均有时间戳。
 
-- `portal/rgb_top`
+- `portal/rgb_top`、`portal/rgb_left`、`portal/rgb_right`
 - `portal/lidar_left`、`portal/lidar_right`
 - `portal/thermal_left`、`portal/thermal_right`
 - `portal/acoustic_left`、`portal/acoustic_right`
@@ -121,7 +121,7 @@ A70 和 64 通道阵列较大，按原高度直接替换会重叠。两侧声学
 - 在仿真外合成。声源绑定车轮/轴承 prim，每帧读世界坐标，计算到每个麦克风的传播延迟和衰减，叠加正常或异常信号及背景噪声。
 - 保存 64 通道波形和起始 sim time。用 delay-and-sum 生成近场声源定位图，验证异常车轮、反射与运动声源跟踪。未模拟反射时注明限制。
 
-### 1 × 顶部 RGB
+### 3 × RGB（顶部、左侧、右侧）
 
 - 文档预算约 8 MP @ 30 FPS，Bayer8。仿真默认 3840×2160 @ 30 fps。C 口直接装在横梁底中央，镜头离轨面 0.935 m，到车顶 0.669 m。
 - 车顶覆盖目标 ≥ 1.10 m（横跨）× 0.73 m（沿轨），已含 20% 余量。项目参考最小 FOV 78.9° × 57.2°。16:9 长边横跨轨道，受垂直约束，HFOV ≥ 88.3°。仿真先用 90°（VFOV 约 58.7°），真机标定后补畸变。
@@ -141,7 +141,7 @@ A70 和 64 通道阵列较大，按原高度直接替换会重叠。两侧声学
 - 用 `& "$env:ISAAC_SIM_DIR\python.bat" sim\scene.py` 生成 assets/portal_scene.usd。加 --rebuild-gs 强制重新生成 splat，加 --rebuild-cart 按 cart_model.yaml 重新生成并覆盖冻结小车，加 --no-preview 跳过预览。assets/portal_scene.json 记录配置哈希、版本、间隙报告和预览检查。
 - sim/gs_edit.py 输出至 assets/lab/，不改源文件。旁边 JSON 记录源 sha256 和选择参数，配置变化自动重新生成。
 - `/World/Environment` 按 config/lab_room.yaml 的 registration 放置静态房间并保留 ReferenceCameras。`/World/Cart` 改 translate x 移动。优先复用原 test 网格子树，旧 display 小车不激活。保留旧路径映射，避免破坏部件绑定。
-- `/World/Portal/sensors/<name>` 属性 `portal_sim:frame_id` 记录 frame。body 为外壳占位，rgb_top 与 thermal 另有朝 body +X 的 camera。
+- `/World/Portal/sensors/<name>` 属性 `portal_sim:frame_id` 记录 frame。body 为外壳占位，RGB 与 thermal 另有朝 body +X 的 camera。
 - 旧 render_pass 仅用于历史资产兼容。构建时一次选定混合场景，不使用 overlay 采集。原 `/World/Room` 的 room_box 可用于离线对照或必要的局部补洞，避免与 3DGS 整屋叠放。不得假定 3DGS 对 LiDAR 不可见。
 - `/World/Presentation/camera` 读取 config/presentation.yaml 和 sim/presentation.py。preview/final_scene/ 输出同一场景的 RGB、热像检查及演示预览。检查黑帧、类别、背景残影和两侧点云。
 
@@ -156,7 +156,7 @@ A70 和 64 通道阵列较大，按原高度直接替换会重叠。两侧声学
 ```text
 runs/pass_XXXX/
   manifest.json
-  rgb/
+  rgb_top/         rgb_left/         rgb_right/
   lidar_left/       lidar_right/
   thermal_left/     thermal_right/
   acoustic_left/    acoustic_right/
@@ -215,3 +215,11 @@ runs/pass_XXXX/
 - [x] 实时含义：融合须跟上数据，每圈在一个扫描周期内出结果；仿真可慢于实时（方案 A，2026-12-11）
 - [ ] 正常与过热温度表
 - [ ] 通过包络运动容差
+
+### 侧面 RGB 扩展（用户决定 2026-12-14）
+
+左右立柱内侧新增 rgb_left / rgb_right，朝向车轮与侧架，共九台仪器。与 rgb_top 共用 RGB 类型参数、曝光和采集 profiles；侧面通过 `rgb.side_mount` 配置独立左右高度和 X 偏移。暂选 X = +0.16 m、Z = 0.133 m；镜头 Y = +0.684 / −0.734 m，朝 −Y / +Y。声学阵列仍沿 −X 偏移 0.16 m。安装位置和镜头均为 provisional，待用户确认，不能作为已确认硬件尺寸。
+
+侧面理想针孔 HFOV 暂选 136°，16:9 VFOV 约 108.6°；最近侧面工作距离 0.227 / 0.277 m，对应沿轨 × 高度覆盖约 1.124 × 0.632 m / 1.371 × 0.771 m。使用建模车长 0.7691 m 校核；极广角实物畸变、遮挡和真实对焦仍需标定。
+
+三台 RGB 的 Live Viewer profile 为 1080p/30 Hz，Dataset 为 4K/30 Hz，写入 manifest。录制采用无损 PNG；实时 JPEG 质量可配置，默认 80。`exposure_s = 0` 是用户 2026-12-13 的理想仿真选择，真实相机确定后更新。

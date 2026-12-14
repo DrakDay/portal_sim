@@ -90,6 +90,32 @@
         0.0,
         90.0
       ]
+    },
+    "rgb_left": {
+      "frame_id": "portal/rgb_left",
+      "origin": [
+        0.16,
+        0.684,
+        0.133
+      ],
+      "rpy_deg": [
+        0.0,
+        0.0,
+        -90.0
+      ]
+    },
+    "rgb_right": {
+      "frame_id": "portal/rgb_right",
+      "origin": [
+        0.16,
+        -0.734,
+        0.133
+      ],
+      "rpy_deg": [
+        0.0,
+        0.0,
+        90.0
+      ]
     }
   }
 }

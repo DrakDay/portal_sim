@@ -11,6 +11,7 @@ from collections.abc import Callable
 from pxr import Gf, Sdf, UsdGeom
 
 from sim import usd_paths
+from portal_core.camera import sensor_parameters
 from sim.scene.placement import place_all
 from sim.usd_geom import cube, quat_rpy_deg, xform
 
@@ -84,5 +85,5 @@ def build_sensors(stage, ctx) -> dict:
         cube(stage, usd_paths.child(fpath, usd_paths.SENSOR_BODY), -p.body_offset, p.size_xyz, ctx.colors["sensor"][p.type])
         out[p.id] = dict(kind=p.type, side=p.side, path=fpath, frame_id=p.frame_id, origin=p.origin.round(4).tolist(),
                          rpy_deg=list(map(float, p.rpy_deg)), body_center=p.center.round(4).tolist())
-        out[p.id].update(TYPE_BUILDERS[p.type](stage, ctx, p.id, S[p.type]))
+        out[p.id].update(TYPE_BUILDERS[p.type](stage, ctx, p.id, sensor_parameters(S, next(i for i in S['instances'] if i['id'] == p.id))))
     return out

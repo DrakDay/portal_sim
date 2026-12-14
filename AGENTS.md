@@ -14,7 +14,7 @@ All coding agents (Claude Code, Codex, Antigravity/Gemini, and others) use this 
 ## Work within the current request
 
 - Follow the user's latest scope. For documentation-only or review tasks, do not regenerate assets or launch simulations.
-- Preserve the V4 Single Pass decision, cleaned 3DGS background, one editable mesh cart and seven configured instruments. Keep the presentation view separate. Use the specification for all details.
+- Preserve the V4 Single Pass decision, cleaned 3DGS background, one editable mesh cart and nine configured instruments. Keep the presentation view separate. Use the specification for all details.
 - Confirm local runtime access before claiming Isaac Sim or GPU results. Follow the PowerShell and reproducibility rules in the specification. Keep original scan data intact.
 - For visual changes inspect actual renders when available. For unavailable checks report what remains unverified. Distinguish synthetic fixtures, replay, simulation and hardware results.
 

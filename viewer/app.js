@@ -106,11 +106,28 @@ function hasPresentationStream() {
   return Boolean(S.meta && S.meta.streams && S.meta.streams.presentation);
 }
 
+function rgbInstruments() { return ((S.cfg && S.cfg.instruments) || []).filter(i => i.type === 'rgb'); }
+function isRgbBase() { return rgbInstruments().some(i => i.id === S.baseMode); }
 function syncBaseModeResolution() {
+  for (const inst of rgbInstruments()) {
+    let button = document.querySelector(`#base-switch [data-base="${inst.id}"]`);
+    if (!button) {
+      button = document.createElement('button');
+      button.className = 'seg-btn'; button.dataset.base = inst.id;
+      button.textContent = inst.id + ' ';
+      const tag = document.createElement('span'); tag.className = 'mini-tag'; button.appendChild(tag);
+      $('base-switch').insertBefore(button, document.querySelector('[data-base="pure3d"]'));
+    }
+    const health = S.health && S.health.devices && S.health.devices[inst.id];
+    const frame = (S.instrumentFrames || {})[inst.id];
+    button.querySelector('span').textContent = frame && Acq.isCurrent(S, frame)
+      ? (health && health.state === 'ok' ? 'Calibrated' : (health ? health.state : 'Retained')) : 'Missing';
+  }
   const metaKnown = S.meta !== null;
   const hasPres = hasPresentationStream();
   const res = FusionLogic.resolveBaseMode({
     currentBase: S.baseMode,
+    rgbIds: rgbInstruments().map(i => i.id),
     userChoseBase: S.userChoseBase,
     source: S.cfg ? S.cfg.source : 'live',
     metaKnown,
@@ -127,13 +144,7 @@ function syncBaseModeResolution() {
   } else {
     presTag.textContent = '非仪器'; presTag.className = 'mini-tag';
   }
-  const rgbHealth = S.health && S.health.devices && Object.values(S.health.devices).find(d => d.kind === 'rgb');
-  const rgbTag = $('base-rgb-tag');
-  if (rgbHealth && rgbHealth.state === 'ok') {
-    rgbTag.textContent = '仪器标定'; rgbTag.className = 'mini-tag';
-  } else {
-    rgbTag.textContent = '未采集'; rgbTag.className = 'mini-tag notcap';
-  }
+
 }
 
 function activePresentationCamera() {
@@ -200,15 +211,11 @@ document.querySelectorAll('[data-cmd]').forEach(b => b.addEventListener('click',
 $('speed').addEventListener('change', e => send('speed', { rate: e.target.value === 'max' ? null : +e.target.value }));
 $('dev-select').addEventListener('change', e => { S.selected = e.target.value; renderSensors(); });
 
-document.querySelectorAll('#base-switch .seg-btn').forEach(b => {
-  b.addEventListener('click', () => {
-    S.baseMode = b.dataset.base;
-    S.userChoseBase = true;
-    renderControls();
-    renderFusionChrome();
-    renderStage();
-    renderPiP();
-  });
+$('base-switch').addEventListener('click', e => {
+  const b = e.target.closest('[data-base]');
+  if (!b) return;
+  S.baseMode = b.dataset.base; S.userChoseBase = true;
+  renderControls(); renderFusionChrome(); renderStage(); renderPiP();
 });
 
 function renderControls() {
@@ -282,15 +289,19 @@ function renderHeader() {
 
 // ---------------------------------------------------------------- presentation image sync
 function rgbFrame() {
-  return Object.values(S.instrumentFrames || {}).find(f => Acq.isCurrent(S, f) && f.instrument) || null;
+  const f = (S.instrumentFrames || {})[S.baseMode];
+  return f && Acq.isCurrent(S, f) ? f : null;
 }
-function baseFrame() { return S.baseMode === 'rgb_top' ? rgbFrame() : S.frame; }
-const rgbImage = new Image();
-rgbImage.addEventListener('load', () => renderStage());
+function baseFrame() { return isRgbBase() ? rgbFrame() : S.frame; }
+const rgbImages = {};
 function onFrame(f) {
   if (f.instrument) {
     S.instrumentFrames[f.stream] = f;
-    rgbImage.src = 'data:image/jpeg;base64,' + f.jpeg_b64;
+    const image = new Image();
+    image.addEventListener('load', () => {
+      if (S.instrumentFrames[f.stream] === f) { rgbImages[f.stream] = { image, frame: f }; renderStage(); }
+    });
+    image.src = 'data:image/jpeg;base64,' + f.jpeg_b64;
     syncImages();
     return;
   }
@@ -523,7 +534,7 @@ function renderFusionChrome() {
       hbTitle.textContent = S.cfg && S.cfg.source === 'replay'
         ? `REPLAY ${S.pass_id || S.cfg.replay_pass || ''} · 无演示帧 (Not Recorded)`
         : 'Isaac Sim Presentation · 尚未收到画面';
-      hbSub.textContent = '演示相机不计入七路仪器 · 缺失画面绝不填充静态图';
+      hbSub.textContent = '演示相机不计入配置的仪器 · 缺失画面绝不填充静态图';
       card.hidden = false;
       card.className = 'missing-frame-card';
       $('empty-card-title').textContent = S.cfg && S.cfg.source === 'replay'
@@ -542,7 +553,7 @@ function renderFusionChrome() {
       hbTitle.textContent = `Isaac Sim Presentation · ${presetInfo ? presetInfo.label : f.preset} (${f.width}×${f.height})`;
       hbSub.textContent = '独立演示相机（Demo Render，非仪器数据）· 叠加层按当前演示相机外参投影';
     }
-  } else if (S.baseMode === 'rgb_top') {
+  } else if (isRgbBase()) {
     hb.className = 'hud hud-base-banner rgb';
     hbt.className = 'base-tag rgb'; hbt.textContent = 'RGB - Instrument data';
     hbTitle.textContent = currentFrame ? `${currentFrame.stream} - ${currentFrame.width}x${currentFrame.height}` : 'RGB instrument - Missing';
@@ -590,7 +601,7 @@ function renderFusionChrome() {
       ? `#${S.frame.seq} · ${S.frame.sim_t === null || S.frame.sim_t === undefined ? '静帧' : S.frame.sim_t.toFixed(3) + ' s'}`
       : (S.cfg && S.cfg.source === 'replay' ? '未录制 · missing' : '无画面 · missing');
     rows.push(['底图帧 Frame', fStr, hasCurFrame ? '' : 'err']);
-  } else if (S.baseMode === 'rgb_top') {
+  } else if (isRgbBase()) {
     rows.push(['RGB frame', hasCurFrame ? `#${currentFrame.seq} - ${currentFrame.sim_t.toFixed(3)} s` : 'missing', hasCurFrame ? '' : 'err']);
   } else {
     rows.push(['底图模式', '纯 3D (无光学帧)', '']);
@@ -683,10 +694,12 @@ function renderStage() {
     } else {
       drawHatchedBackground(ctx, W, H, 'rgba(239, 68, 68, 0.10)', '#120a0c');
     }
-  } else if (S.baseMode === 'rgb_top') {
+  } else if (isRgbBase()) {
     canvas.classList.remove('orbit-cursor');
     const f = rgbFrame();
-    if (f && rgbImage.complete && rgbImage.naturalWidth > 0) {
+    const cached = rgbImages[S.baseMode];
+    const rgbImage = cached && cached.frame === f ? cached.image : null;
+    if (f && rgbImage && rgbImage.complete && rgbImage.naturalWidth > 0) {
       rect = Projection.fitAspectRect(W, H, rgbImage.naturalWidth, rgbImage.naturalHeight);
       ctx.drawImage(rgbImage, rect.x, rect.y, rect.w, rect.h);
       camera = f.camera;
@@ -1302,7 +1315,7 @@ function renderInspector() {
   let banner = '';
   if (h.state === 'not captured') banner = `<div class="insp-banner notcap"><strong>未采集 · Not Captured</strong><br>${h.reason || '该模态尚未接入采集代码。'}</div>`;
   else if (h.state === 'stale') banner = `<div class="insp-banner stale"><strong>数据过期 · STALE</strong><br>${fmt(h.age_s, 1, ' s')} 未更新（显示最后一次真实样本，不做插值）。</div>`;
-  else if (!h.instrument) banner = `<div class="insp-banner demo"><strong>演示相机 · 非仪器数据</strong><br>独立演示视角，不计入七路仪器。</div>`;
+  else if (!h.instrument) banner = `<div class="insp-banner demo"><strong>演示相机 · 非仪器数据</strong><br>独立演示视角，不计入配置的仪器。</div>`;
 
   const mkTbl = list => `<table class="kv-table mono">${list.map(([k, v, cls]) => `<tr><td>${k}</td><td class="${cls || ''}">${v}</td></tr>`).join('')}</table>`;
   $('insp-body').innerHTML = `
@@ -1338,7 +1351,7 @@ function renderSensors() {
   if (S.page !== 'sensors' || !S.health) return;
   const id = S.selected, h = S.health.devices[id];
   if (!h) return;
-  $('dev-title').textContent = `${id} · ${h.kind}${h.instrument ? '' : '（演示相机，不计入七路仪器）'}`;
+  $('dev-title').textContent = `${id} · ${h.kind}${h.instrument ? '' : '（演示相机，不计入配置的仪器）'}`;
   $('dev-badge').textContent = h.state;
   $('dev-badge').className = 'status-chip ' + (h.state === 'ok' ? 'ok' : (h.state === 'not captured' ? 'notcap' : (h.state === 'stale' ? 'warn' : 'err')));
   const isLidar = h.kind === 'lidar';

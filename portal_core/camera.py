@@ -139,3 +139,12 @@ def project_point(point_xyz, camera_calib: dict, *, min_depth_m: float = 0.05) -
     u = intr['cx'] + intr['fx'] * (x_cam / depth)
     v = intr['cy'] - intr['fy'] * (y_cam / depth)
     return float(u), float(v), float(depth)
+
+
+def sensor_parameters(sensors: dict, instance: dict) -> dict:
+    """Resolve a configured instrument's shared type settings and side RGB optics/mount."""
+    params = dict(sensors[instance['type']])
+    if instance['type'] == 'rgb' and instance['mount'] == 'post_inner_face':
+        params.update(params['side_mount'])
+        params['bracket_offset_xyz'] = [0.0, params['mount_x'][instance['side']], 0.0]
+    return params

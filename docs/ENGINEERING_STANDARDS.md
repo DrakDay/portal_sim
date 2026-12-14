@@ -12,7 +12,7 @@ Every change must preserve the confirmed architecture recorded in [PROJECT_SPEC.
 
 - **V4 Single Pass:** one traversal, one Isaac Sim process, one USD Stage, one continuous float64 simulation timeline per pass. Never re-run the cart, switch scenes per frame, or splice separate passes to fill missing channels.
 - **Scene composition:** cleaned stationary 3DGS lab background (`assets/lab/projectroom_gs_cleaned.usdc` / `projectroom_gs_cart_removed.usdc`), LiDAR-only room proxy re-cast (LiDAR does not use 3DGS returns), one frozen editable mesh cart (`assets/cart/rail_cart.usd` referenced under `/World/Cart/test`; structural defects via per-run USD overrides, never by mutating the frozen asset).
-- **Instruments:** seven configured instruments (`portal/rgb_top`, `portal/lidar_left`, `portal/lidar_right`, `portal/thermal_left`, `portal/thermal_right`, `portal/acoustic_left`, `portal/acoustic_right`). The presentation camera is separate and never counts as an instrument.
+- **Instruments:** nine configured instruments (`portal/rgb_top`, `portal/rgb_left`, `portal/rgb_right`, `portal/lidar_left`, `portal/lidar_right`, `portal/thermal_left`, `portal/thermal_right`, `portal/acoustic_left`, `portal/acoustic_right`). The presentation camera is separate and never counts as an instrument.
 - **Read-only source data:** `assets/source/` is original scan data and must never be modified.
 - **Coordinate and time base:** world equals portal (`+X` along track, `+Y` left, `-Y` right, `+Z` up, `z = 0` at rail top, meters). Normalized acquisition timestamps (pass-relative stream and per-point times) use `float64` simulation seconds relative to pass origin and must never be downcast to `float32`; raw device clocks (e.g., integer nanosecond `ts_ns`, `frame_start_ns`, `frame_end_ns`, and raw clock origins) and wall-clock UTC metadata are preserved alongside them per [SENSOR_FUSION.md §4](SENSOR_FUSION.md#4-recording-and-timing).
 
@@ -29,7 +29,7 @@ Code must be configuration-driven and discover hardware/scene properties from co
 - **Algorithms and rules:** voxel sizes, corridor bounds, registration steps, association tolerances, defect thresholds, confidence/score parameters, display colour scales.
 - **Execution and infrastructure:** pass speeds, travel ranges, warm-up/tail durations, random seeds, defect-injection schedules, presentation presets, hosts, ports, filesystem paths, compute/device targets.
 
-UI, gateway, fusion, and evaluation logic must discover sensors and presets from config or run metadata — never hardcode `"7"`, literal sensor ID lists (e.g., `["lidar_left", "lidar_right"]`), or device-specific constants inside logic.
+UI, gateway, fusion, and evaluation logic must discover sensors and presets from config or run metadata — never hardcode a sensor count, literal sensor ID lists (e.g., `["lidar_left", "lidar_right"]`), or device-specific constants inside logic.
 
 When adding or changing a parameter in `config/*.yaml`, include a concise YAML comment stating its source (lab measurement, hardware datasheet, user decision, or provisional placeholder) and ensure it is covered by manifest config hashing.
 

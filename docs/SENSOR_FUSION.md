@@ -1,6 +1,6 @@
 # Rail Cart Inspection Portal | Viewer and Fusion Lab architecture
 
-Revision 6 · 2026-12-12 (V1 live viewer) · Seven instruments, four modalities, file-backed acquisition and interactive analysis
+Revision 7 · 2026-12-14 (M2 side RGB extension) · Nine instruments, four modalities, file-backed acquisition and interactive analysis
 
 ## 1. Project contract
 
@@ -13,7 +13,7 @@ The goal is to identify which component of a moving cart exhibits an anomaly, wh
 | 2 Ouster OS0-64 | lidar_left, lidar_right | Metric geometry, surface coverage, motion and component position |
 | 2 FLIR A70, 95° | thermal_left, thermal_right | Temperature anomalies near bearings and wheels |
 | 2 passive microphone arrays | acoustic_left, acoustic_right | Abnormal sound and near-field source localization |
-| 1 overhead RGB | rgb_top | Appearance, cart outline and visible components |
+| 3 RGB cameras | rgb_top, rgb_left, rgb_right | Top appearance, wheels, side frame and visible components |
 
 The presentation camera is for demonstrations only. The two LiDARs provide measured 3D geometry. Use separate left and right calibrations. Resolve model details and rates from config/sensors.yaml. Do not infer hardware from old mounting labels.
 
@@ -24,13 +24,13 @@ flowchart TD
     C[Measured rig and seed] --> S0[Single Pass USD stage]
     BG[Static 3DGS lab] --> S0
     MC[One segmented mesh cart] --> S0
-    S0 --> R[Overhead RGB]
+    S0 --> R[Top and side RGB]
     S0 --> P[Presentation view]
     S0 --> L[Left and right LiDAR]
     S0 --> H[Thermal synthesis]
     S0 --> A[Waveform synthesis]
     S0 --> G[Restricted evaluation truth]
-    R --> B[Seven recorded streams]
+    R --> B[Nine recorded streams]
     L --> B
     H --> B
     A --> B
@@ -88,7 +88,7 @@ Compute silhouette IoU per view as intersection area divided by union area. Repo
 - If contamination persists, trim the offending region or replace only that region with measured geometry. Repeat the check. Mark affected outputs unvalidated until resolved. Post-filtering cannot recover returns lost to occlusion.
 - On the RTX 5080 16 GB, benchmark warm-up separately from steady operation. Report wall time per traversal, simulated time divided by wall time, peak VRAM, actual sensor rates, lost frames and p95 preview latency. Compare only like-for-like captures. No speedup is assumed.
 
-| Proposed profile | Overhead RGB | Presentation | Other channels |
+| Proposed profile | All three RGB instruments | Presentation | Other channels |
 |---|---|---|---|
 | Live Viewer | 1080p at 30 Hz | One active preset at 720p, 15 Hz | Both scanners at configured rates, thermal preview up to 15 Hz, asynchronous audio |
 | Dataset | 3840 × 2160 at 30 Hz | Optional | Configured full rates, loss accounting, deferred audio from recorded source samples |
@@ -102,7 +102,7 @@ Treat these as initial settings. Resolve calibration at the actual image dimensi
 | LiDAR | OS0-64, 1024 columns at 10 Hz. Check native configuration first. If needed, select alternating rings from a 128-channel profile | Verify effective ring IDs, per-point times, scan duration and near-range overrides. Log any approximation and missing returns |
 | Thermal | 640 × 480 at 30 Hz. Map component temperatures to visible pixels, blur, add seeded noise and quantize | Save float32 °C arrays and preview PNGs. Document noise assumptions, quantization scale, focus and uncalibrated distortion |
 | Acoustic | Placeholder 64 microphones per side, 200 kHz. Generate delayed and attenuated signals plus noise using moving sources | Store float32 Pa. Use spherical propagation delays for near-field delay-and-sum. Test direct path first. Report reflections only when modeled |
-| RGB | Overhead 3840 × 2160 at 30 Hz, nominal 90° horizontal field | Check orientation, black frames, blur and cart visibility. Record ideal optics assumptions |
+| RGB | Top and two side cameras, 3840 × 2160 at 30 Hz, 90° top / provisional 136° side horizontal fields | Check orientation, black frames, blur and cart visibility. Record ideal optics assumptions |
 
 The acoustic system is passive. A structural defect edits the shared mesh once. Verify that its visible silhouette, eligible LiDAR returns, semantic masks and attached sources reflect the same change. A temperature-only or audio-only anomaly does not imply a visible defect.
 
@@ -113,7 +113,7 @@ Keep the existing runs/pass_XXXX/ layout. All acquisition times use float64 simu
 | Relative path | Contents |
 |---|---|
 | manifest.json | Seed, speed, defect settings, geometry, sensor profiles, version, config hashes, clock origins, single-pass scene mode, background and mesh hashes, active profile, warm-up bounds and capture diagnostics |
-| rgb/ | PNG by simulation time |
+| rgb_top/, rgb_left/, rgb_right/ | Lossless RGB PNG by simulation time plus frames.json |
 | lidar_left/, lidar_right/ | NPY points with x, y, z, intensity, ring, t. Document coordinate frame and dtype |
 | thermal_left/, thermal_right/ | NPY temperature matrices with timestamped false-color PNG previews |
 | acoustic_left/, acoustic_right/ | waveform.npy in channels × samples and meta.json with start time, sampling rate, microphone coordinates and units |
@@ -168,7 +168,7 @@ These are candidate milestones. The current scope preserves the scene-only repos
 | M1 Dual LiDAR | Empty and moving passes, independent and merged clouds, per-ring hit plots, near-field coverage and monotonic times |
 | M2 Single Pass alignment | Verify one run ID, monotonic clock, RGB projection on visible geometry, mesh reference comparison and a shared structural defect. Record timing residuals |
 | M3 Thermal and acoustic | Healthy and single-fault runs on both sides. Validate temperature maps and sound localization independently |
-| M4 Seven-stream fusion | Recover the correct axle and side, test clean cases, missing streams and conflicting evidence. Validate alert schema and truth isolation |
+| M4 Nine-stream fusion | Recover the correct axle and side, test clean cases, missing streams and conflicting evidence. Validate alert schema and truth isolation |
 | M5 Robustness | Sweep offsets, jitter, drift, speed and noise. Report per-defect precision, recall, false alerts per pass, component attribution accuracy and abstention rate |
 
 Use held-out pass IDs for evaluation. Compare single-modality baselines with fused decisions on the same runs. Score only observable defects and report excluded cases. Simulation validates the pipeline under its signal assumptions. Recheck optics, thermal response, interference and acoustic reflections with physical recordings.
@@ -241,7 +241,7 @@ flowchart LR
 - **Gateway** (`gateway/`, stdlib HTTP server, loopback only). Subscribes to the live channel (reconnecting), runs online fusion on every scan through an unbounded queue (fusion never loses a scan to a browser), and fans out to browsers over server-sent events with per-browser bounded queues (`viewer.browser.queues`). Scans for display are decimated to `viewer.browser.max_points_per_scan` and transformed to the portal frame with the recorded calibration; fusion and recording use full resolution. Device health per stream: measured rate (wall), nominal rate (per sim s), received, missing (sequence gaps: scan periods, frame numbers), age, transport latency, state (`ok`, `stale`, `no data`, source state while not running, `not captured` for configured instruments without capture code). Missing data is never filled from neighbours. Every scan, frame and fusion result carries the acquisition identity it was produced under (`generation` per simulator or replay session + `epoch`); the gateway drops data of any other acquisition under its state lock, so nothing from before a reset or a simulator restart is shown as current. State changes and their broadcast share one lock, and a (re)connecting browser gets its snapshot and event queue atomically (no replayed or missed events); browser queues are latest-wins per stream.
 - **Replay through the same format** (`python -m gateway --replay <pass>`): a recorded pass is replayed as `meta/scan/status` messages with the same state machine (start, pause, resume, reset, speed); `view` is rejected because M1 recordings contain no presentation frames. The badge says REPLAY.
 - **Unified Fusion View (implemented 2026-12-12, branch `feat/fusion-view`)**: replaces the V1 four-card Overview layout with one calibrated main stage while preserving the `#sensors` page.
-  - **Base image switch**: `presentation` (always labelled demo render, not an instrument) / `rgb_top` (hardware optical base, honestly shown as `not captured` until M2) / `pure3d` (interactive portal-frame 3D viewport). In `replay` mode without recorded presentation frames, the base auto-switches to `pure3d` with an explicit notice that the recording has no presentation frames.
+  - **Base image switch**: `presentation` (always labelled demo render, not an instrument) / configured RGB bases `rgb_top` / `rgb_left` / `rgb_right` (instrument optical bases, missing when not captured) / `pure3d` (interactive portal-frame 3D viewport). In `replay` mode without recorded presentation frames, the base auto-switches to `pure3d` with an explicit notice that the recording has no presentation frames.
   - **Calibrated overlays**: `portal_core/camera.py` computes pinhole intrinsics and portal-frame look-at poses from `config/presentation.yaml` (never truth); `sim/live_session.py` publishes them in `meta.streams.presentation` (`camera`, `preset_cameras`), `frame.camera`, and `status.camera`. The browser (`viewer/projection.js`) projects overlays per camera calibration: LiDAR current scan (coloured by device / range / intensity using `scan.range_b64` / `intensity_b64`), motion-compensated fused accumulation, fusion-estimated 3D cart bounding box (`fusion.bbox_portal`, derived solely from `OnlineLidarFusion` dimensions + displacement, never truth), alerts (`[]` until M4), configured sensor FOV frusta/nodes (`config/sensors.yaml` + `scene_calibration.json`), and removed static background points (`fusion.removed_bg`, when `--background` is enabled). Thermal (M3) and acoustic (M4) layers sit collapsed under a Planned group showing `not captured` with no synthetic overlays.
   - **PiP 3D, time alignment & inspector**: floating cart-frame 3D PiP cloud auto-hides in `pure3d` base (`viewer/fusion_logic.js`). Time-alignment HUD reports frame vs nearest scan simulation-time offset (`Δt`), sample age, and stale (`> viewer.stale_after_s`) or missing status without interpolation. Clicking any stage sensor marker, fusion box, or bottom health chip opens the right Device Inspector. Display thresholds and the colour-blind-safe palette live under `config/viewer.yaml` (`viewer.display`).
 
@@ -252,7 +252,7 @@ Use a left input panel, a central linked 3D and image view, a right inspection p
 | Recipe | Required observations | Processing and interpretation |
 |---|---|---|
 | Dual LiDAR | Both LiDARs | Transform to portal coordinates, preserve point source IDs, correct moving returns, inspect blind areas against either single side |
-| RGB projection | One or both LiDARs and rgb_top | Project only visible points using calibrated optical axes, image bounds and occlusion checks. Keep unmatched points uncolored |
+| RGB projection | One or both LiDARs and a selected RGB instrument | Project only visible points using calibrated optical axes, image bounds and occlusion checks. Keep unmatched points uncolored |
 | Thermal mapping | At least one LiDAR and a thermal frame with overlapping coverage | Attach °C, frame ID and residual to visible surfaces. Flag missing pixels. Avoid inferring temperature from palette colors |
 | Acoustic localization | A configured array and candidate geometry for 3D association | Overlay a near-field response map or a constrained source estimate. Show ambiguity and spatial resolution. A single array peak alone does not establish a unique 3D point |
 | Component fusion | Estimated cart motion and relevant evidence streams | Group by axle, side and time. Explain which modality supports a defect and which locates it. Abstain on ambiguous association |
@@ -269,7 +269,7 @@ Extend the pass layout additively. Keep existing runs readable. Prefer a sidecar
 
 | Location / path | Purpose |
 |---|---|
-| `runs/pass_XXXX/presentation/<preset>/` | Isaac Sim rendered frames or video with timestamp mapping. Independent of the seven instruments |
+| `runs/pass_XXXX/presentation/<preset>/` | Isaac Sim rendered frames or video with timestamp mapping. Independent of the nine instruments |
 | `runs/pass_XXXX/viewer/index.json` | Stream IDs, units, frame IDs, sample times, relative payload references, source type, scene revision, acquisition epoch and missing ranges |
 | `experiments/<experiment_id>/selection.json` (experiment plans under `experiments/`) | Frozen A/B recipes, versioned experiment plans, source references, calibration and software revisions |
 | `<output_root>/<pass_id>/experiments/<experiment_id>/results/` (validated output root) | Derived clouds, measurements, alerts, quality diagnostics, metrics and report (written to the validated output root; isolated from shared recorded runs when `output_root` is overridden) |
@@ -319,6 +319,14 @@ The production builder now implements the fixed Single Pass composition. `/World
 
 `gs_edit.py` preserves the original and cart-only assets and generates `projectroom_gs_cleaned.usdc` with config-defined exclusions for replaced rails, portal and retired sensors. Reference cameras and registration remain unchanged. The builder checks all seven frame IDs, origins and RPY values against the preserved baseline. `scene_preview.py` checks fixed-scene RGB and semantic output. Thermal previews are ordinary RGB/semantic checks, not temperatures.
 
-`validate_cart.py` is strictly offline and changes reference/mesh visibility for matched static comparisons. The scene-only camera benchmark script was removed on 2026-12-11 and no scene benchmark or workload-profile config currently exists (M5/V4 will define it). `check_lidar_background.py` is a static diagnostic, not a production acquisition mode. No seven-stream synchronization claim follows from these scene tests.
+`validate_cart.py` is strictly offline and changes reference/mesh visibility for matched static comparisons. The scene-only camera benchmark script was removed on 2026-12-11 and no scene benchmark or workload-profile config currently exists (M5/V4 will define it). `check_lidar_background.py` is a static diagnostic, not a production acquisition mode. No nine-stream synchronization claim follows from these scene tests.
 
 Evidence, measured dimensions/conflicts, visual limitations, per-view metrics, benchmark results and exact PowerShell commands were written to reports/ (cart_reconstruction.md, cart_metrics.md, scene_performance.md). Since 2026-12-11 reports/ is local only (git-ignored) and those files predate the texture bake, lighting and mask changes; current metrics are in preview/comparison/metrics.json and the FUSION_STATE session log. The requested overall length remains inconsistent with wheel diameter plus axle spacing; do not silently rescale it in future capture code. Gaussian DC color maps are radiance approximations, not calibrated albedo.
+
+## M2 RGB extension · 2026-12-14
+
+Nine configured instruments include rgb_top, rgb_left and rgb_right. All three acquire in the same stage and pass alongside both LiDARs. `rgb.profiles.live` is 1920×1080/30 Hz; `dataset` is 3840×2160/30 Hz. Each device manifest records the resolved profile, intrinsics, transform, exposure and diagnostics; recorded PNG is lossless and live JPEG quality defaults to configurable 80. `rgb.exposure_s = 0` is the user's ideal-simulation choice (2026-12-13), to be replaced from the real camera.
+
+Side RGB shares the RGB type settings; `rgb.side_mount` overrides per-side rail-relative height, world X offset, mirrored yaw and HFOV. Provisional mounts: X +0.16 m, Z 0.133 m, lens Y +0.684/−0.734 m; HFOV 136° (VFOV about 108.6°). These are provisional, pending user confirmation and hardware lens calibration. Existing acoustic arrays remain at X −0.16 m.
+
+The viewer discovers RGB bases from the instrument inventory, retains one image/frame identity per camera and projects overlays with that frame's recorded calibration. Gateway relays observations and existing fusion output; no new fusion algorithm is introduced. Missing RGB channels remain missing in legacy recordings.

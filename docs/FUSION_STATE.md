@@ -8,7 +8,7 @@ Follow [AGENTS.md](../AGENTS.md). See [PROJECT_SPEC.md](PROJECT_SPEC.md) for sco
 
 ## Decisions to preserve
 
-- Exactly seven instruments: lidar_left, lidar_right, thermal_left, thermal_right, acoustic_left, acoustic_right and rgb_top. The presentation view is separate.
+- Exactly nine instruments (user extension 2026-12-14): lidar_left, lidar_right, thermal_left, thermal_right, acoustic_left, acoustic_right, rgb_top, rgb_left and rgb_right. The presentation view is separate.
 - Left is +Y and right is −Y. Use measured asymmetric mounting geometry. Acoustic arrays are shifted upstream by 0.16 m on both sides. Runtime parameters come from YAML.
 - **Single Pass** is the selected architecture. Retain a stationary 3DGS lab with the original cart removed. One measured, editable mesh cart supplies all moving geometry for RGB, presentation, LiDAR, thermal synthesis and acoustic source positioning. One Isaac Sim process, one stage, one time origin and one traversal per acquisition. The cart splat is an offline reference only.
 - Use float64 simulation seconds. Local files are the durable data source. A local gateway may serve previews and controls.

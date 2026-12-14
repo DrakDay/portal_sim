@@ -91,7 +91,7 @@ class PlacementTests(unittest.TestCase):
         sensors = copy.deepcopy(self.cfg['sensors'])
         sensors['instances'] = [i for i in sensors['instances'] if i['type'] != 'acoustic']
         placements = place_all(self.cfg['portal'], sensors)
-        self.assertEqual(len(placements), 5)
+        self.assertEqual(len(placements), len(sensors['instances']))
         with self.assertRaisesRegex(ConfigError, 'sensor names differ'):
             check_scene_calibration({p.id: calibration_record(p) for p in placements}, load_scene_calibration(ROOT))
 
@@ -149,7 +149,7 @@ class SceneConfigValidationTests(unittest.TestCase):
     def test_instance_rules(self):
         bad_frame = copy.deepcopy(self.instances)
         bad_frame[1]['frame'] = 'portal/lidar_x'
-        self.expect({'sensors': {'instances': bad_frame}}, r'sensors\.instances\.1\.frame: expected portal/lidar_left')
+        self.expect({'sensors': {'instances': bad_frame}}, r'sensors\.instances\.1\.frame: expected portal/rgb_left')
         duplicate = self.instances + [dict(self.instances[0])]
         self.expect({'sensors': {'instances': duplicate}}, 'duplicate instrument id')
         no_side = copy.deepcopy(self.instances)
@@ -162,13 +162,13 @@ class SceneConfigValidationTests(unittest.TestCase):
         rgb_on_post = copy.deepcopy(self.instances)
         rgb_on_post[0].update(mount='post_inner_face', side='left')
         self.expect({'sensors': {'instances': rgb_on_post}},
-                    r"sensors\.instances\.0\.mount: post_inner_face cannot place type 'rgb'")
+                    r"sensors\.instances\.1: same type, mount and side as sensors\.instances\.0")
         thermal_on_beam = copy.deepcopy(self.instances)
-        thermal_on_beam[3].update(mount='beam_underside', side=None)
+        thermal_on_beam[5].update(mount='beam_underside', side=None)
         self.expect({'sensors': {'instances': thermal_on_beam}},
-                    r"sensors\.instances\.3\.mount: beam_underside cannot place type 'thermal'")
+                    r"sensors\.instances\.5\.mount: beam_underside cannot place type 'thermal'")
         same_pose = self.instances + [dict(self.instances[1], id='lidar_spare', frame='portal/lidar_spare')]
-        self.expect({'sensors': {'instances': same_pose}}, r'sensors\.instances\.7: same type, mount and side as sensors\.instances\.1')
+        self.expect({'sensors': {'instances': same_pose}}, r'sensors\.instances\.9: same type, mount and side as sensors\.instances\.1')
         no_rgb = [i for i in self.instances if i['type'] != 'rgb']
         self.assertEqual(len(load_config(environ={}, overrides={'sensors': {'instances': no_rgb}}).sensors.instances), 6)
         no_lidar = [i for i in self.instances if i['type'] != 'lidar']

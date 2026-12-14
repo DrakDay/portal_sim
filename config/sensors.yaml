@@ -34,6 +34,8 @@ side_mount:
 #   presentation 相机不是仪器，见 config/presentation.yaml
 instances:
   - {id: rgb_top,        type: rgb,      mount: beam_underside,               frame: portal/rgb_top}
+  - {id: rgb_left, type: rgb, mount: post_inner_face, side: left, frame: portal/rgb_left}
+  - {id: rgb_right, type: rgb, mount: post_inner_face, side: right, frame: portal/rgb_right}
   - {id: lidar_left,     type: lidar,    mount: post_inner_face, side: left,  frame: portal/lidar_left}
   - {id: lidar_right,    type: lidar,    mount: post_inner_face, side: right, frame: portal/lidar_right}
   - {id: thermal_left,   type: thermal,  mount: post_inner_face, side: left,  frame: portal/thermal_left}
@@ -41,11 +43,16 @@ instances:
   - {id: acoustic_left,  type: acoustic, mount: post_inner_face, side: left,  frame: portal/acoustic_left}
   - {id: acoustic_right, type: acoustic, mount: post_inner_face, side: right, frame: portal/acoustic_right}
 
-rgb:                        # 类型参数（实例 rgb_top）
+rgb:                        # Shared type parameters: rgb_top, rgb_left, rgb_right
   model: TBD（镜头待选型，要求 HFOV ≥ 88°，16:9）
-  purpose: 车顶俯视 RGB：车顶及部件外观检查（缺失 / 变形）
+  purpose: RGB appearance inspection of top, wheels and side frame
   # 安装：C 口直接装在横梁底面（instances: mount beam_underside）
   frame_origin: front_face  # 镜头前端（离轨面 0.935）
+  side_mount:              # [PROVISIONAL 2026-12-14] Wheels/side frame; pending user confirmation.
+    mount_z: {left: 0.133, right: 0.133}  # Rail-relative lens height, midpoint of cart side.
+    mount_x: {left: 0.16, right: 0.16}    # Downstream; clears thermal/LiDAR and upstream acoustic arrays.
+    rpy_deg: [0.0, 0.0, -90.0]           # Left faces -Y; right yaw mirrored.
+    hfov_deg: 136.0                     # Ideal pinhole: covers wheel span at 0.227/0.277 m; lens TBD.
   mount_y: 0.0              # [SPLAT] 旧设备 y 在轨道中心线 +0.014，取轨道中心
   body_length: 0.149        # [SPLAT] 旧设备 横梁底面(1.401)→设备底(1.252)；新相机+镜头总长待选型后替换
   # 镜头离轨面 [DERIVED] = portal.beam_underside_z - body_length = 0.935

@@ -21,7 +21,10 @@ class FrameSchedule:
     def select(self, sim_t: float) -> int | None:
         if not math.isfinite(sim_t) or sim_t < self.start - 1e-9 or sim_t >= self.end - 1e-9:
             return None
-        slot = math.floor((sim_t - self.start) * self.fps + 1e-8)
+        # ReferenceTime is quantized to integer nanoseconds. Apply its precision in seconds,
+        # before converting to slots; a fixed slot epsilon loses valid 30 Hz frames at ...666 ns.
+        tolerance_s = 1e-9 + 4 * max(math.ulp(sim_t), math.ulp(self.start))
+        slot = math.floor((sim_t - self.start + tolerance_s) * self.fps)
         if slot <= self.last_slot:
             return None
         self.last_slot = slot

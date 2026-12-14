@@ -40,7 +40,7 @@ def build_client_config(app_cfg, *, source_kind: str, bg_pass: str | None, repla
                         replay_manifest: dict | None = None) -> dict:
     """Assemble browser configuration strictly from typed config and (for replay) the recorded run manifest."""
     import math
-    from portal_core.camera import all_presentation_presets_calibration, rotmat_to_rpy_deg
+    from portal_core.camera import all_presentation_presets_calibration, rotmat_to_rpy_deg, sensor_parameters
     from portal_core.config import load_scene_calibration
 
     cfg = app_cfg.as_dict()
@@ -55,7 +55,7 @@ def build_client_config(app_cfg, *, source_kind: str, bg_pass: str | None, repla
     sensors_cfg = cfg['sensors']
     instruments = []
     for inst in app_cfg.sensors.instances:
-        tcfg = sensors_cfg[inst.type]
+        tcfg = sensor_parameters(sensors_cfg, dict(type=inst.type, mount=inst.mount, side=inst.side))
         if is_replay:
             mcal = man_calibs.get(inst.id)
             mdev = man_devs.get(inst.id) or {}

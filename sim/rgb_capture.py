@@ -8,7 +8,7 @@ import omni.replicator.core as rep
 from isaacsim.core.simulation_manager import SimulationManager
 from pxr import Usd, UsdGeom
 
-from portal_core.camera import instrument_camera_calibration
+from portal_core.camera import instrument_camera_calibration, sensor_parameters
 from portal_core.image_stream import FrameSchedule, encode_jpeg
 
 
@@ -22,13 +22,16 @@ class RgbCapture:
         for inst in config['sensors']['instances']:
             if inst['type'] != 'rgb':
                 continue
+            profile = sensor_parameters(config['sensors'], inst)
+            profile.pop('profiles')
+            profile.update(workloads[profile_name], name=profile_name)
             stream = inst['id']
             path = paths.sensor_camera(stream)
             cam = UsdGeom.Camera(stage.GetPrimAtPath(path))
             if not cam.GetPrim().IsValid():
                 raise RuntimeError(f'RGB camera missing from stage: {path}')
             calibration = instrument_camera_calibration(
-                self.profile, defaults, matrix_col(stage.GetPrimAtPath(paths.sensor(stream))), inst['frame'])
+                profile, defaults, matrix_col(stage.GetPrimAtPath(paths.sensor(stream))), inst['frame'])
             intr = calibration['intrinsics']
             with Usd.EditContext(stage, stage.GetSessionLayer()):
                 cam.GetHorizontalApertureAttr().Set(defaults['horizontal_aperture_mm'])
@@ -41,12 +44,12 @@ class RgbCapture:
             reference = rep.AnnotatorRegistry.get_annotator('ReferenceTime')
             rgb.attach(product)
             reference.attach(product)
-            self.channels[stream] = dict(product=product, rgb=rgb, reference=reference, calibration=calibration)
+            self.channels[stream] = dict(product=product, rgb=rgb, reference=reference, calibration=calibration, profile=profile)
         self.writer = None
 
     def metadata(self, devices: dict, calibration: dict) -> None:
         for stream, channel in self.channels.items():
-            devices[stream] = dict(kind='rgb', profile=self.profile, output_pixel_format='rgb8',
+            devices[stream] = dict(kind='rgb', profile=channel['profile'], output_pixel_format='rgb8',
                                    optics='ideal pinhole, no distortion; rendered RGB, not raw Bayer')
             calibration[stream] = channel['calibration']
 

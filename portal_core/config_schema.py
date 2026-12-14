@@ -160,7 +160,7 @@ Mount = Literal['beam_underside', 'post_inner_face']
 # the post mount reads mount_z/bracket_offset_xyz of the side-sensor blocks.
 SUPPORTED_MOUNTS: dict[str, frozenset[str]] = {
     'beam_underside': frozenset({'rgb'}),
-    'post_inner_face': frozenset({'thermal', 'lidar', 'acoustic'}),
+    'post_inner_face': frozenset({'rgb', 'thermal', 'lidar', 'acoustic'}),
 }
 
 
@@ -188,6 +188,14 @@ class RgbProfiles:
 
 
 @dataclass(frozen=True)
+class RgbSideMount:
+    mount_z: Sides
+    mount_x: Sides
+    rpy_deg: Vec3
+    hfov_deg: Angle
+
+
+@dataclass(frozen=True)
 class Rgb:
     model: str
     purpose: str
@@ -206,6 +214,7 @@ class Rgb:
     exposure_s: Nonnegative
     jpeg_quality: Annotated[int, Bounds(1, 100)]
     profiles: RgbProfiles
+    side_mount: RgbSideMount
 
 
 @dataclass(frozen=True)

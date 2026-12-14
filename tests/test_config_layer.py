@@ -145,7 +145,11 @@ class LoaderTests(unittest.TestCase):
     def test_calibration_required_and_checked_against_existing_scene_data(self):
         baseline = load_scene_calibration(ROOT)
         scene = json.loads((ROOT / 'assets' / 'portal_scene.json').read_text(encoding='utf-8'))
-        check_scene_calibration(scene['sensors'], baseline)
+        # Legacy scene assets remain immutable; their original calibrations must stay unchanged.
+        check_scene_calibration(scene['sensors'], {k: baseline[k] for k in scene['sensors']})
+        from sim.scene.placement import place_all, calibration_record
+        cfg = load_config(environ={}).as_dict()
+        check_scene_calibration({p.id: calibration_record(p) for p in place_all(cfg['portal'], cfg['sensors'])}, baseline)
         (self.root / 'config' / 'scene_calibration.json').unlink()
         with self.assertRaisesRegex(ConfigError, 'scene_calibration.json'):
             load_scene_calibration(self.root)

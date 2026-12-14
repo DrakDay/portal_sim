@@ -4,7 +4,7 @@
 'use strict';
 
 const FusionLogic = (() => {
-  const BASE_MODES = ['presentation', 'rgb_top', 'pure3d'];
+  const BASE_MODES = ['presentation', 'pure3d'];
   const LIDAR_COLOR_MODES = ['device', 'range', 'intensity'];
   const PLANNED_KINDS = new Set(['thermal', 'acoustic']);
 
@@ -16,7 +16,7 @@ const FusionLogic = (() => {
     const metaKnown = Boolean(opts.metaKnown);
     const hasPresentation = Boolean(opts.hasPresentationStream);
     const userChoseBase = Boolean(opts.userChoseBase);
-    let base = BASE_MODES.includes(opts.currentBase) ? opts.currentBase : 'presentation';
+    let base = [...BASE_MODES, ...(opts.rgbIds || [])].includes(opts.currentBase) ? opts.currentBase : 'presentation';
     let autoSwitched = false;
     let notice = null;
 
@@ -163,7 +163,7 @@ const FusionLogic = (() => {
       };
     }
 
-    if (baseMode === 'rgb_top' && !frame) {
+    if (baseMode !== 'presentation' && baseMode !== 'pure3d' && !frame) {
       return {
         status: 'missing', offsetMs: null, maxAgeS: maxScanAgeS, frameAgeS: null, maxScanAgeS,
         nearest: null, frameMissing: true, scansMissing: scanList.length === 0,
