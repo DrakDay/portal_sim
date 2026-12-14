@@ -460,6 +460,39 @@ class DrivePassResources(unittest.TestCase):
             drive_pass(self.plan, self.tl, self.update_failing_at(0), self.carts.append, open_live=open_live)
         self.assertTrue(box['pub'].closed)
 
+    def test_before_close_runs_after_stop_and_before_the_live_channel_closes(self):
+        """Review M2-R1 #3/#4: RGB drains while the channel is open, also when an update fails."""
+        for k in (0, 50):
+            self.tl = FakeTimeline(self.plan.dt)
+            box, open_live = self.live()
+            flush = lambda: self.tl.events.append('rgb_stop')  # noqa: E731
+            if k:
+                with self.assertRaisesRegex(RuntimeError, 'update failed'):
+                    drive_pass(self.plan, self.tl, self.update_failing_at(k), self.carts.append, open_live=open_live,
+                               before_close=flush)
+            else:
+                drive_pass(self.plan, self.tl, self.update_failing_at(0), self.carts.append, open_live=open_live,
+                           before_close=flush)
+            self.assertEqual(self.tl.events[-3:], ['stop', 'rgb_stop', 'close'])
+
+    def test_before_close_error_still_closes_live_channel(self):
+        box, open_live = self.live()
+
+        def flush():
+            raise OSError('disk full')
+        with self.assertRaisesRegex(OSError, 'disk full'):
+            drive_pass(self.plan, self.tl, self.update_failing_at(0), self.carts.append, open_live=open_live,
+                       before_close=flush)
+        self.assertTrue(box['pub'].closed)
+
+    def test_rgb_acquisition_only_with_an_rgb_instrument(self):
+        from sim.capture_plan import rgb_acquisition_enabled
+        cfg = load_config(environ={}).as_dict()
+        self.assertTrue(rgb_acquisition_enabled(cfg['capture'], cfg['sensors']))
+        no_rgb = dict(cfg['sensors'], instances=[i for i in cfg['sensors']['instances'] if i['type'] != 'rgb'])
+        self.assertFalse(rgb_acquisition_enabled(cfg['capture'], no_rgb))
+        self.assertFalse(rgb_acquisition_enabled(dict(cfg['capture'], rgb_enabled=False), cfg['sensors']))
+
 
 class TruthModule(unittest.TestCase):
     PATHS = ['<unmapped: 3DGS or non-prim>', '<GS>', '/World/Cart', '/World/Cart/test/wheel', '/World/CartX/a',

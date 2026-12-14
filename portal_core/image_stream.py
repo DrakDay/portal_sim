@@ -61,7 +61,8 @@ class PngSink:
     """Runs RunWriter.write_rgb_frame PNG work on a thread pool with back-pressure (never drops).
 
     threads == 0 encodes on the caller's thread. submit() blocks while max_pending frames are queued; the blocked time
-    is accounted (wait_s). drain() waits for every frame and re-raises the first worker error.
+    is accounted (wait_s). drain() waits for every frame and returns the failures as (stream, file, exception) without
+    raising, so the caller can drop those index entries and mark the pass incomplete.
     """
 
     def __init__(self, threads: int, max_pending: int):
@@ -69,14 +70,20 @@ class PngSink:
         from concurrent.futures import ThreadPoolExecutor
         self.executor = ThreadPoolExecutor(max_workers=threads, thread_name_prefix='rgb-png') if threads else None
         self.slots = threading.BoundedSemaphore(max_pending)
-        self.futures: list = []
+        self.pending: list = []
+        self.failures: list = []
         self.wait_s = 0.0
         self.bytes = 0
+        self.written = 0
 
     def submit(self, writer, stream: str, rgb: np.ndarray, entry: dict, compress_level: int) -> None:
         import time
         if self.executor is None:
-            writer.write_rgb_frame(stream, rgb, entry, compress_level=compress_level)
+            try:
+                writer.write_rgb_frame(stream, rgb, entry, compress_level=compress_level)
+                self.written += 1
+            except OSError as exc:
+                self.failures.append((stream, writer.frame_index[stream][-1]['file'], exc))
             return
         t0 = time.perf_counter()
         self.slots.acquire()
@@ -87,27 +94,40 @@ class PngSink:
             self.slots.release()
             raise
         future.add_done_callback(lambda _f: self.slots.release())
-        self.futures.append(future)
+        self.pending.append((stream, writer.frame_index[stream][-1]['file'], future))
 
-    def drain(self) -> None:
-        futures, self.futures = self.futures, []
-        for f in futures:
-            self.bytes += f.result()
+    def drain(self) -> list:
+        pending, self.pending = self.pending, []
+        for stream, name, future in pending:
+            try:
+                self.bytes += future.result()
+                self.written += 1
+            except Exception as exc:  # noqa: BLE001 - reported per frame; the pass is marked incomplete by the caller
+                self.failures.append((stream, name, exc))
+        return list(self.failures)
 
-    def close(self) -> None:
+    def close(self) -> list:
+        """Drain (never leaves a worker error unreported) and stop the workers. Returns all failures."""
+        failures = self.drain()
         if self.executor is not None:
             self.executor.shutdown(wait=True)
+            self.executor = None
+        return failures
 
 
 class JpegPublisher:
-    """Live display JPEG off the loop: bounded queue, oldest waiting frame dropped and counted. capacity 0 = inline."""
+    """Live display JPEG off the loop, one per pass: bounded queue, oldest waiting frame dropped and counted.
+    capacity 0 = inline. Encode/publish errors are counted and logged; close() reports frames still pending."""
 
     def __init__(self, publisher, quality: int, capacity: int):
+        import logging
         import threading
         from collections import deque
+        self.log = logging.getLogger('portal_core.image_stream')
         self.publisher, self.quality, self.capacity = publisher, quality, capacity
         self.q, self.cv = deque(), threading.Condition()
-        self.dropped = self.published = 0
+        self.dropped = self.published = self.errors = self.pending_at_close = 0
+        self.last_error: str | None = None
         self.closed = False
         self.thread = None
         if capacity:
@@ -115,15 +135,24 @@ class JpegPublisher:
             self.thread.start()
 
     def _publish(self, rgb: np.ndarray, entry: dict) -> None:
-        jpeg = encode_jpeg(rgb, self.quality)
-        self.publisher.publish_frame(dict(entry, jpeg_bytes=len(jpeg)), jpeg)
-        self.published += 1
+        try:
+            jpeg = encode_jpeg(rgb, self.quality)
+            self.publisher.publish_frame(dict(entry, jpeg_bytes=len(jpeg)), jpeg)
+            self.published += 1
+        except Exception as exc:  # noqa: BLE001 - live display only; recorded data are unaffected
+            self.errors += 1
+            self.last_error = f'{type(exc).__name__}: {exc}'
+            if self.errors == 1:
+                self.log.exception('live RGB JPEG encode/publish failed (further failures counted only)')
 
     def submit(self, rgb: np.ndarray, entry: dict) -> None:
         if self.thread is None:
             self._publish(rgb, entry)
             return
         with self.cv:
+            if self.closed:
+                self.dropped += 1
+                return
             if len(self.q) >= self.capacity:
                 self.q.popleft()
                 self.dropped += 1
@@ -138,14 +167,89 @@ class JpegPublisher:
                 if not self.q:
                     return
                 rgb, entry = self.q.popleft()
+                self.busy = True
             try:
                 self._publish(rgb, entry)
-            except Exception as exc:  # noqa: BLE001 - live display only; recorded data are unaffected
-                print(f'[rgb] live JPEG publish failed: {exc}', flush=True)
+            finally:
+                with self.cv:
+                    self.busy = False
+                    self.cv.notify_all()
 
-    def close(self, timeout_s: float = 5.0) -> None:
+    busy = False
+
+    def close(self, timeout_s: float) -> None:
+        """Publish what is queued (until timeout_s), then stop; frames still queued or in flight count as pending."""
         with self.cv:
             self.closed = True
-            self.cv.notify()
+            self.cv.notify_all()
         if self.thread is not None:
             self.thread.join(timeout_s)
+            with self.cv:
+                self.pending_at_close = len(self.q) + (1 if self.thread.is_alive() and self.busy else 0)
+                self.q.clear()
+            if self.pending_at_close:
+                self.log.warning('live RGB JPEG: %d frame(s) not published at close', self.pending_at_close)
+
+    def counters(self) -> dict:
+        return dict(published=self.published, dropped=self.dropped, errors=self.errors,
+                    pending_at_close=self.pending_at_close, last_error=self.last_error)
+
+
+class DeliveryGate:
+    """Per-camera, per-pass acceptance of delivered frames (pixels and reference time from one writer payload).
+
+    Every delivery is kept (returns its sequence number) or counted under exactly one reason. A persistent wrong-shape
+    buffer (max_bad consecutive) raises: that is a render-product/configuration fault, never a cadence gap.
+    """
+
+    REASONS = ('no_reference_time', 'repeated_reference_time', 'outside_window', 'same_slot', 'empty_buffer',
+               'shape_mismatch')
+
+    def __init__(self, schedule: FrameSchedule, shape: tuple[int, int], max_bad: int):
+        self.schedule, self.shape, self.max_bad = schedule, tuple(shape), max_bad
+        self.counters = dict(delivered=0, kept=0, **{r: 0 for r in self.REASONS})
+        self.last_ref = None
+        self.bad_run = 0
+        self.last_skip: str | None = None
+
+    def _skip(self, reason: str, detail: str = '') -> None:
+        self.counters[reason] += 1
+        self.last_skip = reason + (f' {detail}' if detail else '')
+
+    def accept(self, ref, data, to_sim_t) -> tuple[int, float] | None:
+        """(seq, sim_t) when the frame opens a new cadence slot and its buffer is valid; else None (counted)."""
+        c = self.counters
+        c['delivered'] += 1
+        if not ref or not ref[1]:
+            return self._skip('no_reference_time')
+        ref = (int(ref[0]), int(ref[1]))
+        if ref == self.last_ref:
+            return self._skip('repeated_reference_time')
+        self.last_ref = ref
+        sim_t = float(to_sim_t(ref))
+        s = self.schedule
+        if not s.start - 1e-9 <= sim_t < s.end - 1e-9:
+            return self._skip('outside_window')
+        seq = s.peek(sim_t)
+        if seq is None:
+            return self._skip('same_slot')              # another render inside an already kept cadence slot
+        data = None if data is None else np.asarray(data)
+        if data is None or data.size == 0:
+            return self._skip('empty_buffer')
+        if data.ndim != 3 or data.shape[:2] != self.shape or data.dtype != np.uint8 or data.shape[2] not in (3, 4):
+            self.bad_run += 1
+            self._skip('shape_mismatch', f'{data.dtype} {data.shape} != {self.shape}')
+            if self.bad_run >= self.max_bad:
+                raise RuntimeError(f'{self.bad_run} consecutive RGB buffers {data.dtype} {data.shape}, expected uint8 '
+                                   f'{self.shape} x 3/4 channels (render product resolution mismatch)')
+            return None
+        self.bad_run = 0
+        s.commit(seq)
+        c['kept'] += 1
+        return seq, sim_t
+
+    @property
+    def anomalies(self) -> int:
+        """Skips that indicate a fault rather than normal cadence (logged by the caller)."""
+        c = self.counters
+        return c['no_reference_time'] + c['empty_buffer'] + c['shape_mismatch']

@@ -19,6 +19,8 @@ rgb_io:                      # [CHOICE 2026-12-14, M2 RTF] RGB encoding off the 
   png_threads: 4             # PNG encode + write workers (Pillow releases the GIL while compressing); 0 = on the loop (A/B baseline)
   max_pending_png: 24        # frames queued for PNG; when full the loop waits (back-pressure), a frame is never dropped
   live_jpeg_queue: 6         # live display JPEG only: oldest waiting frame dropped and counted when full; 0 = on the loop
+  live_jpeg_close_timeout_s: 5.0   # end of pass: queued live frames get this long to publish; the rest counted as pending_at_close
+  max_consecutive_bad_frames: 3    # wrong-shape RGB buffers in a row (render product resolution mismatch) -> the pass fails loudly
 
 lidar:
   sides: [left, right]       # 设备参数见 sensors.yaml lidar

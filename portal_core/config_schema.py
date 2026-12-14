@@ -372,6 +372,8 @@ class RgbIo:
     png_threads: Unsigned        # 0 = encode and write on the simulation loop (pre-2026-12-14 behaviour, A/B baseline)
     max_pending_png: PositiveInt
     live_jpeg_queue: Unsigned    # 0 = encode on the simulation loop, never dropped
+    live_jpeg_close_timeout_s: Positive   # end of pass: time allowed to publish queued live frames; the rest are counted
+    max_consecutive_bad_frames: PositiveInt  # consecutive wrong-shape RGB buffers before the pass fails loudly
 
 
 @dataclass(frozen=True)

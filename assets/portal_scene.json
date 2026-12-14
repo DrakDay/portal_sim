@@ -27,6 +27,58 @@
         2160
       ]
     },
+    "rgb_left": {
+      "kind": "rgb",
+      "side": "left",
+      "path": "/World/Portal/sensors/rgb_left",
+      "frame_id": "portal/rgb_left",
+      "origin": [
+        0.16,
+        0.684,
+        0.133
+      ],
+      "rpy_deg": [
+        0.0,
+        0.0,
+        -90.0
+      ],
+      "body_center": [
+        0.16,
+        0.7585,
+        0.133
+      ],
+      "camera": "/World/Portal/sensors/rgb_left/camera",
+      "resolution": [
+        3840,
+        2160
+      ]
+    },
+    "rgb_right": {
+      "kind": "rgb",
+      "side": "right",
+      "path": "/World/Portal/sensors/rgb_right",
+      "frame_id": "portal/rgb_right",
+      "origin": [
+        0.16,
+        -0.734,
+        0.133
+      ],
+      "rpy_deg": [
+        0.0,
+        0.0,
+        90.0
+      ],
+      "body_center": [
+        0.16,
+        -0.8085,
+        0.133
+      ],
+      "camera": "/World/Portal/sensors/rgb_right/camera",
+      "resolution": [
+        3840,
+        2160
+      ]
+    },
     "lidar_left": {
       "kind": "lidar",
       "side": "left",
@@ -197,6 +249,22 @@
         "origin_to_cart": 0.659,
         "nearest_part": "top_button",
         "origin_to_nearest": 0.6718
+      },
+      {
+        "item": "rgb_left",
+        "gap_envelope": 0.1635,
+        "housing_to_cart": 0.2135,
+        "origin_to_cart": 0.2135,
+        "nearest_part": "side_frame_left_arm_front",
+        "origin_to_nearest": 0.228
+      },
+      {
+        "item": "rgb_right",
+        "gap_envelope": 0.2135,
+        "housing_to_cart": 0.2635,
+        "origin_to_cart": 0.2635,
+        "nearest_part": "side_frame_right_arm_front",
+        "origin_to_nearest": 0.278
       },
       {
         "item": "lidar_left",
@@ -613,10 +681,10 @@
   "config_sha256": {
     "portal": "7403518d9a4cce0268c35e1d693ef3d5619c9a09ce0b21bedf3587033201f8c7",
     "scene": "e4138f1b59a5c3aacac4ef4b7506d70d6376605080c5ba624265add1332f1fd6",
-    "sensors": "bfa506df6fdc9c6e1c19c170d45ed4f2dd5de8df62a98f3c6380e11b904aef76",
+    "sensors": "6ce8efcbdb1ca4ca37c3b9c5c40f3d7b5839448a628420f7d48d328035336eca",
     "cart_model": "39db5f28dd7fccd03592aa8907a464463c371998a635d104e9b093c78dfc13b4",
     "lab_room": "85f96aa2492e3b795978b3661797968fb5fd3d196c4f885fe0dd51b12f0b6632",
-    "presentation": "1b414a9e53842c879fd245aae3b5de0083f4b209e6f47d019e3c0530f2abd94a"
+    "presentation": "b700ecc8392e7224f3a234ea3225876d09ca886603ce1b7110c4fc90b8ab6ffa"
   },
   "resolved_config": {
     "portal": {
@@ -937,6 +1005,20 @@
           "side": null
         },
         {
+          "id": "rgb_left",
+          "type": "rgb",
+          "mount": "post_inner_face",
+          "frame": "portal/rgb_left",
+          "side": "left"
+        },
+        {
+          "id": "rgb_right",
+          "type": "rgb",
+          "mount": "post_inner_face",
+          "frame": "portal/rgb_right",
+          "side": "right"
+        },
+        {
           "id": "lidar_left",
           "type": "lidar",
           "mount": "post_inner_face",
@@ -981,7 +1063,7 @@
       ],
       "rgb": {
         "model": "TBD（镜头待选型，要求 HFOV ≥ 88°，16:9）",
-        "purpose": "车顶俯视 RGB：车顶及部件外观检查（缺失 / 变形）",
+        "purpose": "RGB appearance inspection of top, wheels and side frame",
         "frame_origin": "front_face",
         "mount_y": 0.0,
         "body_length": 0.149,
@@ -1002,7 +1084,14 @@
         "fps": 30.0,
         "pixel_format": "bayer8",
         "hfov_deg": 90.0,
-        "distortion": null,
+        "distortion": {
+          "model": "opencv_pinhole",
+          "k1": 0.0,
+          "k2": 0.0,
+          "p1": 0.0,
+          "p2": 0.0,
+          "k3": 0.0
+        },
         "coverage_requirement": {
           "across_y": 1.1,
           "along_x": 0.73
@@ -1011,7 +1100,59 @@
           0.149,
           0.1,
           0.0
-        ]
+        ],
+        "exposure_s": 0.0,
+        "jpeg_quality": 80,
+        "png_compress_level": 6,
+        "aspect_ratio": [
+          16,
+          9
+        ],
+        "max_resolution": [
+          3840,
+          2160
+        ],
+        "profiles": {
+          "live": {
+            "resolution": [
+              1920,
+              1080
+            ],
+            "fps": 30.0
+          },
+          "dataset": {
+            "resolution": [
+              1920,
+              1080
+            ],
+            "fps": 30.0
+          }
+        },
+        "camera_overrides": {},
+        "side_mount": {
+          "mount_z": {
+            "left": 0.133,
+            "right": 0.133
+          },
+          "mount_x": {
+            "left": 0.16,
+            "right": 0.16
+          },
+          "rpy_deg": [
+            0.0,
+            0.0,
+            -90.0
+          ],
+          "hfov_deg": 136.0,
+          "distortion": {
+            "model": "opencv_pinhole",
+            "k1": 0.0,
+            "k2": 0.0,
+            "p1": 0.0,
+            "p2": 0.0,
+            "k3": 0.0
+          }
+        }
       },
       "thermal": {
         "model": "FLIR A70 Image Streaming, 95° lens",
@@ -1183,7 +1324,13 @@
           "lidar_bodies",
           "range_noise"
         ]
-      }
+      },
+      "rgb_io": {
+        "png_threads": 4,
+        "max_pending_png": 24,
+        "live_jpeg_queue": 6
+      },
+      "rgb_enabled": true
     },
     "fusion": {
       "lidar_online": {
@@ -1204,6 +1351,12 @@
         "register_step_m": 0.0025,
         "register_min_hits": 100,
         "min_observations": 2,
+        "min_accumulate_speed_mps": 0.05,
+        "max_accumulate_register_delta_m": 0.02,
+        "extent_percentiles": [
+          0.5,
+          99.5
+        ],
         "latency_budget_s": 0.1
       }
     },
@@ -1814,7 +1967,7 @@
     },
     "lab_room": {
       "source": {
-        "dir": "assets/source/projectroom",
+        "dir": "E:/work/portal_sim/assets/source/projectroom",
         "scene": "scene.usda",
         "gaussians": "gs.usdc",
         "cameras": "cameras.usda",
@@ -2363,6 +2516,9 @@
       "control_ack_timeout_s": 60.0,
       "browser": {
         "max_points_per_scan": 8000,
+        "min_points_per_scan": 2000,
+        "max_points_per_scan_cap": 64000,
+        "points_per_scan_step": 2000,
         "queues": {
           "scan": 4,
           "frame": 2,
@@ -2385,6 +2541,50 @@
         "background_pass": null,
         "cloud_every_scans": 10,
         "cloud_max_points": 20000
+      },
+      "display": {
+        "alignment_warn_s": 0.15,
+        "max_background_points": 4000,
+        "range_color_m": [
+          0.2,
+          3.5
+        ],
+        "intensity_color_range": [
+          0.0,
+          0.5
+        ],
+        "fusion_bbox_fill_alpha": 0.07,
+        "sensor_fov": {
+          "rgb_depth_m": 0.67,
+          "side_depth_m": 0.72,
+          "max_hfov_deg": 100.0,
+          "max_vfov_deg": 75.0,
+          "default_hfov_deg": 70.0,
+          "default_vfov_deg": 55.0
+        },
+        "coverage": {
+          "upper_cone_height_m": 0.9,
+          "circle_segments": 48,
+          "fill_alpha": 0.12
+        },
+        "colors": {
+          "lidar_palette": [
+            "#38bdf8",
+            "#fb923c",
+            "#2dd4bf",
+            "#c084fc"
+          ],
+          "fusion_accum": "#2dd4bf",
+          "fusion_bbox": "#facc15",
+          "rgb": "#818cf8",
+          "thermal": "#e879f9",
+          "acoustic": "#a78bfa",
+          "removed_bg": "#64748b",
+          "alerts": "#f43f5e",
+          "presentation": "#f59e0b",
+          "coverage": "#f472b6",
+          "ref_grid": "#94a3b8"
+        }
       }
     },
     "runtime": {
@@ -2392,7 +2592,7 @@
       "runs_root": "runs",
       "output_root": "runs",
       "lab_assets_root": "assets/lab",
-      "source_scan_root": "assets/source",
+      "source_scan_root": "E:/work/portal_sim/assets/source",
       "seed": 42,
       "live": {
         "host": "127.0.0.1",
@@ -2431,13 +2631,60 @@
         "{'class': 'BACKGROUND'}": 0.0,
         "{'class': 'UNLABELLED'}": 0.6684278549382716,
         "{'class': 'portal'}": 0.004565007716049382,
-        "{'class': 'body'}": 0.16388310185185184,
         "{'class': 'rail'}": 0.03766734182098765,
         "{'class': 'axle'}": 0.031398533950617286,
+        "{'class': 'body'}": 0.16388310185185184,
         "{'class': 'wheel'}": 0.09405815972222223
       },
       "anomalies": [],
       "png": "preview\\final_scene\\rgb_top.png"
+    },
+    {
+      "camera": "rgb_left",
+      "frames": 1,
+      "sim_time": [
+        0,
+        0
+      ],
+      "resolution": [
+        1920,
+        1080
+      ],
+      "classes": {
+        "{'class': 'BACKGROUND'}": 0.0,
+        "{'class': 'UNLABELLED'}": 0.7012162422839506,
+        "{'class': 'portal'}": 0.0019463734567901235,
+        "{'class': 'rail'}": 0.13227864583333335,
+        "{'class': 'axle'}": 2.797067901234568e-05,
+        "{'class': 'bearing'}": 0.008564814814814815,
+        "{'class': 'body'}": 0.08127363040123457,
+        "{'class': 'wheel'}": 0.07469232253086419
+      },
+      "anomalies": [],
+      "png": "preview\\final_scene\\rgb_left.png"
+    },
+    {
+      "camera": "rgb_right",
+      "frames": 1,
+      "sim_time": [
+        0,
+        0
+      ],
+      "resolution": [
+        1920,
+        1080
+      ],
+      "classes": {
+        "{'class': 'BACKGROUND'}": 0.0,
+        "{'class': 'UNLABELLED'}": 0.8221566358024691,
+        "{'class': 'portal'}": 0.002255979938271605,
+        "{'class': 'rail'}": 0.06205632716049383,
+        "{'class': 'bearing'}": 0.004381269290123457,
+        "{'class': 'body'}": 0.05583670910493827,
+        "{'class': 'wheel'}": 0.053313078703703706
+      },
+      "anomalies": [],
+      "png": "preview\\final_scene\\rgb_right.png"
     },
     {
       "camera": "thermal_left",
@@ -2452,13 +2699,13 @@
       ],
       "classes": {
         "{'class': 'BACKGROUND'}": 0.0,
-        "{'class': 'UNLABELLED'}": 0.43904947916666665,
-        "{'class': 'portal'}": 0.0017838541666666667,
+        "{'class': 'UNLABELLED'}": 0.4391015625,
+        "{'class': 'portal'}": 0.0017578125,
+        "{'class': 'rail'}": 0.13740885416666668,
+        "{'class': 'axle'}": 0.001953125,
         "{'class': 'bearing'}": 0.015234375,
         "{'class': 'body'}": 0.23748697916666667,
-        "{'class': 'rail'}": 0.137421875,
-        "{'class': 'axle'}": 0.001953125,
-        "{'class': 'wheel'}": 0.1670703125
+        "{'class': 'wheel'}": 0.16705729166666666
       },
       "anomalies": [],
       "png": "preview\\final_scene\\thermal_left.png"
@@ -2476,13 +2723,13 @@
       ],
       "classes": {
         "{'class': 'BACKGROUND'}": 0.0,
-        "{'class': 'UNLABELLED'}": 0.5611197916666667,
-        "{'class': 'portal'}": 0.003411458333333333,
+        "{'class': 'UNLABELLED'}": 0.5609505208333333,
+        "{'class': 'portal'}": 0.003424479166666667,
+        "{'class': 'rail'}": 0.0962890625,
+        "{'class': 'axle'}": 0.001875,
         "{'class': 'bearing'}": 0.013541666666666667,
         "{'class': 'body'}": 0.15569010416666668,
-        "{'class': 'rail'}": 0.09615885416666667,
-        "{'class': 'axle'}": 0.001875,
-        "{'class': 'wheel'}": 0.168203125
+        "{'class': 'wheel'}": 0.16822916666666668
       },
       "anomalies": [],
       "png": "preview\\final_scene\\thermal_right.png"
@@ -2500,13 +2747,13 @@
       ],
       "classes": {
         "{'class': 'BACKGROUND'}": 0.0,
-        "{'class': 'UNLABELLED'}": 0.9438151041666667,
-        "{'class': 'portal'}": 0.017565104166666668,
+        "{'class': 'UNLABELLED'}": 0.9437934027777778,
+        "{'class': 'portal'}": 0.01759982638888889,
+        "{'class': 'rail'}": 0.015989583333333335,
+        "{'class': 'axle'}": 0.0011284722222222221,
         "{'class': 'bearing'}": 0.0002300347222222222,
         "{'class': 'body'}": 0.014114583333333333,
-        "{'class': 'rail'}": 0.015998263888888888,
-        "{'class': 'axle'}": 0.0011284722222222221,
-        "{'class': 'wheel'}": 0.0071484375
+        "{'class': 'wheel'}": 0.007144097222222222
       },
       "anomalies": [],
       "png": "preview\\final_scene\\presentation_overview.png"
@@ -2524,13 +2771,13 @@
       ],
       "classes": {
         "{'class': 'BACKGROUND'}": 0.0,
-        "{'class': 'UNLABELLED'}": 0.9069574652777778,
-        "{'class': 'portal'}": 0.020863715277777778,
+        "{'class': 'UNLABELLED'}": 0.9070616319444444,
+        "{'class': 'portal'}": 0.020321180555555554,
+        "{'class': 'rail'}": 0.03266927083333333,
+        "{'class': 'axle'}": 0.0009027777777777777,
         "{'class': 'bearing'}": 0.0005685763888888889,
         "{'class': 'body'}": 0.021419270833333334,
-        "{'class': 'rail'}": 0.0322265625,
-        "{'class': 'axle'}": 0.0009027777777777777,
-        "{'class': 'wheel'}": 0.017061631944444444
+        "{'class': 'wheel'}": 0.017057291666666665
       },
       "anomalies": [],
       "png": "preview\\final_scene\\presentation_trackside.png"
@@ -2548,13 +2795,13 @@
       ],
       "classes": {
         "{'class': 'BACKGROUND'}": 0.0,
-        "{'class': 'UNLABELLED'}": 0.8395442708333334,
-        "{'class': 'portal'}": 0.03951822916666667,
+        "{'class': 'UNLABELLED'}": 0.8413541666666666,
+        "{'class': 'portal'}": 0.037786458333333335,
+        "{'class': 'rail'}": 0.011401909722222223,
+        "{'class': 'axle'}": 0.009978298611111111,
         "{'class': 'bearing'}": 0.0006032986111111111,
         "{'class': 'body'}": 0.07491319444444444,
-        "{'class': 'rail'}": 0.01146701388888889,
-        "{'class': 'axle'}": 0.009978298611111111,
-        "{'class': 'wheel'}": 0.023975694444444445
+        "{'class': 'wheel'}": 0.02396267361111111
       },
       "anomalies": [],
       "png": "preview\\final_scene\\presentation_portal_closeup.png"
@@ -2572,13 +2819,13 @@
       ],
       "classes": {
         "{'class': 'BACKGROUND'}": 0.0,
-        "{'class': 'UNLABELLED'}": 0.7679253472222223,
-        "{'class': 'portal'}": 0.045013020833333334,
+        "{'class': 'UNLABELLED'}": 0.7684939236111111,
+        "{'class': 'portal'}": 0.04482638888888889,
+        "{'class': 'rail'}": 0.05621961805555555,
+        "{'class': 'axle'}": 0.0070182291666666665,
         "{'class': 'bearing'}": 0.0016710069444444444,
         "{'class': 'body'}": 0.07181423611111111,
-        "{'class': 'rail'}": 0.056614583333333336,
-        "{'class': 'axle'}": 0.0070182291666666665,
-        "{'class': 'wheel'}": 0.04994357638888889
+        "{'class': 'wheel'}": 0.049956597222222225
       },
       "anomalies": [],
       "png": "preview\\final_scene\\presentation_cart_follow.png"

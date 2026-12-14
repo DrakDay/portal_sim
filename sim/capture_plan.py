@@ -84,15 +84,22 @@ class PassRun:
     live_dropped: int | None
 
 
+def rgb_acquisition_enabled(capture_cfg: dict, sensors_cfg: dict) -> bool:
+    """RGB acquisition runs only when capture.rgb_enabled and at least one rgb instrument is configured."""
+    return bool(capture_cfg['rgb_enabled']) and any(i['type'] == 'rgb' for i in sensors_cfg['instances'])
+
+
 def drive_pass(plan: PassPlan, timeline, update: Callable[[], None], set_cart_x: Callable[[float], None], *,
                open_live: Callable[[], object] | None = None, prepare_live: Callable[[object], None] | None = None,
+               before_close: Callable[[], None] | None = None,
                clock: Callable[[], float] = time.perf_counter) -> PassRun:
     """Play the timeline through the plan: before every update set the cart to its planned x at the next step.
 
     timeline: play() / stop() / get_current_time() (omni.timeline interface). open_live() creates the live publisher
     (port and thread open from then on); prepare_live(publisher) sends the meta message and waits for a subscriber.
     The publisher is owned here from the moment it exists and the timeline from the moment it plays: both are released
-    in finally, also when an update, the wait or the publisher setup raises.
+    in finally, also when an update, the wait or the publisher setup raises. before_close() runs after the timeline
+    stopped and before the publisher closes (RGB: flush recorded and live frames while the channel is still open).
     """
     publisher, played, wall0, wall1, traj = None, False, None, None, []
     live_dropped = None
@@ -118,9 +125,13 @@ def drive_pass(plan: PassPlan, timeline, update: Callable[[], None], set_cart_x:
                 timeline.stop()
                 wall1 = clock()                 # wall time of the pass itself, before the live channel drains
         finally:
-            if publisher is not None:
-                live_dropped = publisher.dropped
-                publisher.close()
+            try:
+                if before_close is not None:
+                    before_close()
+            finally:
+                if publisher is not None:
+                    live_dropped = publisher.dropped
+                    publisher.close()
     return PassRun(traj=traj, wall_s=wall1 - wall0, updates=plan.n_updates, live_dropped=live_dropped)
 
 

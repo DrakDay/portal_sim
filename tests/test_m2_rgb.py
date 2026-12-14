@@ -383,19 +383,23 @@ class OffLoopEncoding(unittest.TestCase):
                 np.testing.assert_array_equal(run.load_rgb('rgb_top', e), px)
         self.assertEqual(encode_jpeg(rgba[1], 80), encode_jpeg(frames[1], 80))
 
-    def test_async_png_error_surfaces_on_drain(self):
+    def test_png_failures_are_reported_not_swallowed(self):
         from portal_core.image_stream import PngSink
-        with tempfile.TemporaryDirectory() as tmp:
-            writer = RunWriter(Path(tmp))
-            (writer.dir / 'rgb_top').mkdir()
-            px = self.frames(1)[0]
-            (writer.dir / 'rgb_top' / f'{1.0:020.9f}.png').write_bytes(b'existing')
-            sink = PngSink(2, max_pending=1)
-            sink.submit(writer, 'rgb_top', px, dict(seq=1, sim_t=1.0), 6)
-            with self.assertRaises(FileExistsError):
-                sink.drain()
-            sink.close()
-            self.assertEqual((writer.dir / 'rgb_top' / f'{1.0:020.9f}.png').read_bytes(), b'existing')
+        for threads in (0, 2):
+            with self.subTest(threads=threads), tempfile.TemporaryDirectory() as tmp:
+                writer = RunWriter(Path(tmp))
+                (writer.dir / 'rgb_top').mkdir()
+                px = self.frames(2)
+                name = f'{1.0:020.9f}.png'
+                (writer.dir / 'rgb_top' / name).write_bytes(b'existing')
+                sink = PngSink(threads, max_pending=1)
+                sink.submit(writer, 'rgb_top', px[0], dict(seq=1, sim_t=1.0), 6)
+                sink.submit(writer, 'rgb_top', px[1], dict(seq=2, sim_t=1.1), 6)
+                failures = sink.close()                       # close drains: no worker error is lost
+                self.assertEqual([(s, n, type(e)) for s, n, e in failures], [('rgb_top', name, FileExistsError)])
+                self.assertEqual(sink.written, 1)
+                self.assertEqual((writer.dir / 'rgb_top' / name).read_bytes(), b'existing')
+                self.assertEqual(sink.close(), failures)      # idempotent
 
     def test_live_jpeg_drops_oldest_and_counts(self):
         from portal_core.image_stream import JpegPublisher
@@ -419,9 +423,83 @@ class OffLoopEncoding(unittest.TestCase):
         for seq in range(2, 6):
             pub.submit(px, dict(seq=seq))
         gate.go.set()
-        pub.close()
+        pub.close(5)
         self.assertEqual(gate.sent, [1, 4, 5])
-        self.assertEqual((pub.dropped, pub.published), (2, 3))
+        self.assertEqual(pub.counters(), dict(published=3, dropped=2, errors=0, pending_at_close=0, last_error=None))
+        pub.submit(px, dict(seq=6))                      # after close: counted, never published
+        self.assertEqual((pub.dropped, gate.sent[-1]), (3, 5))
+
+    def test_live_jpeg_errors_counted_and_logged_pending_reported(self):
+        from portal_core.image_stream import JpegPublisher
+
+        class Failing:
+            def publish_frame(self, entry, jpeg):
+                raise ConnectionError('subscriber gone')
+
+        px = self.frames(1)[0]
+        for capacity in (0, 3):
+            pub = JpegPublisher(Failing(), 80, capacity=capacity)
+            with self.assertLogs('portal_core.image_stream', 'ERROR') as logs:
+                for seq in (1, 2):
+                    pub.submit(px, dict(seq=seq))
+                pub.close(5)
+            self.assertEqual((pub.errors, pub.published), (2, 0))
+            self.assertIn('ConnectionError', pub.last_error)
+            self.assertEqual(len(logs.records), 1)       # first failure logged with traceback, the rest counted
+
+        class Stuck:
+            def __init__(self):
+                self.release = threading.Event()
+
+            def publish_frame(self, entry, jpeg):
+                self.release.wait(10)
+
+        stuck = Stuck()
+        pub = JpegPublisher(stuck, 80, capacity=4)
+        for seq in range(1, 4):
+            pub.submit(px, dict(seq=seq))
+        with self.assertLogs('portal_core.image_stream', 'WARNING'):
+            pub.close(0.2)
+        self.assertEqual(pub.pending_at_close, 3)        # one in flight + two queued
+        stuck.release.set()
+
+    def test_delivery_gate_accounts_every_payload_and_keeps_one_per_slot(self):
+        from portal_core.image_stream import DeliveryGate
+        sched = FrameSchedule(1.0, 2.0, 30)
+        gate = DeliveryGate(sched, (18, 32), max_bad=3)
+        px = self.frames(1)[0]
+        to_t = lambda r: r[0] / r[1]  # noqa: E731
+        kept = []
+        # 60 Hz renders from 0.9 s to 2.05 s, each delivered once, some twice (repeated payload), one without time
+        for k in range(54, 124):
+            ref = (k * 1_000_000_000 // 60, 1_000_000_000)
+            for _ in range(2 if k % 7 == 0 else 1):
+                r = gate.accept(ref, px, to_t)
+                if r:
+                    kept.append(r[0])
+        self.assertIsNone(gate.accept(None, px, to_t))
+        c = gate.counters
+        self.assertEqual(kept, list(range(1, 31)))
+        self.assertEqual(sched.missing, 0)
+        self.assertEqual(c['delivered'], c['kept'] + sum(c[r] for r in DeliveryGate.REASONS))
+        self.assertEqual((c['kept'], c['same_slot'], c['no_reference_time']), (30, 30, 1))
+        self.assertEqual(c['repeated_reference_time'], sum(1 for k in range(54, 124) if k % 7 == 0))
+        self.assertGreater(c['outside_window'], 0)
+
+    def test_delivery_gate_mismatched_buffers(self):
+        from portal_core.image_stream import DeliveryGate
+        gate = DeliveryGate(FrameSchedule(0.0, 10.0, 30), (18, 32), max_bad=3)
+        to_t = lambda r: r[0] / r[1]  # noqa: E731
+        good, wrong = self.frames(1)[0], np.zeros((20, 32, 3), np.uint8)
+        self.assertIsNone(gate.accept((0, 30), np.zeros((0,), np.uint8), to_t))      # empty: counted, slot stays open
+        self.assertEqual(gate.accept((1, 30), good, to_t), (2, 1 / 30))
+        self.assertIsNone(gate.accept((2, 30), wrong, to_t))
+        self.assertEqual(gate.accept((3, 30), good, to_t)[0], 4)                    # a good frame resets the run
+        self.assertIsNone(gate.accept((4, 30), wrong, to_t))
+        self.assertIsNone(gate.accept((5, 30), wrong, to_t))
+        with self.assertRaisesRegex(RuntimeError, 'resolution mismatch'):
+            gate.accept((6, 30), wrong, to_t)
+        self.assertEqual((gate.counters['empty_buffer'], gate.counters['shape_mismatch'], gate.anomalies), (1, 4, 5))
 
     def test_schedule_peek_does_not_consume(self):
         s = FrameSchedule(0, 1, 30)

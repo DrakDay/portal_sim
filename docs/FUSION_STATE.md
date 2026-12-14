@@ -53,6 +53,10 @@ These are project observations from earlier experiments. Confirm them against th
 
 RGB lens and distortion calibration, final acoustic array geometry, OS0 scan profile, normal and abnormal component temperatures, and swept-envelope tolerances remain open. Record provisional values as provisional. Do not silently promote them to purchasing or acceptance requirements.
 
+### Backlog (not started)
+
+- **Per-camera RGB render tick** (user deferred 2026-12-14): render each RGB camera only on the simulation steps where it is due at its configured rate (30 Hz) instead of on every 60 Hz timeline step. Expected RTF gain: the three RGB render products add about 30–40 ms per update (`app.update()` 65 ms without RGB vs about 100–110 ms with three). Needs a render-scheduling change (per-render-product tick rate / multi-tick); verify unchanged frame times, counts and pixels before adopting.
+
 ## Viewer and Fusion Lab delivery status
 
 V1 (live first, user decision 2026-12-12) is implemented on branch `feat/v1-live-viewer` (see the 2026-12-12 V1 session-log entry); all other items are pending. See docs/SENSOR_FUSION.md sections 7–10 for the contract. M stages describe sensing progress and V stages describe the user interface. Record both independently.
@@ -94,6 +98,15 @@ Copy this block for the next development session. Use actual evidence and leave 
 - Pending checks, blockers and one next action
 
 ## Session log
+
+- 2026-12-14 — **M2 审查第 1 轮修复（DeepSeek 7 项）**。分支 `feat/m2-rgb-v3`，仅本地提交，未推送、未合并；未改动 `fusion/`。
+  - **#1 场景资产**：用标准构建器 `sim/scene.py` 重建并提交 `assets/portal_scene.usd` / `assets/portal_scene.json`（九台仪器；只把只读源扫描根指向主检出 `E:/work/portal_sim/assets/source`；预览 rgb_left/rgb_right 无异常；`assets/lab/*.json` 侧车只含本机重建签名，未提交）；`tests/test_config_layer.py` 恢复严格的键集合校验。默认 `sim/capture.py` 与 `sim/live.py` 均在该被跟踪资产上验证（不再用私有副本）。
+  - **#2 帧交付**：每台 RGB 一个 Replicator writer（`RgbFrameWriter`，与 LiDAR `ScanWriter` 同机制），像素与 `reference_time` 来自同一 payload；纯函数 `portal_core.image_stream.DeliveryGate` 对每次交付计数（kept / 重复 reference time / 同一节拍槽 / 窗口外 / 过车外 / 无时间 / 空缓冲 / 形状不符 / PNG 写失败），连续 `capture.rgb_io.max_consecutive_bad_frames` 次形状不符则该过车失败。
+  - **#3–#6**：live JPEG 每个过车一个发布器（计数 published / dropped / errors / pending_at_close，错误用 `logging`）；RGB 在时间轴停止后、live 通道关闭前停止（`drive_pass(before_close=…)`，PNG 排空、JPEG 冲刷）；`finish()` 在 `close()` 之前，清理时排空并记录未取回的 PNG 错误；PNG 写失败的帧从索引移除，过车以 `completed: false` + `rgb_errors` 写出（独立采集随后以错误退出）；live `_finish_pass` 不再抛出：失败时写 `INCOMPLETE.json` 并返回错误 ack，采集中异常结束本次过车并继续服务；没有 RGB 仪器时不构建 RgbCapture，JPEG 质量取自配置；异常跳过按原因计数并记录日志。#7 文档测试数已更新。
+  - **Isaac 复验（被跟踪场景，1080p，3 RGB，7.75 sim s）**：dataset `sim/capture.py` **0.154×**（50.4 s），每台 **201/201**（每台 463 次交付 = 201 保留 + 201 同槽第二次渲染 + 61 窗口外，重复/空/不符 0），Isaac VRAM 峰值 5693 MiB（整卡 8230 / 基线 3602），过车目录 2178 MiB（PNG 601 / 547 / 577 MiB）；live `sim/live.py` **0.142×**（54.5 s），每台 **201/201**，live JPEG 603 发布 / 0 丢 / 0 错 / 0 未发，Isaac 8006 MiB（整卡 8842 / 基线 3581），过车目录 2181 MiB。上一条记录中的"RGB 帧交付非确定"已由 writer 回调解决。
+  - **验证**：`& "$env:ISAAC_SIM_DIR\python.bat" -m unittest discover -s tests` → **173/173 OK**（新增 DeliveryGate 计数与形状不符、PNG 失败上报不吞、JPEG 丢弃/错误/未发计数、`before_close` 顺序、无 RGB 仪器不采集）。结束后 0 个残留 `kit.exe`。
+  - **未验证**：live 失败路径（`INCOMPLETE.json`、错误 ack）只经代码审查，未在 Isaac 中注入故障；非零畸变渲染端；4K 实采；带网关订阅者的 live RTF。
+  - **下一步**：DeepSeek 第 2 轮复查；无阻断项则由用户批准快进合并 `main`。
 
 - 2026-12-14 — **M2 RGB 完成（rgb_top + rgb_left/rgb_right，九台仪器）与 RTF 分析**。分支 `feat/m2-rgb-v3`（自 `0a87e91`；`f21a334` 导入 `feat/m2-rgb-v2` 未提交改动），仅本地提交，未推送、未合并；未改动 `fusion/`、共享 `assets/` 与 `runs/`。Isaac 验证全部在 `wip/m2/`（私有场景副本 + 输出，未纳入版本库）。
   - **用户决定落实**：(A) `rgb.exposure_s = 0` 理想仿真（2026-12-13），录制 PNG 无损，live JPEG 质量可配置默认 80；(B) 侧面 RGB 按临时安装位置接受（Z 0.133、X +0.16、镜头 Y +0.684/−0.734、HFOV 136°，可配置，镜头待选型），文档与配置中九台仪器的枚举已更新；(C) `rgb.distortion` / `rgb.side_mount.distortion` 为 OpenCV pinhole 系数（k1,k2,p1,p2,k3），默认全零 = 理想针孔，`portal_core/camera.py` 与 `viewer/projection.js` 同一模型，零值逐位复现原投影，非零往返测试；非零时 RTX 相机加 `OmniLensDistortionOpenCvPinholeAPI`（**渲染端未验证**）；(D) live 与 dataset profile 均为 1920×1080 @ 30 Hz，4K 保留为文档参考；(E) 分辨率按 profile（`rgb.profiles`）和按相机（`rgb.camera_overrides`）配置，校验正偶数、16:9（`aspect_ratio`）、不超过 `max_resolution`，manifest `devices.<rgb>.effective` 记录生效值与来源，YAML 含 3840×2160 示例。

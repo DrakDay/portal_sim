@@ -1,6 +1,14 @@
-"""RGB instrument render products on the existing stage and continuous acquisition timeline."""
+"""RGB instrument render products on the existing stage and continuous acquisition timeline.
+
+Frames arrive through one Replicator writer per camera (RgbFrameWriter, the mechanism LiDAR ScanWriter uses): the pixel
+buffer and its reference time come from the same writer payload, so an image can never be paired with another frame's
+time. Lifecycle per pass: start() -> frames via the writer during app.update() -> check() after each update (re-raises
+callback failures) -> stop() (drain PNG, flush live JPEG; before the live channel closes) -> finish() (index, diagnostics).
+close() detaches writers and render products once, at the end of the session.
+"""
 from __future__ import annotations
 
+import logging
 import time
 
 import numpy as np
@@ -10,11 +18,20 @@ from pxr import Gf, Sdf, Usd, UsdGeom
 
 from portal_core.camera import (distortion_is_zero, instrument_camera_calibration, rgb_acquisition_parameters,
                                 rgb_device_record)
-from portal_core.image_stream import FrameSchedule, JpegPublisher, PngSink
+from portal_core.image_stream import DeliveryGate, FrameSchedule, JpegPublisher, PngSink
+
+
+def _log() -> logging.Logger:
+    return logging.getLogger(__name__)
+
 
 # Isaac Sim 6 RTX lens model matching portal_core.camera.distort_normalized (OpenCV pinhole, Brown-Conrady).
 OPENCV_PINHOLE_API = 'OmniLensDistortionOpenCvPinholeAPI'
 OPENCV_PINHOLE_ATTR = 'omni:lensdistortion:opencvPinhole:'
+
+
+def rgb_instances(sensors: dict) -> list[dict]:
+    return [i for i in sensors['instances'] if i['type'] == 'rgb']
 
 
 def _apply_lens_distortion(cam, intr: dict) -> str:
@@ -33,36 +50,46 @@ def _apply_lens_distortion(cam, intr: dict) -> str:
     return 'OpenCV pinhole lens distortion (RTX OmniLensDistortionOpenCvPinholeAPI); rendered RGB, not raw Bayer'
 
 
-class _Timing:
-    """Wall-time accounting of the RGB work done on the simulation loop (seconds, summed over capture() calls)."""
+class RgbFrameWriter(rep.Writer):
+    """Hands every delivered RGB frame (pixels + the payload's reference time) of one camera to its RgbCapture."""
 
-    def __init__(self):
-        self.calls = 0
-        self.total = dict(readback=0.0, copy=0.0, png_submit=0.0, jpeg_submit=0.0)
+    def __init__(self, capture=None, stream: str = '?'):
+        self.data_structure = 'renderProduct'
+        self.annotators = [rep.annotators.get('rgb')]
+        self.capture, self.stream = capture, stream
 
-    def summary(self, png: PngSink, jpeg: JpegPublisher | None) -> dict:
-        n = max(self.calls, 1)
-        return dict(capture_calls=self.calls, **{f'{k}_ms_per_call': round(v * 1e3 / n, 3) for k, v in self.total.items()},
-                    png_backpressure_wait_s=round(png.wait_s, 3),
-                    live_jpeg_dropped=jpeg.dropped if jpeg else 0, live_jpeg_published=jpeg.published if jpeg else 0)
+    def write(self, data):
+        ref = data.get('reference_time')
+        for payload in data.get('renderProducts', {}).values():
+            rgb = payload.get('rgb')
+            rgb = rgb.get('data') if isinstance(rgb, dict) else rgb
+            self.capture.on_frame(self.stream, ref, rgb)
+
+
+_registered = False
 
 
 class RgbCapture:
     def __init__(self, stage, config: dict, paths, plan, matrix_col, *, profile_name='dataset'):
+        global _registered
         sensors = config['sensors']
+        if not rgb_instances(sensors):
+            raise ValueError('RgbCapture needs at least one rgb instrument (construct it only when one is configured)')
         self.profile_name = profile_name
         self.io = config['capture']['rgb_io']
+        self.jpeg_quality = sensors['rgb']['jpeg_quality']
         self.plan, self.channels = plan, {}
         defaults = sensors['camera_defaults']
-        for inst in sensors['instances']:
-            if inst['type'] != 'rgb':
-                continue
+        if not _registered:
+            rep.WriterRegistry.register(RgbFrameWriter)
+            _registered = True
+        for inst in rgb_instances(sensors):
             profile = rgb_acquisition_parameters(sensors, inst, profile_name)
             stream = inst['id']
             path = paths.sensor_camera(stream)
             cam = UsdGeom.Camera(stage.GetPrimAtPath(path))
             if not cam.GetPrim().IsValid():
-                raise RuntimeError(f'RGB camera missing from stage: {path}')
+                raise RuntimeError(f'RGB camera missing from stage: {path} (rebuild the scene: sim/scene.py)')
             calibration = instrument_camera_calibration(
                 profile, defaults, matrix_col(stage.GetPrimAtPath(paths.sensor(stream))), inst['frame'])
             intr = calibration['intrinsics']
@@ -75,91 +102,150 @@ class RgbCapture:
                 optics = _apply_lens_distortion(cam, intr)
             resolution = tuple(profile['resolution'])
             product = rep.create.render_product(path, resolution)
-            rgb = rep.AnnotatorRegistry.get_annotator('rgb')
-            reference = rep.AnnotatorRegistry.get_annotator('ReferenceTime')
-            rgb.attach(product)
-            reference.attach(product)
-            self.channels[stream] = dict(product=product, rgb=rgb, reference=reference, calibration=calibration,
-                                         profile=profile, optics=optics, shape=(resolution[1], resolution[0]))
+            writer = rep.WriterRegistry.get(RgbFrameWriter.__name__, init_params=dict(capture=self, stream=stream))
+            writer.attach([product])
+            self.channels[stream] = dict(product=product, writer=writer, calibration=calibration, profile=profile,
+                                         optics=optics, shape=(resolution[1], resolution[0]))
         self.writer = None
         self.png: PngSink | None = None
         self.jpeg: JpegPublisher | None = None
+        self.failure: BaseException | None = None
         self.loop_timing: dict | None = None
+        self.png_failures: list = []
+        self.stopped = True
+        self.closed = False
 
     def metadata(self, devices: dict, calibration: dict) -> None:
         for stream, channel in self.channels.items():
             devices[stream] = rgb_device_record(channel['profile'], channel['calibration'], channel['optics'])
             calibration[stream] = channel['calibration']
 
-    def start(self, writer, *, origin_s: float, generation: str, epoch: int) -> None:
-        self.writer, self.origin_s = writer, origin_s
+    # ---- pass lifecycle --------------------------------------------------------------------------------------------
+    def start(self, writer, *, origin_s: float, generation: str, epoch: int, publisher=None) -> None:
+        """New pass: fresh schedules, counters, PNG sink and (live) a JPEG publisher of its own."""
+        if not self.stopped:
+            raise RuntimeError('RgbCapture.start: previous pass not stopped')
+        self.origin_s = origin_s
         self.identity = dict(generation=generation, epoch=epoch, pass_id=writer.pass_id)
         self.png = PngSink(self.io['png_threads'], self.io['max_pending_png'])
-        self.timing = _Timing()
+        self.png_failures = []
+        self.jpeg = JpegPublisher(publisher, self.jpeg_quality, self.io['live_jpeg_queue']) if publisher is not None else None
+        self.time_s = dict(callback=0.0, copy=0.0, png_submit=0.0, jpeg_submit=0.0)
+        self.failure = None
         for channel in self.channels.values():
             channel['schedule'] = FrameSchedule(*self.plan.window, channel['profile']['fps'])
+            channel['gate'] = DeliveryGate(channel['schedule'], channel['shape'], self.io['max_consecutive_bad_frames'])
+            channel['counters'] = dict(outside_pass=0, write_failed=0)
+        self.stopped = False
+        self.writer = writer                      # last: frames are accepted from here on
 
-    def capture(self, publisher=None) -> None:
-        if self.writer is None:
+    def set_publisher(self, publisher) -> None:
+        """Live channel opened after start() (sim/capture.py --live): this pass publishes from now on."""
+        if self.stopped or self.jpeg is not None:
+            raise RuntimeError('RgbCapture.set_publisher: no running pass, or it already has a publisher')
+        self.jpeg = JpegPublisher(publisher, self.jpeg_quality, self.io['live_jpeg_queue'])
+
+    def on_frame(self, stream: str, ref, data) -> None:
+        """Writer callback (inside app.update()). Never raises into Replicator: failures are kept for check()."""
+        channel = self.channels[stream]
+        c = channel.get('counters')
+        if c is None:
+            return                                # before the first pass
+        if self.writer is None or self.failure is not None:
+            c['outside_pass'] += 1
             return
-        timing, clock = self.timing, time.perf_counter
-        timing.calls += 1
-        if publisher is not None and self.jpeg is None:
-            any_profile = next(iter(self.channels.values()))['profile']
-            self.jpeg = JpegPublisher(publisher, any_profile['jpeg_quality'], self.io['live_jpeg_queue'])
-        for stream, channel in self.channels.items():
-            t0 = clock()
-            ref = channel['reference'].get_data()
-            if not ref or not ref['referenceTimeDenominator']:
-                continue
-            raw_t = SimulationManager._simulation_manager_interface.get_simulation_time_at_time(
-                (ref['referenceTimeNumerator'], ref['referenceTimeDenominator']))
-            sim_t = float(raw_t) - self.origin_s
-            seq = channel['schedule'].peek(sim_t)
-            if seq is None:                      # not a new cadence slot: skip the host readback entirely
-                timing.total['readback'] += clock() - t0
-                continue
-            data = np.asarray(channel['rgb'].get_data())
-            t1 = clock()
-            timing.total['readback'] += t1 - t0
-            if data.ndim != 3 or data.shape[:2] != channel['shape']:
-                continue
-            channel['schedule'].commit(seq)
-            if data.dtype != np.uint8 or data.shape[2] not in (3, 4):
-                raise RuntimeError(f'{stream}: unexpected rgb annotator buffer {data.dtype} {data.shape}')
-            rgb = np.array(data, copy=True, order='C')   # owned contiguous copy (memcpy); alpha dropped in the workers
-            t2 = clock()
-            timing.total['copy'] += t2 - t1
-            entry = dict(self.identity, stream=stream, instrument=True, seq=seq, sim_t=sim_t,
-                         raw_sim_t=float(raw_t), reference_time={k: int(v) for k, v in ref.items()},
-                         exposure_s=channel['profile']['exposure_s'], rendered_wall=time.time())
-            self.png.submit(self.writer, stream, rgb, entry, channel['profile']['png_compress_level'])
-            t3 = clock()
-            timing.total['png_submit'] += t3 - t2
-            if self.jpeg is not None:
-                self.jpeg.submit(rgb, dict(entry, camera=channel['calibration'], width=rgb.shape[1], height=rgb.shape[0]))
-                timing.total['jpeg_submit'] += clock() - t3
+        t0 = time.perf_counter()
+        try:
+            self._accept(stream, channel, c, ref, data)
+        except BaseException as exc:  # noqa: BLE001 - surfaced by check() on the simulation loop
+            self.failure = exc
+            _log().exception('RGB %s: frame handling failed', stream)
+        finally:
+            self.time_s['callback'] += time.perf_counter() - t0
 
-    def finish(self, streams: dict, diagnostics: dict) -> None:
-        if self.png is not None:
-            self.png.drain()                     # every indexed frame is on disk before the manifest is written
-            self.png.close()
+    def _accept(self, stream, channel, c, ref, data) -> None:
+        gate = channel['gate']
+        anomalies = gate.anomalies
+        to_sim_t = SimulationManager._simulation_manager_interface.get_simulation_time_at_time
+        kept = gate.accept(ref, data, lambda r: float(to_sim_t(r)) - self.origin_s)
+        if gate.anomalies != anomalies and (gate.anomalies == 1 or gate.anomalies % 100 == 0):
+            _log().warning('RGB %s: delivery skipped (%s); %d anomalous skips this pass', stream, gate.last_skip, gate.anomalies)
+        if kept is None:
+            return
+        seq, sim_t = kept
+        ref = (int(ref[0]), int(ref[1]))
+        t1 = time.perf_counter()
+        rgb = np.array(data, copy=True, order='C')   # owned contiguous copy (memcpy); alpha dropped in the workers
+        t2 = time.perf_counter()
+        self.time_s['copy'] += t2 - t1
+        entry = dict(self.identity, stream=stream, instrument=True, seq=seq, sim_t=sim_t, raw_sim_t=float(to_sim_t(ref)),
+                     reference_time=dict(referenceTimeNumerator=ref[0], referenceTimeDenominator=ref[1]),
+                     exposure_s=channel['profile']['exposure_s'], rendered_wall=time.time())
+        self.png.submit(self.writer, stream, rgb, entry, channel['profile']['png_compress_level'])
+        t3 = time.perf_counter()
+        self.time_s['png_submit'] += t3 - t2
+        if self.jpeg is not None:
+            self.jpeg.submit(rgb, dict(entry, camera=channel['calibration'], width=rgb.shape[1], height=rgb.shape[0]))
+            self.time_s['jpeg_submit'] += time.perf_counter() - t3
+
+    def check(self) -> None:
+        """After each update: re-raise a failure from the writer callback on the simulation loop."""
+        if self.failure is not None:
+            raise RuntimeError(f'RGB capture failed: {self.failure}') from self.failure
+
+    def stop(self) -> None:
+        """End of acquisition (idempotent): no more frames accepted, PNG drained (failures kept), live JPEG flushed."""
+        if self.stopped:
+            return
+        self.writer_ref, self.writer = self.writer, None
+        self.stopped = True
+        try:
+            self.png_failures = self.png.close()
+        finally:
+            if self.jpeg is not None:
+                self.jpeg.close(self.io['live_jpeg_close_timeout_s'])
+
+    def finish(self, streams: dict, diagnostics: dict) -> list[str]:
+        """Index and diagnostics of the stopped pass. Frames whose PNG failed are removed from the index and counted;
+        returns the error messages (empty list = complete), including a writer-callback failure, if any."""
+        self.stop()
+        errors = []
+        index = self.writer_ref.frame_index
+        for stream, name, exc in self.png_failures:
+            index[stream] = [e for e in index.get(stream, []) if e['file'] != name]
+            self.channels[stream]['counters']['write_failed'] += 1
+            errors.append(f'{stream}/{name}: {type(exc).__name__}: {exc}')
+        if errors:
+            _log().error('RGB PNG write failed for %d frame(s); first: %s', len(errors), errors[0])
+        if self.failure is not None:
+            errors.append(f'RGB capture failed: {type(self.failure).__name__}: {self.failure}')
         for stream, channel in self.channels.items():
-            schedule = channel['schedule']
+            schedule, c = channel['schedule'], channel['counters']
+            kept = len(index.get(stream, []))
             streams[stream] = dict(kind='rgb', instrument=True, directory=stream, index='frames.json',
-                                   encoding='PNG', frames=schedule.received, frames_per_sim_s=channel['profile']['fps'],
+                                   encoding='PNG', frames=kept, frames_per_sim_s=channel['profile']['fps'],
                                    resolution=channel['profile']['resolution'])
-            diagnostics[stream] = dict(frames_expected=schedule.expected, frames_kept=schedule.received,
-                                       frames_missing=schedule.missing)
-        self.loop_timing = self.timing.summary(self.png, self.jpeg)
-        self.writer = None
+            diagnostics[stream] = dict(frames_expected=schedule.expected, frames_kept=kept,
+                                       frames_missing=schedule.expected - kept,
+                                       deliveries=dict(channel['gate'].counters, **c))
+        n = max(sum(ch['gate'].counters['delivered'] for ch in self.channels.values()), 1)
+        self.loop_timing = dict(delivery='replicator writer callback (pixels and reference time from one payload)',
+                                deliveries=n, **{f'{k}_ms_per_delivery': round(v * 1e3 / n, 3) for k, v in self.time_s.items()},
+                                png_backpressure_wait_s=round(self.png.wait_s, 3), png_bytes=self.png.bytes,
+                                live_jpeg=self.jpeg.counters() if self.jpeg is not None else None)
+        return errors
 
     def close(self) -> None:
-        if self.png is not None:
-            self.png.close()
-        if self.jpeg is not None:
-            self.jpeg.close()
-        for channel in self.channels.values():
-            channel['rgb'].detach(channel['product'])
-            channel['reference'].detach(channel['product'])
-            channel['product'].destroy()
+        """End of session (idempotent): stop a pass still running (errors logged), detach writers and products."""
+        if self.closed:
+            return
+        self.closed = True
+        try:
+            if not self.stopped:
+                self.stop()
+                for stream, name, exc in self.png_failures:
+                    _log().error('RGB %s/%s: PNG write failed during cleanup: %s', stream, name, exc)
+        finally:
+            for channel in self.channels.values():
+                channel['writer'].detach()
+                channel['product'].destroy()

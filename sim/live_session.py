@@ -17,7 +17,10 @@ end_reason=reset) and starts a new epoch with clean queues. Nothing is saved bac
 from __future__ import annotations
 
 import io
+import json
+import logging
 import threading
+import traceback
 import uuid
 import time
 from collections import deque
@@ -42,6 +45,11 @@ from sim.capture_session import CaptureSession, matrix_col
 from sim.lidar_returns import ReturnProcessor
 
 GENERATOR = 'sim/live.py'
+INCOMPLETE_MARKER = 'INCOMPLETE.json'
+
+
+def _log() -> logging.Logger:
+    return logging.getLogger(__name__)
 
 
 class _LiveCapture(CaptureSession):
@@ -143,7 +151,7 @@ class LiveSession:
         self.sensors = cap._create_sensors(stage, sl, self.hidden)
         self.devices, self.calibration = cap._describe_devices(self.sensors)
         cap.period_ns = self.period_ns = next(iter(self.devices.values()))['scan_period_ns']
-        if cap.cap['rgb_enabled']:
+        if cap.rgb_wanted():
             from sim.rgb_capture import RgbCapture
             cap.rgb_capture = RgbCapture(stage, self.cfg, cap.paths, self.plan, matrix_col, profile_name='live')
             cap.rgb_capture.metadata(self.devices, self.calibration)
@@ -262,7 +270,8 @@ class LiveSession:
         cap.origin_ns, cap.published = origin, {}
         cap.step_time = dict(updates=0, app_update_s=0.0, rgb_capture_s=0.0)
         if cap.rgb_capture is not None:
-            cap.rgb_capture.start(writer, origin_s=origin * 1e-9, generation=self.generation, epoch=self.epoch)
+            cap.rgb_capture.start(writer, origin_s=origin * 1e-9, generation=self.generation, epoch=self.epoch,
+                                  publisher=self.publisher)
         self._set_pose(self.plan.cart_x(self._sim_t() + self.plan.dt))
         self._publish_meta()
         cap.capturing = True
@@ -291,16 +300,41 @@ class LiveSession:
         if (p['updates'] + p['flush']) % self.frame_every == 0:
             self._grab_frame()
 
-    def _finish_pass(self, end_reason: str) -> Path:
-        """Write runs/<pass_id>/ (complete or partial) and leave the timeline paused."""
+    def _finish_pass(self, end_reason: str) -> tuple[Path, str | None]:
+        """Write runs/<pass_id>/ (complete or partial) and leave the timeline paused. Never raises: on a failure the
+        pass directory gets an INCOMPLETE.json marker (or a manifest with completed=false) and the error is returned."""
+        try:
+            return self._write_pass(end_reason)
+        except Exception as exc:  # noqa: BLE001 - the simulator loop and the control channel must survive
+            error = f'{type(exc).__name__}: {exc}'
+            _log().exception('[live] %s: writing the pass failed', self.pass_id)
+            if self.cap.rgb_capture is not None:
+                try:
+                    self.cap.rgb_capture.stop()
+                except Exception:  # noqa: BLE001
+                    _log().exception('[live] %s: RGB stop after a failed pass', self.pass_id)
+            directory = self.pass_['writer'].dir
+            marker = directory / INCOMPLETE_MARKER
+            try:
+                marker.write_text(json.dumps(dict(pass_id=self.pass_id, epoch=self.epoch, end_reason=end_reason,
+                                                  error=error, traceback=traceback.format_exc()), indent=1),
+                                  encoding='utf-8')
+            except OSError:
+                _log().exception('[live] %s: could not write %s', self.pass_id, marker)
+            return marker, error
+
+    def _write_pass(self, end_reason: str) -> tuple[Path, str | None]:
         cap, p = self.cap, self.pass_
         if self.timeline.is_playing():
             self.timeline.pause()
         cap.capturing = False
         writer = p['writer']
+        rgb_errors = []
+        if cap.rgb_capture is not None:
+            cap.rgb_capture.stop()                 # drain PNG and flush live JPEG before the index is written
         streams, diagnostics = cap._write_scans(writer, self.sensors, self.devices)
         if cap.rgb_capture is not None:
-            cap.rgb_capture.finish(streams, diagnostics)
+            rgb_errors = cap.rgb_capture.finish(streams, diagnostics)
         traj = np.asarray(p['traj']) if p['traj'] else np.zeros((1, 2))
         writer.write_cart_trajectory('t,cart_x\n' + '\n'.join(f'{t:.6f},{x:.6f}' for t, x in traj) + '\n')
         wall = max(p['wall_active'], 1e-9)
@@ -314,11 +348,15 @@ class LiveSession:
             live_dropped_by_kind=live_dropped, presentation_frames_rendered=self.frames_rendered - p['frames0'],
             presentation_frames_dropped_encode=self.encoder.dropped - p['encode_dropped0'],
             presentation_note='live only, not recorded (V1); rendered frames include still frames while paused')
+        if rgb_errors:
+            manifest['capture_diagnostics'].update(completed=False, rgb_errors=rgb_errors)
         path = writer.finish(manifest)
         kept = {s: d['scans_kept'] for s, d in diagnostics.items() if 'scans_kept' in d}
         print(f'[live] epoch {self.epoch}: {self.pass_id} {end_reason}; wrote {display_path(path, self.root)}; scans kept {kept}; '
               f'sim {traj[-1, 0]:.2f} s in {wall:.1f} s active wall', flush=True)
-        return path
+        if rgb_errors:
+            return path, f'{len(rgb_errors)} RGB error(s), pass written with completed=false; first: {rgb_errors[0]}'
+        return path, None
 
     # ---- commands ------------------------------------------------------------------------------------------------
     def _apply(self, cmd) -> dict:
@@ -334,7 +372,10 @@ class LiveSession:
             self.timeline.play()
         elif cmd.cmd in ('reset', 'shutdown'):
             if self.state in (RUNNING, PAUSED):
-                applied['written'] = str(self._finish_pass(cmd.cmd))
+                path, error = self._finish_pass(cmd.cmd)
+                applied['written'] = str(path)
+                if error:
+                    applied['error'] = error
             if cmd.cmd == 'reset':
                 self.epoch += 1                             # new epoch: clean queues, no pass until start
                 self.pass_id, self.pass_ = None, None
@@ -366,10 +407,17 @@ class LiveSession:
                 continue
             try:
                 applied = self._apply(cmd)
-                req.reply(ack(cmd, ok=True, state=self.state, epoch=self.epoch, pass_id=self.pass_id, applied=applied))
-                print(f'[live] {cmd.cmd} {cmd.args or ""} -> {self.state} (epoch {self.epoch}, {self.pass_id})', flush=True)
+                error = applied.get('error')        # state changed, but writing the pass reported a failure
+                req.reply(ack(cmd, ok=error is None, state=self.state, epoch=self.epoch, pass_id=self.pass_id,
+                              applied=applied, error=error))
+                print(f'[live] {cmd.cmd} {cmd.args or ""} -> {self.state} (epoch {self.epoch}, {self.pass_id})'
+                      f'{"; ERROR " + error if error else ""}', flush=True)
             except CommandRejected as exc:
                 req.reply(ack(cmd, ok=False, state=self.state, epoch=self.epoch, pass_id=self.pass_id, error=str(exc)))
+            except Exception as exc:  # noqa: BLE001 - report to the client; the simulator loop keeps running
+                _log().exception('[live] command %s failed', cmd.cmd)
+                req.reply(ack(cmd, ok=False, state=self.state, epoch=self.epoch, pass_id=self.pass_id,
+                              error=f'{type(exc).__name__}: {exc}'))
             self._publish_status(force=True)
 
     def run(self) -> None:
@@ -380,10 +428,21 @@ class LiveSession:
                     self._handle(self.control.poll())
                     if self.state != RUNNING:
                         continue
-                    self._step()
+                    try:
+                        self._step()
+                    except Exception as exc:  # noqa: BLE001 - e.g. RGB capture failure: end this pass, keep serving
+                        _log().exception('[live] %s: acquisition failed', self.pass_id)
+                        _, error = self._finish_pass('error')
+                        print(f'[live] {self.pass_id}: ended by error ({exc}); written incomplete'
+                              f'{": " + error if error else ""}', flush=True)
+                        self.state = next_state(self.state, PASS_COMPLETE)
+                        self._publish_status(force=True)
+                        continue
                     p = self.pass_
                     if p['updates'] >= p['n_updates'] and p['flush'] >= FLUSH_UPDATES:
-                        self._finish_pass('completed')
+                        _, error = self._finish_pass('completed')
+                        if error:
+                            print(f'[live] {self.pass_id}: pass written with errors: {error}', flush=True)
                         self.state = next_state(self.state, PASS_COMPLETE)
                         self._publish_status(force=True)
                         continue

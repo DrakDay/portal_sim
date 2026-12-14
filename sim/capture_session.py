@@ -24,7 +24,7 @@ from portal_core import LIDAR_DTYPE, LivePublisher, RunWriter
 from portal_core.config import Config, display_path
 from portal_core.truth import UNMAPPED_HIT
 from sim import runtime as sim_runtime
-from sim.capture_plan import PassPlan, drive_pass
+from sim.capture_plan import PassPlan, drive_pass, rgb_acquisition_enabled
 from sim.lidar_returns import BodyContext, RaycastContext, ReturnProcessor, body_occluder_ids, rtx_hidden_body_ids
 from sim.lidar_settings import rtx_range_attributes
 from sim.usd_paths import ScenePaths
@@ -218,6 +218,8 @@ class CaptureSession:
                            epoch=1, generation=self.generation)
         print(f"[capture] live channel {lv.host}:{lv.port} ({writer.pass_id}); waiting up to {lv.wait_subscriber_s} s", flush=True)
         print(f"[capture] subscriber connected: {publisher.wait_for_subscriber(lv.wait_subscriber_s)}", flush=True)
+        if self.rgb_capture is not None:
+            self.rgb_capture.set_publisher(publisher)
 
     # ---- the pass --------------------------------------------------------------------------------------------------
     def run(self) -> Path:
@@ -241,7 +243,7 @@ class CaptureSession:
 
         writer = RunWriter(self.config.resources.output, reserved_root=self.config.resources.runs)
         devices, calibration = self._describe_devices(sensors)
-        if self.cap['rgb_enabled']:
+        if self.rgb_wanted():
             from sim.rgb_capture import RgbCapture
             self.rgb_capture = RgbCapture(stage, self.cfg, paths, plan, matrix_col)
             self.rgb_capture.metadata(devices, calibration)
@@ -263,23 +265,33 @@ class CaptureSession:
         def update():
             self.timed_update(app.update)
 
+        rgb = self.rgb_capture
         try:
-            result = drive_pass(plan, omni.timeline.get_timeline_interface(), update, set_cart_x, **live)
+            # RGB stops (PNG drained, live JPEG flushed) after the timeline stops and before the live channel closes.
+            result = drive_pass(plan, omni.timeline.get_timeline_interface(), update, set_cart_x,
+                                before_close=rgb.stop if rgb is not None else None, **live)
+            wall = result.wall_s
+            streams, diagnostics = self._write_scans(writer, sensors, devices)
+            rgb_errors = rgb.finish(streams, diagnostics) if rgb is not None else []
+            traj = np.asarray(result.traj)
+            writer.write_cart_trajectory('t,cart_x\n' + '\n'.join(f'{t:.6f},{x:.6f}' for t, x in traj) + '\n')
+            manifest = self._manifest(writer, time_base, streams, calibration, devices, diagnostics, hidden, traj, wall,
+                                      result.updates, result.live_dropped)
+            if rgb_errors:
+                manifest['capture_diagnostics'].update(completed=False, rgb_errors=rgb_errors)
+            path = writer.finish(manifest)
         finally:
-            if self.rgb_capture is not None:
-                self.rgb_capture.close()
-        wall = result.wall_s
-
-        streams, diagnostics = self._write_scans(writer, sensors, devices)
-        if self.rgb_capture is not None:
-            self.rgb_capture.finish(streams, diagnostics)
-        traj = np.asarray(result.traj)
-        writer.write_cart_trajectory('t,cart_x\n' + '\n'.join(f'{t:.6f},{x:.6f}' for t, x in traj) + '\n')
-        manifest = self._manifest(writer, time_base, streams, calibration, devices, diagnostics, hidden, traj, wall,
-                                  result.updates, result.live_dropped)
-        path = writer.finish(manifest)
+            if rgb is not None:
+                rgb.close()                      # after finish(); on a failed pass it drains and logs pending errors
         self._print_summary(writer, path, diagnostics, devices, traj, wall)
+        if rgb_errors:
+            raise RuntimeError(f'{writer.pass_id}: written incomplete (completed=false): {len(rgb_errors)} RGB error(s); '
+                               f'first: {rgb_errors[0]}')
         return path
+
+    def rgb_wanted(self) -> bool:
+        """RGB acquisition runs only when enabled and at least one rgb instrument is configured."""
+        return rgb_acquisition_enabled(self.cap, self.cfg['sensors'])
 
     def timed_update(self, app_update) -> None:
         """One timeline update plus the RGB acquisition it produced; wall time split for the RTF analysis."""
@@ -288,7 +300,7 @@ class CaptureSession:
         app_update()
         t1 = clock()
         if self.rgb_capture is not None:
-            self.rgb_capture.capture(self.publisher)
+            self.rgb_capture.check()             # frames were handled by the writer callbacks inside app.update()
         st['updates'] += 1
         st['app_update_s'] += t1 - t0
         st['rgb_capture_s'] += clock() - t1
@@ -297,8 +309,8 @@ class CaptureSession:
         st, n = self.step_time, max(self.step_time['updates'], 1)
         return dict(updates=st['updates'], app_update_ms_per_update=round(st['app_update_s'] * 1e3 / n, 3),
                     rgb_capture_ms_per_update=round(st['rgb_capture_s'] * 1e3 / n, 3),
-                    note='app_update = render (all RTX products incl. LiDAR) + writer callbacks (LiDAR return processing); '
-                         'rgb_capture = RGB readback, copy and encode/queue on the loop',
+                    note='app_update = render (all RTX products) + writer callbacks (LiDAR return processing and RGB '
+                         'copy/queue, the latter also in rgb.callback_ms_per_delivery); rgb_capture = RGB check after update',
                     rgb=self.rgb_capture.loop_timing if self.rgb_capture is not None else None)
 
     def _write_scans(self, writer: RunWriter, sensors: dict, devices: dict) -> tuple[dict, dict]:
