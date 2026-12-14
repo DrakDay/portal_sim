@@ -67,7 +67,10 @@ class FusionWorker:
                         self.fusion = OnlineLidarFusion(data, self.lidar_cfg, self.fusion_cfg, self.portal_cfg, self.background)
                 elif kind == 'frame':
                     if self.fusion is not None and acq == self.acq and hasattr(self.fusion, 'add_frame'):
-                        self.fusion.add_frame(data['entry']['stream'], data['entry'], jpeg=data.get('jpeg'))
+                        try:
+                            self.fusion.add_frame(data['entry']['stream'], data['entry'], jpeg=data.get('jpeg'))
+                        except Exception:  # noqa: BLE001 - bad RGB frame must not disrupt scan processing
+                            logger.warning('fusion add_frame failed; ignoring frame', exc_info=True)
                 elif self.fusion is not None and acq == self.acq:
                     self._process(data, acq)
             except Exception:  # noqa: BLE001 - keep serving; the error is visible in the gateway log and health
@@ -81,10 +84,18 @@ class FusionWorker:
         cloud = None
         bbox = r.get('bbox_portal')
         if self.processed % self.cloud_every == 0:
+            colour = None
+            colour_unavailable_reason = None
             if hasattr(self.fusion, 'coloured_cart_cloud'):
-                c, colour = self.fusion.coloured_cart_cloud()
+                try:
+                    c, colour = self.fusion.coloured_cart_cloud()
+                except Exception as exc:  # noqa: BLE001 - colour failure must never drop geometry cloud
+                    logger.warning('coloured_cart_cloud failed; emitting geometry cloud without colour', exc_info=True)
+                    c = self.fusion.cart_cloud()
+                    colour = None
+                    colour_unavailable_reason = f'{type(exc).__name__}: {exc}'
             else:
-                c, colour = self.fusion.cart_cloud(), None
+                c = self.fusion.cart_cloud()
             dims = self.fusion.cart_dimensions(c) if hasattr(self.fusion, 'cart_dimensions') else None
             if hasattr(self.fusion, 'cart_bbox_portal'):
                 bbox = self.fusion.cart_bbox_portal(t=r['t_end'], v_scan=r['v_scan'])
@@ -96,10 +107,16 @@ class FusionWorker:
                          sources=list(self.fusion._source_index), dimensions=dims,
                          displacement=r.get('displacement'), t_end=r['t_end'])
             if colour is not None:                        # relay fusion's per-voxel colour; nothing computed here
-                cloud.update(rgb_b64=encode_u8(colour['rgb'][::k]) if len(sel) else '',
-                             coloured_b64=encode_u8(colour['coloured'][::k]) if len(sel) else '',
-                             range_b64=encode_f32(colour['range_m'][::k]) if len(sel) else '',
-                             colour=colour['summary'])
+                try:
+                    cloud.update(rgb_b64=encode_u8(colour['rgb'][::k]) if len(sel) else '',
+                                 coloured_b64=encode_u8(colour['coloured'][::k]) if len(sel) else '',
+                                 range_b64=encode_f32(colour['range_m'][::k]) if len(sel) else '',
+                                 colour=colour['summary'])
+                except Exception as exc:  # noqa: BLE001 - colour relay error must never drop geometry cloud
+                    logger.warning('fusion cloud colour relay failed; emitting geometry cloud without colour', exc_info=True)
+                    colour_unavailable_reason = f'{type(exc).__name__}: {exc}'
+            if colour_unavailable_reason is not None:
+                cloud['colour'] = dict(available=False, error=colour_unavailable_reason)
         removed_bg = None
         want_bg = True if self._want_removed_bg is None else bool(self._want_removed_bg())
         if want_bg and self.background is not None and hasattr(self.fusion, 'last_removed_background'):

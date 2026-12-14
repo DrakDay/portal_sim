@@ -5,6 +5,7 @@ motion-compensated by their acquisition times and accumulated in the cart frame.
 """
 from __future__ import annotations
 
+import logging
 import time
 
 import numpy as np
@@ -16,6 +17,8 @@ from .background import Background
 from .motion import MotionEstimator
 from .preprocessing import ScanPreprocessor
 from .rgb_colour import RgbColouriser
+
+logger = logging.getLogger(__name__)
 
 
 class OnlineLidarFusion:
@@ -34,6 +37,7 @@ class OnlineLidarFusion:
         rc = fusion_cfg.get('rgb_colour') or {}
         self._colour = (RgbColouriser(manifest, rc, c['accumulate_voxel_m'], {s: T[:3, 3] for s, T in transforms.items()})
                         if rc.get('enabled') else None)
+        self._colour_errors = 0
         self._extent_percentiles = tuple(c['extent_percentiles'])
         self._expected_streams = max(1, len(profiles))
         self._win_t_end: float | None = None
@@ -103,7 +107,14 @@ class OnlineLidarFusion:
 
     def add_frame(self, stream: str, entry: dict, *, jpeg: bytes | None = None, rgb: np.ndarray | None = None) -> bool:
         """Buffer one RGB instrument frame (current acquisition) for colouring later scans. False if not used."""
-        return False if self._colour is None else self._colour.add_frame(stream, entry, jpeg=jpeg, rgb=rgb)
+        if self._colour is None:
+            return False
+        try:
+            return self._colour.add_frame(stream, entry, jpeg=jpeg, rgb=rgb)
+        except Exception:  # noqa: BLE001 - malformed frame must never disrupt online LiDAR fusion
+            self._colour_errors += 1
+            logger.warning('RGB add_frame failed for %s; ignoring frame', stream, exc_info=True)
+            return False
 
     def close(self) -> None:
         """Release the RGB decode workers of this acquisition."""
@@ -121,8 +132,15 @@ class OnlineLidarFusion:
         if displacement is not None:
             new_points = self._accumulator.add(foreground, displacement, self._source_index[stream])
             if self._colour is not None and len(foreground):
-                colour = self._colour.colour_scan(stream, foreground, times, displacement, float(self.v_est),
-                                                  self._accumulator.positions())
+                try:
+                    colour = self._colour.colour_scan(stream, foreground, times, displacement, float(self.v_est),
+                                                      self._accumulator.positions())
+                except Exception as exc:  # noqa: BLE001 - colour failure must never drop LiDAR geometry/tracking
+                    self._colour_errors += 1
+                    logger.warning('RGB colouring failed on %s scan t_end=%.6f; emitting geometry without colour',
+                                   stream, float(t_end), exc_info=True)
+                    colour = dict(available=False, error=f'{type(exc).__name__}: {exc}',
+                                  points=int(len(foreground)), coloured=0)
         proc = time.perf_counter() - t0
         track = self._motion.track
         win_disp = self._update_window_displacement(stream, t_end, track, self.v_est,
@@ -152,6 +170,15 @@ class OnlineLidarFusion:
 
     def coloured_cart_cloud(self, min_observations: int | None = None) -> tuple[np.ndarray, dict | None]:
         """cart_cloud() rows plus per-voxel colour (rgb uint8, count, coloured flag, observation range) and a summary
-        with the colour coverage of the fused voxels. Colour is None when RGB colouring is disabled."""
+        with the colour coverage of the fused voxels. Colour is None when RGB colouring is disabled or unavailable."""
         rows, keys = self._accumulator.cloud_keys(min_observations)
-        return rows, (None if self._colour is None else self._colour.cloud_colours(keys))
+        if self._colour is None:
+            return rows, None
+        try:
+            colour = self._colour.cloud_colours(keys)
+        except Exception:  # noqa: BLE001 - cloud colour lookup must never drop geometry cloud
+            self._colour_errors += 1
+            logger.warning('RGB coloured_cart_cloud failed; returning geometry cloud without colour', exc_info=True)
+            return rows, None
+        colour['summary']['colour_errors'] = getattr(self, '_colour_errors', 0)
+        return rows, colour

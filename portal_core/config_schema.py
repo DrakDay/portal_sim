@@ -436,7 +436,8 @@ class RgbColour:
     image_margin_px: Nonnegative
     occlusion: bool
     zbuffer_width_cells: Annotated[int, Bounds(8, 4096)]
-    zbuffer_dilate_cells: Annotated[int, Bounds(0, 8)]
+    zbuffer_dilate_voxels: Annotated[float, Bounds(0.0, 8.0)]
+    zbuffer_max_dilate_cells: Annotated[int, Bounds(0, 64)]
     occlusion_tolerance_m: Nonnegative
     sample_width_px: Annotated[int, Bounds(16, 8192)]
     decode_threads: Annotated[int, Bounds(0, 16)]

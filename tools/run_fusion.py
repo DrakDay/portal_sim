@@ -24,10 +24,30 @@ sys.path.insert(0, str(ROOT))
 from portal_core import LiveSource, Run  # noqa: E402
 from portal_core.config import load_config  # noqa: E402
 from portal_core.lidar import lidar_provenance  # noqa: E402
+from portal_core.live import acquisition  # noqa: E402
 from fusion.background import Background  # noqa: E402
 from fusion.online import OnlineLidarFusion  # noqa: E402
 
 logger = logging.getLogger(__name__)
+
+
+def iter_live_scans_and_frames(source: LiveSource, *, feed_rgb: bool = True):
+    """Live scans and current-acquisition instrument RGB frames from LiveSource.iter_messages()."""
+    acq = acquisition(source.generation, source.epoch)
+    for msg in source.iter_messages():
+        kind = msg.get('type')
+        if kind == 'scan':
+            if msg.get('acq') != acq:
+                continue
+            scan = dict(msg)
+            del scan['type'], scan['acq']
+            yield scan
+        elif kind == 'frame' and feed_rgb:
+            if msg.get('acq') != acq:
+                continue
+            entry = msg.get('entry') or {}
+            if entry.get('instrument') and msg.get('jpeg') is not None and 'stream' in entry:
+                yield dict(kind='frame', stream=entry['stream'], entry=entry, jpeg=msg['jpeg'])
 
 
 def iter_scans_and_frames(run: Run, rate: float | None, *, lossless: bool):
@@ -59,18 +79,25 @@ def main():
     ap.add_argument('--rate', type=float, default=1.0)
     ap.add_argument('--background', help='empty-track pass for static background removal')
     ap.add_argument('--quiet', action='store_true')
-    ap.add_argument('--no-rgb', action='store_true', help='replay: do not feed RGB frames (no colouring)')
+    ap.add_argument('--no-rgb', action='store_true', help='do not feed RGB frames (disable RGB colouring)')
     ap.add_argument('--rgb-lossless', action='store_true', help='replay: sample colour from the PNG, not the display JPEG')
     ap.add_argument('--connect-timeout', type=float, help='live: seconds to wait for sim/capture.py --live')
     ap.add_argument('--output-root', help='override runtime.output_root')
     ap.add_argument('--use-current-lidar-config', action='store_true', help='override recorded LiDAR hardware with the resolved sensors config')
     a = ap.parse_args()
+    if a.live and a.rgb_lossless:
+        ap.error('--rgb-lossless is only supported with --replay (the live channel carries display JPEGs)')
     runtime = {}
     if a.output_root is not None:
         runtime['output_root'] = a.output_root
     if a.connect_timeout is not None:
         runtime['live'] = {'fusion_connect_timeout_s': a.connect_timeout}
-    app_cfg = load_config(overrides={'runtime': runtime} if runtime else None)
+    overrides = {}
+    if runtime:
+        overrides['runtime'] = runtime
+    if a.no_rgb:
+        overrides['fusion'] = {'rgb_colour': {'enabled': False}}
+    app_cfg = load_config(overrides=overrides or None)
     cfg, resources = app_cfg.as_dict(), app_cfg.resources
     lidar_cfg, fc = cfg['sensors']['lidar'], cfg['fusion']['lidar_online']
     cart, envelope = cfg['portal']['cart'], cfg['portal']['envelope']
@@ -83,7 +110,8 @@ def main():
     if a.live:
         live = app_cfg.runtime.live
         source = LiveSource(live.host, live.port, connect_timeout_s=live.fusion_connect_timeout_s, settings=live)
-        manifest, scans, mode = source.manifest, source.iter_scans(), 'live'
+        manifest, mode = source.manifest, 'live'
+        scans = iter_live_scans_and_frames(source, feed_rgb=not a.no_rgb)
     else:
         run = Run(resources.run_input(a.replay))
         manifest, mode = run.manifest, f'replay_x{a.rate:g}'
@@ -128,12 +156,12 @@ def main():
     rows, colour = fusion.coloured_cart_cloud()
     fusion.close()
     if colour is not None:
-        cs = np.array([r['colour']['colour_s'] for r in res if r.get('colour')])
+        cs = np.array([r['colour']['colour_s'] for r in res if r.get('colour') and r['colour'].get('colour_s') is not None])
         summary['rgb_colour'] = dict(colour['summary'], frames_fed=len(frame_s),
                                      colour_ms_p50=round(float(np.median(cs)) * 1e3, 2) if len(cs) else None,
                                      colour_ms_p95=round(float(np.percentile(cs, 95)) * 1e3, 2) if len(cs) else None,
                                      colour_ms_max=round(float(cs.max()) * 1e3, 2) if len(cs) else None,
-                                     source='png' if a.rgb_lossless else 'display_jpeg')
+                                     source='png' if a.rgb_lossless else ('live_jpeg' if a.live else 'display_jpeg'))
     out = resources.result_dir(manifest['pass_id'], f'fusion_online_{mode}')
     out.mkdir(parents=True, exist_ok=True)
     resources.writable(out / 'results.json').write_text(

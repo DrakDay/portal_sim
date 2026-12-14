@@ -7,8 +7,10 @@ Per LiDAR scan (all parameters from config/fusion.yaml rgb_colour):
      surface sits v_est * (t_f - t_i) further along +X (estimated along-track motion, never truth).
   3. Project through the frame's recorded intrinsics, extrinsics and OpenCV distortion (portal_core.camera.project_points).
   4. Occlusion: a per-camera depth buffer (zbuffer_width_cells across, aspect from the image) of the accumulated cart
-     model plus this scan's returns, both at frame time, min-filtered by zbuffer_dilate_cells to close gaps between
-     voxels. A return farther than the buffer depth + occlusion_tolerance_m is hidden from that camera.
+     model plus this scan's returns, both at frame time. Each occluder's dilation radius in cells is derived from its
+     projected voxel footprint (zbuffer_dilate_voxels * accumulate_voxel_m at that depth, capped by
+     zbuffer_max_dilate_cells) so side and top cameras both close 1 cm voxel gaps without fixed cell tuning. A return
+     farther than the buffer depth + occlusion_tolerance_m is hidden from that camera.
   5. Camera choice per return (selection rule): 'nearest' = smallest depth (finest pixel footprint), 'centre' = smallest
      normalized radius from the principal point (least distortion), 'weighted' = mean over all visible cameras with
      weights 1 / depth^2.
@@ -18,18 +20,55 @@ Per LiDAR scan (all parameters from config/fusion.yaml rgb_colour):
 from __future__ import annotations
 
 import io
+import logging
 import math
+import threading
 import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
-from portal_core.camera import project_points
+from portal_core.camera import DISTORTION_KEYS, project_points
 
 from .background import voxel_keys
 
+logger = logging.getLogger(__name__)
 SELECTION_RULES = ('nearest', 'centre', 'weighted')
+_FAILED = object()
+
+
+def _validate_calibration(calib: dict | None, stream: str) -> dict | None:
+    """Validate camera intrinsics and pose once; log and return None if malformed."""
+    if calib is None:
+        return None
+    try:
+        if not isinstance(calib, dict):
+            raise TypeError(f'expected dict, got {type(calib).__name__}')
+        intr, pose = calib['intrinsics'], calib['pose']
+        if not isinstance(intr, dict) or not isinstance(pose, dict):
+            raise TypeError('intrinsics and pose must be dicts')
+        w, h = int(intr['width']), int(intr['height'])
+        fx, fy = float(intr['fx']), float(intr['fy'])
+        cx, cy = float(intr['cx']), float(intr['cy'])
+        if w <= 0 or h <= 0 or not (math.isfinite(fx) and fx > 0 and math.isfinite(fy) and fy > 0):
+            raise ValueError(f'invalid image size/focal length: {w}x{h}, fx={fx}, fy={fy}')
+        if not (math.isfinite(cx) and math.isfinite(cy)):
+            raise ValueError(f'non-finite principal point: ({cx}, {cy})')
+        dist = intr.get('distortion')
+        if dist is not None:
+            for k in DISTORTION_KEYS:
+                if not math.isfinite(float(dist[k])):
+                    raise ValueError(f'non-finite distortion.{k}')
+        for axis in ('eye', 'forward', 'right', 'up'):
+            vec = np.asarray(pose[axis], np.float64)
+            if vec.shape != (3,) or not np.isfinite(vec).all():
+                raise ValueError(f'invalid pose.{axis}')
+    except Exception:  # noqa: BLE001 - malformed calibration disables that camera instead of failing scans
+        logger.warning('Invalid RGB calibration for %s; camera disabled until valid calibration arrives',
+                       stream, exc_info=True)
+        return None
+    return calib
 
 
 class FrameStore:
@@ -37,17 +76,43 @@ class FrameStore:
 
     Images are decoded once at reduced size: the smallest JPEG DCT scale (1, 1/2, 1/4, 1/8) or integer box reduction
     whose width is still >= sample_width_px. With an executor, decoding starts when the frame arrives (off the per-scan
-    path); without, it happens on first use.
+    path) and image()/nearest_ready() never block on unfinished futures; without an executor, decoding happens on first
+    use. Failed decodes are marked permanently and never retried.
     """
 
     def __init__(self, stream: str, calibration: dict | None, keep_s: float, sample_width_px: int, executor=None):
-        self.stream, self.calibration = stream, calibration
+        self.stream = stream
+        self.calibration = _validate_calibration(calibration, stream)
         self.keep_s, self.sample_width_px = keep_s, sample_width_px
         self.executor = executor
         self.frames: deque = deque()            # (sim_t, entry, jpeg | None, rgb | None)
-        self._decoded: dict = {}                # sim_t -> image array or Future
-        self.decode_s = 0.0
-        self.decoded = 0
+        self._decoded: dict = {}                # sim_t -> ndarray, Future, or _FAILED
+        self._lock = threading.Lock()
+        self._decode_s = 0.0
+        self._decoded_count = 0
+        self._decode_errors = 0
+
+    @property
+    def decoded(self) -> int:
+        with self._lock:
+            return self._decoded_count
+
+    @property
+    def decode_s(self) -> float:
+        with self._lock:
+            return self._decode_s
+
+    @property
+    def decode_errors(self) -> int:
+        with self._lock:
+            return self._decode_errors
+
+    def set_calibration(self, calib: dict | None) -> bool:
+        if calib == self.calibration:
+            return self.calibration is not None
+        validated = _validate_calibration(calib, self.stream)
+        self.calibration = validated
+        return validated is not None
 
     def add(self, entry: dict, *, jpeg: bytes | None = None, rgb: np.ndarray | None = None) -> None:
         t = float(entry['sim_t'])
@@ -86,42 +151,132 @@ class FrameStore:
             arr = np.asarray(rgb, np.uint8)
             k = max(1, arr.shape[1] // self.sample_width_px)
             img = np.asarray(Image.fromarray(arr).reduce(k)) if k > 1 else arr
-        self.decode_s += time.perf_counter() - t0
-        self.decoded += 1
+        elapsed = time.perf_counter() - t0
+        with self._lock:
+            self._decode_s += elapsed
+            self._decoded_count += 1
         return img
 
-    def image(self, item) -> np.ndarray:
-        """RGB uint8 image of a buffered frame (possibly reduced; sample with full-resolution pixel coordinates)."""
-        img = self._decoded.get(item[0])
-        if img is None:
-            img = self._decode(item)
-        elif hasattr(img, 'result'):
-            img = img.result()
-        self._decoded[item[0]] = img
+    def _mark_failed(self, t: float) -> None:
+        self._decoded[t] = _FAILED
+        with self._lock:
+            self._decode_errors += 1
+        logger.warning('RGB decode failed for %s at sim_t=%.6f; marking frame failed', self.stream, t, exc_info=True)
+
+    def image(self, item) -> np.ndarray | None:
+        """Already-decoded RGB uint8 image of a buffered frame, or None if async decode is pending or failed.
+
+        Never blocks on an unfinished Future; when decode_threads == 0 (no executor), decodes synchronously on first
+        use.
+        """
+        t = item[0]
+        cached = self._decoded.get(t)
+        if cached is _FAILED:
+            return None
+        if isinstance(cached, np.ndarray):
+            return cached
+        if cached is None:
+            if self.executor is not None:
+                return None
+            try:
+                img = self._decode(item)
+            except Exception:  # noqa: BLE001 - corrupt/truncated frame must not fail fusion or be retried
+                self._mark_failed(t)
+                return None
+            self._decoded[t] = img
+            return img
+        if not cached.done():
+            return None
+        try:
+            img = cached.result()
+        except Exception:  # noqa: BLE001 - corrupt/truncated frame must not fail fusion or be retried
+            self._mark_failed(t)
+            return None
+        self._decoded[t] = img
         return img
+
+    def nearest_ready(self, t: float, max_offset_s: float) -> tuple[tuple | None, np.ndarray | None, str]:
+        """Nearest already-decoded frame within max_offset_s without blocking on pending futures.
+
+        Returns (item, img, status) where status is 'ok', 'no_frame', 'pending', or 'failed'.
+        """
+        candidates = [item for item in self.frames if abs(item[0] - t) <= max_offset_s]
+        if not candidates:
+            return None, None, 'no_frame'
+        candidates.sort(key=lambda item: abs(item[0] - t))
+        saw_pending = False
+        for item in candidates:
+            state = self._decoded.get(item[0])
+            if state is _FAILED:
+                continue
+            if hasattr(state, 'done') and not state.done():
+                saw_pending = True
+                continue
+            img = self.image(item)
+            if img is not None:
+                return item, img, 'ok'
+        return None, None, ('pending' if saw_pending else 'failed')
+
+
+def _min_filter_2d(grid: np.ndarray, radius: int) -> np.ndarray:
+    """Separable 2D square min-filter of radius cells (inf outside image); identical to full (2r+1)^2 box min."""
+    if radius <= 0:
+        return grid
+    h, w = grid.shape
+    pad_x = np.pad(grid, ((0, 0), (radius, radius)), constant_values=np.inf)
+    horiz = pad_x[:, radius:radius + w].copy()
+    for dx in range(-radius, radius + 1):
+        if dx != 0:
+            np.minimum(horiz, pad_x[:, radius + dx:radius + dx + w], out=horiz)
+    pad_y = np.pad(horiz, ((radius, radius), (0, 0)), constant_values=np.inf)
+    out = pad_y[radius:radius + h, :].copy()
+    for dy in range(-radius, radius + 1):
+        if dy != 0:
+            np.minimum(out, pad_y[radius + dy:radius + dy + h, :], out=out)
+    return out
+
+
+def dilate_cells_for_depth(depth: np.ndarray, fx: float, fy: float, scale: float, radius_m: float,
+                           max_dilate: int) -> np.ndarray:
+    """Per-point z-buffer dilation radius (cells) from the projected metric radius at each point's depth."""
+    d = np.asarray(depth, np.float64)
+    if radius_m <= 0.0 or max_dilate <= 0:
+        return np.zeros(len(d), np.int64)
+    f_cell = max(float(fx), float(fy)) * float(scale)
+    radii = np.ceil(f_cell * (float(radius_m) / np.maximum(d, 1e-9))).astype(np.int64)
+    return np.clip(radii, 0, int(max_dilate))
 
 
 def depth_buffer(u: np.ndarray, v: np.ndarray, depth: np.ndarray, width: int, height: int, cells_w: int,
-                 dilate: int) -> tuple[np.ndarray, float]:
-    """Minimum depth per cell of a cells_w-wide grid over the image (inf = empty), min-filtered by +-dilate cells."""
+                 dilate: int | np.ndarray) -> tuple[np.ndarray, float]:
+    """Minimum depth per cell of a cells_w-wide grid over the image (inf = empty), min-filtered by +-dilate cells
+    (either a uniform scalar radius or a per-point integer radius array derived from projected voxel footprint)."""
     scale = cells_w / float(width)
     cells_h = max(1, int(math.ceil(height * scale)))
     grid = np.full((cells_h, cells_w), np.inf)
     cu = np.floor(u * scale).astype(np.int64)
     cv = np.floor(v * scale).astype(np.int64)
     ok = (cu >= 0) & (cu < cells_w) & (cv >= 0) & (cv < cells_h)
-    np.minimum.at(grid, (cv[ok], cu[ok]), depth[ok])
-    if dilate > 0:
-        padded = np.pad(grid, dilate, constant_values=np.inf)
-        out = grid.copy()
-        for dy in range(-dilate, dilate + 1):
-            for dx in range(-dilate, dilate + 1):
-                out = np.minimum(out, padded[dilate + dy:dilate + dy + cells_h, dilate + dx:dilate + dx + cells_w])
-        grid = out
+    if not ok.any():
+        return grid, scale
+    if np.ndim(dilate) == 0:
+        np.minimum.at(grid, (cv[ok], cu[ok]), depth[ok])
+        return _min_filter_2d(grid, int(dilate)), scale
+    radii = np.asarray(dilate, np.int64)[ok]
+    cv_ok, cu_ok, d_ok = cv[ok], cu[ok], depth[ok]
+    for r in np.unique(radii).tolist():
+        m = radii == r
+        if r <= 0:
+            np.minimum.at(grid, (cv_ok[m], cu_ok[m]), d_ok[m])
+        else:
+            layer = np.full((cells_h, cells_w), np.inf)
+            np.minimum.at(layer, (cv_ok[m], cu_ok[m]), d_ok[m])
+            np.minimum(grid, _min_filter_2d(layer, int(r)), out=grid)
     return grid, scale
 
 
-def visible_in_camera(points: np.ndarray, occluders: np.ndarray, calib: dict, cfg: dict) -> dict:
+def visible_in_camera(points: np.ndarray, occluders: np.ndarray, calib: dict, cfg: dict, *,
+                      voxel_m: float) -> dict:
     """Project points (at frame time) into one camera; visibility against the depth buffer of occluders (+ points).
 
     Returns u, v (full-resolution pixels), depth, normalized radius and a visible mask.
@@ -137,7 +292,12 @@ def visible_in_camera(points: np.ndarray, occluders: np.ndarray, calib: dict, cf
         all_u = np.concatenate([ou[ovalid], u[inside]])
         all_v = np.concatenate([ov[ovalid], v[inside]])
         all_d = np.concatenate([od[ovalid], depth[inside]])
-        grid, scale = depth_buffer(all_u, all_v, all_d, w, h, int(cfg['zbuffer_width_cells']), int(cfg['zbuffer_dilate_cells']))
+        cells_w = int(cfg['zbuffer_width_cells'])
+        scale = cells_w / float(w)
+        radius_m = float(cfg['zbuffer_dilate_voxels']) * float(voxel_m)
+        dilate = dilate_cells_for_depth(all_d, intr['fx'], intr['fy'], scale, radius_m,
+                                        int(cfg['zbuffer_max_dilate_cells']))
+        grid, scale = depth_buffer(all_u, all_v, all_d, w, h, cells_w, dilate)
         idx = np.flatnonzero(inside)
         zb = grid[np.floor(v[idx] * scale).astype(np.int64), np.floor(u[idx] * scale).astype(np.int64)]
         visible[idx] = depth[idx] <= zb + float(cfg['occlusion_tolerance_m'])
@@ -261,7 +421,7 @@ class RgbColouriser:
                        for s in self.cameras}
         self.voxels = VoxelColours()
         self.last: dict | None = None
-        self.totals = dict(scans=0, points=0, coloured=0, no_frame=0)
+        self.totals = dict(scans=0, points=0, coloured=0, no_frame=0, pending_skips=0)
 
     def close(self) -> None:
         if self._executor is not None:
@@ -271,8 +431,8 @@ class RgbColouriser:
         store = self.stores.get(stream)
         if store is None or (jpeg is None and rgb is None):
             return False
-        if entry.get('camera'):
-            store.calibration = entry['camera']
+        if entry.get('camera') is not None:
+            store.set_calibration(entry['camera'])
         store.add(entry, jpeg=jpeg, rgb=rgb)
         return True
 
@@ -284,10 +444,16 @@ class RgbColouriser:
         n = len(xyz)
         t_ref = float(times.mean()) if n else 0.0
         views, colours, used, offsets = [], [], [], {}
+        pending_skips = 0
         for cam in self.cameras:
             store = self.stores[cam]
-            item = store.nearest(t_ref, self.c['max_frame_offset_s']) if n else None
-            if item is None or store.calibration is None:
+            if not n or store.calibration is None:
+                offsets[cam] = None
+                continue
+            item, img, status = store.nearest_ready(t_ref, self.c['max_frame_offset_s'])
+            if status == 'pending':
+                pending_skips += 1
+            if item is None or img is None:
                 offsets[cam] = None
                 continue
             t_f = item[0]
@@ -296,11 +462,10 @@ class RgbColouriser:
             s_f = float(displacement[0] + v_est * (t_f - times[0]))  # cart displacement at frame time
             occ = model_xyz.copy()
             occ[:, 0] += s_f
-            view = visible_in_camera(pts, occ, store.calibration, self.c)
+            view = visible_in_camera(pts, occ, store.calibration, self.c, voxel_m=self.voxel_m)
             intr = store.calibration['intrinsics']
             col = np.zeros((n, 3))
             if view['visible'].any():
-                img = store.image(item)
                 idx = np.flatnonzero(view['visible'])
                 col[idx] = sample_colours(img, view['u'][idx], view['v'][idx], int(intr['width']), int(intr['height']))
             views.append(view)
@@ -320,8 +485,9 @@ class RgbColouriser:
         self.totals['scans'] += 1
         self.totals['points'] += n
         self.totals['coloured'] += int(coloured.sum())
-        self.last = dict(points=n, coloured=int(coloured.sum()), per_camera=per_cam, frame_offset_s=offsets,
-                         colour_s=time.perf_counter() - t0)
+        self.totals['pending_skips'] += pending_skips
+        self.last = dict(available=True, points=n, coloured=int(coloured.sum()), per_camera=per_cam,
+                         frame_offset_s=offsets, pending_skips=pending_skips, colour_s=time.perf_counter() - t0)
         return self.last
 
     def cloud_colours(self, keys: np.ndarray) -> dict:
@@ -329,9 +495,11 @@ class RgbColouriser:
         coloured = count > 0
         n = len(keys)
         return dict(rgb=rgb, count=count, range_m=rng, coloured=coloured,
-                    summary=dict(voxels=n, coloured=int(coloured.sum()),
+                    summary=dict(available=True, voxels=n, coloured=int(coloured.sum()),
                                  coverage=float(coloured.mean()) if n else None,
                                  selection=self.c['selection'], cameras=list(self.cameras),
                                  frames_decoded=sum(st.decoded for st in self.stores.values()),
                                  decode_s_total=sum(st.decode_s for st in self.stores.values()),
+                                 decode_pending_skips=self.totals['pending_skips'],
+                                 decode_errors=sum(st.decode_errors for st in self.stores.values()),
                                  max_frame_offset_s=self.c['max_frame_offset_s']))

@@ -11,7 +11,8 @@ from pathlib import Path
 
 import numpy as np
 
-from fusion.rgb_colour import (RgbColouriser, VoxelColours, depth_buffer, select_colours, visible_in_camera)
+from fusion.rgb_colour import (RgbColouriser, VoxelColours, depth_buffer, dilate_cells_for_depth,
+                               select_colours, visible_in_camera)
 from portal_core.camera import project_point, project_points
 from portal_core.config import load_config
 
@@ -25,8 +26,8 @@ W, H = 64, 48
 def cfg(**over) -> dict:
     """Explicit test parameters (the shipped values live in config/fusion.yaml rgb_colour)."""
     c = dict(enabled=True, max_frame_offset_s=0.2, frame_buffer_s=1.0, selection='nearest', min_depth_m=0.05,
-             image_margin_px=0, occlusion=True, zbuffer_width_cells=32, zbuffer_dilate_cells=1,
-             occlusion_tolerance_m=0.03, sample_width_px=W, decode_threads=0)
+             image_margin_px=0, occlusion=True, zbuffer_width_cells=32, zbuffer_dilate_voxels=0.75,
+             zbuffer_max_dilate_cells=12, occlusion_tolerance_m=0.03, sample_width_px=W, decode_threads=0)
     c.update(over)
     return c
 
@@ -149,7 +150,7 @@ class OcclusionTests(unittest.TestCase):
         grid, _ = depth_buffer(np.array([10.0]), np.array([10.0]), np.array([1.0]), W, H, 32, 1)
         self.assertEqual(np.isfinite(grid).sum(), 9)
         view = visible_in_camera(np.array([[0.0, 0.0, 0.0], [5.0, 0.0, 0.0]]), np.zeros((0, 3)),
-                                 down_camera([0, 0, 2.0]), cfg())
+                                 down_camera([0, 0, 2.0]), cfg(), voxel_m=0.01)
         self.assertEqual(view['visible'].tolist(), [True, False])               # outside the image
 
 
@@ -232,6 +233,12 @@ class UncolouredAndAccumulationTests(unittest.TestCase):
         for threads in (0, 1):
             col = colouriser({'cam': cam}, sample_width_px=160, decode_threads=threads)
             col.add_frame('cam', dict(sim_t=0.0), jpeg=buf.getvalue())
+            if threads > 0:
+                import time
+                for _ in range(200):
+                    if col.stores['cam'].decoded >= 1:
+                        break
+                    time.sleep(0.005)
             scan(col, [[0.0, 0.0, 0.0]])
             self.assertEqual(col.stores['cam'].image(col.stores['cam'].frames[0]).shape, (120, 160, 3))
             r, g, b = cloud(col, [[0.0, 0.0, 0.0]])['rgb'][0].tolist()
@@ -329,8 +336,8 @@ class GatewayRelayTests(unittest.TestCase):
 class LayeringBoundaryTests(unittest.TestCase):
     """All colouring math lives in fusion/ (pure helpers in portal_core); gateway relays, viewer renders."""
 
-    FUSION_NAMES = {'project_points', 'project_point', 'distort_normalized', 'depth_buffer', 'visible_in_camera',
-                    'select_colours', 'sample_colours', 'voxel_keys', 'VoxelColours', 'RgbColouriser'}
+    FUSION_NAMES = {'project_points', 'project_point', 'distort_normalized', 'depth_buffer', 'dilate_cells_for_depth',
+                    'visible_in_camera', 'select_colours', 'sample_colours', 'voxel_keys', 'VoxelColours', 'RgbColouriser'}
 
     def test_gateway_uses_no_projection_or_colouring_math(self):
         offenders = []
@@ -378,6 +385,369 @@ console.log(JSON.stringify({ def, range, kept, modes: L.FUSED_COLOR_MODES, infos
         self.assertEqual([r['infos'][k]['state'] for k in ('empty', 'noColour', 'noRgb', 'ok')],
                          ['empty', 'no_colour', 'no_rgb', 'ok'])
         self.assertEqual((r['infos']['ok']['coverage'], r['infos']['ok']['uncoloured']), (0.75, 1))
+
+
+class ReviewRegressionTests(unittest.TestCase):
+    """Deterministic regression tests for round-1 review findings 1-4 (each fails on 0259775, passes after fix)."""
+
+    @staticmethod
+    def _shipped_camera_calibs(profile_name: str = 'dataset') -> dict[str, dict]:
+        from portal_core.camera import instrument_camera_calibration, rgb_acquisition_parameters
+        from portal_core.config import load_scene_calibration
+        from sim.geometry import rotmat_rpy_deg
+
+        cfg_dict = load_config(environ={}).as_dict()
+        cal_file = load_scene_calibration()
+        out = {}
+        for inst in cfg_dict['sensors']['instances']:
+            if inst['type'] != 'rgb':
+                continue
+            cid = inst['id']
+            prm = rgb_acquisition_parameters(cfg_dict['sensors'], inst, profile_name)
+            pose = cal_file[cid]
+            T = np.eye(4)
+            T[:3, :3] = rotmat_rpy_deg(*pose['rpy_deg'])
+            T[:3, 3] = pose['origin']
+            out[cid] = instrument_camera_calibration(prm, cfg_dict['sensors']['camera_defaults'], T, inst['frame'])
+        return out
+
+    def test_finding1_shipped_cameras_never_colour_points_behind_1cm_voxel_surface(self):
+        cfg_dict = load_config(environ={}).as_dict()
+        rc = dict(cfg_dict['fusion']['rgb_colour'], decode_threads=0)
+        voxel_m = cfg_dict['fusion']['lidar_online']['accumulate_voxel_m']
+        # Cart surface occluders (1 cm voxel spacing) and targets 5 cm behind each surface.
+        geometries = {
+            'rgb_left': (
+                np.array([[x, 0.457, z] for x in np.arange(-0.02, 0.34, voxel_m) for z in np.arange(0.01, 0.26, voxel_m)]),
+                np.array([[x, 0.407, z] for x in np.arange(0.04, 0.28, 0.015) for z in np.arange(0.05, 0.22, 0.015)]),
+                np.array([[0.16, 0.457, 0.133]]),
+            ),
+            'rgb_right': (
+                np.array([[x, -0.457, z] for x in np.arange(-0.02, 0.34, voxel_m) for z in np.arange(0.01, 0.26, voxel_m)]),
+                np.array([[x, -0.407, z] for x in np.arange(0.04, 0.28, 0.015) for z in np.arange(0.05, 0.22, 0.015)]),
+                np.array([[0.16, -0.457, 0.133]]),
+            ),
+            'rgb_top': (
+                np.array([[x, y, 0.266] for x in np.arange(-0.30, 0.31, voxel_m) for y in np.arange(-0.30, 0.31, voxel_m)]),
+                np.array([[x, y, 0.216] for x in np.arange(-0.20, 0.21, 0.02) for y in np.arange(-0.20, 0.21, 0.02)]),
+                np.array([[0.0, 0.0, 0.266]]),
+            ),
+        }
+        for profile in ('dataset', 'live'):
+            calibs = self._shipped_camera_calibs(profile)
+            for cam_id, (occ, behind, front) in geometries.items():
+                with self.subTest(profile=profile, camera=cam_id):
+                    calib = calibs[cam_id]
+                    manifest = dict(streams={cam_id: dict(kind='rgb')}, calibration={cam_id: calib})
+                    col = RgbColouriser(manifest, rc, voxel_m, {'lidar_left': np.array([0.0, 0.8, 0.3])})
+                    self.addCleanup(col.close)
+                    img = np.full((64, 64, 3), RED, np.uint8)
+                    col.add_frame(cam_id, dict(sim_t=0.0), rgb=img)
+                    r_behind = scan(col, behind, model=occ)
+                    self.assertEqual(r_behind['coloured'], 0,
+                                     f'{cam_id} ({profile}) leaked {r_behind["coloured"]}/{len(behind)} points behind surface')
+                    r_front = scan(col, front, model=occ)
+                    self.assertEqual(r_front['coloured'], len(front),
+                                     f'{cam_id} ({profile}) failed to colour visible front point')
+                    # Also test sub-voxel jittered occluders (mimicking CartAccumulator first-point voxel storage).
+                    rng = np.random.default_rng(42)
+                    occ_jitter = occ + rng.uniform(0.0, voxel_m * 0.9, occ.shape)
+                    r_behind_j = scan(col, behind, model=occ_jitter)
+                    self.assertEqual(r_behind_j['coloured'], 0,
+                                     f'{cam_id} ({profile}, jittered) leaked {r_behind_j["coloured"]}/{len(behind)} points')
+
+    def test_finding1_dilate_cells_scales_with_depth_and_respects_cap(self):
+        calibs = self._shipped_camera_calibs('dataset')
+        left_intr = calibs['rgb_left']['intrinsics']
+        top_intr = calibs['rgb_top']['intrinsics']
+        left_scale = 128 / float(left_intr['width'])
+        top_scale = 128 / float(top_intr['width'])
+        r_left = dilate_cells_for_depth(np.array([0.227, 0.90]), left_intr['fx'], left_intr['fy'], left_scale, 0.0075, 12)
+        r_top = dilate_cells_for_depth(np.array([0.669]), top_intr['fx'], top_intr['fy'], top_scale, 0.0075, 12)
+        self.assertGreater(int(r_left[0]), int(r_top[0]))      # close side camera needs wider cell radius than top
+        self.assertGreater(int(r_left[0]), int(r_left[1]))     # near surface dilates more cells than far surface
+        r_cap = dilate_cells_for_depth(np.array([0.05]), left_intr['fx'], left_intr['fy'], left_scale, 0.01, 12)
+        self.assertEqual(int(r_cap[0]), 12)
+        r_zero = dilate_cells_for_depth(np.array([0.227]), left_intr['fx'], left_intr['fy'], left_scale, 0.0, 12)
+        self.assertEqual(int(r_zero[0]), 0)
+
+    def test_finding2_async_decode_never_blocks_and_uses_ready_frame_or_skips(self):
+        import threading
+        from unittest.mock import patch
+        from fusion.rgb_colour import FrameStore
+
+        gate = threading.Event()
+        started = threading.Event()
+        self.addCleanup(gate.set)
+
+        orig_decode = FrameStore._decode
+
+        def slow_decode(store_self, item):
+            if item[0] >= 0.02:
+                started.set()
+                gate.wait(timeout=5.0)
+            return orig_decode(store_self, item)
+
+        cam = down_camera([0.0, 0.0, 2.0])
+        with patch.object(FrameStore, '_decode', slow_decode):
+            # Case A: only frame is still decoding -> colour_scan must not block; skips and counts pending.
+            col = colouriser({'cam': cam}, decode_threads=1)
+            self.addCleanup(col.close)
+            col.add_frame('cam', dict(sim_t=0.02), rgb=image(RED))
+            self.assertTrue(started.wait(timeout=2.0))
+            out = {}
+            t = threading.Thread(target=lambda: out.setdefault('r', scan(col, [[0.0, 0.0, 0.0]], times=[0.02])), daemon=True)
+            t.start()
+            t.join(timeout=0.4)
+            self.assertFalse(t.is_alive(), 'colour_scan blocked on unfinished decode future')
+            self.assertEqual(out['r']['coloured'], 0)
+            self.assertGreaterEqual(out['r'].get('pending_skips', 0), 1)
+
+            # Case B: earlier frame already decoded, nearer frame still decoding -> uses ready frame without blocking.
+            started.clear()
+            col2 = colouriser({'cam': cam}, decode_threads=1, max_frame_offset_s=0.1)
+            self.addCleanup(col2.close)
+            col2.add_frame('cam', dict(sim_t=0.0), rgb=image(BLUE))
+            # Wait for the first (fast) frame to finish decoding.
+            for _ in range(200):
+                if col2.stores['cam'].decoded >= 1:
+                    break
+                import time
+                time.sleep(0.005)
+            col2.add_frame('cam', dict(sim_t=0.03), rgb=image(RED))
+            self.assertTrue(started.wait(timeout=2.0))
+            out2 = {}
+            t2 = threading.Thread(target=lambda: out2.setdefault('r', scan(col2, [[0.0, 0.0, 0.0]], times=[0.03])), daemon=True)
+            t2.start()
+            t2.join(timeout=0.4)
+            self.assertFalse(t2.is_alive(), 'colour_scan blocked instead of using already-decoded frame')
+            self.assertEqual(out2['r']['coloured'], 1)
+            self.assertEqual(tuple(cloud(col2, [[0.0, 0.0, 0.0]])['rgb'][0]), BLUE)
+
+    def test_finding2_colour_exception_still_emits_geometry_with_colour_unavailable(self):
+        import time
+        from unittest.mock import patch
+        from fusion.online import OnlineLidarFusion
+        from portal_core import LIDAR_DTYPE
+        import gateway.fusion_worker as fw
+
+        cfg_dict = load_config(environ={}).as_dict()
+        lidar_cfg = cfg_dict['sensors']['lidar']
+        fusion_cfg = dict(cfg_dict['fusion'], rgb_colour=dict(cfg_dict['fusion']['rgb_colour'], decode_threads=0))
+        portal_cfg = dict(cart=dict(width_y=cfg_dict['portal']['cart']['width_y'],
+                                    height=cfg_dict['portal']['cart']['height']),
+                          envelope=cfg_dict['portal']['envelope'])
+        stream = 'lidar_left'
+        cam = down_camera([0.0, 0.0, 2.0])
+        manifest = dict(
+            pass_id='pass_err',
+            streams={stream: dict(kind='lidar'), 'rgb_top': dict(kind='rgb')},
+            devices={stream: dict(kind='lidar', native_channels=64,
+                                  emitter_elevation_deg_attr=np.linspace(44.5, -44.5, 64).tolist(),
+                                  hardware=dict(channels=64, min_range_m=0.0, rotation_hz=10, horizontal_resolution=512))},
+            calibration={stream: dict(sensor_to_portal=np.eye(4).tolist()), 'rgb_top': cam},
+        )
+        rng = np.random.default_rng(7)
+        xs = rng.uniform(-0.3, 0.3, 300)
+        ys = rng.uniform(-0.3, 0.3, 300)
+        zs = rng.uniform(0.05, 0.25, 300)
+
+        def make_scan(t0, dx):
+            pts = np.zeros(len(xs), LIDAR_DTYPE)
+            pts['x'], pts['y'], pts['z'] = xs + dx, ys, zs
+            pts['ring'] = np.arange(len(xs)) % 64
+            pts['t'] = t0 + np.linspace(0.0, 0.09, len(xs))
+            return dict(stream=stream, entry=dict(t_start=t0, t_end=t0 + 0.1), points=pts, published_wall=time.time())
+
+        # Part A: OnlineLidarFusion.process isolates colour_scan exceptions and still emits v_est/dims/bbox.
+        fusion = OnlineLidarFusion(manifest, lidar_cfg, fusion_cfg, portal_cfg, None)
+        self.addCleanup(fusion.close)
+        for i in range(3):
+            fusion.process(make_scan(i * 0.1, i * 0.025))
+        with (self.assertLogs('fusion.online', level='WARNING'),
+              patch.object(fusion._colour, 'colour_scan', side_effect=RuntimeError('synthetic colour boom'))):
+            res = fusion.process(make_scan(0.3, 0.075))
+        self.assertIsNotNone(res['v_est'])
+        self.assertIsNotNone(res['bbox_portal'])
+        self.assertIsNotNone(fusion.cart_dimensions())
+        self.assertIsInstance(res['colour'], dict)
+        self.assertFalse(res['colour'].get('available', True))
+        self.assertIn('synthetic colour boom', res['colour'].get('error', ''))
+
+        # Part B: Corrupt JPEG does not fail fusion and is not retried across subsequent scans.
+        fusion.add_frame('rgb_top', dict(sim_t=0.4), jpeg=b'not-a-valid-jpeg')
+        with self.assertLogs('fusion.rgb_colour', level='WARNING'):
+            r1 = fusion.process(make_scan(0.4, 0.100))
+        self.assertIsNotNone(r1['v_est'])
+        err_after_first = fusion._colour.stores['rgb_top'].decode_errors
+        self.assertEqual(err_after_first, 1)
+        fusion.process(make_scan(0.42, 0.105))
+        self.assertEqual(fusion._colour.stores['rgb_top'].decode_errors, 1)  # failed frame not retried
+
+        # Part B2: Malformed camera calibration disables that camera cleanly without raising.
+        with self.assertLogs('fusion.rgb_colour', level='WARNING'):
+            bad_col = colouriser({'bad': dict(intrinsics=dict(width=-1), pose={})})
+            self.addCleanup(bad_col.close)
+        bad_col.add_frame('bad', dict(sim_t=0.0), rgb=image(RED))
+        self.assertEqual(scan(bad_col, [[0.0, 0.0, 0.0]])['coloured'], 0)
+
+        # Part C: FusionWorker still emits result + geometry cloud when coloured_cart_cloud fails.
+        done = []
+
+        class FailingColourCloudFusion:
+            _source_index = {'lidar_left': 0}
+
+            def __init__(self, *a, **k):
+                pass
+
+            def process(self, sc):
+                return dict(stream='lidar_left', t_start=0.0, t_end=0.1, points=2, foreground=2, v_scan=0.25,
+                            v_est=0.25, displacement=0.05, bbox_portal=dict(frame='portal', length_m=0.75),
+                            accumulated=2, proc_s=0.001, latency_s=0.0,
+                            colour=dict(available=False, error='RuntimeError: scan colour boom'))
+
+            def cart_cloud(self):
+                return np.array([[0.0, 0.0, 0.1, 0.0], [0.5, 0.2, 0.2, 0.0]])
+
+            def coloured_cart_cloud(self):
+                raise RuntimeError('cloud colour boom')
+
+            def cart_dimensions(self, c):
+                return dict(length_m=0.5, width_m=0.2, height_m=0.1)
+
+            def cart_bbox_portal(self, *, t, v_scan=None):
+                return dict(frame='portal', length_m=0.5, t=t, v_scan=v_scan)
+
+        acq = dict(generation='g', epoch=1)
+        with (self.assertLogs('gateway.fusion_worker', level='WARNING'),
+              patch.object(fw, 'OnlineLidarFusion', FailingColourCloudFusion)):
+            w = fw.FusionWorker(lidar_cfg, fusion_cfg, portal_cfg, None, cloud_every_scans=1,
+                                cloud_max_points=10, on_result=lambda r, c, a: done.append((r, c, a)))
+            self.addCleanup(w.close)
+            w.new_epoch(dict(pass_id='p', devices={'lidar_left': 1}), acq)
+            w.submit(dict(stream='lidar_left', entry=dict(t_start=0.0, t_end=0.1), published_wall=None), acq)
+            for _ in range(200):
+                if done:
+                    break
+                time.sleep(0.01)
+        self.assertEqual(len(done), 1)
+        r_out, c_out, _ = done[0]
+        self.assertEqual(r_out['v_est'], 0.25)
+        self.assertIsNotNone(r_out['bbox_portal'])
+        self.assertFalse(r_out['colour']['available'])
+        self.assertIsNotNone(c_out)
+        self.assertEqual(c_out['dimensions']['length_m'], 0.5)
+        self.assertFalse(c_out['colour']['available'])
+
+    def test_finding3_run_fusion_live_feeds_instrument_rgb_frames(self):
+        import contextlib
+        import sys
+        import tempfile
+        import threading
+        from dataclasses import replace
+        from unittest.mock import patch
+        from PIL import Image
+        from portal_core import LIDAR_DTYPE, LivePublisher
+        from tools import run_fusion
+
+        cfg_obj = load_config(environ={})
+        settings = replace(cfg_obj.runtime.live, subscriber_poll_s=0.01, drain_timeout_s=2.0)
+        pub = LivePublisher(settings.host, 0, 16, settings=settings)
+        self.addCleanup(pub.close)
+        port = pub.server.getsockname()[1]
+
+        stream = 'lidar_left'
+        cam = down_camera([0.0, 0.0, 2.0])
+        manifest = dict(
+            pass_id='pass_live_rgb',
+            streams={stream: dict(kind='lidar'), 'rgb_top': dict(kind='rgb')},
+            devices={stream: dict(kind='lidar', native_channels=64,
+                                  emitter_elevation_deg_attr=np.linspace(44.5, -44.5, 64).tolist(),
+                                  hardware=dict(channels=64, min_range_m=0.0, rotation_hz=10, horizontal_resolution=512))},
+            calibration={stream: dict(sensor_to_portal=np.eye(4).tolist()), 'rgb_top': cam},
+        )
+        pub.set_meta(manifest, epoch=1, generation='gen-live-test')
+
+        buf = io.BytesIO()
+        Image.fromarray(image(GREEN)).save(buf, 'JPEG', quality=95)
+        jpeg_bytes = buf.getvalue()
+
+        rng = np.random.default_rng(11)
+        xs = rng.uniform(-0.2, 0.2, 260)
+        ys = rng.uniform(-0.2, 0.2, 260)
+        zs = rng.uniform(0.05, 0.25, 260)
+
+        def publish_stream():
+            for _ in range(300):
+                with pub.lock:
+                    if pub.clients:
+                        break
+                import time
+                time.sleep(0.01)
+            # Presentation frame (instrument=False) must be ignored; instrument RGB frame must be fed.
+            pub.publish_frame(dict(stream='presentation', instrument=False, sim_t=1.05,
+                                   epoch=1, generation='gen-live-test'), jpeg_bytes)
+            pub.publish_frame(dict(stream='rgb_top', instrument=True, sim_t=1.15, camera=cam,
+                                   epoch=1, generation='gen-live-test'), jpeg_bytes)
+            import time
+            time.sleep(0.05)  # allow async JPEG decode to complete before burst of synthetic scans
+            for i in range(4):
+                t0 = 1.0 + i * 0.1
+                pts = np.zeros(len(xs), LIDAR_DTYPE)
+                pts['x'], pts['y'], pts['z'] = xs + i * 0.025, ys, zs
+                pts['ring'] = np.arange(len(xs)) % 64
+                pts['t'] = t0 + np.linspace(0.0, 0.09, len(xs))
+                pub.publish_scan(stream, dict(t_start=t0, t_end=t0 + 0.1), pts)
+            pub.close()
+
+        sender = threading.Thread(target=publish_stream, daemon=True)
+        sender.start()
+        with tempfile.TemporaryDirectory() as tmp:
+            out_root = Path(tmp) / 'out'
+            args = ['run_fusion.py', '--live', '--quiet', '--connect-timeout', '5', '--output-root', str(out_root)]
+            with (patch.dict('os.environ', {'PORTAL_SIM_LIVE_PORT': str(port)}, clear=False),
+                  patch.object(sys, 'argv', args), contextlib.redirect_stdout(io.StringIO())):
+                run_fusion.main()
+            sender.join(timeout=5.0)
+            res_path = out_root / 'pass_live_rgb' / 'fusion_online_live' / 'results.json'
+            data = json.loads(res_path.read_text(encoding='utf-8'))
+            rc_sum = data['summary']['rgb_colour']
+            self.assertEqual(rc_sum['frames_fed'], 1)
+            self.assertEqual(rc_sum['source'], 'live_jpeg')
+            self.assertGreater(rc_sum['coloured'], 0)
+            self.assertGreater(rc_sum['coverage'], 0.0)
+            self.assertTrue((out_root / 'pass_live_rgb' / 'fusion_online_live' / 'cart_cloud_rgb.npz').is_file())
+        # --live --rgb-lossless must fail loudly instead of silently using JPEG.
+        with (patch.object(sys, 'argv', ['run_fusion.py', '--live', '--rgb-lossless']),
+              contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit)):
+            run_fusion.main()
+
+    def test_finding4_decode_counters_are_thread_safe(self):
+        import threading
+        from concurrent.futures import ThreadPoolExecutor
+        from unittest.mock import patch
+        import fusion.rgb_colour as rc_mod
+        from fusion.rgb_colour import FrameStore
+
+        barrier = threading.Barrier(2, timeout=2.0)
+        tl = threading.local()
+
+        def synced_perf_counter():
+            n = getattr(tl, 'n', 0)
+            tl.n = n + 1
+            if n == 0:
+                return 10.0
+            barrier.wait()
+            return 11.0
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            store = FrameStore('cam', down_camera([0.0, 0.0, 2.0]), 1.0, W, executor=pool)
+            with patch.object(rc_mod.time, 'perf_counter', synced_perf_counter):
+                store.add(dict(sim_t=0.0), rgb=image(RED))
+                store.add(dict(sim_t=0.1), rgb=image(BLUE))
+                pool.shutdown(wait=True)
+        self.assertEqual(store.decoded, 2)
+        self.assertAlmostEqual(store.decode_s, 2.0, places=6)
 
 
 if __name__ == '__main__':
