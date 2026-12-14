@@ -107,12 +107,30 @@ class PngSink:
         return list(self.failures)
 
     def close(self) -> list:
-        """Drain (never leaves a worker error unreported) and stop the workers. Returns all failures."""
+        """Drain (never leaves a worker error unretrieved) and stop the workers. Returns all failures."""
         failures = self.drain()
         if self.executor is not None:
             self.executor.shutdown(wait=True)
             self.executor = None
         return failures
+
+    claimed = False
+
+    def take_failures(self) -> list:
+        """The caller reports these (index cleanup, completed=false); log_unclaimed() then stays silent."""
+        self.claimed = True
+        return list(self.failures)
+
+    def log_unclaimed(self) -> int:
+        """Cleanup path: log every failure nobody took with take_failures(). Returns how many were logged."""
+        if self.claimed or not self.failures:
+            return 0
+        import logging
+        log = logging.getLogger('portal_core.image_stream')
+        for stream, name, exc in self.failures:
+            log.error('RGB %s/%s: PNG write failed (pass not finished): %s: %s', stream, name, type(exc).__name__, exc)
+        self.claimed = True
+        return len(self.failures)
 
 
 class JpegPublisher:

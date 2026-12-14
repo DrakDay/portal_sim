@@ -111,7 +111,6 @@ class RgbCapture:
         self.jpeg: JpegPublisher | None = None
         self.failure: BaseException | None = None
         self.loop_timing: dict | None = None
-        self.png_failures: list = []
         self.stopped = True
         self.closed = False
 
@@ -128,7 +127,6 @@ class RgbCapture:
         self.origin_s = origin_s
         self.identity = dict(generation=generation, epoch=epoch, pass_id=writer.pass_id)
         self.png = PngSink(self.io['png_threads'], self.io['max_pending_png'])
-        self.png_failures = []
         self.jpeg = JpegPublisher(publisher, self.jpeg_quality, self.io['live_jpeg_queue']) if publisher is not None else None
         self.time_s = dict(callback=0.0, copy=0.0, png_submit=0.0, jpeg_submit=0.0)
         self.failure = None
@@ -200,7 +198,7 @@ class RgbCapture:
         self.writer_ref, self.writer = self.writer, None
         self.stopped = True
         try:
-            self.png_failures = self.png.close()
+            self.png.close()
         finally:
             if self.jpeg is not None:
                 self.jpeg.close(self.io['live_jpeg_close_timeout_s'])
@@ -211,7 +209,7 @@ class RgbCapture:
         self.stop()
         errors = []
         index = self.writer_ref.frame_index
-        for stream, name, exc in self.png_failures:
+        for stream, name, exc in self.png.take_failures():
             index[stream] = [e for e in index.get(stream, []) if e['file'] != name]
             self.channels[stream]['counters']['write_failed'] += 1
             errors.append(f'{stream}/{name}: {type(exc).__name__}: {exc}')
@@ -241,10 +239,9 @@ class RgbCapture:
             return
         self.closed = True
         try:
-            if not self.stopped:
-                self.stop()
-                for stream, name, exc in self.png_failures:
-                    _log().error('RGB %s/%s: PNG write failed during cleanup: %s', stream, name, exc)
+            self.stop()                            # no-op when before_close / finish() already stopped the pass
+            if self.png is not None:
+                self.png.log_unclaimed()           # failures finish() did not report (failed or aborted pass)
         finally:
             for channel in self.channels.values():
                 channel['writer'].detach()

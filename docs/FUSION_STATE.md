@@ -99,6 +99,13 @@ Copy this block for the next development session. Use actual evidence and leave 
 
 ## Session log
 
+- 2026-12-14 — **M2 审查第 2 轮修复（N1、N2）**。分支 `feat/m2-rgb-v3`，仅本地提交；未改动 `fusion/`。
+  - **N1 可移植资产**：上轮重建时源扫描根指向仓库外（另一盘），场景 JSON 与 USD 写入了本机绝对路径。现场景构建器（`sim/scene/context.py`）在场景文件位于仓库内时，源扫描与 lab 资产一律按仓库默认位置（`assets/source/…`、`assets/lab/…`）写相对引用，加载时相对场景文件解析；侧车 `resolved_config` 中资产根与 lab 路径按配置（仓库相对）记录，新增 `asset_references` 列出写入的全部引用。用标准构建器重建 `assets/portal_scene.usd` / `.json`（含新的 `capture.rgb_io` 键）。新增测试：被跟踪的 config/assets 文件不得含盘符、UNC 或常见 POSIX 绝对路径（在 `main` 上无误报，在上一提交上恰好命中 3 处）；构建器在根指向仓库外时仍写逻辑路径。
+  - **N2**：`RunWriter.mark_incomplete()` 写 `INCOMPLETE.json`，独立采集（`CaptureSession.run`，自创建过车目录起）与 live 共用；`PngSink.take_failures()` / `log_unclaimed()`：`finish()` 未取走的 PNG 失败在 `close()` 时记录日志（含 before_close 已停止的情形）。
+  - **复验（重建后的被跟踪场景，默认入口）**：`sim/capture.py` 0.157×、每台 201/201、Isaac 5957 MiB、过车目录 2179 MiB；`sim/live.py` 0.142×、每台 201/201、Isaac 8474 MiB、过车目录 2182 MiB。本工作区无 `assets/source`（建立指向主检出的目录联接被会话目录策略阻止，未绕过），因此 ReferenceCameras 引用在此不解析；它只用于离线验证渲染，采集与 live 不受影响；在有 `assets/source` 的检出中按相对路径解析。
+  - **验证**：`& "$env:ISAAC_SIM_DIR\python.bat" -m unittest discover -s tests` → **178/178 OK**。结束后 0 个残留 `kit.exe`。
+  - **未验证**：在含 `assets/source` 的检出中打开该场景时 ReferenceCameras 的实际解析（预期正常）；live 失败路径未在 Isaac 中注入故障。
+
 - 2026-12-14 — **M2 审查第 1 轮修复（DeepSeek 7 项）**。分支 `feat/m2-rgb-v3`，仅本地提交，未推送、未合并；未改动 `fusion/`。
   - **#1 场景资产**：用标准构建器 `sim/scene.py` 重建并提交 `assets/portal_scene.usd` / `assets/portal_scene.json`（九台仪器；只把只读源扫描根指向主检出 `E:/work/portal_sim/assets/source`；预览 rgb_left/rgb_right 无异常；`assets/lab/*.json` 侧车只含本机重建签名，未提交）；`tests/test_config_layer.py` 恢复严格的键集合校验。默认 `sim/capture.py` 与 `sim/live.py` 均在该被跟踪资产上验证（不再用私有副本）。
   - **#2 帧交付**：每台 RGB 一个 Replicator writer（`RgbFrameWriter`，与 LiDAR `ScanWriter` 同机制），像素与 `reference_time` 来自同一 payload；纯函数 `portal_core.image_stream.DeliveryGate` 对每次交付计数（kept / 重复 reference time / 同一节拍槽 / 窗口外 / 过车外 / 无时间 / 空缓冲 / 形状不符 / PNG 写失败），连续 `capture.rgb_io.max_consecutive_bad_frames` 次形状不符则该过车失败。

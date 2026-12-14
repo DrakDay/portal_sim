@@ -401,6 +401,38 @@ class OffLoopEncoding(unittest.TestCase):
                 self.assertEqual((writer.dir / 'rgb_top' / name).read_bytes(), b'existing')
                 self.assertEqual(sink.close(), failures)      # idempotent
 
+    def test_unclaimed_png_failures_are_logged_once(self):
+        """Review M2-R2 N2: a pass stopped by before_close and never finished still reports its PNG failures."""
+        from portal_core.image_stream import PngSink
+        with tempfile.TemporaryDirectory() as tmp:
+            writer = RunWriter(Path(tmp))
+            (writer.dir / 'rgb_top').mkdir()
+            (writer.dir / 'rgb_top' / f'{1.0:020.9f}.png').write_bytes(b'existing')
+            sink = PngSink(2, max_pending=2)
+            sink.submit(writer, 'rgb_top', self.frames(1)[0], dict(seq=1, sim_t=1.0), 6)
+            sink.close()                                   # stop(): drained, not yet reported
+            with self.assertLogs('portal_core.image_stream', 'ERROR') as logs:
+                self.assertEqual(sink.log_unclaimed(), 1)
+            self.assertIn('FileExistsError', logs.output[0])
+            self.assertEqual(sink.log_unclaimed(), 0)          # once
+            claimed = PngSink(0, max_pending=1)
+            claimed.failures.append(('rgb_top', 'x.png', OSError('disk full')))
+            self.assertEqual(len(claimed.take_failures()), 1)  # finish() reported them
+            self.assertEqual(claimed.log_unclaimed(), 0)
+
+    def test_incomplete_marker(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            writer = RunWriter(Path(tmp))
+            try:
+                raise RuntimeError('render product lost')
+            except RuntimeError:
+                marker = writer.mark_incomplete('RuntimeError: render product lost', end_reason='error', epoch=3)
+            data = json.loads(marker.read_text(encoding='utf-8'))
+            self.assertEqual(marker.name, 'INCOMPLETE.json')
+            self.assertEqual((data['pass_id'], data['end_reason'], data['epoch'], data['manifest_written']),
+                             (writer.pass_id, 'error', 3, False))
+            self.assertIn('render product lost', data['traceback'])
+
     def test_live_jpeg_drops_oldest_and_counts(self):
         from portal_core.image_stream import JpegPublisher
 

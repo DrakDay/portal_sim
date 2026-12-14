@@ -242,31 +242,32 @@ class CaptureSession:
         sensors = self._create_sensors(stage, session_layer, hidden)
 
         writer = RunWriter(self.config.resources.output, reserved_root=self.config.resources.runs)
-        devices, calibration = self._describe_devices(sensors)
-        if self.rgb_wanted():
-            from sim.rgb_capture import RgbCapture
-            self.rgb_capture = RgbCapture(stage, self.cfg, paths, plan, matrix_col)
-            self.rgb_capture.metadata(devices, calibration)
-            self.rgb_capture.start(writer, origin_s=0.0, generation=self.generation, epoch=1)
-        time_base = dict(unit='s', dtype='float64', origin='timeline start (t = 0)', lidar_clock='GMO timestampNs + timeOffsetNs, same origin',
-                         timeline_update_s=dt, timecodes_per_second=tcps)
-        self.period_ns = next(iter(devices.values()))['scan_period_ns']
-        self.returns = ReturnProcessor.from_config(cap['lidar']['return_processing'], cap['lidar'], self.lidar_cfg,
-                                                   seed=self.config.runtime.seed,
-                                                   raycast=self._raycast_context(stage, sensors, calibration),
-                                                   bodies=self._body_context(stage, sensors, calibration))
-
-        def set_cart_x(x: float) -> None:
-            with Usd.EditContext(stage, session_layer):
-                tr.Set(Gf.Vec3d(x, 0, 0))
-
-        live = dict(open_live=self._open_live,
-                    prepare_live=lambda pub: self._prepare_live(pub, writer, time_base, calibration, devices)) if self.live else {}
-        def update():
-            self.timed_update(app.update)
-
-        rgb = self.rgb_capture
+        path = None
         try:
+            devices, calibration = self._describe_devices(sensors)
+            if self.rgb_wanted():
+                from sim.rgb_capture import RgbCapture
+                self.rgb_capture = RgbCapture(stage, self.cfg, paths, plan, matrix_col)
+                self.rgb_capture.metadata(devices, calibration)
+                self.rgb_capture.start(writer, origin_s=0.0, generation=self.generation, epoch=1)
+            time_base = dict(unit='s', dtype='float64', origin='timeline start (t = 0)', lidar_clock='GMO timestampNs + timeOffsetNs, same origin',
+                             timeline_update_s=dt, timecodes_per_second=tcps)
+            self.period_ns = next(iter(devices.values()))['scan_period_ns']
+            self.returns = ReturnProcessor.from_config(cap['lidar']['return_processing'], cap['lidar'], self.lidar_cfg,
+                                                       seed=self.config.runtime.seed,
+                                                       raycast=self._raycast_context(stage, sensors, calibration),
+                                                       bodies=self._body_context(stage, sensors, calibration))
+
+            def set_cart_x(x: float) -> None:
+                with Usd.EditContext(stage, session_layer):
+                    tr.Set(Gf.Vec3d(x, 0, 0))
+
+            live = dict(open_live=self._open_live,
+                        prepare_live=lambda pub: self._prepare_live(pub, writer, time_base, calibration, devices)) if self.live else {}
+            def update():
+                self.timed_update(app.update)
+
+            rgb = self.rgb_capture
             # RGB stops (PNG drained, live JPEG flushed) after the timeline stops and before the live channel closes.
             result = drive_pass(plan, omni.timeline.get_timeline_interface(), update, set_cart_x,
                                 before_close=rgb.stop if rgb is not None else None, **live)
@@ -280,9 +281,13 @@ class CaptureSession:
             if rgb_errors:
                 manifest['capture_diagnostics'].update(completed=False, rgb_errors=rgb_errors)
             path = writer.finish(manifest)
+        except BaseException as exc:
+            if path is None:                     # the pass could not be written: leave a marker, then fail
+                writer.mark_incomplete(f'{type(exc).__name__}: {exc}', end_reason='error')
+            raise
         finally:
-            if rgb is not None:
-                rgb.close()                      # after finish(); on a failed pass it drains and logs pending errors
+            if self.rgb_capture is not None:
+                self.rgb_capture.close()         # after finish(); on a failed pass it drains and logs pending errors
         self._print_summary(writer, path, diagnostics, devices, traj, wall)
         if rgb_errors:
             raise RuntimeError(f'{writer.pass_id}: written incomplete (completed=false): {len(rgb_errors)} RGB error(s); '

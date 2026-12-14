@@ -79,7 +79,8 @@ def write_layer_metadata(ctx, layer, stage, cart_mode):
 def record_config(ctx, info: dict) -> None:
     info["config_files"] = {k: display_path(ctx.config.files[k], ctx.root) for k in ctx.config.hashes(*SCENE_CONFIG_SECTIONS)}
     info["config_sha256"] = ctx.config.hashes(*SCENE_CONFIG_SECTIONS)
-    info["resolved_config"] = ctx.cfg
+    info["resolved_config"] = ctx.portable_cfg()
+    info["asset_references"] = sorted(set(ctx.references))
 
 
 def write_sidecar(ctx, info: dict) -> None:

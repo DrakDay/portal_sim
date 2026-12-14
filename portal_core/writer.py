@@ -111,6 +111,22 @@ class RunWriter:
         from .truth import truth_dir
         return sorted(f.name for f in truth_dir(self.dir).glob('*'))
 
+    INCOMPLETE_MARKER = 'INCOMPLETE.json'
+
+    def mark_incomplete(self, error: str, **context) -> Path:
+        """A pass that could not be finished: leave INCOMPLETE.json (error + context) instead of / besides a manifest.
+        Never raises (called while another error propagates); returns the marker path."""
+        import traceback
+        marker = self.dir / self.INCOMPLETE_MARKER
+        try:
+            marker.write_text(json.dumps(dict(pass_id=self.pass_id, schema=SCHEMA, error=error,
+                                              manifest_written=(self.dir / 'manifest.json').exists(),
+                                              traceback=traceback.format_exc(), **context), indent=1, default=str),
+                              encoding='utf-8')
+        except OSError:
+            pass
+        return marker
+
     def finish(self, manifest: dict) -> Path:
         for stream, frames in self.frame_index.items():
             with (self.dir / stream / 'frames.json').open('x', encoding='utf-8') as output:

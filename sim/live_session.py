@@ -17,10 +17,8 @@ end_reason=reset) and starts a new epoch with clean queues. Nothing is saved bac
 from __future__ import annotations
 
 import io
-import json
 import logging
 import threading
-import traceback
 import uuid
 import time
 from collections import deque
@@ -45,7 +43,6 @@ from sim.capture_session import CaptureSession, matrix_col
 from sim.lidar_returns import ReturnProcessor
 
 GENERATOR = 'sim/live.py'
-INCOMPLETE_MARKER = 'INCOMPLETE.json'
 
 
 def _log() -> logging.Logger:
@@ -313,14 +310,7 @@ class LiveSession:
                     self.cap.rgb_capture.stop()
                 except Exception:  # noqa: BLE001
                     _log().exception('[live] %s: RGB stop after a failed pass', self.pass_id)
-            directory = self.pass_['writer'].dir
-            marker = directory / INCOMPLETE_MARKER
-            try:
-                marker.write_text(json.dumps(dict(pass_id=self.pass_id, epoch=self.epoch, end_reason=end_reason,
-                                                  error=error, traceback=traceback.format_exc()), indent=1),
-                                  encoding='utf-8')
-            except OSError:
-                _log().exception('[live] %s: could not write %s', self.pass_id, marker)
+            marker = self.pass_['writer'].mark_incomplete(error, epoch=self.epoch, end_reason=end_reason)
             return marker, error
 
     def _write_pass(self, end_reason: str) -> tuple[Path, str | None]:
