@@ -188,11 +188,38 @@ class RgbProfiles:
 
 
 @dataclass(frozen=True)
+class RgbProfileOverride:
+    """Per-camera, per-profile override; omitted fields keep the profile value."""
+
+    resolution: Resolution | None = None
+    fps: Positive | None = None
+
+
+@dataclass(frozen=True)
+class RgbCameraOverride:
+    live: RgbProfileOverride | None = None
+    dataset: RgbProfileOverride | None = None
+
+
+@dataclass(frozen=True)
+class LensDistortion:
+    """OpenCV pinhole (Brown-Conrady) coefficients on normalized image coordinates; all zero = ideal pinhole."""
+
+    model: Literal['opencv_pinhole']
+    k1: float
+    k2: float
+    p1: float
+    p2: float
+    k3: float
+
+
+@dataclass(frozen=True)
 class RgbSideMount:
     mount_z: Sides
     mount_x: Sides
     rpy_deg: Vec3
     hfov_deg: Angle
+    distortion: LensDistortion
 
 
 @dataclass(frozen=True)
@@ -208,12 +235,16 @@ class Rgb:
     fps: Positive
     pixel_format: str
     hfov_deg: Angle
-    distortion: tuple[float, ...] | None
+    distortion: LensDistortion
     coverage_requirement: Coverage
     body_length_sweep: tuple[Nonnegative, ...]
     exposure_s: Nonnegative
     jpeg_quality: Annotated[int, Bounds(1, 100)]
+    png_compress_level: Annotated[int, Bounds(0, 9)]
+    aspect_ratio: tuple[PositiveInt, PositiveInt]
+    max_resolution: Resolution
     profiles: RgbProfiles
+    camera_overrides: dict[str, RgbCameraOverride]
     side_mount: RgbSideMount
 
 
@@ -334,10 +365,21 @@ class LidarCapture:
 
 
 @dataclass(frozen=True)
+class RgbIo:
+    """Off-loop RGB encoding. Recorded PNG: bounded queue that blocks the loop when full, never drops.
+    Live JPEG: bounded queue that drops the oldest waiting frame (counted); recorded data are unaffected."""
+
+    png_threads: Unsigned        # 0 = encode and write on the simulation loop (pre-2026-12-14 behaviour, A/B baseline)
+    max_pending_png: PositiveInt
+    live_jpeg_queue: Unsigned    # 0 = encode on the simulation loop, never dropped
+
+
+@dataclass(frozen=True)
 class CaptureConfig:
     pass_: PassPlan
     timeline: Timeline
     lidar: LidarCapture
+    rgb_io: RgbIo
     rgb_enabled: bool = True
 
 

@@ -23,7 +23,7 @@ The user chose this architecture to reduce duplicate work. The existing scene co
 2. Compose a cleaned background and exactly one mesh cart. Verify only one moving silhouette and one set of component transforms. Remove dependencies on the old display_cart warm-up condition. Preserve presentation presets.
 3. Replace solid side plates with open trusses and complete the wheels, axles, bearings and small details. Capture original reference views before tuning UVs and PBR. Preserve the dimensions and compare held-out views using the protocol in section 3 of SENSOR_FUSION.md.
 4. **M1 / M2** — Inspect empty track and stationary targets for both scanners. Compare background-on and diagnostic background-off observations. Check near-field loss, ghost returns and the unresolved lower rings. Confirm a single traversal provides RGB and both clouds with compatible times.
-5. **M3 / M4** — Generate thermal and acoustic observations from that same run. Validate all seven streams, one known structural change, an isolated heat event and an isolated sound event. Test that switching presentation views leaves perception unchanged.
+5. **M3 / M4** — Generate thermal and acoustic observations from that same run. Validate all nine streams, one known structural change, an isolated heat event and an isolated sound event. Test that switching presentation views leaves perception unchanged.
 6. **M5 / V4** — Benchmark the two workload profiles individually. Save wall time, real-time factor, peak VRAM, measured Hz, frame loss and p95 latency. Report incomplete streams and any known visual or geometric discrepancy.
 
 **Earlier documentation-only evidence:** No new mesh, matched renders, point clouds, GPU benchmark or simulator execution was produced by this documentation update. The 0.88 historical silhouette IoU is a baseline reported by the user. Visual equivalence and real-time performance are unverified.
@@ -37,7 +37,7 @@ The user chose this architecture to reduce duplicate work. The existing scene co
 | Viewpoints | sim/presentation.py and config/presentation.yaml |
 | Preview | preview/final_scene/ contains fixed-scene RGB, thermal and presentation checks |
 | Cart geometry | config/cart_model.yaml. Reported average silhouette IoU 0.88. Mesh side plate and incomplete splat tread differ |
-| Data pipeline | Future work. No verified seven-stream capture, synchronization results or defect scores supplied |
+| Data pipeline | Future work. No verified nine-stream capture, synchronization results or defect scores supplied |
 
 ## Isaac Sim 6.2 observations to retest
 
@@ -76,7 +76,7 @@ Record commit or changed paths, run ID, plan hash, calibration revision, scene a
 
 ## Scene command
 
-For the next requested scene task, check current YAML and scene metadata against the seven frames. For a requested fusion implementation, begin with M0 and a dual-LiDAR observability test before building a full pipeline. In PowerShell, the existing scene command from the project root is:
+For the next requested scene task, check current YAML and scene metadata against the nine frames. For a requested fusion implementation, begin with M0 and a dual-LiDAR observability test before building a full pipeline. In PowerShell, the existing scene command from the project root is:
 
 ```powershell
 & "$env:ISAAC_SIM_DIR\python.bat" sim\scene.py
@@ -94,6 +94,19 @@ Copy this block for the next development session. Use actual evidence and leave 
 - Pending checks, blockers and one next action
 
 ## Session log
+
+- 2026-12-14 — **M2 RGB 完成（rgb_top + rgb_left/rgb_right，九台仪器）与 RTF 分析**。分支 `feat/m2-rgb-v3`（自 `0a87e91`；`f21a334` 导入 `feat/m2-rgb-v2` 未提交改动），仅本地提交，未推送、未合并；未改动 `fusion/`、共享 `assets/` 与 `runs/`。Isaac 验证全部在 `wip/m2/`（私有场景副本 + 输出，未纳入版本库）。
+  - **用户决定落实**：(A) `rgb.exposure_s = 0` 理想仿真（2026-12-13），录制 PNG 无损，live JPEG 质量可配置默认 80；(B) 侧面 RGB 按临时安装位置接受（Z 0.133、X +0.16、镜头 Y +0.684/−0.734、HFOV 136°，可配置，镜头待选型），文档与配置中九台仪器的枚举已更新；(C) `rgb.distortion` / `rgb.side_mount.distortion` 为 OpenCV pinhole 系数（k1,k2,p1,p2,k3），默认全零 = 理想针孔，`portal_core/camera.py` 与 `viewer/projection.js` 同一模型，零值逐位复现原投影，非零往返测试；非零时 RTX 相机加 `OmniLensDistortionOpenCvPinholeAPI`（**渲染端未验证**）；(D) live 与 dataset profile 均为 1920×1080 @ 30 Hz，4K 保留为文档参考；(E) 分辨率按 profile（`rgb.profiles`）和按相机（`rgb.camera_overrides`）配置，校验正偶数、16:9（`aspect_ratio`）、不超过 `max_resolution`，manifest `devices.<rgb>.effective` 记录生效值与来源，YAML 含 3840×2160 示例。
+  - **RTF 根因与低风险优化（F）**：同步 PNG 编码（zlib 6，3 台 1080p）在循环上占 **158 ms/更新**，是 0.060× 的主因；且循环变慢时 RGB 帧被渲染管线跳过（见下）。已实现（不改变录制数据语义）：`capture.rgb_io` PNG 线程池（背压阻塞、绝不丢帧，manifest 写出前全部落盘）、live JPEG 后台线程（仅显示，满则丢最旧并计数）、非新节拍槽的更新跳过主机回读、RGBA 整块 memcpy 后在工作线程去 alpha（像素一致）。`png_threads: 0` / `live_jpeg_queue: 0` 可恢复同步做 A/B。`capture_diagnostics.loop_timing` 记录每更新 `app.update()` 与 RGB 耗时。
+  - **实测（RTX 5080，1080p，3 RGB，7.75 sim s；Isaac VRAM = Windows GPU 进程专用显存峰值）**：
+    - dataset（`sim/capture.py` 路径）：之前（`f21a334` 代码）**0.060×**（129.9 s 墙钟）、每台 **150/201** 帧、Isaac 7374 MiB（整卡峰值 9109 / 基线 4749）、过车目录 1741 MiB；之后 `pass_0008` **0.155×**（50.0 s）、每台 **200/201**（缺 seq 1）、Isaac 5402 MiB（整卡 9496 / 基线 4516）、过车目录 2170 MiB，PNG rgb_top 598 / rgb_left 545 / rgb_right 574 MiB（每帧约 2.7–3.0 MiB）。无 RGB 对照 0.252×（Isaac 3127 MiB）。
+    - live（`sim/live.py`，含 720p@15 Hz 演示相机，无网关订阅者）：之前 **0.058×**（133.3 s）、每台 **147/201**、Isaac 8401 MiB；之后 `pass_0011` **0.140×**（55.2 s）、每台 **201/201**、Isaac 8227 MiB（整卡 9320 / 基线 4631）、过车目录 2182 MiB，PNG 602 / 549 / 579 MiB；live JPEG 603 帧、丢 0。
+    - 隔离（dataset）：同步 PNG 0.064×（135/201）；只回读不写 PNG 0.161×（201/201）；PNG 等级 1 0.156×（201/201，PNG 增至 900/843/875 MiB，无收益，默认保持 6）；仅 rgb_top 0.223×。`app.update()` 无 RGB 65 ms → 3 台 RGB 约 94–100 ms：剩余主耗时是 3 个 RTX 渲染产品本身（约 10 ms/台），RGB 循环开销降至约 6 ms/更新。
+    - 回放叠加截图（`pass_0011`，背景 `pass_0012` 空轨，sim_t 4.70 s）：rgb_top / rgb_left / rgb_right 三个底图上 LiDAR 点与融合包围盒（0.744 × 0.923 × 0.256 m，v_est 0.251 m/s）与车体、车轮对齐；截图在本会话 artifacts（不在仓库）。
+  - **未解决 / 待用户决定（按收益与风险）**：(1) **RGB 帧交付非确定**：`ReferenceTime` 相对时间轴滞后 0–2 次更新且抖动，重复帧与跳 3 帧都会出现，30 Hz 槽两次渲染都被跳过时缺帧（快循环时 0–2/201，慢循环时 25%）。`/app/hydraEngine/waitIdle=true` 实测无效（199/201）。建议改为 Replicator writer 回调接收每一帧（与 LiDAR `ScanWriter` 同机制），中等风险，需用户批准；缺帧照实记为 missing，从不补帧。(2) 相机 render product 只在保留的 30 Hz 帧渲染（multi-tick 每传感器 tick rate），预计显著降低约 30 ms/更新的渲染开销，中等风险（改变交付时序）。(3) 回读前设备端拷贝（日志 `rendervar copy texture to host is counter-performant`），回读约 3–4 ms/更新，收益小、风险中等。(4) 降低 RGB RTX 渲染质量设置：收益可能大，但改变图像内容，需用户决定。(5) live 显示降频：JPEG 已离线程（0.02 ms/更新），收益可忽略。(6) render product 复用：三台相机位姿不同，不适用。
+  - **验证**：`& "$env:ISAAC_SIM_DIR\python.bat" -m unittest discover -s tests` → **167/167 OK**（新增：两 profile 默认 1080p、仅改配置切 4K 时分辨率/内参/投影/manifest 一致缩放、按相机覆盖、分辨率校验键路径、畸变零值逐位一致与非零往返及 Python/Node 一致、异步 PNG 与同步逐字节一致且不丢帧、RGBA 去 alpha 一致、live JPEG 丢最旧计数、节拍 peek/commit）。结束后 0 个残留 `kit.exe`、网关已停。
+  - **未验证**：非零畸变的 RTX 渲染端；4K 实际采集（只验证了配置/内参/投影一致）；带网关与浏览器订阅者时的 live RTF（本次 live 测量无订阅者）；真实镜头参数。
+  - **下一步**：用户决定 (1)/(2)；之后进入 V2a 或 M3。
 
 - 2026-12-13 — **过车结束阶段融合长度拉长与失锁拖影修复（纯 CPU，未启动 Isaac / GPU）**。分支 `fix/fusion-end-length`（基于本地 `main` `1db6e69`），仅本地提交，未合并、未推送；未改动 `sim/`、`gateway/`、`viewer/` 及共享 `runs/`。
   - **根因（跨 `runs/pass_0005`、`wip/pass_0009..0014` 实录与停驻/失锁压力测试证实）**：存在两条耦合的结束段拖影路径：(1) **未配准死推累积（`fusion/motion.py`）**：当 `_register()` 失锁返回 `None`（小车离开走廊或高速急停超 `register_search_m=0.05 m`）时，`MotionEstimator.estimate()` 仍返回未经配准的死推位移并被 `CartAccumulator` 写入小车模型，同时 `OnlineLidarFusion._update_window_displacement()` 继续按旧 `v_est` 外推，导致 `0.6 m/s` 急停后 `L_rob` 由 `0.752 m` 拖成 `2.500 m`（`7,474` 体素）；(2) **停驻尾段滞后速度累积（`t=7.4..7.7 s`）**：小车于 `7.40 s` 停驻后 5 圈中位 `v_est` 滞后衰减（`+0.251 → +0.004 m/s`）、配准跳变 `-31..-36 mm`，继续累积既把静止车身按错速剪切（每 pass 增 `+110..125` 拖影体素），又令静止泄漏钢轨点（`/World/Rails/rail_left`，未膨胀背景）反复落入同一小车体素跨过 `min_observations=2`（`wip/pass_0009` 原始长 `1.094 → 1.551 m`，V1 使用原始 `min/max` 时达 `2.45 m`；`pass_0005` 追加 `2.0 s` 停驻尾原始长 `1.799 → 2.896 m`）。

@@ -166,6 +166,6 @@ def run():
     result['elapsed_s']=time.perf_counter()-start
     RESOURCES.writable(out / 'metrics.json').write_text(json.dumps(result, indent=2), encoding='utf-8')
     annot.detach(); rp.destroy()
-    print('Seven sensor streams: NOT CAPTURED. Static offline comparison only.',flush=True)
+    print('Nine sensor streams: NOT CAPTURED. Static offline comparison only.',flush=True)
 
 sys.exit(runtime.run_and_close(app, run))

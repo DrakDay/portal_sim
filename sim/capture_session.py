@@ -8,6 +8,7 @@ gets its session as an init argument.
 from __future__ import annotations
 
 import hashlib
+import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -94,6 +95,7 @@ class CaptureSession:
         self.publisher: LivePublisher | None = None
         self.generation = uuid.uuid4().hex[:12]
         self.rgb_capture = None
+        self.step_time = dict(updates=0, app_update_s=0.0, rgb_capture_s=0.0)
 
     # ---- writer callback -------------------------------------------------------------------------------------------
     def on_scan(self, side: str, sc: dict, stable_ids: dict) -> None:
@@ -259,9 +261,7 @@ class CaptureSession:
         live = dict(open_live=self._open_live,
                     prepare_live=lambda pub: self._prepare_live(pub, writer, time_base, calibration, devices)) if self.live else {}
         def update():
-            app.update()
-            if self.rgb_capture is not None:
-                self.rgb_capture.capture(self.publisher)
+            self.timed_update(app.update)
 
         try:
             result = drive_pass(plan, omni.timeline.get_timeline_interface(), update, set_cart_x, **live)
@@ -280,6 +280,26 @@ class CaptureSession:
         path = writer.finish(manifest)
         self._print_summary(writer, path, diagnostics, devices, traj, wall)
         return path
+
+    def timed_update(self, app_update) -> None:
+        """One timeline update plus the RGB acquisition it produced; wall time split for the RTF analysis."""
+        st, clock = self.step_time, time.perf_counter
+        t0 = clock()
+        app_update()
+        t1 = clock()
+        if self.rgb_capture is not None:
+            self.rgb_capture.capture(self.publisher)
+        st['updates'] += 1
+        st['app_update_s'] += t1 - t0
+        st['rgb_capture_s'] += clock() - t1
+
+    def loop_timing(self) -> dict:
+        st, n = self.step_time, max(self.step_time['updates'], 1)
+        return dict(updates=st['updates'], app_update_ms_per_update=round(st['app_update_s'] * 1e3 / n, 3),
+                    rgb_capture_ms_per_update=round(st['rgb_capture_s'] * 1e3 / n, 3),
+                    note='app_update = render (all RTX products incl. LiDAR) + writer callbacks (LiDAR return processing); '
+                         'rgb_capture = RGB readback, copy and encode/queue on the loop',
+                    rgb=self.rgb_capture.loop_timing if self.rgb_capture is not None else None)
 
     def _write_scans(self, writer: RunWriter, sensors: dict, devices: dict) -> tuple[dict, dict]:
         stable_ids, diagnostics, streams = {}, {}, {}
@@ -342,7 +362,8 @@ class CaptureSession:
                                      gs_returns=self.returns.step('gs_returns').diagnostics(),
                                      lidar_bodies=self.returns.step('lidar_bodies').diagnostics(),
                                      wall_time_s=round(wall, 2), sim_time_s=round(traj[-1, 0], 4),
-                                     realtime_factor=round(traj[-1, 0] / wall, 3), updates=n_updates),
+                                     realtime_factor=round(traj[-1, 0] / wall, 3), updates=n_updates,
+                                     loop_timing=self.loop_timing()),
             # Generation-only (outside OBSERVATION_MANIFEST_KEYS): never read by fusion.
             plan=dict(seed=self.config.runtime.seed, cart_present=plan.cart_present, speed_mps=plan.speed_mps,
                       x_start=plan.x_start, x_end=plan.x_end, warmup_s=plan.warmup_s, tail_s=plan.tail_s,

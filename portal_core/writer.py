@@ -14,6 +14,17 @@ import numpy as np
 from .run_io import LIDAR_DTYPE, SCHEMA, scan_name
 
 
+def save_png(path: Path, rgb: np.ndarray, compress_level: int) -> int:
+    """Lossless PNG; exclusive create (an existing sample is never replaced). Returns bytes written."""
+    from PIL import Image
+    image = Image.fromarray(rgb)
+    if rgb.shape[2] == 4:                       # renderer RGBA buffer: alpha dropped here (in C, off the loop)
+        image = image.convert('RGB')
+    with Path(path).open('xb') as output:
+        image.save(output, 'PNG', compress_level=int(compress_level))
+        return output.tell()
+
+
 class RunWriter:
     """Creates runs/<pass_id>/ and writes streams; used by sim/capture.py."""
 
@@ -34,23 +45,31 @@ class RunWriter:
         self.index: dict[str, list] = {}
         self.frame_index: dict[str, list] = {}
 
-    def write_rgb_frame(self, stream: str, rgb: np.ndarray, entry: dict) -> None:
-        """Append a lossless instrument observation; never replace an existing sample."""
-        from PIL import Image
+    def write_rgb_frame(self, stream: str, rgb: np.ndarray, entry: dict, *, compress_level: int = 6, executor=None):
+        """Append a lossless instrument observation (RGB; an RGBA buffer is stored without alpha); never replace an
+        existing sample.
+
+        The index entry is appended here, in acquisition order. With an executor (concurrent.futures) the PNG encode and
+        write run there and the Future is returned; the caller must wait for every Future before finish().
+        """
         t = float(entry['sim_t'])
         if Path(stream).name != stream or stream in ('.', '..'):
             raise ValueError('RGB stream must be a single path component')
-        if not np.isfinite(t) or rgb.dtype != np.uint8 or rgb.ndim != 3 or rgb.shape[2] != 3:
-            raise ValueError('RGB frame requires finite float64 time and uint8 HxWx3 pixels')
+        if not np.isfinite(t) or rgb.dtype != np.uint8 or rgb.ndim != 3 or rgb.shape[2] not in (3, 4):
+            raise ValueError('RGB frame requires finite float64 time and uint8 HxWx3 (or HxWx4, alpha discarded) pixels')
         index = self.frame_index.setdefault(stream, [])
         if index and t <= index[-1]['sim_t']:
             raise ValueError(f'{stream}: frame times must increase strictly')
         d = self.dir / stream
         d.mkdir(exist_ok=True)
         name = f'{t:020.9f}.png'
-        with (d / name).open('xb') as output:
-            Image.fromarray(rgb).save(output, 'PNG')
+        if not 0 <= int(compress_level) <= 9:
+            raise ValueError('PNG compress_level must be 0..9')
         index.append(dict(entry, file=name, sim_t=t, width=rgb.shape[1], height=rgb.shape[0]))
+        if executor is None:
+            save_png(d / name, rgb, compress_level)
+            return None
+        return executor.submit(save_png, d / name, rgb, compress_level)
 
     def write_lidar_scan(self, stream: str, points: np.ndarray, t_start: float, t_end: float, raw: dict) -> None:
         if points.dtype != LIDAR_DTYPE:

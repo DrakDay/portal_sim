@@ -15,6 +15,10 @@ timeline:
   updates_hz: 60             # 每次 app.update() 推进 1/60 s。更新前在会话层显式设置下一步的小车位姿
 
 rgb_enabled: true            # [M2] Disable only for the matched no-RGB performance baseline; never backfill a pass.
+rgb_io:                      # [CHOICE 2026-12-14, M2 RTF] RGB encoding off the simulation loop; frame content and timing unchanged
+  png_threads: 4             # PNG encode + write workers (Pillow releases the GIL while compressing); 0 = on the loop (A/B baseline)
+  max_pending_png: 24        # frames queued for PNG; when full the loop waits (back-pressure), a frame is never dropped
+  live_jpeg_queue: 6         # live display JPEG only: oldest waiting frame dropped and counted when full; 0 = on the loop
 
 lidar:
   sides: [left, right]       # 设备参数见 sensors.yaml lidar

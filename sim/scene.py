@@ -21,7 +21,7 @@ Prim roots come from config/scene.yaml `paths` (defaults shown):
 
 Run:  & E:\\App\\isaacsim\\python.bat sim\\scene.py [--rebuild-gs] [--rebuild-cart] [--no-preview]
 The preview renders the fixed scene from RGB, thermal and presentation cameras to preview/final_scene/.
-These are static RGB/semantic checks, not temperature synthesis or seven-stream acquisition.
+These are static RGB/semantic checks, not temperature synthesis or nine-stream acquisition.
 Importing this file has no side effects; the build code lives in the sim/scene/ package.
 """
 from __future__ import annotations

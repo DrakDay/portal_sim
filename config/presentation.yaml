@@ -34,7 +34,7 @@ presets:
     focal_mm: 14.0
 
 # 实时演示画面（V1 live viewer，2026-12-12 用户决定：先做 live）。仿真进程在过车时渲染本相机并 JPEG 编码，
-# 与 LiDAR 一起发布到 live 通道；不计入七路仪器，不写入运行记录。分辨率与 JPEG 质量用上面的 resolution / jpeg_quality
+# 与 LiDAR 一起发布到 live 通道；不计入九路仪器，不写入运行记录。分辨率与 JPEG 质量用上面的 resolution / jpeg_quality
 # （文档预算 720p 15 Hz，SENSOR_FUSION §7）。
 live:
   rate_hz: 15          # 每仿真秒帧数（按时间轴更新取整：updates_hz / rate_hz 次更新出一帧）。实际墙钟 fps 由查看器实测显示

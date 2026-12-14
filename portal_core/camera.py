@@ -33,6 +33,106 @@ def camera_intrinsics(width: int, height: int, focal_mm: float, horizontal_apert
     )
 
 
+DISTORTION_KEYS = ('k1', 'k2', 'p1', 'p2', 'k3')
+
+
+def distortion_is_zero(distortion: dict | None) -> bool:
+    return distortion is None or all(float(distortion[k]) == 0.0 for k in DISTORTION_KEYS)
+
+
+def distort_normalized(x: float, y: float, distortion: dict | None) -> tuple[float, float]:
+    """OpenCV pinhole (Brown-Conrady) distortion of normalized coordinates (x right, y down). Zero = identity."""
+    if distortion_is_zero(distortion):
+        return x, y
+    k1, k2, p1, p2, k3 = (float(distortion[k]) for k in DISTORTION_KEYS)
+    r2 = x * x + y * y
+    radial = 1.0 + r2 * (k1 + r2 * (k2 + r2 * k3))
+    xd = x * radial + 2.0 * p1 * x * y + p2 * (r2 + 2.0 * x * x)
+    yd = y * radial + p1 * (r2 + 2.0 * y * y) + 2.0 * p2 * x * y
+    return xd, yd
+
+
+def undistort_normalized(xd: float, yd: float, distortion: dict | None, *, iterations: int = 50,
+                         tolerance: float = 1e-14) -> tuple[float, float]:
+    """Inverse of distort_normalized by fixed-point iteration (OpenCV undistortPoints scheme)."""
+    if distortion_is_zero(distortion):
+        return xd, yd
+    k1, k2, p1, p2, k3 = (float(distortion[k]) for k in DISTORTION_KEYS)
+    x, y = xd, yd
+    for _ in range(iterations):
+        r2 = x * x + y * y
+        radial = 1.0 + r2 * (k1 + r2 * (k2 + r2 * k3))
+        dx = 2.0 * p1 * x * y + p2 * (r2 + 2.0 * x * x)
+        dy = p1 * (r2 + 2.0 * y * y) + 2.0 * p2 * x * y
+        nx, ny = (xd - dx) / radial, (yd - dy) / radial
+        done = abs(nx - x) < tolerance and abs(ny - y) < tolerance
+        x, y = nx, ny
+        if done:
+            break
+    return x, y
+
+
+def pixel_ray(u: float, v: float, camera_calib: dict) -> np.ndarray:
+    """Unit portal-frame ray through pixel (u, v), inverting project_point including lens distortion."""
+    intr, pose = camera_calib['intrinsics'], camera_calib['pose']
+    x, y = undistort_normalized((u - intr['cx']) / intr['fx'], (v - intr['cy']) / intr['fy'], intr.get('distortion'))
+    d = (np.asarray(pose['forward'], np.float64) + x * np.asarray(pose['right'], np.float64)
+         - y * np.asarray(pose['up'], np.float64))
+    return d / np.linalg.norm(d)
+
+
+RGB_PROFILES = ('live', 'dataset')
+
+
+def check_rgb_resolution(resolution, aspect_ratio, max_resolution) -> None:
+    """Raise ValueError unless width/height are positive even integers with the configured aspect and within the maximum."""
+    w, h = (int(v) for v in resolution)
+    aw, ah = (int(v) for v in aspect_ratio)
+    mw, mh = (int(v) for v in max_resolution)
+    if w <= 0 or h <= 0:
+        raise ValueError(f'expected positive width/height, got {w}x{h}')
+    if w % 2 or h % 2:
+        raise ValueError(f'expected even width/height, got {w}x{h}')
+    if w * ah != h * aw:
+        raise ValueError(f'{w}x{h} does not match aspect_ratio {aw}:{ah}')
+    if w > mw or h > mh:
+        raise ValueError(f'{w}x{h} exceeds max_resolution {mw}x{mh}')
+
+
+def rgb_acquisition_parameters(sensors: dict, instance: dict, profile_name: str) -> dict:
+    """Effective RGB parameters of one camera for one acquisition profile.
+
+    Order: shared rgb block -> side_mount (side cameras) -> profiles.<name> -> camera_overrides.<id>.<name>.
+    The result carries the effective resolution / fps under the top-level keys and records where they came from.
+    """
+    if profile_name not in RGB_PROFILES:
+        raise KeyError(f'sensors.rgb.profiles.{profile_name}: unknown profile')
+    params = sensor_parameters(sensors, instance)
+    profiles = params.pop('profiles')
+    overrides = params.pop('camera_overrides') or {}
+    params.pop('side_mount', None)
+    effective = dict(profiles[profile_name])
+    source = dict(resolution=f'profiles.{profile_name}', fps=f'profiles.{profile_name}')
+    for key, value in (((overrides.get(instance['id']) or {}).get(profile_name)) or {}).items():
+        if value is not None:
+            effective[key] = value
+            source[key] = f"camera_overrides.{instance['id']}.{profile_name}"
+    effective['resolution'] = [int(v) for v in effective['resolution']]
+    check_rgb_resolution(effective['resolution'], params['aspect_ratio'], params['max_resolution'])
+    params.update(effective, name=profile_name, source=source)
+    return params
+
+
+def rgb_device_record(profile: dict, calibration: dict, optics: str) -> dict:
+    """manifest devices.<rgb id>: the resolved profile and the effective acquisition values actually used."""
+    intr = calibration['intrinsics']
+    return dict(kind='rgb', profile=profile, output_pixel_format='rgb8', optics=optics,
+                effective=dict(profile=profile['name'], resolution=[intr['width'], intr['height']], fps=profile['fps'],
+                               hfov_deg=intr['hfov_deg'], fx=intr['fx'], fy=intr['fy'], cx=intr['cx'], cy=intr['cy'],
+                               exposure_s=profile['exposure_s'], distortion=profile['distortion'], source=profile['source'],
+                               png_compress_level=profile['png_compress_level'], jpeg_quality=profile['jpeg_quality']))
+
+
 def instrument_camera_calibration(profile: dict, defaults: dict, sensor_to_portal, frame_id: str) -> dict:
     """RGB body +X forward, -Y image right, +Z image up; no presentation pose or scene truth."""
     T = np.asarray(sensor_to_portal, dtype=np.float64)
@@ -42,9 +142,13 @@ def instrument_camera_calibration(profile: dict, defaults: dict, sensor_to_porta
     ha = defaults['horizontal_aperture_mm']
     focal = ha / (2 * math.tan(math.radians(profile['hfov_deg']) / 2))
     eye, forward = T[:3, 3], T[:3, 0]
+    intrinsics = camera_intrinsics(w, h, focal, ha)
+    distortion = profile.get('distortion')
+    if distortion is not None:
+        intrinsics['distortion'] = dict(distortion)
     return dict(instrument=True, frame='portal', frame_id=frame_id,
                 sensor_to_portal=T.tolist(),
-                intrinsics=camera_intrinsics(w, h, focal, ha),
+                intrinsics=intrinsics,
                 pose=dict(eye=eye.tolist(), target=(eye + forward).tolist(),
                           forward=forward.tolist(), right=(-T[:3, 1]).tolist(), up=T[:3, 2].tolist()))
 
@@ -136,9 +240,13 @@ def project_point(point_xyz, camera_calib: dict, *, min_depth_m: float = 0.05) -
     u_axis = pose['up']
     x_cam = px * r[0] + py * r[1] + pz * r[2]
     y_cam = px * u_axis[0] + py * u_axis[1] + pz * u_axis[2]
-    u = intr['cx'] + intr['fx'] * (x_cam / depth)
-    v = intr['cy'] - intr['fy'] * (y_cam / depth)
-    return float(u), float(v), float(depth)
+    distortion = intr.get('distortion')
+    if distortion_is_zero(distortion):           # ideal pinhole: exactly the pre-distortion arithmetic
+        u = intr['cx'] + intr['fx'] * (x_cam / depth)
+        v = intr['cy'] - intr['fy'] * (y_cam / depth)
+        return float(u), float(v), float(depth)
+    xd, yd = distort_normalized(x_cam / depth, -y_cam / depth, distortion)   # OpenCV: y down
+    return float(intr['cx'] + intr['fx'] * xd), float(intr['cy'] + intr['fy'] * yd), float(depth)
 
 
 def sensor_parameters(sensors: dict, instance: dict) -> dict:

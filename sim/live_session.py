@@ -149,7 +149,7 @@ class LiveSession:
             cap.rgb_capture.metadata(self.devices, self.calibration)
         self.raycast = cap._raycast_context(stage, self.sensors, self.calibration)
         self.bodies = cap._body_context(stage, self.sensors, self.calibration)
-        # Presentation camera: separate render product, never part of the seven instruments.
+        # Presentation camera: separate render product, never part of the nine instruments.
         self.camera = UsdGeom.Camera(stage.GetPrimAtPath(self.pc['camera_path']))
         if not self.camera.GetPrim().IsValid():
             raise RuntimeError(f"presentation camera {self.pc['camera_path']} not in {self.scene}")
@@ -260,6 +260,7 @@ class LiveSession:
                           started_wall=time.time(), frames0=self.frames_rendered, encode_dropped0=self.encoder.dropped,
                           live_dropped0=dict(self.publisher.dropped_by_kind))
         cap.origin_ns, cap.published = origin, {}
+        cap.step_time = dict(updates=0, app_update_s=0.0, rgb_capture_s=0.0)
         if cap.rgb_capture is not None:
             cap.rgb_capture.start(writer, origin_s=origin * 1e-9, generation=self.generation, epoch=self.epoch)
         self._set_pose(self.plan.cart_x(self._sim_t() + self.plan.dt))
@@ -278,9 +279,7 @@ class LiveSession:
             x = plan.cart_x(t_next)
             self._set_pose(x)
         t0 = time.perf_counter()
-        self.app.update()
-        if self.cap.rgb_capture is not None:
-            self.cap.rgb_capture.capture(self.publisher)
+        self.cap.timed_update(self.app.update)
         p['wall_active'] += time.perf_counter() - t0
         sim_t = self._sim_t()
         if p['updates'] < p['n_updates']:

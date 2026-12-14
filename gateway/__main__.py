@@ -40,7 +40,8 @@ def build_client_config(app_cfg, *, source_kind: str, bg_pass: str | None, repla
                         replay_manifest: dict | None = None) -> dict:
     """Assemble browser configuration strictly from typed config and (for replay) the recorded run manifest."""
     import math
-    from portal_core.camera import all_presentation_presets_calibration, rotmat_to_rpy_deg, sensor_parameters
+    from portal_core.camera import (all_presentation_presets_calibration, rgb_acquisition_parameters, rotmat_to_rpy_deg,
+                                    sensor_parameters)
     from portal_core.config import load_scene_calibration
 
     cfg = app_cfg.as_dict()
@@ -55,7 +56,10 @@ def build_client_config(app_cfg, *, source_kind: str, bg_pass: str | None, repla
     sensors_cfg = cfg['sensors']
     instruments = []
     for inst in app_cfg.sensors.instances:
-        tcfg = sensor_parameters(sensors_cfg, dict(type=inst.type, mount=inst.mount, side=inst.side))
+        inst_cfg = dict(id=inst.id, type=inst.type, mount=inst.mount, side=inst.side)
+        # Live RGB: the effective live acquisition profile (resolution, fps); others: the shared type block.
+        tcfg = (rgb_acquisition_parameters(sensors_cfg, inst_cfg, 'live') if inst.type == 'rgb' and not is_replay
+                else sensor_parameters(sensors_cfg, inst_cfg))
         if is_replay:
             mcal = man_calibs.get(inst.id)
             mdev = man_devs.get(inst.id) or {}

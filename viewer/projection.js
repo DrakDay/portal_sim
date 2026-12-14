@@ -35,9 +35,29 @@ const Projection = (() => {
     const uAxis = pose.up;
     const xCam = px * r[0] + py * r[1] + pz * r[2];
     const yCam = px * uAxis[0] + py * uAxis[1] + pz * uAxis[2];
-    const u = intr.cx + intr.fx * (xCam / depth);
-    const v = intr.cy - intr.fy * (yCam / depth);
-    return { u, v, depth };
+    const dist = intr.distortion;
+    if (distortionIsZero(dist)) {
+      const u = intr.cx + intr.fx * (xCam / depth);
+      const v = intr.cy - intr.fy * (yCam / depth);
+      return { u, v, depth };
+    }
+    const [xd, yd] = distortNormalized(xCam / depth, -yCam / depth, dist);   // OpenCV: y down
+    return { u: intr.cx + intr.fx * xd, v: intr.cy + intr.fy * yd, depth };
+  }
+
+  // OpenCV pinhole (Brown-Conrady) lens model, identical to portal_core/camera.py distort_normalized.
+  function distortionIsZero(d) {
+    return !d || ['k1', 'k2', 'p1', 'p2', 'k3'].every((k) => Number(d[k]) === 0);
+  }
+
+  function distortNormalized(x, y, d) {
+    if (distortionIsZero(d)) return [x, y];
+    const k1 = Number(d.k1), k2 = Number(d.k2), p1 = Number(d.p1), p2 = Number(d.p2), k3 = Number(d.k3);
+    const r2 = x * x + y * y;
+    const radial = 1.0 + r2 * (k1 + r2 * (k2 + r2 * k3));
+    const xd = x * radial + 2.0 * p1 * x * y + p2 * (r2 + 2.0 * x * x);
+    const yd = y * radial + p1 * (r2 + 2.0 * y * y) + 2.0 * p2 * x * y;
+    return [xd, yd];
   }
 
   // Compute letterboxed image rectangle inside canvas W x H preserving aspect ratio imgW / imgH.
@@ -212,7 +232,7 @@ const Projection = (() => {
   }
 
   return {
-    lookAtPose, projectPoint, fitAspectRect, projectToCanvas, orbitFromPose, makeOrbitCamera,
+    lookAtPose, projectPoint, distortNormalized, fitAspectRect, projectToCanvas, orbitFromPose, makeOrbitCamera,
     rpyToRotationMatrix, sensorFrustumCorners, lidarBlindZoneGeometry, hexToRgb, colorByRange, colorByIntensity,
   };
 })();

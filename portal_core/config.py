@@ -362,12 +362,29 @@ def _validate(cfg: Config) -> None:
     p, s, c, lab = cfg.portal, cfg.sensors, cfg.capture, cfg.lab_room
     _require(s.rgb.fps <= c.timeline.updates_hz, 'sensors.rgb.fps', 'must not exceed capture.timeline.updates_hz')
     _require(s.rgb.exposure_s <= 1.0 / s.rgb.fps, 'sensors.rgb.exposure_s', 'must not exceed the frame period')
-    for name in ('live', 'dataset'):
+    from portal_core.camera import RGB_PROFILES, check_rgb_resolution
+    rgb_ids = {i.id for i in s.instances if i.type == 'rgb'}
+    for cam_id in s.rgb.camera_overrides:
+        _require(cam_id in rgb_ids, f'sensors.rgb.camera_overrides.{cam_id}', f'not an rgb instrument {sorted(rgb_ids)}')
+    try:
+        check_rgb_resolution(s.rgb.resolution, s.rgb.aspect_ratio, s.rgb.max_resolution)
+    except ValueError as exc:
+        raise ConfigError(f'sensors.rgb.resolution: {exc}') from exc
+    for name in RGB_PROFILES:
         profile = getattr(s.rgb.profiles, name)
-        _require(profile.fps <= c.timeline.updates_hz, f'sensors.rgb.profiles.{name}.fps',
-                 'must not exceed capture.timeline.updates_hz')
-        _require(s.rgb.exposure_s <= 1.0 / profile.fps, 'sensors.rgb.exposure_s',
-                 f'must not exceed the {name} frame period')
+        candidates = [(f'sensors.rgb.profiles.{name}', profile.resolution, profile.fps)]
+        for cam_id, override in s.rgb.camera_overrides.items():
+            o = getattr(override, name)
+            if o is not None:
+                candidates.append((f'sensors.rgb.camera_overrides.{cam_id}.{name}', o.resolution or profile.resolution,
+                                   o.fps or profile.fps))
+        for key, resolution, fps in candidates:
+            try:
+                check_rgb_resolution(resolution, s.rgb.aspect_ratio, s.rgb.max_resolution)
+            except ValueError as exc:
+                raise ConfigError(f'{key}.resolution: {exc}') from exc
+            _require(fps <= c.timeline.updates_hz, f'{key}.fps', 'must not exceed capture.timeline.updates_hz')
+            _require(s.rgb.exposure_s <= 1.0 / fps, 'sensors.rgb.exposure_s', f'must not exceed the {key} frame period')
     lidar = s.lidar
     variant = re.fullmatch(r'OS0_REV\d+_(\d+)ch(\d+)hz(\d+)res', lidar.sim_variant)
     _require(variant is not None, 'sensors.lidar.sim_variant', 'expected an OS0 revision/channel/rate/resolution profile')

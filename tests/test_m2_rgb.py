@@ -121,7 +121,7 @@ class RgbContracts(unittest.TestCase):
     def test_config_profiles_and_exposure_validation(self):
         cfg = load_config(environ={})
         self.assertEqual(cfg.sensors.rgb.profiles.live.resolution, (1920, 1080))
-        self.assertEqual(cfg.sensors.rgb.profiles.dataset.resolution, (3840, 2160))
+        self.assertEqual(cfg.sensors.rgb.profiles.dataset.resolution, (1920, 1080))   # user decision 2026-12-14
         with self.assertRaises(ConfigError):
             load_config(environ={}, overrides={'sensors': {'rgb': {'exposure_s': 1}}})
         with self.assertRaises(ConfigError):
@@ -206,6 +206,233 @@ class RgbContracts(unittest.TestCase):
         client.push('frame', dict(stream='rgb_top'))
         client.push('frame', dict(stream='presentation'))
         self.assertEqual(len(client.q), 2)
+
+
+
+def rgb_instance(cfg: dict, cam_id: str) -> dict:
+    return next(i for i in cfg['sensors']['instances'] if i['id'] == cam_id)
+
+
+TOP_T = [[0, 0, 1, 0], [0, 1, 0, 0], [-1, 0, 0, .935], [0, 0, 0, 1]]
+NONZERO = dict(model='opencv_pinhole', k1=-0.21, k2=0.043, p1=0.0012, p2=-0.0008, k3=-0.0031)
+
+
+class RgbResolutionConfig(unittest.TestCase):
+    """Decision E: resolution is a config setting (per profile, per camera); intrinsics follow HFOV and resolution."""
+
+    def resolved(self, overrides=None, cam='rgb_top', profile='dataset'):
+        from portal_core.camera import rgb_acquisition_parameters, rgb_device_record
+        cfg = load_config(environ={}, overrides=overrides).as_dict()
+        prm = rgb_acquisition_parameters(cfg['sensors'], rgb_instance(cfg, cam), profile)
+        cal = instrument_camera_calibration(prm, cfg['sensors']['camera_defaults'], TOP_T, 'portal/' + cam)
+        return prm, cal, rgb_device_record(prm, cal, 'ideal pinhole, no distortion')
+
+    def test_both_profiles_default_1080p_for_all_three(self):
+        from portal_core.camera import rgb_acquisition_parameters
+        cfg = load_config(environ={}).as_dict()
+        for inst in (i for i in cfg['sensors']['instances'] if i['type'] == 'rgb'):
+            for profile in ('live', 'dataset'):
+                prm = rgb_acquisition_parameters(cfg['sensors'], inst, profile)
+                self.assertEqual((prm['resolution'], prm['fps']), ([1920, 1080], 30), (inst['id'], profile))
+
+    def test_config_only_switch_to_4k_scales_recorded_resolution_intrinsics_and_projection(self):
+        base_prm, base_cal, base_dev = self.resolved()
+        k4 = {'sensors': {'rgb': {'profiles': {'dataset': {'resolution': [3840, 2160]}}}}}
+        prm, cal, dev = self.resolved(k4)
+        self.assertEqual(dev['effective']['resolution'], [3840, 2160])
+        self.assertEqual(base_dev['effective']['resolution'], [1920, 1080])
+        self.assertEqual(dev['effective']['source']['resolution'], 'profiles.dataset')
+        for k in ('fx', 'fy', 'cx', 'cy'):
+            self.assertAlmostEqual(cal['intrinsics'][k], 2 * base_cal['intrinsics'][k], places=9)
+        self.assertAlmostEqual(cal['intrinsics']['hfov_deg'], base_cal['intrinsics']['hfov_deg'], places=9)
+        for point in ([0, 0, .266], [.3, -.4, .266], [-.2, .35, .1]):
+            u0, v0, d0 = project_point(point, base_cal)
+            u1, v1, d1 = project_point(point, cal)
+            self.assertAlmostEqual(u1, 2 * u0, places=7)
+            self.assertAlmostEqual(v1, 2 * v0, places=7)
+            self.assertEqual(d1, d0)
+        self.assertEqual(self.resolved(k4, profile='live')[0]['resolution'], [1920, 1080])   # other profile untouched
+
+    def test_per_camera_override_only_changes_that_camera(self):
+        o = {'sensors': {'rgb': {'camera_overrides': {'rgb_left': {'dataset': {'resolution': [3840, 2160]}}}}}}
+        prm, _, dev = self.resolved(o, cam='rgb_left')
+        self.assertEqual(prm['resolution'], [3840, 2160])
+        self.assertEqual(dev['effective']['source']['resolution'], 'camera_overrides.rgb_left.dataset')
+        self.assertEqual(dev['effective']['source']['fps'], 'profiles.dataset')
+        self.assertEqual(self.resolved(o, cam='rgb_left', profile='live')[0]['resolution'], [1920, 1080])
+        self.assertEqual(self.resolved(o, cam='rgb_top')[0]['resolution'], [1920, 1080])
+        self.assertEqual(self.resolved(o, cam='rgb_right')[0]['resolution'], [1920, 1080])
+
+    def test_resolution_validation_names_the_key(self):
+        bad = {
+            'odd': ({'profiles': {'live': {'resolution': [1921, 1081]}}}, 'sensors.rgb.profiles.live.resolution'),
+            'aspect': ({'profiles': {'dataset': {'resolution': [1920, 1200]}}}, 'sensors.rgb.profiles.dataset.resolution'),
+            'max': ({'profiles': {'dataset': {'resolution': [7680, 4320]}}}, 'sensors.rgb.profiles.dataset.resolution'),
+            'zero': ({'profiles': {'dataset': {'resolution': [0, 0]}}}, 'sensors.rgb.profiles.dataset.resolution'),
+            'camera': ({'camera_overrides': {'rgb_top': {'live': {'resolution': [1280, 721]}}}},
+                       'sensors.rgb.camera_overrides.rgb_top.live.resolution'),
+            'unknown camera': ({'camera_overrides': {'lidar_left': {'live': {'fps': 10}}}},
+                               'sensors.rgb.camera_overrides.lidar_left'),
+            'fps': ({'camera_overrides': {'rgb_right': {'dataset': {'fps': 120}}}},
+                    'sensors.rgb.camera_overrides.rgb_right.dataset.fps'),
+        }
+        for name, (rgb, key) in bad.items():
+            with self.subTest(name), self.assertRaises(ConfigError) as ctx:
+                load_config(environ={}, overrides={'sensors': {'rgb': rgb}})
+            self.assertIn(key, str(ctx.exception))
+        ok = load_config(environ={}, overrides={'sensors': {'rgb': {'profiles': {'live': {'resolution': [1280, 720]}}}}})
+        self.assertEqual(ok.sensors.rgb.profiles.live.resolution, (1280, 720))
+
+
+class LensDistortionModel(unittest.TestCase):
+    """Decision C: one OpenCV pinhole model in portal_core and the viewer; zero reproduces the pinhole exactly."""
+
+    def cam(self, distortion):
+        cfg = load_config(environ={}).as_dict()['sensors']
+        prm = dict(cfg['rgb'], resolution=[1920, 1080])
+        if distortion == 'absent':
+            prm.pop('distortion')
+        else:
+            prm['distortion'] = distortion
+        return instrument_camera_calibration(prm, cfg['camera_defaults'], TOP_T, 'portal/rgb_top')
+
+    def points(self):
+        rng = np.random.default_rng(20261214)
+        xy = rng.uniform([-.45, -.5], [.45, .5], size=(200, 2))
+        return [[x, y, z] for (x, y), z in zip(xy, rng.uniform(0, .3, size=200))]
+
+    def test_config_default_is_zero_and_reproduces_pinhole_bit_for_bit(self):
+        cfg = load_config(environ={}).as_dict()['sensors']['rgb']
+        for d in (cfg['distortion'], cfg['side_mount']['distortion']):
+            self.assertEqual(d['model'], 'opencv_pinhole')
+            self.assertTrue(all(d[k] == 0.0 for k in ('k1', 'k2', 'p1', 'p2', 'k3')))
+        zero, absent = self.cam(cfg['distortion']), self.cam('absent')
+        for p in self.points():
+            self.assertEqual(project_point(p, zero), project_point(p, absent))   # exact equality, not approx
+
+    def test_nonzero_round_trip_python_and_browser_parity(self):
+        from portal_core.camera import distort_normalized, pixel_ray, undistort_normalized
+        cam = self.cam(NONZERO)
+        ideal = self.cam('absent')
+        pts = self.points()
+        moved = 0
+        for p in pts:
+            u, v, depth = project_point(p, cam)
+            ray = pixel_ray(u, v, cam)
+            want = np.asarray(p, float) - np.asarray(cam['pose']['eye'], float)
+            np.testing.assert_allclose(ray, want / np.linalg.norm(want), atol=1e-10)
+            moved += abs(u - project_point(p, ideal)[0]) > 1.0
+        self.assertGreater(moved, 100)          # the coefficients really distort
+        for x, y in ((.4, -.3), (-.6, .2), (0.0, 0.0)):
+            xd, yd = distort_normalized(x, y, NONZERO)
+            np.testing.assert_allclose(undistort_normalized(xd, yd, NONZERO), (x, y), atol=1e-12)
+        script = ("const p=require('./viewer/projection.js'); const a=JSON.parse(process.argv[1]); "
+                  "console.log(JSON.stringify(a.points.map(x=>p.projectPoint(x,a.cam))));")
+        result = subprocess.run(['node', '-e', script, json.dumps(dict(cam=cam, points=pts))],
+                                cwd=ROOT, capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        js = [[q['u'], q['v'], q['depth']] for q in json.loads(result.stdout)]
+        np.testing.assert_allclose(js, [project_point(p, cam) for p in pts], rtol=0, atol=1e-9)
+
+
+class OffLoopEncoding(unittest.TestCase):
+    """Decision F: asynchronous PNG keeps recorded pixels, order and index; live JPEG drops only display frames."""
+
+    def frames(self, n=12):
+        rng = np.random.default_rng(7)
+        return [rng.integers(0, 256, size=(18, 32, 3), dtype=np.uint8) for _ in range(n)]
+
+    def test_async_png_identical_to_sync_and_never_drops(self):
+        from portal_core.image_stream import PngSink
+        frames = self.frames()
+        with tempfile.TemporaryDirectory() as tmp:
+            runs = {}
+            for threads, level in ((0, 6), (3, 6), (3, 1), (2, 0)):
+                writer = RunWriter(Path(tmp) / f'{threads}_{level}')
+                sink = PngSink(threads, max_pending=2)
+                for k, px in enumerate(frames):
+                    sink.submit(writer, 'rgb_top', px, dict(seq=k + 1, sim_t=1 + k / 30), level)
+                sink.drain()
+                sink.close()
+                writer.finish(dict(streams={'rgb_top': dict(kind='rgb', directory='rgb_top')}))
+                run = Run(writer.dir)
+                runs[(threads, level)] = run
+                self.assertEqual([e['seq'] for e in run.frames('rgb_top')], list(range(1, len(frames) + 1)))
+                for e, px in zip(run.frames('rgb_top'), frames):
+                    np.testing.assert_array_equal(run.load_rgb('rgb_top', e), px)
+            sync, threaded = runs[(0, 6)], runs[(3, 6)]
+            for a, b in zip(sync.frames('rgb_top'), threaded.frames('rgb_top')):
+                self.assertEqual((sync.dir / 'rgb_top' / a['file']).read_bytes(),
+                                 (threaded.dir / 'rgb_top' / b['file']).read_bytes())
+
+    def test_rgba_buffer_stores_the_same_rgb_pixels_and_jpeg(self):
+        from portal_core.image_stream import PngSink, encode_jpeg
+        frames = self.frames(4)
+        rgba = [np.dstack([f, np.full(f.shape[:2], 17 * k, np.uint8)]) for k, f in enumerate(frames)]
+        with tempfile.TemporaryDirectory() as tmp:
+            writer = RunWriter(Path(tmp))
+            sink = PngSink(2, max_pending=3)
+            for k, px in enumerate(rgba):
+                sink.submit(writer, 'rgb_top', px, dict(seq=k + 1, sim_t=2 + k / 30), 6)
+            sink.drain()
+            sink.close()
+            writer.finish(dict(streams={'rgb_top': dict(kind='rgb', directory='rgb_top')}))
+            run = Run(writer.dir)
+            for e, px in zip(run.frames('rgb_top'), frames):
+                self.assertEqual((e['width'], e['height']), (32, 18))
+                np.testing.assert_array_equal(run.load_rgb('rgb_top', e), px)
+        self.assertEqual(encode_jpeg(rgba[1], 80), encode_jpeg(frames[1], 80))
+
+    def test_async_png_error_surfaces_on_drain(self):
+        from portal_core.image_stream import PngSink
+        with tempfile.TemporaryDirectory() as tmp:
+            writer = RunWriter(Path(tmp))
+            (writer.dir / 'rgb_top').mkdir()
+            px = self.frames(1)[0]
+            (writer.dir / 'rgb_top' / f'{1.0:020.9f}.png').write_bytes(b'existing')
+            sink = PngSink(2, max_pending=1)
+            sink.submit(writer, 'rgb_top', px, dict(seq=1, sim_t=1.0), 6)
+            with self.assertRaises(FileExistsError):
+                sink.drain()
+            sink.close()
+            self.assertEqual((writer.dir / 'rgb_top' / f'{1.0:020.9f}.png').read_bytes(), b'existing')
+
+    def test_live_jpeg_drops_oldest_and_counts(self):
+        from portal_core.image_stream import JpegPublisher
+
+        class Gate:
+            def __init__(self):
+                self.go, self.sent = threading.Event(), []
+
+            def publish_frame(self, entry, jpeg):
+                self.go.wait(5)
+                self.sent.append(entry['seq'])
+
+        gate = Gate()
+        pub = JpegPublisher(gate, 80, capacity=2)
+        px = self.frames(1)[0]
+        pub.submit(px, dict(seq=1))
+        import time
+        deadline = time.monotonic() + 5
+        while pub.q and time.monotonic() < deadline:     # worker has taken seq 1 and blocks in publish
+            time.sleep(0.01)
+        for seq in range(2, 6):
+            pub.submit(px, dict(seq=seq))
+        gate.go.set()
+        pub.close()
+        self.assertEqual(gate.sent, [1, 4, 5])
+        self.assertEqual((pub.dropped, pub.published), (2, 3))
+
+    def test_schedule_peek_does_not_consume(self):
+        s = FrameSchedule(0, 1, 30)
+        self.assertEqual(s.peek(0.0), 1)
+        self.assertEqual(s.peek(0.0), 1)
+        self.assertEqual(s.received, 0)
+        s.commit(1)
+        self.assertIsNone(s.peek(0.01))
+        self.assertEqual(s.peek(1 / 30), 2)
+        with self.assertRaises(ValueError):
+            s.commit(1)
 
 
 if __name__ == '__main__':
