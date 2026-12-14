@@ -360,16 +360,25 @@ def _sections() -> dict:
 
 def _validate(cfg: Config) -> None:
     p, s, c, lab = cfg.portal, cfg.sensors, cfg.capture, cfg.lab_room
-    _require(s.rgb.fps <= c.timeline.updates_hz, 'sensors.rgb.fps', 'must not exceed capture.timeline.updates_hz')
-    _require(s.rgb.exposure_s <= 1.0 / s.rgb.fps, 'sensors.rgb.exposure_s', 'must not exceed the frame period')
-    from portal_core.camera import RGB_PROFILES, check_rgb_resolution
+    from portal_core.camera import RGB_PROFILES, check_rgb_resolution, rgb_sensor_size_mm
+    sensor = s.rgb.sensor
+    _require(sensor.max_fps <= c.timeline.updates_hz, 'sensors.rgb.sensor.max_fps',
+             'must not exceed capture.timeline.updates_hz')
+    active = rgb_sensor_size_mm(dict(resolution=sensor.resolution, pixel_size_um=sensor.pixel_size_um))
+    for k, (nominal, derived) in enumerate(zip(sensor.size_mm, active)):
+        _require(abs(nominal - derived) <= 0.01 * nominal, f'sensors.rgb.sensor.size_mm.{k}',
+                 f'{nominal} mm differs > 1 % from resolution x pixel_size_um = {derived:.3f} mm')
+    diagonal = math.hypot(*active)
+    for key, lens in (('sensors.rgb.lens', s.rgb.lens), ('sensors.rgb.side_mount.lens', s.rgb.side_mount.lens)):
+        _require(lens.min_image_circle_mm >= diagonal, f'{key}.min_image_circle_mm',
+                 f'must cover the sensor diagonal {diagonal:.2f} mm (vignetting)')
     rgb_ids = {i.id for i in s.instances if i.type == 'rgb'}
     for cam_id in s.rgb.camera_overrides:
         _require(cam_id in rgb_ids, f'sensors.rgb.camera_overrides.{cam_id}', f'not an rgb instrument {sorted(rgb_ids)}')
     try:
-        check_rgb_resolution(s.rgb.resolution, s.rgb.aspect_ratio, s.rgb.max_resolution)
+        check_rgb_resolution(sensor.resolution, sensor.resolution)
     except ValueError as exc:
-        raise ConfigError(f'sensors.rgb.resolution: {exc}') from exc
+        raise ConfigError(f'sensors.rgb.sensor.resolution: {exc}') from exc
     for name in RGB_PROFILES:
         profile = getattr(s.rgb.profiles, name)
         candidates = [(f'sensors.rgb.profiles.{name}', profile.resolution, profile.fps)]
@@ -380,10 +389,10 @@ def _validate(cfg: Config) -> None:
                                    o.fps or profile.fps))
         for key, resolution, fps in candidates:
             try:
-                check_rgb_resolution(resolution, s.rgb.aspect_ratio, s.rgb.max_resolution)
+                check_rgb_resolution(resolution, sensor.resolution)
             except ValueError as exc:
                 raise ConfigError(f'{key}.resolution: {exc}') from exc
-            _require(fps <= c.timeline.updates_hz, f'{key}.fps', 'must not exceed capture.timeline.updates_hz')
+            _require(fps <= sensor.max_fps, f'{key}.fps', f'must not exceed sensors.rgb.sensor.max_fps ({sensor.max_fps})')
             _require(s.rgb.exposure_s <= 1.0 / fps, 'sensors.rgb.exposure_s', f'must not exceed the {key} frame period')
     lidar = s.lidar
     variant = re.fullmatch(r'OS0_REV\d+_(\d+)ch(\d+)hz(\d+)res', lidar.sim_variant)

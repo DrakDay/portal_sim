@@ -8,24 +8,46 @@ import numpy as np
 
 
 class FrameSchedule:
-    """Select at most one real acquisition per cadence slot in [start, end)."""
+    """Select at most one real acquisition per cadence slot in [start, end).
 
-    def __init__(self, start: float, end: float, fps: float):
+    expected_nominal: cadence slots in the window. With step (the timeline update period), expected counts only the
+    slots that contain at least one render instant start + k * step: a camera rate that is not a divisor of the timeline
+    rate can leave the last, partial slot without any render (e.g. 23 Hz on a 60 Hz timeline). That slot is reported as
+    not renderable, never as a lost frame.
+    """
+
+    def __init__(self, start: float, end: float, fps: float, step: float | None = None):
         if not all(math.isfinite(v) for v in (start, end, fps)) or fps <= 0 or end <= start:
             raise ValueError('image schedule requires finite start < end and positive fps')
+        if step is not None and not (math.isfinite(step) and step > 0):
+            raise ValueError('image schedule step must be a positive finite timeline period')
         self.start, self.end, self.fps = start, end, fps
-        self.expected = math.ceil((end - start) * fps - 1e-8)
+        self.expected_nominal = math.ceil((end - start) * fps - 1e-8)
         self.last_slot = -1
         self.received = 0
+        if step is None:
+            self.expected = self.expected_nominal
+        else:
+            slots, k = set(), 0
+            while True:
+                t = start + k * step
+                if t >= end - 1e-9:
+                    break
+                slots.add(self._slot(t))
+                k += 1
+            self.expected = len(slots)
+
+    def _slot(self, sim_t: float) -> int:
+        # ReferenceTime is quantized to integer nanoseconds. Apply its precision in seconds,
+        # before converting to slots; a fixed slot epsilon loses valid 30 Hz frames at ...666 ns.
+        tolerance_s = 1e-9 + 4 * max(math.ulp(sim_t), math.ulp(self.start))
+        return math.floor((sim_t - self.start + tolerance_s) * self.fps)
 
     def peek(self, sim_t: float) -> int | None:
         """Sequence number (slot + 1) if sim_t opens a new cadence slot, else None. Does not change the schedule."""
         if not math.isfinite(sim_t) or sim_t < self.start - 1e-9 or sim_t >= self.end - 1e-9:
             return None
-        # ReferenceTime is quantized to integer nanoseconds. Apply its precision in seconds,
-        # before converting to slots; a fixed slot epsilon loses valid 30 Hz frames at ...666 ns.
-        tolerance_s = 1e-9 + 4 * max(math.ulp(sim_t), math.ulp(self.start))
-        slot = math.floor((sim_t - self.start + tolerance_s) * self.fps)
+        slot = self._slot(sim_t)
         return None if slot <= self.last_slot else slot + 1
 
     def commit(self, seq: int) -> None:

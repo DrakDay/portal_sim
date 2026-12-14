@@ -84,19 +84,46 @@ def pixel_ray(u: float, v: float, camera_calib: dict) -> np.ndarray:
 RGB_PROFILES = ('live', 'dataset')
 
 
-def check_rgb_resolution(resolution, aspect_ratio, max_resolution) -> None:
-    """Raise ValueError unless width/height are positive even integers with the configured aspect and within the maximum."""
+def rgb_sensor_size_mm(sensor: dict) -> tuple[float, float]:
+    """Active area from resolution x pixel size (the intrinsics use this; size_mm is the nominal datasheet value)."""
+    w, h = sensor['resolution']
+    return w * sensor['pixel_size_um'] * 1e-3, h * sensor['pixel_size_um'] * 1e-3
+
+
+def rgb_fov_deg(sensor: dict, focal_length_mm: float) -> tuple[float, float]:
+    """Ideal-pinhole horizontal / vertical field of view from the sensor size and the lens focal length."""
+    sw, sh = rgb_sensor_size_mm(sensor)
+    return (math.degrees(2 * math.atan(sw / (2 * focal_length_mm))),
+            math.degrees(2 * math.atan(sh / (2 * focal_length_mm))))
+
+
+def rgb_footprint_m(distance_m: float, sensor: dict, focal_length_mm: float, resolution) -> dict:
+    """Object-space coverage (width x height) and pixel footprint at a working distance, for an image resolution."""
+    sw, sh = rgb_sensor_size_mm(sensor)
+    pitch_mm = sw / resolution[0]                       # effective pixel pitch (binning keeps the full sensor area)
+    return dict(width_m=distance_m * sw / focal_length_mm, height_m=distance_m * sh / focal_length_mm,
+                pixel_m=distance_m * pitch_mm / focal_length_mm)
+
+
+def blur_free_exposure_s(distance_m: float, sensor: dict, focal_length_mm: float, resolution, speed_mps: float,
+                         blur_px: float = 1.0) -> float:
+    """Longest exposure keeping motion blur <= blur_px pixels for an object moving at speed_mps at distance_m."""
+    return blur_px * rgb_footprint_m(distance_m, sensor, focal_length_mm, resolution)['pixel_m'] / speed_mps
+
+
+def check_rgb_resolution(resolution, sensor_resolution) -> None:
+    """Raise ValueError unless width/height are positive even integers with the sensor aspect (full field of view,
+    e.g. binning) and not above the sensor resolution."""
     w, h = (int(v) for v in resolution)
-    aw, ah = (int(v) for v in aspect_ratio)
-    mw, mh = (int(v) for v in max_resolution)
+    sw, sh = (int(v) for v in sensor_resolution)
     if w <= 0 or h <= 0:
         raise ValueError(f'expected positive width/height, got {w}x{h}')
     if w % 2 or h % 2:
         raise ValueError(f'expected even width/height, got {w}x{h}')
-    if w * ah != h * aw:
-        raise ValueError(f'{w}x{h} does not match aspect_ratio {aw}:{ah}')
-    if w > mw or h > mh:
-        raise ValueError(f'{w}x{h} exceeds max_resolution {mw}x{mh}')
+    if w * sh != h * sw:
+        raise ValueError(f'{w}x{h} does not match the sensor aspect {sw}x{sh} (full field of view)')
+    if w > sw or h > sh:
+        raise ValueError(f'{w}x{h} exceeds the sensor resolution {sw}x{sh}')
 
 
 def rgb_acquisition_parameters(sensors: dict, instance: dict, profile_name: str) -> dict:
@@ -118,7 +145,10 @@ def rgb_acquisition_parameters(sensors: dict, instance: dict, profile_name: str)
             effective[key] = value
             source[key] = f"camera_overrides.{instance['id']}.{profile_name}"
     effective['resolution'] = [int(v) for v in effective['resolution']]
-    check_rgb_resolution(effective['resolution'], params['aspect_ratio'], params['max_resolution'])
+    check_rgb_resolution(effective['resolution'], params['sensor']['resolution'])
+    if effective['fps'] > params['sensor']['max_fps']:
+        raise ValueError(f"{instance['id']} {profile_name}: fps {effective['fps']} exceeds sensor.max_fps {params['sensor']['max_fps']}")
+    effective['binning'] = params['sensor']['resolution'][0] / effective['resolution'][0]
     params.update(effective, name=profile_name, source=source)
     return params
 
@@ -130,7 +160,9 @@ def rgb_device_record(profile: dict, calibration: dict, optics: str) -> dict:
                 effective=dict(profile=profile['name'], resolution=[intr['width'], intr['height']], fps=profile['fps'],
                                hfov_deg=intr['hfov_deg'], fx=intr['fx'], fy=intr['fy'], cx=intr['cx'], cy=intr['cy'],
                                exposure_s=profile['exposure_s'], distortion=profile['distortion'], source=profile['source'],
-                               png_compress_level=profile['png_compress_level'], jpeg_quality=profile['jpeg_quality']))
+                               png_compress_level=profile['png_compress_level'], jpeg_quality=profile['jpeg_quality'],
+                               focal_length_mm=intr['focal_mm'], sensor_width_mm=intr['horizontal_aperture_mm'],
+                               binning=profile.get('binning'), camera=profile.get('model'), lens=profile.get('lens')))
 
 
 def instrument_camera_calibration(profile: dict, defaults: dict, sensor_to_portal, frame_id: str) -> dict:
@@ -139,8 +171,11 @@ def instrument_camera_calibration(profile: dict, defaults: dict, sensor_to_porta
     if T.shape != (4, 4) or not np.isfinite(T).all():
         raise ValueError('instrument camera sensor_to_portal must be a finite 4x4 matrix')
     w, h = profile['resolution']
-    ha = defaults['horizontal_aperture_mm']
-    focal = ha / (2 * math.tan(math.radians(profile['hfov_deg']) / 2))
+    if 'focal_mm' in profile:                  # physical optics: sensor width as aperture, lens focal length
+        ha, focal = profile['horizontal_aperture_mm'], profile['focal_mm']
+    else:
+        ha = defaults['horizontal_aperture_mm']
+        focal = ha / (2 * math.tan(math.radians(profile['hfov_deg']) / 2))
     eye, forward = T[:3, 3], T[:3, 0]
     intrinsics = camera_intrinsics(w, h, focal, ha)
     distortion = profile.get('distortion')
@@ -250,9 +285,19 @@ def project_point(point_xyz, camera_calib: dict, *, min_depth_m: float = 0.05) -
 
 
 def sensor_parameters(sensors: dict, instance: dict) -> dict:
-    """Resolve a configured instrument's shared type settings and side RGB optics/mount."""
+    """Resolve a configured instrument's shared type settings and side RGB optics/mount.
+
+    RGB: the side lens replaces the top lens; derived optics are added for every consumer (scene, gateway, capture):
+    resolution (native sensor), horizontal_aperture_mm (sensor width), focal_mm, hfov_deg / vfov_deg.
+    """
     params = dict(sensors[instance['type']])
-    if instance['type'] == 'rgb' and instance['mount'] == 'post_inner_face':
-        params.update(params['side_mount'])
-        params['bracket_offset_xyz'] = [0.0, params['mount_x'][instance['side']], 0.0]
+    if instance['type'] == 'rgb':
+        if instance['mount'] == 'post_inner_face':
+            params.update(params['side_mount'])
+            params['bracket_offset_xyz'] = [0.0, params['mount_x'][instance['side']], 0.0]
+        sensor, lens = params['sensor'], params['lens']
+        params['resolution'] = list(sensor['resolution'])
+        params['horizontal_aperture_mm'] = rgb_sensor_size_mm(sensor)[0]
+        params['focal_mm'] = lens['focal_length_mm']
+        params['hfov_deg'], params['vfov_deg'] = rgb_fov_deg(sensor, lens['focal_length_mm'])
     return params

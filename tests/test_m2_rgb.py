@@ -19,11 +19,15 @@ from gateway.state import GatewayState
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def top_parameters(cfg: dict) -> dict:
+    return sensor_parameters(cfg, next(i for i in cfg['instances'] if i['id'] == 'rgb_top'))
+
+
 def calibration():
     cfg = load_config(environ={}).as_dict()['sensors']
     # Measured overhead body x=-world Z, body y=world Y, body z=world X.
     T = [[0, 0, 1, 0], [0, 1, 0, 0], [-1, 0, 0, .935], [0, 0, 0, 1]]
-    return instrument_camera_calibration(cfg['rgb'], cfg['camera_defaults'], T, 'portal/rgb_top')
+    return instrument_camera_calibration(top_parameters(cfg), cfg['camera_defaults'], T, 'portal/rgb_top')
 
 
 def write_fixture(root):
@@ -66,14 +70,22 @@ class RgbContracts(unittest.TestCase):
             for profile in ('live', 'dataset'):
                 prm = dict(params, **params['profiles'][profile])
                 cam = instrument_camera_calibration(prm, data['sensors']['camera_defaults'], T, p.frame_id)
-                # Existing modeled overall length exceeds the nominal specification; cover it at X=0.
-                side_y = data['portal']['cart']['width_y'] / 2 * (1 if p.side == 'left' else -1)
-                for x in (-.7691 / 2, .7691 / 2):
-                    for z in (0, data['portal']['cart']['height']):
-                        u, v, depth = project_point([x, side_y, z], cam)
-                        self.assertGreater(depth, 0)
-                        self.assertTrue(0 <= u <= prm['resolution'][0], (p.id, u))
-                        self.assertTrue(0 <= v <= prm['resolution'][1], (p.id, v))
+                # 4 mm lens scans the passing cart: in the frame where it passes the camera, the side frame from rail
+                # top to cart top and one whole wheel (flange circle) are visible; the pass covers the whole side.
+                sign = 1 if p.side == 'left' else -1
+                wheel = data['cart_model']['wheel']
+                frame_y = data['portal']['cart']['width_y'] / 2 * sign
+                wheel_y = (wheel['center_y'] + wheel['width'] / 2) * sign
+                x0 = p.origin[0]
+                points = [[x0, frame_y, 0.0], [x0, frame_y, data['portal']['cart']['height']]]
+                points += [[x0 + dx, wheel_y, wheel['tread_radius'] + dz] for dx, dz in
+                           ((-wheel['flange_radius'], 0), (wheel['flange_radius'], 0), (0, -wheel['flange_radius']),
+                            (0, wheel['flange_radius']))]
+                for point in points:
+                    u, v, depth = project_point(point, cam)
+                    self.assertGreater(depth, 0)
+                    self.assertTrue(0 <= u <= prm['resolution'][0], (p.id, point, u))
+                    self.assertTrue(0 <= v <= prm['resolution'][1], (p.id, point, v))
                 script = "const L=require('./viewer/fusion_logic.js');const a=JSON.parse(process.argv[1]);console.log(JSON.stringify(L.resolveBaseMode(a)));"
                 result = subprocess.run(['node', '-e', script, json.dumps(dict(currentBase=p.id, rgbIds=rgb_ids,
                                          source='live', userChoseBase=True))], cwd=ROOT, capture_output=True,
@@ -120,8 +132,8 @@ class RgbContracts(unittest.TestCase):
 
     def test_config_profiles_and_exposure_validation(self):
         cfg = load_config(environ={})
-        self.assertEqual(cfg.sensors.rgb.profiles.live.resolution, (1920, 1080))
-        self.assertEqual(cfg.sensors.rgb.profiles.dataset.resolution, (1920, 1080))   # user decision 2026-12-14
+        self.assertEqual(cfg.sensors.rgb.profiles.live.resolution, (1224, 1024))      # 2x2 binning
+        self.assertEqual(cfg.sensors.rgb.profiles.dataset.resolution, (2448, 2048))   # full sensor (user 2026-12-14)
         with self.assertRaises(ConfigError):
             load_config(environ={}, overrides={'sensors': {'rgb': {'exposure_s': 1}}})
         with self.assertRaises(ConfigError):
@@ -147,12 +159,16 @@ class RgbContracts(unittest.TestCase):
 
     def test_overhead_projection_and_browser_parity(self):
         cam = calibration()
-        self.assertAlmostEqual(cam['intrinsics']['fx'], 1920)
+        intr = cam['intrinsics']
+        # 2448 x 2048 (not 16:9): square pixels, fx = width x focal / sensor width, principal point at the centre.
+        self.assertAlmostEqual(intr['fx'], 2448 * 3.5 / (2448 * 2.74e-3), places=9)
+        self.assertEqual((intr['width'], intr['height'], intr['cx'], intr['cy']), (2448, 2048, 1224.0, 1024.0))
+        self.assertEqual(intr['fy'], intr['fx'])
         cases = [[0, 0, .266], [.1, 0, .266], [0, .1, .266]]
         expected = [project_point(point, cam) for point in cases]
-        np.testing.assert_allclose(expected[0], [1920, 1080, .669])
-        self.assertLess(expected[1][1], 1080)  # image up is world +X
-        self.assertLess(expected[2][0], 1920)  # image right is world -Y
+        np.testing.assert_allclose(expected[0], [1224, 1024, .669])
+        self.assertLess(expected[1][1], 1024)  # image up is world +X
+        self.assertLess(expected[2][0], 1224)  # image right is world -Y
         script = "const p=require('./viewer/projection.js'); const a=JSON.parse(process.argv[1]); console.log(JSON.stringify(a.points.map(x=>p.projectPoint(x,a.cam))));"
         result = subprocess.run(['node', '-e', script, json.dumps(dict(cam=cam, points=cases))],
                                 cwd=ROOT, capture_output=True, text=True, timeout=10)
@@ -218,7 +234,8 @@ NONZERO = dict(model='opencv_pinhole', k1=-0.21, k2=0.043, p1=0.0012, p2=-0.0008
 
 
 class RgbResolutionConfig(unittest.TestCase):
-    """Decision E: resolution is a config setting (per profile, per camera); intrinsics follow HFOV and resolution."""
+    """Resolution and rate are config settings (per profile, per camera) within the sensor limits; intrinsics follow
+    the lens focal length, sensor size and resolution."""
 
     def resolved(self, overrides=None, cam='rgb_top', profile='dataset'):
         from portal_core.camera import rgb_acquisition_parameters, rgb_device_record
@@ -227,61 +244,100 @@ class RgbResolutionConfig(unittest.TestCase):
         cal = instrument_camera_calibration(prm, cfg['sensors']['camera_defaults'], TOP_T, 'portal/' + cam)
         return prm, cal, rgb_device_record(prm, cal, 'ideal pinhole, no distortion')
 
-    def test_both_profiles_default_1080p_for_all_three(self):
+    def test_profiles_default_full_and_binned_at_23_hz(self):
         from portal_core.camera import rgb_acquisition_parameters
         cfg = load_config(environ={}).as_dict()
+        expected = dict(live=([1224, 1024], 23, 2.0), dataset=([2448, 2048], 23, 1.0))
         for inst in (i for i in cfg['sensors']['instances'] if i['type'] == 'rgb'):
-            for profile in ('live', 'dataset'):
+            for profile, want in expected.items():
                 prm = rgb_acquisition_parameters(cfg['sensors'], inst, profile)
-                self.assertEqual((prm['resolution'], prm['fps']), ([1920, 1080], 30), (inst['id'], profile))
+                self.assertEqual((prm['resolution'], prm['fps'], prm['binning']), want, (inst['id'], profile))
 
-    def test_config_only_switch_to_4k_scales_recorded_resolution_intrinsics_and_projection(self):
+    def test_config_only_switch_scales_recorded_resolution_intrinsics_and_projection(self):
         base_prm, base_cal, base_dev = self.resolved()
-        k4 = {'sensors': {'rgb': {'profiles': {'dataset': {'resolution': [3840, 2160]}}}}}
-        prm, cal, dev = self.resolved(k4)
-        self.assertEqual(dev['effective']['resolution'], [3840, 2160])
-        self.assertEqual(base_dev['effective']['resolution'], [1920, 1080])
+        half = {'sensors': {'rgb': {'profiles': {'dataset': {'resolution': [1224, 1024]}}}}}
+        prm, cal, dev = self.resolved(half)
+        self.assertEqual(dev['effective']['resolution'], [1224, 1024])
+        self.assertEqual(base_dev['effective']['resolution'], [2448, 2048])
         self.assertEqual(dev['effective']['source']['resolution'], 'profiles.dataset')
         for k in ('fx', 'fy', 'cx', 'cy'):
-            self.assertAlmostEqual(cal['intrinsics'][k], 2 * base_cal['intrinsics'][k], places=9)
+            self.assertAlmostEqual(cal['intrinsics'][k], 0.5 * base_cal['intrinsics'][k], places=9)
         self.assertAlmostEqual(cal['intrinsics']['hfov_deg'], base_cal['intrinsics']['hfov_deg'], places=9)
         for point in ([0, 0, .266], [.3, -.4, .266], [-.2, .35, .1]):
             u0, v0, d0 = project_point(point, base_cal)
             u1, v1, d1 = project_point(point, cal)
-            self.assertAlmostEqual(u1, 2 * u0, places=7)
-            self.assertAlmostEqual(v1, 2 * v0, places=7)
+            self.assertAlmostEqual(u1, 0.5 * u0, places=7)
+            self.assertAlmostEqual(v1, 0.5 * v0, places=7)
             self.assertEqual(d1, d0)
-        self.assertEqual(self.resolved(k4, profile='live')[0]['resolution'], [1920, 1080])   # other profile untouched
+        self.assertEqual(self.resolved(half, profile='live')[0]['resolution'], [1224, 1024])
 
     def test_per_camera_override_only_changes_that_camera(self):
-        o = {'sensors': {'rgb': {'camera_overrides': {'rgb_left': {'dataset': {'resolution': [3840, 2160]}}}}}}
-        prm, _, dev = self.resolved(o, cam='rgb_left')
-        self.assertEqual(prm['resolution'], [3840, 2160])
-        self.assertEqual(dev['effective']['source']['resolution'], 'camera_overrides.rgb_left.dataset')
-        self.assertEqual(dev['effective']['source']['fps'], 'profiles.dataset')
-        self.assertEqual(self.resolved(o, cam='rgb_left', profile='live')[0]['resolution'], [1920, 1080])
-        self.assertEqual(self.resolved(o, cam='rgb_top')[0]['resolution'], [1920, 1080])
-        self.assertEqual(self.resolved(o, cam='rgb_right')[0]['resolution'], [1920, 1080])
+        o = {'sensors': {'rgb': {'camera_overrides': {'rgb_left': {'live': {'resolution': [2448, 2048], 'fps': 15}}}}}}
+        prm, _, dev = self.resolved(o, cam='rgb_left', profile='live')
+        self.assertEqual((prm['resolution'], prm['fps']), ([2448, 2048], 15))
+        self.assertEqual(dev['effective']['source'], dict(resolution='camera_overrides.rgb_left.live',
+                                                          fps='camera_overrides.rgb_left.live'))
+        self.assertEqual(self.resolved(o, cam='rgb_left')[0]['resolution'], [2448, 2048])        # dataset default
+        self.assertEqual(self.resolved(o, cam='rgb_top', profile='live')[0]['resolution'], [1224, 1024])
+        self.assertEqual(self.resolved(o, cam='rgb_right', profile='live')[0]['resolution'], [1224, 1024])
 
-    def test_resolution_validation_names_the_key(self):
+    def test_resolution_and_rate_validation_names_the_key(self):
         bad = {
-            'odd': ({'profiles': {'live': {'resolution': [1921, 1081]}}}, 'sensors.rgb.profiles.live.resolution'),
-            'aspect': ({'profiles': {'dataset': {'resolution': [1920, 1200]}}}, 'sensors.rgb.profiles.dataset.resolution'),
-            'max': ({'profiles': {'dataset': {'resolution': [7680, 4320]}}}, 'sensors.rgb.profiles.dataset.resolution'),
+            'odd': ({'profiles': {'live': {'resolution': [1225, 1025]}}}, 'sensors.rgb.profiles.live.resolution'),
+            'aspect': ({'profiles': {'dataset': {'resolution': [1920, 1080]}}}, 'sensors.rgb.profiles.dataset.resolution'),
+            'above sensor': ({'profiles': {'dataset': {'resolution': [4896, 4096]}}}, 'sensors.rgb.profiles.dataset.resolution'),
             'zero': ({'profiles': {'dataset': {'resolution': [0, 0]}}}, 'sensors.rgb.profiles.dataset.resolution'),
-            'camera': ({'camera_overrides': {'rgb_top': {'live': {'resolution': [1280, 721]}}}},
+            'camera': ({'camera_overrides': {'rgb_top': {'live': {'resolution': [1224, 1022]}}}},
                        'sensors.rgb.camera_overrides.rgb_top.live.resolution'),
             'unknown camera': ({'camera_overrides': {'lidar_left': {'live': {'fps': 10}}}},
                                'sensors.rgb.camera_overrides.lidar_left'),
-            'fps': ({'camera_overrides': {'rgb_right': {'dataset': {'fps': 120}}}},
-                    'sensors.rgb.camera_overrides.rgb_right.dataset.fps'),
+            'fps above sensor': ({'camera_overrides': {'rgb_right': {'dataset': {'fps': 30}}}},
+                                 'sensors.rgb.camera_overrides.rgb_right.dataset.fps'),
+            'profile fps': ({'profiles': {'live': {'fps': 24}}}, 'sensors.rgb.profiles.live.fps'),
+            'sensor size': ({'sensor': {'size_mm': [7.2, 5.61]}}, 'sensors.rgb.sensor.size_mm.0'),
+            'image circle': ({'side_mount': {'lens': {'min_image_circle_mm': 8.0}}},
+                             'sensors.rgb.side_mount.lens.min_image_circle_mm'),
         }
         for name, (rgb, key) in bad.items():
             with self.subTest(name), self.assertRaises(ConfigError) as ctx:
                 load_config(environ={}, overrides={'sensors': {'rgb': rgb}})
             self.assertIn(key, str(ctx.exception))
-        ok = load_config(environ={}, overrides={'sensors': {'rgb': {'profiles': {'live': {'resolution': [1280, 720]}}}}})
-        self.assertEqual(ok.sensors.rgb.profiles.live.resolution, (1280, 720))
+        ok = load_config(environ={}, overrides={'sensors': {'rgb': {'profiles': {'live': {'resolution': [612, 512]}}}}})
+        self.assertEqual(ok.sensors.rgb.profiles.live.resolution, (612, 512))
+
+    def test_fov_follows_focal_length_and_sensor_size(self):
+        import math
+        from portal_core.camera import rgb_fov_deg
+        cfg = load_config(environ={}).as_dict()
+        sw, sh = 2448 * 2.74e-3, 2048 * 2.74e-3
+        for cam, focal in (('rgb_top', 3.5), ('rgb_left', 4.0), ('rgb_right', 4.0)):
+            prm = sensor_parameters(cfg['sensors'], rgb_instance(cfg, cam))
+            self.assertEqual(prm['focal_mm'], focal)
+            self.assertAlmostEqual(prm['hfov_deg'], math.degrees(2 * math.atan(sw / (2 * focal))), places=9)
+            self.assertAlmostEqual(prm['vfov_deg'], math.degrees(2 * math.atan(sh / (2 * focal))), places=9)
+            cal = instrument_camera_calibration(prm, cfg['sensors']['camera_defaults'], TOP_T, 'portal/' + cam)
+            self.assertAlmostEqual(cal['intrinsics']['hfov_deg'], prm['hfov_deg'], places=9)
+        longer = load_config(environ={}, overrides={'sensors': {'rgb': {'lens': {'focal_length_mm': 6.0}}}}).as_dict()
+        top = sensor_parameters(longer['sensors'], rgb_instance(longer, 'rgb_top'))
+        self.assertAlmostEqual(top['hfov_deg'], rgb_fov_deg(longer['sensors']['rgb']['sensor'], 6.0)[0])
+        self.assertLess(top['hfov_deg'], 60)
+
+    def test_top_roof_coverage_and_blur_free_exposure(self):
+        from portal_core.camera import blur_free_exposure_s, rgb_footprint_m
+        cfg = load_config(environ={}).as_dict()
+        rgb, portal = cfg['sensors']['rgb'], cfg['portal']
+        distance = portal['portal']['beam_underside_z'] - rgb['body_length'] - portal['cart']['height']
+        self.assertAlmostEqual(distance, 0.669, places=3)
+        cover = rgb_footprint_m(distance, rgb['sensor'], rgb['lens']['focal_length_mm'], rgb['sensor']['resolution'])
+        # Long side (2448 px) across the track.
+        self.assertGreaterEqual(cover['width_m'], rgb['coverage_requirement']['across_y'])
+        self.assertGreaterEqual(cover['height_m'], rgb['coverage_requirement']['along_x'])
+        speed = cfg['capture']['pass']['speed_mps']
+        full = blur_free_exposure_s(distance, rgb['sensor'], 3.5, [2448, 2048], speed)
+        binned = blur_free_exposure_s(distance, rgb['sensor'], 3.5, [1224, 1024], speed)
+        self.assertAlmostEqual(full, distance * 2.74e-6 / 3.5e-3 / speed, places=12)
+        self.assertAlmostEqual(binned, 2 * full, places=12)
+        self.assertLessEqual(rgb['exposure_s'], full)            # default 0 (ideal) is blur-free
 
 
 class LensDistortionModel(unittest.TestCase):
@@ -289,7 +345,7 @@ class LensDistortionModel(unittest.TestCase):
 
     def cam(self, distortion):
         cfg = load_config(environ={}).as_dict()['sensors']
-        prm = dict(cfg['rgb'], resolution=[1920, 1080])
+        prm = dict(top_parameters(cfg))
         if distortion == 'absent':
             prm.pop('distortion')
         else:
@@ -532,6 +588,19 @@ class OffLoopEncoding(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'resolution mismatch'):
             gate.accept((6, 30), wrong, to_t)
         self.assertEqual((gate.counters['empty_buffer'], gate.counters['shape_mismatch'], gate.anomalies), (1, 4, 5))
+
+    def test_23_hz_on_60_hz_timeline_counts_only_renderable_slots(self):
+        """Basler 23 Hz: the last slot of [1.0, 7.7) starts at 7.6957 s and holds no 60 Hz render instant."""
+        import math
+        s = FrameSchedule(1.0, 7.7, 23, step=1 / 60)
+        self.assertEqual((s.expected_nominal, s.expected), (155, 154))
+        renders = [math.floor((60 + k) / 60 * 1e9) / 1e9 for k in range(0, 402)]     # 1.0 .. 7.6833, ns-quantized
+        kept = [q for q in (s.select(t) for t in renders) if q is not None]
+        self.assertEqual(kept, list(range(1, 155)))
+        self.assertEqual(s.missing, 0)
+        self.assertEqual(FrameSchedule(1.0, 7.7, 30, step=1 / 60).expected, 201)     # divisor rate: unchanged
+        with self.assertRaises(ValueError):
+            FrameSchedule(0, 1, 23, step=0)
 
     def test_schedule_peek_does_not_consume(self):
         s = FrameSchedule(0, 1, 30)

@@ -94,8 +94,8 @@ class RgbCapture:
                 profile, defaults, matrix_col(stage.GetPrimAtPath(paths.sensor(stream))), inst['frame'])
             intr = calibration['intrinsics']
             with Usd.EditContext(stage, stage.GetSessionLayer()):
-                cam.GetHorizontalApertureAttr().Set(defaults['horizontal_aperture_mm'])
-                cam.GetVerticalApertureAttr().Set(defaults['horizontal_aperture_mm'] * intr['height'] / intr['width'])
+                cam.GetHorizontalApertureAttr().Set(intr['horizontal_aperture_mm'])     # sensor width (mm)
+                cam.GetVerticalApertureAttr().Set(intr['horizontal_aperture_mm'] * intr['height'] / intr['width'])
                 cam.GetFocalLengthAttr().Set(intr['focal_mm'])
                 cam.CreateShutterOpenAttr(0.0)
                 cam.CreateShutterCloseAttr(profile['exposure_s'] * stage.GetTimeCodesPerSecond())
@@ -131,7 +131,7 @@ class RgbCapture:
         self.time_s = dict(callback=0.0, copy=0.0, png_submit=0.0, jpeg_submit=0.0)
         self.failure = None
         for channel in self.channels.values():
-            channel['schedule'] = FrameSchedule(*self.plan.window, channel['profile']['fps'])
+            channel['schedule'] = FrameSchedule(*self.plan.window, channel['profile']['fps'], step=self.plan.dt)
             channel['gate'] = DeliveryGate(channel['schedule'], channel['shape'], self.io['max_consecutive_bad_frames'])
             channel['counters'] = dict(outside_pass=0, write_failed=0)
         self.stopped = False
@@ -223,7 +223,8 @@ class RgbCapture:
             streams[stream] = dict(kind='rgb', instrument=True, directory=stream, index='frames.json',
                                    encoding='PNG', frames=kept, frames_per_sim_s=channel['profile']['fps'],
                                    resolution=channel['profile']['resolution'])
-            diagnostics[stream] = dict(frames_expected=schedule.expected, frames_kept=kept,
+            diagnostics[stream] = dict(frames_expected=schedule.expected, frames_expected_nominal=schedule.expected_nominal,
+                                       frames_not_renderable=schedule.expected_nominal - schedule.expected, frames_kept=kept,
                                        frames_missing=schedule.expected - kept,
                                        deliveries=dict(channel['gate'].counters, **c))
         n = max(sum(ch['gate'].counters['delivered'] for ch in self.channels.values()), 1)

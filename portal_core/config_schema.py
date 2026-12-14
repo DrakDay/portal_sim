@@ -214,11 +214,31 @@ class LensDistortion:
 
 
 @dataclass(frozen=True)
+class RgbSensor:
+    """Camera sensor (all three RGB instruments). Sensor size = resolution x pixel size; FOV follows from the lens."""
+
+    chip: str
+    shutter: Literal['global', 'rolling']
+    resolution: Resolution
+    pixel_size_um: Positive
+    size_mm: tuple[Positive, Positive]        # nominal datasheet size; must match resolution x pixel size
+    max_fps: Positive                         # at full resolution
+    interface: str
+
+
+@dataclass(frozen=True)
+class RgbLens:
+    model: str
+    focal_length_mm: Positive
+    min_image_circle_mm: Positive             # must cover the sensor diagonal (no vignetting)
+
+
+@dataclass(frozen=True)
 class RgbSideMount:
     mount_z: Sides
     mount_x: Sides
     rpy_deg: Vec3
-    hfov_deg: Angle
+    lens: RgbLens
     distortion: LensDistortion
 
 
@@ -231,18 +251,15 @@ class Rgb:
     body_length: Nonnegative
     rpy_deg: Vec3
     size_xyz: Size3
-    resolution: Resolution
-    fps: Positive
+    sensor: RgbSensor
+    lens: RgbLens
     pixel_format: str
-    hfov_deg: Angle
     distortion: LensDistortion
     coverage_requirement: Coverage
     body_length_sweep: tuple[Nonnegative, ...]
     exposure_s: Nonnegative
     jpeg_quality: Annotated[int, Bounds(1, 100)]
     png_compress_level: Annotated[int, Bounds(0, 9)]
-    aspect_ratio: tuple[PositiveInt, PositiveInt]
-    max_resolution: Resolution
     profiles: RgbProfiles
     camera_overrides: dict[str, RgbCameraOverride]
     side_mount: RgbSideMount

@@ -34,10 +34,11 @@ def camera_frame_matrix() -> Gf.Matrix4d:
                        0, 0, 0, 1)
 
 
-def add_camera(stage, camera_path, width, height, hfov_deg, camera_defaults):
+def add_camera(stage, camera_path, width, height, hfov_deg, camera_defaults, horizontal_aperture_mm=None):
+    """horizontal_aperture_mm: physical sensor width (RGB); default camera_defaults (FOV-only cameras)."""
     cam = UsdGeom.Camera.Define(stage, camera_path)
     cam.AddTransformOp().Set(camera_frame_matrix())
-    ha = camera_defaults["horizontal_aperture_mm"]
+    ha = horizontal_aperture_mm or camera_defaults["horizontal_aperture_mm"]
     cam.CreateHorizontalApertureAttr(ha)
     cam.CreateVerticalApertureAttr(ha * height / width)
     cam.CreateFocalLengthAttr(ha / 2 / math.tan(math.radians(hfov_deg) / 2))
@@ -49,7 +50,7 @@ def add_camera(stage, camera_path, width, height, hfov_deg, camera_defaults):
 def _camera(stage, ctx, sensor_id, prm, hfov_deg) -> dict:
     w, h = prm["resolution"]
     path = ctx.paths.sensor_camera(sensor_id)
-    add_camera(stage, path, w, h, hfov_deg, ctx.sensors["camera_defaults"])
+    add_camera(stage, path, w, h, hfov_deg, ctx.sensors["camera_defaults"], prm.get("horizontal_aperture_mm"))
     return dict(camera=path, resolution=[w, h])
 
 

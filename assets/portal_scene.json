@@ -23,8 +23,8 @@
       ],
       "camera": "/World/Portal/sensors/rgb_top/camera",
       "resolution": [
-        3840,
-        2160
+        2448,
+        2048
       ]
     },
     "rgb_left": {
@@ -49,8 +49,8 @@
       ],
       "camera": "/World/Portal/sensors/rgb_left/camera",
       "resolution": [
-        3840,
-        2160
+        2448,
+        2048
       ]
     },
     "rgb_right": {
@@ -75,8 +75,8 @@
       ],
       "camera": "/World/Portal/sensors/rgb_right/camera",
       "resolution": [
-        3840,
-        2160
+        2448,
+        2048
       ]
     },
     "lidar_left": {
@@ -681,7 +681,7 @@
   "config_sha256": {
     "portal": "7403518d9a4cce0268c35e1d693ef3d5619c9a09ce0b21bedf3587033201f8c7",
     "scene": "e4138f1b59a5c3aacac4ef4b7506d70d6376605080c5ba624265add1332f1fd6",
-    "sensors": "6ce8efcbdb1ca4ca37c3b9c5c40f3d7b5839448a628420f7d48d328035336eca",
+    "sensors": "b31cdf6613e0562641be3a98d0016b3b1cac0fdc3e3e5e002a0020d065047bf7",
     "cart_model": "39db5f28dd7fccd03592aa8907a464463c371998a635d104e9b093c78dfc13b4",
     "lab_room": "85f96aa2492e3b795978b3661797968fb5fd3d196c4f885fe0dd51b12f0b6632",
     "presentation": "b700ecc8392e7224f3a234ea3225876d09ca886603ce1b7110c4fc90b8ab6ffa"
@@ -1062,7 +1062,7 @@
         }
       ],
       "rgb": {
-        "model": "TBD（镜头待选型，要求 HFOV ≥ 88°，16:9）",
+        "model": "Basler ace 2 R a2A2448-23gcBAS",
         "purpose": "RGB appearance inspection of top, wheels and side frame",
         "frame_origin": "front_face",
         "mount_y": 0.0,
@@ -1077,13 +1077,27 @@
           0.06,
           0.06
         ],
-        "resolution": [
-          3840,
-          2160
-        ],
-        "fps": 30.0,
+        "sensor": {
+          "chip": "Sony IMX547, 1/1.8 inch",
+          "shutter": "global",
+          "resolution": [
+            2448,
+            2048
+          ],
+          "pixel_size_um": 2.74,
+          "size_mm": [
+            6.71,
+            5.61
+          ],
+          "max_fps": 23.0,
+          "interface": "GigE"
+        },
+        "lens": {
+          "model": "TBD (C-mount, rated >= 1/1.8 inch)",
+          "focal_length_mm": 3.5,
+          "min_image_circle_mm": 9.0
+        },
         "pixel_format": "bayer8",
-        "hfov_deg": 90.0,
         "distortion": {
           "model": "opencv_pinhole",
           "k1": 0.0,
@@ -1104,28 +1118,20 @@
         "exposure_s": 0.0,
         "jpeg_quality": 80,
         "png_compress_level": 6,
-        "aspect_ratio": [
-          16,
-          9
-        ],
-        "max_resolution": [
-          3840,
-          2160
-        ],
         "profiles": {
           "live": {
             "resolution": [
-              1920,
-              1080
+              1224,
+              1024
             ],
-            "fps": 30.0
+            "fps": 23.0
           },
           "dataset": {
             "resolution": [
-              1920,
-              1080
+              2448,
+              2048
             ],
-            "fps": 30.0
+            "fps": 23.0
           }
         },
         "camera_overrides": {},
@@ -1143,7 +1149,11 @@
             0.0,
             -90.0
           ],
-          "hfov_deg": 136.0,
+          "lens": {
+            "model": "TBD (C-mount, rated >= 1/1.8 inch)",
+            "focal_length_mm": 4.0,
+            "min_image_circle_mm": 9.0
+          },
           "distortion": {
             "model": "opencv_pinhole",
             "k1": 0.0,
@@ -2632,17 +2642,17 @@
         0
       ],
       "resolution": [
-        1920,
-        1080
+        1224,
+        1024
       ],
       "classes": {
         "{'class': 'BACKGROUND'}": 0.0,
-        "{'class': 'UNLABELLED'}": 0.6684278549382716,
-        "{'class': 'portal'}": 0.004565007716049382,
-        "{'class': 'rail'}": 0.03766734182098765,
-        "{'class': 'axle'}": 0.031398533950617286,
-        "{'class': 'body'}": 0.16388310185185184,
-        "{'class': 'wheel'}": 0.09405815972222223
+        "{'class': 'UNLABELLED'}": 0.7301934934129902,
+        "{'class': 'portal'}": 0.0030365987540849674,
+        "{'class': 'rail'}": 0.05491967294730392,
+        "{'class': 'axle'}": 0.022444980596405227,
+        "{'class': 'body'}": 0.1205145143995098,
+        "{'class': 'wheel'}": 0.06889073988970588
       },
       "anomalies": [],
       "png": "preview\\final_scene\\rgb_top.png"
@@ -2655,18 +2665,17 @@
         0
       ],
       "resolution": [
-        1920,
-        1080
+        1224,
+        1024
       ],
       "classes": {
         "{'class': 'BACKGROUND'}": 0.0,
-        "{'class': 'UNLABELLED'}": 0.701066261574074,
-        "{'class': 'portal'}": 0.001956983024691358,
-        "{'class': 'rail'}": 0.13241512345679013,
-        "{'class': 'axle'}": 2.797067901234568e-05,
-        "{'class': 'bearing'}": 0.00677710262345679,
-        "{'class': 'body'}": 0.0830613425925926,
-        "{'class': 'wheel'}": 0.07469521604938271
+        "{'class': 'UNLABELLED'}": 0.3147243923611111,
+        "{'class': 'portal'}": 0.0022754544526143792,
+        "{'class': 'rail'}": 0.1550955180249183,
+        "{'class': 'bearing'}": 0.017769607843137254,
+        "{'class': 'body'}": 0.3031747855392157,
+        "{'class': 'wheel'}": 0.20696024177900327
       },
       "anomalies": [],
       "png": "preview\\final_scene\\rgb_left.png"
@@ -2679,17 +2688,17 @@
         0
       ],
       "resolution": [
-        1920,
-        1080
+        1224,
+        1024
       ],
       "classes": {
         "{'class': 'BACKGROUND'}": 0.0,
-        "{'class': 'UNLABELLED'}": 0.8221952160493827,
-        "{'class': 'portal'}": 0.0022511574074074074,
-        "{'class': 'rail'}": 0.06202498070987654,
-        "{'class': 'bearing'}": 0.004381269290123457,
-        "{'class': 'body'}": 0.05583670910493827,
-        "{'class': 'wheel'}": 0.053310667438271606
+        "{'class': 'UNLABELLED'}": 0.46408260569852944,
+        "{'class': 'portal'}": 0.004720052083333333,
+        "{'class': 'rail'}": 0.12318011514501634,
+        "{'class': 'bearing'}": 0.01186874489379085,
+        "{'class': 'body'}": 0.2485933989481209,
+        "{'class': 'wheel'}": 0.14755508323120914
       },
       "anomalies": [],
       "png": "preview\\final_scene\\rgb_right.png"
@@ -2707,13 +2716,13 @@
       ],
       "classes": {
         "{'class': 'BACKGROUND'}": 0.0,
-        "{'class': 'UNLABELLED'}": 0.4388020833333333,
-        "{'class': 'portal'}": 0.0018489583333333333,
-        "{'class': 'rail'}": 0.13756510416666667,
+        "{'class': 'UNLABELLED'}": 0.4391015625,
+        "{'class': 'portal'}": 0.0017578125,
+        "{'class': 'rail'}": 0.13740885416666668,
         "{'class': 'axle'}": 0.001953125,
-        "{'class': 'bearing'}": 0.016848958333333334,
-        "{'class': 'body'}": 0.23587239583333333,
-        "{'class': 'wheel'}": 0.167109375
+        "{'class': 'bearing'}": 0.015234375,
+        "{'class': 'body'}": 0.23748697916666667,
+        "{'class': 'wheel'}": 0.16705729166666666
       },
       "anomalies": [],
       "png": "preview\\final_scene\\thermal_left.png"
@@ -2731,9 +2740,9 @@
       ],
       "classes": {
         "{'class': 'BACKGROUND'}": 0.0,
-        "{'class': 'UNLABELLED'}": 0.5617447916666667,
-        "{'class': 'portal'}": 0.0033203125,
-        "{'class': 'rail'}": 0.09559895833333333,
+        "{'class': 'UNLABELLED'}": 0.5609505208333333,
+        "{'class': 'portal'}": 0.003424479166666667,
+        "{'class': 'rail'}": 0.0962890625,
         "{'class': 'axle'}": 0.001875,
         "{'class': 'bearing'}": 0.013541666666666667,
         "{'class': 'body'}": 0.15569010416666668,
@@ -2755,13 +2764,13 @@
       ],
       "classes": {
         "{'class': 'BACKGROUND'}": 0.0,
-        "{'class': 'UNLABELLED'}": 0.9439670138888889,
-        "{'class': 'portal'}": 0.017452256944444446,
-        "{'class': 'rail'}": 0.01597222222222222,
+        "{'class': 'UNLABELLED'}": 0.9437934027777778,
+        "{'class': 'portal'}": 0.01759982638888889,
+        "{'class': 'rail'}": 0.015989583333333335,
         "{'class': 'axle'}": 0.0011284722222222221,
         "{'class': 'bearing'}": 0.0002300347222222222,
         "{'class': 'body'}": 0.014114583333333333,
-        "{'class': 'wheel'}": 0.007135416666666667
+        "{'class': 'wheel'}": 0.007144097222222222
       },
       "anomalies": [],
       "png": "preview\\final_scene\\presentation_overview.png"
@@ -2779,13 +2788,13 @@
       ],
       "classes": {
         "{'class': 'BACKGROUND'}": 0.0,
-        "{'class': 'UNLABELLED'}": 0.9072048611111111,
-        "{'class': 'portal'}": 0.0205078125,
-        "{'class': 'rail'}": 0.03232638888888889,
+        "{'class': 'UNLABELLED'}": 0.9070616319444444,
+        "{'class': 'portal'}": 0.020321180555555554,
+        "{'class': 'rail'}": 0.03266927083333333,
         "{'class': 'axle'}": 0.0009027777777777777,
         "{'class': 'bearing'}": 0.0005685763888888889,
         "{'class': 'body'}": 0.021419270833333334,
-        "{'class': 'wheel'}": 0.0170703125
+        "{'class': 'wheel'}": 0.017057291666666665
       },
       "anomalies": [],
       "png": "preview\\final_scene\\presentation_trackside.png"
@@ -2803,13 +2812,13 @@
       ],
       "classes": {
         "{'class': 'BACKGROUND'}": 0.0,
-        "{'class': 'UNLABELLED'}": 0.8413151041666667,
-        "{'class': 'portal'}": 0.0379296875,
-        "{'class': 'rail'}": 0.01125,
+        "{'class': 'UNLABELLED'}": 0.8413541666666666,
+        "{'class': 'portal'}": 0.037786458333333335,
+        "{'class': 'rail'}": 0.011401909722222223,
         "{'class': 'axle'}": 0.009978298611111111,
         "{'class': 'bearing'}": 0.0006032986111111111,
         "{'class': 'body'}": 0.07491319444444444,
-        "{'class': 'wheel'}": 0.024010416666666666
+        "{'class': 'wheel'}": 0.02396267361111111
       },
       "anomalies": [],
       "png": "preview\\final_scene\\presentation_portal_closeup.png"
@@ -2827,13 +2836,13 @@
       ],
       "classes": {
         "{'class': 'BACKGROUND'}": 0.0,
-        "{'class': 'UNLABELLED'}": 0.7679774305555556,
-        "{'class': 'portal'}": 0.04510416666666667,
-        "{'class': 'rail'}": 0.05646701388888889,
+        "{'class': 'UNLABELLED'}": 0.7680772569444444,
+        "{'class': 'portal'}": 0.04506510416666667,
+        "{'class': 'rail'}": 0.056453993055555554,
         "{'class': 'axle'}": 0.0070182291666666665,
-        "{'class': 'bearing'}": 0.0016710069444444444,
-        "{'class': 'body'}": 0.07181423611111111,
-        "{'class': 'wheel'}": 0.04994791666666667
+        "{'class': 'bearing'}": 0.0020746527777777777,
+        "{'class': 'body'}": 0.07141059027777778,
+        "{'class': 'wheel'}": 0.04990017361111111
       },
       "anomalies": [],
       "png": "preview\\final_scene\\presentation_cart_follow.png"

@@ -55,6 +55,9 @@ RGB lens and distortion calibration, final acoustic array geometry, OS0 scan pro
 
 ### Backlog (not started)
 
+- **Forward slashes in tracked asset paths** (2026-12-14): tracked sidecars store some repository-relative paths with Windows backslashes (`assets/portal_scene.json` preview `png` paths, `assets/lab/room_lidar_proxy.json` `source` / `output`). Switch the writers to forward slashes (POSIX form) for Linux portability; regenerate the sidecars (the room proxy cache signature includes the source path, so its tag changes once).
+- **RGB rate vs timeline rate** (2026-12-14): 23 Hz cameras on the 60 Hz timeline record frames at the first render of each 1/23 s slot (instants quantized to 1/60 s); the last partial slot of a pass can hold no render (reported as `frames_not_renderable`). A timeline rate that is a multiple of the camera rate (e.g. 69 Hz) would give exact 23 Hz instants; it changes the LiDAR/timeline step and needs a user decision.
+
 - **Per-camera RGB render tick** (user deferred 2026-12-14): render each RGB camera only on the simulation steps where it is due at its configured rate (30 Hz) instead of on every 60 Hz timeline step. Expected RTF gain: the three RGB render products add about 30–40 ms per update (`app.update()` 65 ms without RGB vs about 100–110 ms with three). Needs a render-scheduling change (per-render-product tick rate / multi-tick); verify unchanged frame times, counts and pixels before adopting.
 
 ## Viewer and Fusion Lab delivery status
@@ -98,6 +101,14 @@ Copy this block for the next development session. Use actual evidence and leave 
 - Pending checks, blockers and one next action
 
 ## Session log
+
+- 2026-12-14 — **RGB 硬件建模：Basler ace 2 R a2A2448-23gcBAS（三台）**。分支 `feat/rgb-basler`（自本地 `main` `3dc748c`），仅本地提交；未改动 `fusion/`。
+  - **配置**：`sensors.rgb.sensor`（IMX547 全局快门，2448 × 2048，像素 2.74 µm [ASSUMED, verify datasheet]，6.71 × 5.61 mm，max 23 fps，GigE）；`sensors.rgb.lens`（顶部 3.5 mm）与 `side_mount.lens`（侧面 4 mm），型号待定、像圈 ≥ 9 mm；FOV 由焦距与传感器尺寸推出（顶部 87.6° × 77.4°，侧面 80.0° × 70.1°），渲染相机用传感器宽度作孔径、镜头焦距作焦距。删除 HFOV、16:9、max_resolution 等旧字段。profiles：dataset 2448 × 2048 @ 23 Hz，live 2×2 合并 1224 × 1024 @ 23 Hz（同视场、1/4 像素）。校验：传感器尺寸与 分辨率 × 像素 一致（1 %）、像圈 ≥ 传感器对角线、分辨率与传感器宽高比一致且不超传感器、帧率 ≤ 23（带键路径）。`FrameSchedule` 新增 `step`：只计时间轴能渲染到的节拍槽（23 Hz 在 60 Hz 时间轴上最后一个不完整槽无渲染，记 `frames_not_renderable`，不算丢帧）。
+  - **覆盖（无需改安装位置，待用户确认临时位置）**：顶部 0.669 m 处 1.282 × 1.073 m，需求 1.10 × 0.73 m，余量 +17 % / +47 %。侧面每帧：左侧侧架面 0.227 m 处 0.381 × 0.319 m（z −0.026…0.292，覆盖 0…0.266，上下各余 26 mm），车轮面 0.246 m 处 0.412 × 0.344 m（一个完整车轮 Ø 0.252 m 可在一帧内，轮缘 −0.012…0.240 覆盖）；右侧 0.277 / 0.296 m 余量更大；整侧在过车中扫描覆盖（最小余量：右侧车轮面结束端 12 mm）。无模糊曝光上限见 SENSOR_FUSION「RGB hardware model」；`exposure_s` 仍为 0。
+  - **Isaac（重建后的被跟踪场景，默认入口，7.75 sim s）**：dataset `sim/capture.py` **0.100×**（77.4 s），每台 **154/154**（名义 155，1 个末槽不可渲染，缺 0），Isaac VRAM 峰值 8124 MiB（整卡 10224 / 基线 3400），过车目录 3213 MiB（PNG rgb_top 1093 / rgb_left 762 / rgb_right 905 MiB，每帧约 5–7 MiB），PNG 背压等待 5.5 s；live `sim/live.py` **0.171×**（45.3 s），每台 **154/154**，Isaac 6362 MiB（整卡 7962 / 基线 3552），过车目录 1178 MiB（PNG 291 / 198 / 236 MiB）。dataset 主耗时：`app.update()` 165 ms/更新（3 台 5 MP 渲染 + 回读）与 5 MP PNG 编码背压。回放叠加截图（dataset `pass_0004`，背景 `pass_0002`，sim_t 4.27 s）：三台底图 2448 × 2048，侧面一帧内含完整车轮与侧架，LiDAR 点与融合包围盒对齐；截图在会话 artifacts。
+  - **验证**：`& "$env:ISAAC_SIM_DIR\python.bat" -m unittest discover -s tests` → **181/181 OK**（新增：FOV 来自焦距、23 fps 上限、传感器尺寸/像圈校验、2448 × 2048 内参、顶部覆盖与无模糊曝光、23 Hz/60 Hz 可渲染槽计数、侧面单帧覆盖车轮与侧架全高）。结束后 0 个残留 `kit.exe`、网关已停。
+  - **未验证 / 待定**：像素尺寸待 Basler 数据手册核对；镜头型号与畸变；侧面临时安装位置待用户确认（复核结论无需改动）；dataset 满分辨率 RTF 0.100× 低于 1080p 时的 0.155×（若需提速：相机按 23 Hz 渲染的 render tick 积压项、PNG 压缩等级或 live 合并）。
+  - **下一步**：用户确认侧面安装与 Basler 像素尺寸；审查后决定合入 `main`。
 
 - 2026-12-14 — **M2 审查第 2 轮修复（N1、N2）**。分支 `feat/m2-rgb-v3`，仅本地提交；未改动 `fusion/`。
   - **N1 可移植资产**：上轮重建时源扫描根指向仓库外（另一盘），场景 JSON 与 USD 写入了本机绝对路径。现场景构建器（`sim/scene/context.py`）在场景文件位于仓库内时，源扫描与 lab 资产一律按仓库默认位置（`assets/source/…`、`assets/lab/…`）写相对引用，加载时相对场景文件解析；侧车 `resolved_config` 中资产根与 lab 路径按配置（仓库相对）记录，新增 `asset_references` 列出写入的全部引用。用标准构建器重建 `assets/portal_scene.usd` / `.json`（含新的 `capture.rgb_io` 键）。新增测试：被跟踪的 config/assets 文件不得含盘符、UNC 或常见 POSIX 绝对路径（在 `main` 上无误报，在上一提交上恰好命中 3 处）；构建器在根指向仓库外时仍写逻辑路径。
