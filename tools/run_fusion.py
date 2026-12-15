@@ -3,8 +3,11 @@
   live:    python tools/run_fusion.py --live --background runs/pass_0004      (start before sim/capture.py --live)
   replay:  python tools/run_fusion.py --replay runs/pass_0005 --rate 1.0 --background runs/pass_0004
            --rate: 1.0 = deliver scans at simulation pace (real-time test), 0 = as fast as possible
-           RGB frames of the replayed pass are fed in acquisition order for RGB colouring (--no-rgb disables;
-           --rgb-lossless samples the recorded PNG instead of the display JPEG the gateway uses).
+           RGB frames of the replayed pass are fed in acquisition order for RGB colouring (--no-rgb disables).
+           Replay colour source: fusion.rgb_colour.offline_source (png = recorded lossless PNG reduced to
+           lossless_sample_width_px; jpeg = the display JPEG the gateway uses); --rgb-source overrides it
+           (--rgb-lossless = --rgb-source png). Live always uses the live JPEG.
+  experiments: --set rgb_colour.sampling=bilinear (repeatable fusion-section override, JSON value or bare string)
 Writes <output root>/<pass_id>/fusion_online_<live|replay>/results.json, cart_cloud.npy and, with RGB colouring,
 cart_cloud_rgb.npz (rows, rgb, count, coloured, range_m).
 """
@@ -71,6 +74,12 @@ def iter_scans_and_frames(run: Run, rate: float | None, *, lossless: bool):
                        jpeg=run.frame_jpeg(stream, entry))
 
 
+def resolve_rgb_source(*, live: bool, configured: str, override: str | None) -> str:
+    """Colour source of this run: 'live_jpeg' live; otherwise the command-line override or rgb_colour.offline_source
+    ('png' = recorded lossless frames, 'jpeg' = display JPEG re-encoded like the gateway)."""
+    return 'live_jpeg' if live else (override or configured)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     src = ap.add_mutually_exclusive_group(required=True)
@@ -80,14 +89,19 @@ def main():
     ap.add_argument('--background', help='empty-track pass for static background removal')
     ap.add_argument('--quiet', action='store_true')
     ap.add_argument('--no-rgb', action='store_true', help='do not feed RGB frames (disable RGB colouring)')
-    ap.add_argument('--rgb-lossless', action='store_true', help='replay: sample colour from the PNG, not the display JPEG')
+    ap.add_argument('--rgb-source', choices=('png', 'jpeg'), help='replay: override fusion.rgb_colour.offline_source')
+    ap.add_argument('--rgb-lossless', action='store_true', help='replay: same as --rgb-source png')
+    ap.add_argument('--set', action='append', default=[], metavar='KEY=VALUE',
+                    help='fusion section override, e.g. --set rgb_colour.sampling=bilinear (JSON value or bare string)')
     ap.add_argument('--connect-timeout', type=float, help='live: seconds to wait for sim/capture.py --live')
     ap.add_argument('--output-root', help='override runtime.output_root')
     ap.add_argument('--use-current-lidar-config', action='store_true', help='override recorded LiDAR hardware with the resolved sensors config')
     ap.add_argument('--compute-backend', choices=('numpy', 'gpu'), help='override fusion.compute.backend')
     a = ap.parse_args()
-    if a.live and a.rgb_lossless:
-        ap.error('--rgb-lossless is only supported with --replay (the live channel carries display JPEGs)')
+    if a.live and (a.rgb_lossless or a.rgb_source):
+        ap.error('--rgb-lossless / --rgb-source are only supported with --replay (the live channel carries JPEGs)')
+    if a.rgb_lossless and a.rgb_source == 'jpeg':
+        ap.error('--rgb-lossless contradicts --rgb-source jpeg')
     runtime = {}
     if a.output_root is not None:
         runtime['output_root'] = a.output_root
@@ -100,9 +114,21 @@ def main():
         overrides.setdefault('fusion', {})['rgb_colour'] = {'enabled': False}
     if a.compute_backend:
         overrides.setdefault('fusion', {})['compute'] = {'backend': a.compute_backend}
+    for item in a.set:
+        key, value = item.split('=', 1)
+        node = overrides.setdefault('fusion', {})
+        *parents, leaf = key.split('.')
+        for part in parents:
+            node = node.setdefault(part, {})
+        try:
+            node[leaf] = json.loads(value)
+        except json.JSONDecodeError:
+            node[leaf] = value                                   # bare string, e.g. rgb_colour.sampling=bilinear
     app_cfg = load_config(overrides=overrides or None)
     cfg, resources = app_cfg.as_dict(), app_cfg.resources
     lidar_cfg, fc = cfg['sensors']['lidar'], cfg['fusion']['lidar_online']
+    rgb_source = resolve_rgb_source(live=a.live, configured=cfg['fusion']['rgb_colour']['offline_source'],
+                                    override='png' if a.rgb_lossless else a.rgb_source)
     cart, envelope = cfg['portal']['cart'], cfg['portal']['envelope']
     fusion_config = dict(fusion=cfg['fusion'], portal=dict(cart=dict(width_y=cart['width_y'], height=cart['height']),
                                                          envelope=envelope))
@@ -119,7 +145,7 @@ def main():
         run = Run(resources.run_input(a.replay))
         manifest, mode = run.manifest, f'replay_x{a.rate:g}'
         scans = (run.iter_scans(rate=a.rate or None) if a.no_rgb or not run.rgb_streams
-                 else iter_scans_and_frames(run, a.rate or None, lossless=a.rgb_lossless))
+                 else iter_scans_and_frames(run, a.rate or None, lossless=rgb_source == 'png'))
     log = logging.LoggerAdapter(logger, {'run_id': manifest['pass_id']})
     if a.live:
         log.info('Connected to %s:%s', live.host, live.port)
@@ -169,7 +195,7 @@ def main():
                                      colour_ms_p95=round(float(np.percentile(cs, 95)) * 1e3, 2) if len(cs) else None,
                                      colour_ms_max=round(float(cs.max()) * 1e3, 2) if len(cs) else None,
                                      final_flush=dict(scans=flushed, ms=round(flush_s * 1e3, 2)),
-                                     source='png' if a.rgb_lossless else ('live_jpeg' if a.live else 'display_jpeg'))
+                                     source=rgb_source if rgb_source != 'jpeg' else 'display_jpeg')
     out = resources.result_dir(manifest['pass_id'], f'fusion_online_{mode}')
     out.mkdir(parents=True, exist_ok=True)
     resources.writable(out / 'results.json').write_text(
