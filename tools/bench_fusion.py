@@ -1,0 +1,154 @@
+"""Per-stage timing of online fusion on a recorded pass (no Isaac Sim; read-only on the recording).
+
+  python tools/bench_fusion.py --replay pass_0005 --background pass_0004 [--no-rgb] [--json out.json]
+
+Replays scans and RGB frames in acquisition order as fast as possible (like tools/run_fusion.py --rate 0) and times
+each pipeline stage of docs/SENSOR_FUSION.md "Implemented fusion algorithms" by wrapping the component methods of one
+OnlineLidarFusion instance (fusion code itself is not modified):
+  1 preprocess   ScanPreprocessor.process minus the background lookup (device profile, transform, corridor)
+  3 background   Background.contains
+  4 motion       MotionEstimator.estimate
+  5 accumulate   CartAccumulator.add
+  6 extent       cart_cloud() + cloud_dimensions() on demand (what the gateway does every cloud_every_scans); measured
+                 after every scan here, outside process(), on a copy so the fusion state is unchanged
+  7 align        OnlineLidarFusion._update_window_displacement (LiDAR window; RGB nearest-frame is inside stage 8)
+  8 colour       RgbColouriser.colour_scan
+  total          OnlineLidarFusion.process (stage 2 has no separate step online)
+Also reports per-scan-period totals (both LiDARs) against lidar_online.latency_budget_s, and add_frame() time.
+Numbers are machine-specific measurements (record the host); never copy them into config.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import platform
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from portal_core import Run  # noqa: E402
+from portal_core.config import load_config  # noqa: E402
+from fusion.accumulation import cloud_dimensions  # noqa: E402
+from fusion.background import Background  # noqa: E402
+from fusion.online import OnlineLidarFusion  # noqa: E402
+
+STAGES = ('1_preprocess', '3_background', '4_motion', '5_accumulate', '6_extent', '7_align', '8_colour', 'total')
+
+
+def _timed(obj, name: str, sink: dict, key: str):
+    fn = getattr(obj, name)
+
+    def wrapper(*args, **kwargs):
+        t0 = time.perf_counter()
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            sink[key] = sink.get(key, 0.0) + time.perf_counter() - t0
+    setattr(obj, name, wrapper)
+
+
+def stats_ms(values) -> dict:
+    a = np.asarray(values, float) * 1e3
+    if not a.size:
+        return dict(n=0)
+    return dict(n=int(a.size), p50=round(float(np.median(a)), 3), p95=round(float(np.percentile(a, 95)), 3),
+                max=round(float(a.max()), 3), mean=round(float(a.mean()), 3))
+
+
+def bench(app_cfg, replay: str, background: str | None, *, rgb: bool) -> dict:
+    cfg, resources = app_cfg.as_dict(), app_cfg.resources
+    lidar_cfg, fc = cfg['sensors']['lidar'], cfg['fusion']['lidar_online']
+    cart, envelope = cfg['portal']['cart'], cfg['portal']['envelope']
+    portal = dict(cart=dict(width_y=cart['width_y'], height=cart['height']), envelope=envelope)
+    fusion_cfg = dict(cfg['fusion'])
+    if not rgb:
+        fusion_cfg['rgb_colour'] = dict(fusion_cfg['rgb_colour'], enabled=False)
+    bg = (Background.from_empty_run(Run(resources.run_input(background)), lidar_cfg, fc['background_voxel_m'],
+                                    fc['background_dilate_voxels'], resources=resources) if background else None)
+    run = Run(resources.run_input(replay))
+    fusion = OnlineLidarFusion(run.manifest, lidar_cfg, fusion_cfg, portal, bg)
+    cur: dict[str, float] = {}
+    _timed(fusion._preprocessor, 'process', cur, 'pre_total')
+    if bg is not None:
+        _timed(bg, 'contains', cur, '3_background')
+    _timed(fusion._motion, 'estimate', cur, '4_motion')
+    _timed(fusion._accumulator, 'add', cur, '5_accumulate')
+    _timed(fusion, '_update_window_displacement', cur, '7_align')
+    if fusion._colour is not None:
+        _timed(fusion._colour, 'colour_scan', cur, '8_colour')
+    items = sorted([(e['t_end'], 1, s, e) for s in run.lidar_streams for e in run.scans(s)]
+                   + ([(e['sim_t'], 0, s, e) for s in run.rgb_streams for e in run.frames(s)] if rgb else []),
+                   key=lambda i: i[:3])
+    per = {k: [] for k in STAGES}
+    frame_s, periods = [], {}
+    pct = tuple(fc['extent_percentiles'])
+    for _, is_scan, stream, entry in items:
+        if not is_scan:
+            jpeg = run.frame_jpeg(stream, entry)
+            f0 = time.perf_counter()
+            fusion.add_frame(stream, dict(entry, camera=run.manifest['calibration'][stream]), jpeg=jpeg)
+            frame_s.append(time.perf_counter() - f0)
+            continue
+        points = run.load_scan(stream, entry)
+        now = time.time()
+        cur.clear()
+        t0 = time.perf_counter()
+        r = fusion.process(dict(stream=stream, entry=entry, points=points, received_wall=now, published_wall=now))
+        total = time.perf_counter() - t0
+        e0 = time.perf_counter()
+        cloud_dimensions(fusion.cart_cloud(), pct)
+        extent = time.perf_counter() - e0
+        row = {'1_preprocess': cur.get('pre_total', 0.0) - cur.get('3_background', 0.0),
+               '3_background': cur.get('3_background', 0.0), '4_motion': cur.get('4_motion', 0.0),
+               '5_accumulate': cur.get('5_accumulate', 0.0), '6_extent': extent, '7_align': cur.get('7_align', 0.0),
+               '8_colour': cur.get('8_colour', 0.0), 'total': total}
+        for k in STAGES:
+            per[k].append(row[k])
+        periods[round(r['t_start'], 3)] = periods.get(round(r['t_start'], 3), 0.0) + total
+    fusion.close()
+    budget = fc['latency_budget_s']
+    pp = np.asarray(list(periods.values()))
+    return dict(pass_id=run.manifest['pass_id'], replay=str(replay), background=background, rgb=bool(rgb),
+                scans=len(per['total']), frames=len(frame_s), accumulated=len(fusion.acc_keys),
+                v_est_final=fusion.v_est, rgb_cameras=fusion.rgb_cameras,
+                stages_ms={k: stats_ms(v) for k, v in per.items()}, add_frame_ms=stats_ms(frame_s),
+                per_period_ms=stats_ms(pp), budget_ms=budget * 1e3, periods_over_budget=int((pp > budget).sum()),
+                host=dict(machine=platform.machine(), processor=platform.processor(), python=platform.python_version(),
+                          numpy=np.__version__),
+                compute=cfg['fusion'].get('compute'))
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('--replay', required=True)
+    ap.add_argument('--background')
+    ap.add_argument('--no-rgb', action='store_true')
+    ap.add_argument('--output-root', help='override runtime.output_root (background cache)')
+    ap.add_argument('--set', action='append', default=[], metavar='KEY=VALUE',
+                    help='fusion section override, e.g. --set compute.backend="warp" (JSON value)')
+    ap.add_argument('--json', help='write the result to this file')
+    a = ap.parse_args()
+    overrides = {}
+    if a.output_root:
+        overrides['runtime'] = {'output_root': a.output_root}
+    for item in a.set:
+        key, value = item.split('=', 1)
+        node = overrides.setdefault('fusion', {})
+        *parents, leaf = key.split('.')
+        for part in parents:
+            node = node.setdefault(part, {})
+        node[leaf] = json.loads(value)
+    app_cfg = load_config(overrides=overrides or None)
+    res = bench(app_cfg, a.replay, a.background, rgb=not a.no_rgb)
+    text = json.dumps(res, indent=1)
+    if a.json:
+        Path(a.json).write_text(text, encoding='utf-8')
+    print(text)
+
+
+if __name__ == '__main__':
+    main()

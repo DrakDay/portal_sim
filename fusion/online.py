@@ -51,7 +51,7 @@ class OnlineLidarFusion:
         return self._motion.v_est
 
     @property
-    def acc_keys(self) -> set[int]:
+    def acc_keys(self) -> np.ndarray:
         return self._accumulator.keys
 
     def _update_window_displacement(self, stream: str, t_end: float, track: tuple[float, float] | None,

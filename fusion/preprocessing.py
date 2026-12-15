@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from portal_core import LidarProfile, select_points, sensor_to_portal
+from portal_core import LidarProfile, select_mask
 
 from .background import Background
 
@@ -24,8 +24,12 @@ class ScanPreprocessor:
 
     def process(self, stream: str, points: np.ndarray) -> tuple[np.ndarray, np.ndarray, int]:
         """Return foreground XYZ, aligned acquisition times, and the device-filtered point count."""
-        selected = select_points(points, self.profiles[stream])
-        xyz = sensor_to_portal(selected, self.transforms[stream])
+        # Same result as sensor_to_portal(select_points(...)) without copying every field of the structured scan.
+        mask = select_mask(points, self.profiles[stream])
+        T = self.transforms[stream]
+        p = np.column_stack([points['x'][mask], points['y'][mask], points['z'][mask]]).astype(float)
+        xyz = p @ T[:3, :3].T + T[:3, 3]
+        times = points['t'][mask]
         z0, z1 = self.z_range
         keep = (np.abs(xyz[:, 1]) <= self.half_y) & (xyz[:, 2] >= z0) & (xyz[:, 2] <= z1)
         keep &= (xyz[:, 0] >= self.x_edges[0]) & (xyz[:, 0] <= self.x_edges[-1])
@@ -37,4 +41,4 @@ class ScanPreprocessor:
             keep[idx[bg_mask]] = False
         else:
             self.last_removed_bg = np.zeros((0, 3), dtype=np.float64)
-        return xyz[keep], selected['t'][keep], len(selected)
+        return xyz[keep], times[keep], int(mask.sum())

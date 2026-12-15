@@ -3,7 +3,59 @@ from __future__ import annotations
 
 import numpy as np
 
-from .background import voxel_keys
+from .background import _OFF, _S
+
+
+def registration_scores(fg: np.ndarray, s: np.ndarray, deltas: np.ndarray, voxel_m: float,
+                        model_keys: np.ndarray) -> np.ndarray:
+    """Number of foreground points that fall into model voxels for every X correction in deltas, (D,) int64.
+
+    Point p maps to the cart-frame voxel of (x - s - delta, y, z). All candidates are evaluated in one array pass; the
+    float arithmetic per element is the same as voxel_keys() on the shifted copy (x - s first, then - delta), so the
+    scores equal the former per-delta loop exactly.
+    """
+    if not len(model_keys) or not len(fg):
+        return np.zeros(len(deltas), np.int64)
+    bx = fg[:, 0] - s
+    px = bx[None, :] - deltas[:, None]                                    # (D, N)
+    ix = np.floor(px / voxel_m).astype(np.int64) + _OFF
+    iyz = np.floor(fg[:, 1:] / voxel_m).astype(np.int64) + _OFF
+    grid, lo = _occupancy_grid(model_keys)
+    if grid is None:                                                      # model too spread out for a dense grid
+        keys = (ix * _S + iyz[:, 0]) * _S + iyz[:, 1]
+        pos = np.searchsorted(model_keys, keys)
+        pos[pos == len(model_keys)] = 0
+        return (model_keys[pos] == keys).sum(axis=1)
+    ny, nz = grid.shape[1:]
+    jy, jz = iyz[:, 0] - lo[1], iyz[:, 1] - lo[2]
+    keep_yz = (jy >= 0) & (jy < ny) & (jz >= 0) & (jz < nz)
+    if not keep_yz.any():
+        return np.zeros(len(deltas), np.int64)
+    jx = ix[:, keep_yz] - lo[0]
+    yz = jy[keep_yz] * nz + jz[keep_yz]
+    inside = (jx >= 0) & (jx < grid.shape[0])
+    flat = grid.reshape(-1)
+    hits = np.zeros(jx.shape, bool)
+    hits[inside] = flat[(jx * (ny * nz) + yz[None, :])[inside]]
+    return hits.sum(axis=1)
+
+
+# Upper bound on the dense occupancy grid used by registration (cells, 1 byte each). The cart model spans about
+# 1 m x 1 m x 0.3 m (~3e5 cells at 1 cm); beyond this bound the exact sorted-key lookup is used instead.
+_MAX_GRID_CELLS = 1 << 26
+
+
+def _occupancy_grid(model_keys: np.ndarray) -> tuple[np.ndarray | None, np.ndarray]:
+    """Dense boolean grid over the voxel-index bounding box of the model (exact membership), or None if too large."""
+    idx = np.stack([model_keys // (_S * _S), (model_keys // _S) % _S, model_keys % _S], axis=1)
+    lo, hi = idx.min(axis=0), idx.max(axis=0)
+    shape = hi - lo + 1
+    if int(np.prod(shape)) > _MAX_GRID_CELLS:
+        return None, lo
+    grid = np.zeros(tuple(int(v) for v in shape), bool)
+    j = idx - lo
+    grid[j[:, 0], j[:, 1], j[:, 2]] = True
+    return grid, lo
 
 
 class MotionEstimator:
@@ -29,12 +81,40 @@ class MotionEstimator:
         h, _, _ = np.histogram2d(xz[:, 0], xz[:, 1], [self.x_edges, self.z_edges])
         return (h > 0).astype(np.float32)
 
+    @staticmethod
+    def _correlation(a: np.ndarray, b: np.ndarray, max_lag: int) -> np.ndarray:
+        """Mean-removed cross-correlation of b against a along X (axis 0) for lags -max_lag..max_lag, all lags at once.
+
+        cc[l] = sum over the overlap of (a[i] - mean a)(b[i + l] - mean b), expanded into overlap sums
+        S_ab - mean_b S_a - mean_a S_b + N mean_a mean_b. Binary occupancy profiles make S_ab, S_a, S_b and N exact
+        integers, so the only rounding is the final float64 combination (the former per-lag float32 loop rounded in
+        every product; results agree to float32 precision, see tests/test_fusion_vectorised.py).
+        """
+        A = np.asarray(a, np.float64)
+        B = np.asarray(b, np.float64)
+        n, nz = A.shape[0], int(np.prod(A.shape[1:], dtype=np.int64))
+        A, B = A.reshape(n, nz), B.reshape(n, nz)
+        ma, mb = A.mean(), B.mean()
+        lags = np.arange(-max_lag, max_lag + 1)
+        L = max_lag
+        Bp = np.zeros((n + 2 * L, nz))
+        Bp[L:L + n] = B
+        windows = np.lib.stride_tricks.sliding_window_view(Bp, n, axis=0)   # (2L+1, nz, n): window k = B[i + k - L]
+        s_ab = np.einsum('iz,kzi->k', A, windows)
+        ra = np.concatenate([[0.0], np.cumsum(A.sum(axis=1))])
+        rb = np.concatenate([[0.0], np.cumsum(B.sum(axis=1))])
+        lo_a, hi_a = np.maximum(0, -lags), n - np.maximum(0, lags)
+        lo_b, hi_b = np.maximum(0, lags), n - np.maximum(0, -lags)
+        valid = hi_a > lo_a
+        s_a = np.where(valid, ra[np.clip(hi_a, 0, n)] - ra[np.clip(lo_a, 0, n)], 0.0)
+        s_b = np.where(valid, rb[np.clip(hi_b, 0, n)] - rb[np.clip(lo_b, 0, n)], 0.0)
+        count = np.where(valid, (hi_a - lo_a) * nz, 0).astype(np.float64)
+        return s_ab - mb * s_a - ma * s_b + count * ma * mb
+
     def _shift(self, a: np.ndarray, b: np.ndarray, max_lag: int) -> float | None:
         """Lag along X (bins) maximising correlation of b against a; parabolic sub-bin refinement."""
-        a, b = a - a.mean(), b - b.mean()
         lags = np.arange(-max_lag, max_lag + 1)
-        n = len(a)
-        cc = np.array([np.sum(a[max(0, -l):n - max(0, l)] * b[max(0, l):n - max(0, -l)]) for l in lags])
+        cc = self._correlation(a, b, max_lag)
         k = int(np.argmax(cc))
         if cc[k] <= 0:
             return None
@@ -47,17 +127,7 @@ class MotionEstimator:
         """Correction to the predicted displacement maximising model-voxel hits (sub-step parabolic refinement)."""
         step, w, v = self.c['register_step_m'], self.c['register_search_m'], self.c['accumulate_voxel_m']
         deltas = np.arange(-w, w + step / 2, step)
-        base = fg.copy()
-        base[:, 0] -= s
-        scores = []
-        for d in deltas:
-            p = base.copy()
-            p[:, 0] -= d
-            k = voxel_keys(p, v)
-            pos = np.searchsorted(model_keys, k)
-            pos[pos == len(model_keys)] = 0
-            scores.append(int((model_keys[pos] == k).sum()))
-        scores = np.asarray(scores, float)
+        scores = registration_scores(fg, s, deltas, v, model_keys).astype(float)
         i = int(np.argmax(scores))
         if scores[i] < self.c['register_min_hits']:
             return None
