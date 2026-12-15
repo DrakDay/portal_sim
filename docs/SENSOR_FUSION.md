@@ -220,6 +220,19 @@ Notes on the table:
 - **Cart-frame origin.** The track starts at displacement 0 at the first foreground time after `v_est` exists. Cart-frame X is therefore relative to the cart's portal-frame position at that moment, not to a body landmark such as an axle.
 - **Tests.** `tests/test_fusion_components.py` covers stages 1, 4 and 5: alignment of times after profile/corridor/background, same-stream bootstrap, per-stream rotation rate, unregistered scans, stall and register-delta freeze, abrupt stop and corridor exit, and once-per-scan voxel counting. `tests/test_rgb_colour.py` covers stage 8 and frame selection in stage 7. `tests/test_m1_lidar.py` covers the evaluation report.
 
+**Compute backend per stage.** Checked against the imports of `fusion/`, `portal_core/lidar.py` and `portal_core/camera.py`: no cupy, warp, torch or CUDA. There is no backend switch yet. The target Jetson Orin/Thor constraints are in PROJECT_SPEC "目标部署计算平台".
+
+1. Preprocessing and transform: CPU, NumPy (vectorised masks and matrix product).
+2. Dual-LiDAR merge: CPU, NumPy (no separate step online; `merge_scans` concatenates on the CPU).
+3. Background removal: CPU, NumPy (`np.searchsorted` on sorted int64 voxel keys). The empty-pass build is also on the CPU and is cached.
+4. Motion estimation: CPU, NumPy. The cross-correlation is a Python loop over lags, and registration is a Python loop over the δ candidates, each doing a vectorised voxel-key search.
+5. Cart-frame accumulation: CPU. NumPy key packing, plus a per-new-voxel Python loop over a dict in `CartAccumulator.add`.
+6. Robust extent and bbox: CPU, NumPy (`np.percentile`).
+7. Time alignment: CPU, pure Python and NumPy (linear scan of the frame deque, per-window mean).
+8. RGB colouring: CPU, NumPy (projection, z-buffer `np.minimum.at` and min-filter, selection, running mean). JPEG decode runs on the CPU with PIL in a `ThreadPoolExecutor` (`decode_threads` 2).
+
+GPU in this repository is used only on the simulation side (for example the `warp` LiDAR re-cast in `sim/lidar_raycast.py`), not in fusion.
+
 **Not implemented yet.** The following is checked against the code: none of these exist in `fusion/`, `portal_core/` or `evaluation/`.
 
 | Capability | Status in code |
@@ -234,6 +247,7 @@ Notes on the table:
 | Online background update or adaptive background | Not implemented. The background is static per empty pass (cached) |
 | Surface normals, view-angle camera choice, colour interpolation or inpainting | Not implemented, by design. Uncoloured voxels stay flagged |
 | Use of RGB for motion or geometry | Not implemented. RGB only colours LiDAR voxels |
+| Config-selectable compute backend (CPU NumPy vs GPU) for Jetson Orin/Thor | Not implemented. All fusion stages are CPU NumPy only (see the compute backend list above) |
 
 Unverified: this audit did not re-measure accuracy or latency. The figures above come from FUSION_STATE entries, not from this audit.
 
