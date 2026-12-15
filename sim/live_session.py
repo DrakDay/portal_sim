@@ -152,6 +152,10 @@ class LiveSession:
             from sim.rgb_capture import RgbCapture
             cap.rgb_capture = RgbCapture(stage, self.cfg, cap.paths, self.plan, matrix_col, profile_name='live')
             cap.rgb_capture.metadata(self.devices, self.calibration)
+        if cap.thermal_wanted():
+            from sim.thermal_capture import ThermalCapture
+            cap.thermal_capture = ThermalCapture(stage, self.cfg, cap.paths, self.plan, matrix_col)
+            cap.thermal_capture.metadata(self.devices, self.calibration)
         self.raycast = cap._raycast_context(stage, self.sensors, self.calibration)
         self.bodies = cap._body_context(stage, self.sensors, self.calibration)
         # Presentation camera: separate render product, never part of the nine instruments.
@@ -269,6 +273,9 @@ class LiveSession:
         if cap.rgb_capture is not None:
             cap.rgb_capture.start(writer, origin_s=origin * 1e-9, generation=self.generation, epoch=self.epoch,
                                   publisher=self.publisher)
+        if cap.thermal_capture is not None:
+            cap.thermal_capture.start(writer, origin_s=origin * 1e-9, generation=self.generation, epoch=self.epoch,
+                                      publisher=self.publisher, defects=cap.cap['pass']['defects'])
         self._set_pose(self.plan.cart_x(self._sim_t() + self.plan.dt))
         self._publish_meta()
         cap.capturing = True
@@ -307,11 +314,12 @@ class LiveSession:
         except Exception as exc:  # noqa: BLE001 - the simulator loop and the control channel must survive
             error = f'{type(exc).__name__}: {exc}'
             _log().exception('[live] %s: writing the pass failed', self.pass_id)
-            if self.cap.rgb_capture is not None:
-                try:
-                    self.cap.rgb_capture.stop()
-                except Exception:  # noqa: BLE001
-                    _log().exception('[live] %s: RGB stop after a failed pass', self.pass_id)
+            for name, capture in (('RGB', self.cap.rgb_capture), ('thermal', self.cap.thermal_capture)):
+                if capture is not None:
+                    try:
+                        capture.stop()
+                    except Exception:  # noqa: BLE001
+                        _log().exception('[live] %s: %s stop after a failed pass', self.pass_id, name)
             marker = self.pass_['writer'].mark_incomplete(error, epoch=self.epoch, end_reason=end_reason)
             return marker, error
 
@@ -326,9 +334,13 @@ class LiveSession:
             cap.scan_worker.drain()                # every queued scan processed (and published) before writing
         if cap.rgb_capture is not None:
             cap.rgb_capture.stop()                 # drain PNG and flush live JPEG before the index is written
+        if cap.thermal_capture is not None:
+            cap.thermal_capture.stop()
         streams, diagnostics = cap._write_scans(writer, self.sensors, self.devices)
         if cap.rgb_capture is not None:
             rgb_errors = cap.rgb_capture.finish(streams, diagnostics)
+        if cap.thermal_capture is not None:
+            rgb_errors += cap.thermal_capture.finish(streams, diagnostics)
         traj = np.asarray(p['traj']) if p['traj'] else np.zeros((1, 2))
         writer.write_cart_trajectory('t,cart_x\n' + '\n'.join(f'{t:.6f},{x:.6f}' for t, x in traj) + '\n')
         wall = max(p['wall_active'], 1e-9)
@@ -355,7 +367,7 @@ class LiveSession:
         print(f'[live] epoch {self.epoch}: {self.pass_id} {end_reason}; wrote {display_path(path, self.root)}; scans kept {kept}; '
               f'sim {traj[-1, 0]:.2f} s in {wall:.1f} s active wall', flush=True)
         if rgb_errors:
-            return path, f'{len(rgb_errors)} RGB error(s), pass written with completed=false; first: {rgb_errors[0]}'
+            return path, f'{len(rgb_errors)} image error(s), pass written with completed=false; first: {rgb_errors[0]}'
         return path, None
 
     # ---- commands ------------------------------------------------------------------------------------------------
@@ -465,6 +477,8 @@ class LiveSession:
             self.cap.scan_worker.close()
         if self.cap.rgb_capture is not None:
             self.cap.rgb_capture.close()
+        if self.cap.thermal_capture is not None:
+            self.cap.thermal_capture.close()
         self.encoder.close()
         self.control.close()
         self.publisher.close()

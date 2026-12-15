@@ -102,6 +102,15 @@ Copy this block for the next development session. Use actual evidence and leave 
 
 ## Session log
 
+- 2026-12-14 — **M3 热像 T2：采集集成（Isaac 验证）**。分支 `feat/m3-thermal`，仅本地提交；未改 `fusion/`、`viewer/`、`gateway/`。
+  - **RTX 多 tick 验证（D7）通过**：`RtxCamera(tick_rate=30)` + `CameraSensor(instance_id_segmentation)` + writer，两台热像每第 2 次更新交付、帧时刻在 1/30 s 网格上，与逐更新渲染的保留帧逐像素相同（同一遍对比 mask 与拟合完全一致）；分割为 uint32 480 × 640 + `idToLabels`（ID → prim 路径）。采用 `rtx_multitick`。
+  - **实现**：`sim/thermal_capture.py`（镜头 schema、writer 交付、`DeliveryGate` 2-D、每台相机单线程合成〔保序〕、PNG16 观测 + truth 掩码/实例表/事件、live 预览 iron JPEG + 辐射网格 15 Hz）；`capture.thermal_enabled`、`capture.thermal_io`；writer `write_thermal_frame/mask/instances/events`；`Run.thermal_streams`、`load_thermal_c`；`portal_core.thermal.colourise`（与查看器 IRON_STOPS 相同）。独立采集与 live 均接入（停止在 live 通道关闭前，失败标记 incomplete）。
+  - **镜头渲染校正**：RTX 按 schema fx 渲染的有效焦距短约 5 %（静态拟合 fx 330–332 px vs 341.5）；新增 `sensors.thermal.render_fx_scale` 1.0544（实测），校正后静态 bearing 质心 vs 投影 1.35 / 4.25 px rms（右 / 左），运动遍 1.7 / 2.1 px rms。记录的内参不缩放。
+  - **时间偏移（跨传感器问题，待排查）**：运动遍中渲染出的小车位姿比帧 reference time 晚约 42 ms（拟合 dx ≈ −10.5 mm @ 0.25 m/s，两台一致；静态 dx ≈ 0；与 multi-tick 无关）。同一 writer/reference-time 机制也用于 RGB（RTX LiDAR 共用位姿路径），可能影响 M1/M2 数据的时间对齐，需单独排查。
+  - **实测（RTX 5080，被跟踪场景）**：故障遍（hot_bearing 1 left +40 °C）帧 200/201（multi-tick 一次 tick 抖动，如实记缺失；every_update 201/201）；左轴承 70.5 °C（表观 70.59）、健康右轴承 33.6 °C、背景约 20 °C。LiDAR + 热像（无 RGB）RTF 0.457（multi-tick）/ 0.421（逐更新），较无热像约 +9 / +12 ms/更新；完整 dataset 遍 RTF ≈ 0.105（与无热像 0.106 相当）。合成约 35 ms/帧（工作线程）。每台相机每遍热像 51 MB + truth 掩码 5.7 MB。整卡显存峰值 7.0 GB（LiDAR + 热像）/ 10.3 GB（完整）。
+  - **验证**：全套 312 测试通过（新增 2-D DeliveryGate、iron 调色板、热像写读与 truth 隔离）。结束后无本会话 `kit.exe`。
+  - **下一步**：T3 live 端到端需与 T5（`c841d53`）网关/查看器合并后验证；时间偏移排查待定。
+
 - 2026-12-14 — **M3 热像 T0：决定、配置与接口契约**。分支 `feat/m3-thermal`（自本地 `main` `a294fa1`），仅本地提交；未运行 Isaac，未改 `fusion/`、`viewer/`、`gateway/`。
   - **用户决定 D1–D9**（记录于 PROJECT_SPEC 热像一节）：A70 95°，规格视场 95° × 74° 用畸变系数实现；temperatures.yaml 全部为占位值待确认（D2）；16 位 PNG 0.01 K；采集时合成、掩码存 truth；不建模测辐射热计时间常数；live 15 Hz iron 固定范围；RTX 多 tick 30 Hz 先验证、失败回退；热点可用标称部件位置关联；hot_bearing / hot_wheel 每批 10 遍。
   - **配置**：新 `config/temperatures.yaml` + `TemperaturesConfig`；`sensors.thermal` 新增 `distortion`（k1 −0.118725，推出 fx 341.515 px、VFOV 74.000°，加载器校验 ±0.5° 与角点单调）、`recording`、`preview`、`synthesis`、`render_mode`；`capture.pass.defects`（manifest `plan.defects` 改为记录配置值）；`fusion.yaml thermal:`（映射、热点阈值占位、8 个标称部件位置）。

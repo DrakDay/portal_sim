@@ -19,6 +19,13 @@ TRUTH_DIR = 'truth'
 MANIFEST_FILE = 'manifest.json'
 HIT_PRIMS_FILE = 'lidar_hit_prims.json'                 # {index: hit label}
 CART_TRAJECTORY_FILE = 'cart_trajectory.csv'
+THERMAL_EVENTS_FILE = 'thermal_events.json'           # applied defects and per-prim true / apparent temperatures
+THERMAL_INSTANCES_FILE = 'instances.json'              # truth/<thermal stream>/: mask index -> prim path
+
+
+def thermal_mask_name(sim_t: float) -> str:
+    """truth/<thermal stream>/<sim_t>.png: 16-bit instance index per pixel (0 = no prim), same name as the frame."""
+    return f'{float(sim_t):020.9f}.png'
 # Hit labels: a prim path, a prim path + RAYCAST_SUFFIX (3DGS return re-cast against meshes), or a label starting with
 # UNMAPPED_MARKER for returns RTX could not map to a prim (3DGS particles).
 UNMAPPED_MARKER = '<'

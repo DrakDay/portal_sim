@@ -245,8 +245,11 @@ class DeliveryGate:
     REASONS = ('no_reference_time', 'repeated_reference_time', 'outside_window', 'same_slot', 'empty_buffer',
                'shape_mismatch')
 
-    def __init__(self, schedule: FrameSchedule, shape: tuple[int, int], max_bad: int):
+    def __init__(self, schedule: FrameSchedule, shape: tuple[int, int], max_bad: int, *, dtype=np.uint8,
+                 channels: tuple[int, ...] | None = (3, 4)):
+        """channels: allowed last-axis sizes of an (H, W, C) buffer; None = 2-D (H, W) buffer (e.g. segmentation)."""
         self.schedule, self.shape, self.max_bad = schedule, tuple(shape), max_bad
+        self.dtype, self.channels = np.dtype(dtype), channels
         self.counters = dict(delivered=0, kept=0, **{r: 0 for r in self.REASONS})
         self.last_ref = None
         self.bad_run = 0
@@ -276,12 +279,13 @@ class DeliveryGate:
         data = None if data is None else np.asarray(data)
         if data is None or data.size == 0:
             return self._skip('empty_buffer')
-        if data.ndim != 3 or data.shape[:2] != self.shape or data.dtype != np.uint8 or data.shape[2] not in (3, 4):
+        if (data.shape[:2] != self.shape or data.dtype != self.dtype
+                or (data.ndim != 2 if self.channels is None else (data.ndim != 3 or data.shape[2] not in self.channels))):
             self.bad_run += 1
             self._skip('shape_mismatch', f'{data.dtype} {data.shape} != {self.shape}')
             if self.bad_run >= self.max_bad:
-                raise RuntimeError(f'{self.bad_run} consecutive RGB buffers {data.dtype} {data.shape}, expected uint8 '
-                                   f'{self.shape} x 3/4 channels (render product resolution mismatch)')
+                raise RuntimeError(f'{self.bad_run} consecutive buffers {data.dtype} {data.shape}, expected {self.dtype} '
+                                   f'{self.shape} x {self.channels} channels (render product resolution mismatch)')
             return None
         self.bad_run = 0
         s.commit(seq)

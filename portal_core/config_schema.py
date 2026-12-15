@@ -315,6 +315,7 @@ class Thermal(SideSensor):
     preview: ThermalPreview
     synthesis: ThermalSynthesis
     render_mode: Literal['rtx_multitick', 'every_update']   # decision D7: multi-tick at fps, fallback every update
+    render_fx_scale: Positive                               # RTX lens-schema focal factor so renders match the calibration
     bracket_offset_xyz: Vec3 = (0, 0, 0)  # direct mount
 
 
@@ -435,12 +436,22 @@ class RgbIo:
 
 
 @dataclass(frozen=True)
+class ThermalIo:
+    """M3 thermal synthesis off the loop: one worker per camera (frame order); bounded, the loop waits, never drops."""
+
+    max_pending_frames: PositiveInt
+    max_consecutive_bad_frames: PositiveInt
+
+
+@dataclass(frozen=True)
 class CaptureConfig:
     pass_: PassPlan
     timeline: Timeline
     lidar: LidarCapture
     rgb_io: RgbIo
+    thermal_io: ThermalIo
     rgb_enabled: bool = True
+    thermal_enabled: bool = True
 
 
 @dataclass(frozen=True)

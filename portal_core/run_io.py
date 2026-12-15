@@ -44,9 +44,13 @@ class Run:
     def rgb_streams(self) -> list[str]:
         return sorted(k for k, v in self.manifest.get('streams', {}).items() if v.get('kind') == 'rgb')
 
+    @property
+    def thermal_streams(self) -> list[str]:
+        return sorted(k for k, v in self.manifest.get('streams', {}).items() if v.get('kind') == 'thermal')
+
     def _rgb_path(self, stream: str, name: str) -> Path:
-        if stream not in self.rgb_streams:
-            raise ValueError(f'{stream}: not a recorded RGB observation stream')
+        if stream not in self.rgb_streams and stream not in self.thermal_streams:
+            raise ValueError(f'{stream}: not a recorded RGB or thermal observation stream')
         directory = self.manifest['streams'][stream]['directory']
         if any(Path(v).name != v or v in ('.', '..') for v in (directory, name)):
             raise ValueError('RGB observation paths must be single relative components')
@@ -59,6 +63,19 @@ class Run:
         from PIL import Image
         with Image.open(self._rgb_path(stream, entry['file'])) as image:
             return np.asarray(image.convert('RGB')).copy()
+
+    def load_thermal_c(self, stream: str, entry: dict) -> np.ndarray:
+        """Recorded thermal frame in deg C (float64; raw 0 = no data -> NaN), M3 contract (png16_kelvin)."""
+        from .thermal import ENCODING, decode_png16, raw_to_celsius
+        if stream not in self.thermal_streams:
+            raise ValueError(f'{stream}: not a recorded thermal observation stream')
+        info = self.manifest['streams'][stream]
+        if info.get('encoding') != ENCODING:
+            raise ValueError(f'{stream}: unsupported thermal encoding {info.get("encoding")!r}')
+        raw = decode_png16(self._rgb_path(stream, entry['file']).read_bytes())
+        t = raw_to_celsius(raw, float(info['kelvin_per_lsb']))
+        t[raw == 0] = np.nan
+        return t
 
     def frame_jpeg(self, stream: str, entry: dict) -> bytes:
         """Display encoding only, using the recorded profile, never current sensor configuration."""

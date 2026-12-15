@@ -24,7 +24,7 @@ from portal_core import LIDAR_DTYPE, LivePublisher, RunWriter
 from portal_core.config import Config, display_path
 from portal_core.truth import UNMAPPED_HIT
 from sim import runtime as sim_runtime
-from sim.capture_plan import PassPlan, drive_pass, rgb_acquisition_enabled
+from sim.capture_plan import PassPlan, drive_pass, rgb_acquisition_enabled, thermal_acquisition_enabled
 from sim.lidar_returns import (BodyContext, RaycastContext, ReturnProcessor, body_occluder_ids, object_id_words, StableIdTable,
                                rtx_hidden_body_ids)
 from sim.lidar_settings import rtx_range_attributes
@@ -106,6 +106,7 @@ class CaptureSession:
         self.publisher: LivePublisher | None = None
         self.generation = uuid.uuid4().hex[:12]
         self.rgb_capture = None
+        self.thermal_capture = None
         from sim.lidar_returns import ScanWorker
         self.scan_worker = ScanWorker(self.cap['lidar']['processing_queue']) if self.cap['lidar']['processing_queue'] else None
         self.reset_step_time()
@@ -245,6 +246,8 @@ class CaptureSession:
         print(f"[capture] subscriber connected: {publisher.wait_for_subscriber(lv.wait_subscriber_s)}", flush=True)
         if self.rgb_capture is not None:
             self.rgb_capture.set_publisher(publisher)
+        if self.thermal_capture is not None:
+            self.thermal_capture.publisher = publisher
 
     # ---- the pass --------------------------------------------------------------------------------------------------
     def run(self) -> Path:
@@ -275,6 +278,12 @@ class CaptureSession:
                 self.rgb_capture = RgbCapture(stage, self.cfg, paths, plan, matrix_col)
                 self.rgb_capture.metadata(devices, calibration)
                 self.rgb_capture.start(writer, origin_s=0.0, generation=self.generation, epoch=1)
+            if self.thermal_wanted():
+                from sim.thermal_capture import ThermalCapture
+                self.thermal_capture = ThermalCapture(stage, self.cfg, paths, plan, matrix_col)
+                self.thermal_capture.metadata(devices, calibration)
+                self.thermal_capture.start(writer, origin_s=0.0, generation=self.generation, epoch=1,
+                                           defects=cap['pass']['defects'])
             time_base = dict(unit='s', dtype='float64', origin='timeline start (t = 0)', lidar_clock='GMO timestampNs + timeOffsetNs, same origin',
                              timeline_update_s=dt, timecodes_per_second=tcps)
             self.period_ns = next(iter(devices.values()))['scan_period_ns']
@@ -294,20 +303,25 @@ class CaptureSession:
             def update():
                 self.timed_update(app.update)
 
-            rgb = self.rgb_capture
-            # RGB stops (PNG drained, live JPEG flushed) after the timeline stops and before the live channel closes.
-            def before_close():               # scans and RGB flushed while the live channel is still open
+            rgb, thermal = self.rgb_capture, self.thermal_capture
+            # Images stop (files drained, live frames flushed) after the timeline stops and before the live channel closes.
+            def before_close():               # scans, RGB and thermal flushed while the live channel is still open
                 try:
                     if self.scan_worker is not None:
                         self.scan_worker.drain()
                 finally:
-                    if rgb is not None:
-                        rgb.stop()
+                    try:
+                        if rgb is not None:
+                            rgb.stop()
+                    finally:
+                        if thermal is not None:
+                            thermal.stop()
             result = drive_pass(plan, omni.timeline.get_timeline_interface(), update, set_cart_x,
                                 before_close=before_close, **live)
             wall = result.wall_s
             streams, diagnostics = self._write_scans(writer, sensors, devices)
             rgb_errors = rgb.finish(streams, diagnostics) if rgb is not None else []
+            rgb_errors += thermal.finish(streams, diagnostics) if thermal is not None else []
             traj = np.asarray(result.traj)
             writer.write_cart_trajectory('t,cart_x\n' + '\n'.join(f'{t:.6f},{x:.6f}' for t, x in traj) + '\n')
             manifest = self._manifest(writer, time_base, streams, calibration, devices, diagnostics, hidden, traj, wall,
@@ -324,11 +338,16 @@ class CaptureSession:
                 self.scan_worker.close()
             if self.rgb_capture is not None:
                 self.rgb_capture.close()         # after finish(); on a failed pass it drains and logs pending errors
+            if self.thermal_capture is not None:
+                self.thermal_capture.close()
         self._print_summary(writer, path, diagnostics, devices, traj, wall)
         if rgb_errors:
-            raise RuntimeError(f'{writer.pass_id}: written incomplete (completed=false): {len(rgb_errors)} RGB error(s); '
+            raise RuntimeError(f'{writer.pass_id}: written incomplete (completed=false): {len(rgb_errors)} image error(s); '
                                f'first: {rgb_errors[0]}')
         return path
+
+    def thermal_wanted(self) -> bool:
+        return thermal_acquisition_enabled(self.cap, self.cfg['sensors'])
 
     def rgb_wanted(self) -> bool:
         """RGB acquisition runs only when enabled and at least one rgb instrument is configured."""
@@ -342,6 +361,8 @@ class CaptureSession:
         t1 = clock()
         if self.rgb_capture is not None:
             self.rgb_capture.check()             # frames were handled by the writer callbacks inside app.update()
+        if self.thermal_capture is not None:
+            self.thermal_capture.check()
         st['updates'] += 1
         st['app_update_s'] += t1 - t0
         st['max_update_s'] = max(st['max_update_s'], t1 - t0)
@@ -371,7 +392,8 @@ class CaptureSession:
                    lidar_queue_wait_s=round(self.scan_worker.wait_s, 3) if self.scan_worker is not None else 0.0,
                    note='app_update = render (all RTX products) + writer callbacks (LiDAR decode/return processing incl. '
                         'Warp re-cast, RGB copy/queue); render_and_engine = app_update minus callbacks; '
-                        'rgb_capture = RGB check after update', rgb=rgb)
+                        'rgb_capture = RGB check after update', rgb=rgb,
+                   thermal=self.thermal_capture.loop_timing if self.thermal_capture is not None else None)
         if wall_s:
             out['wall_ms_per_update'] = ms(wall_s)
             out['other_ms_per_update'] = ms(wall_s - st['app_update_s'] - st['rgb_capture_s'] - st['pose_s'] - st['presentation_s'])
@@ -451,7 +473,7 @@ class CaptureSession:
     def _print_summary(self, writer, path, diagnostics, devices, traj, wall) -> None:
         print(f'[capture] {writer.pass_id}: wrote {display_path(path, self.root)}', flush=True)
         for stream, dgn in diagnostics.items():
-            if devices.get(stream, {}).get('kind') == 'rgb':
+            if devices.get(stream, {}).get('kind') in ('rgb', 'thermal'):
                 print(f'[capture] {stream}: {dgn}', flush=True)
                 continue
             scans = writer.index.get(stream, [])
@@ -460,4 +482,6 @@ class CaptureSession:
                   f"t {scans[0]['t_start'] if scans else None}..{scans[-1]['t_end'] if scans else None} s, "
                   f"points/scan {min(pts) if pts else 0}..{max(pts) if pts else 0}, monotonic {dgn['times_monotonic']}, "
                   f"empty outputs {dgn['empty_outputs']}, rings without returns {devices[stream]['rings_without_returns']}", flush=True)
-        print(f'[capture] sim {traj[-1, 0]:.2f} s in {wall:.1f} s wall. Thermal, acoustic, presentation: NOT CAPTURED.', flush=True)
+        kinds = {d.get('kind') for d in devices.values()}
+        missing = [k for k in ('thermal', 'acoustic') if k not in kinds] + ['presentation']
+        print(f'[capture] sim {traj[-1, 0]:.2f} s in {wall:.1f} s wall. {", ".join(missing)}: NOT CAPTURED.', flush=True)

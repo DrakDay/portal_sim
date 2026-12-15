@@ -18,6 +18,10 @@ timeline:
   updates_hz: 60             # 每次 app.update() 推进 1/60 s。更新前在会话层显式设置下一步的小车位姿
 
 rgb_enabled: true            # [M2] Disable only for the matched no-RGB performance baseline; never backfill a pass.
+thermal_enabled: true        # [M3] thermal_left / thermal_right synthesised in the same pass (SENSOR_FUSION "M3 thermal contract")
+thermal_io:                  # [CHOICE 2026-12-14, M3] synthesis + PNG16 + truth mask per camera on one worker thread (frame order)
+  max_pending_frames: 8      # frames waiting per camera; when full the loop waits (back-pressure), a frame is never dropped
+  max_consecutive_bad_frames: 3   # wrong-shape segmentation buffers in a row -> the pass fails loudly
 rgb_io:                      # [CHOICE 2026-12-14, M2 RTF] RGB encoding off the simulation loop; frame content and timing unchanged
   png_threads: 4             # PNG encode + write workers (Pillow releases the GIL while compressing); 0 = on the loop (A/B baseline)
   max_pending_png: 24        # frames queued for PNG; when full the loop waits (back-pressure), a frame is never dropped

@@ -213,3 +213,85 @@ class ThermalBoundaries(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class ThermalRecording(unittest.TestCase):
+    """T2 writer / reader: recorded radiometric frames and generation truth (no Isaac)."""
+
+    def entry(self, seq, sim_t):
+        return dict(generation='g', epoch=1, pass_id='x', stream='thermal_left', instrument=True, kind='thermal', seq=seq,
+                    sim_t=sim_t, raw_sim_t=sim_t, reference_time=dict(referenceTimeNumerator=0, referenceTimeDenominator=1),
+                    encoding='png16_kelvin', kelvin_per_lsb=0.01)
+
+    def test_frames_round_trip_and_truth_isolation(self):
+        import json
+        import tempfile
+        from concurrent.futures import ThreadPoolExecutor
+        from portal_core import Run, RunWriter
+        rng = np.random.default_rng(3)
+        temps = [rng.uniform(15, 90, (48, 64)) for _ in range(3)]
+        temps[1][0, 0] = np.nan                                         # no data -> raw 0 -> NaN when read
+        with tempfile.TemporaryDirectory() as tmp:
+            writer = RunWriter(Path(tmp))
+            with ThreadPoolExecutor(2) as pool:
+                futures = [writer.write_thermal_frame('thermal_left', th.celsius_to_raw(t, 0.01), self.entry(k + 1, 1 + k / 30),
+                                                      executor=pool) for k, t in enumerate(temps)]
+                futures += [writer.write_thermal_mask('thermal_left', 1 + k / 30, np.full((48, 64), k, np.uint16), executor=pool)
+                            for k in range(3)]
+                for f in futures:
+                    f.result()
+            writer.write_thermal_instances('thermal_left', {'0': '', '1': '/World/Cart/test/bearing_1_left'})
+            writer.write_thermal_events(dict(defects=[], parts={}))
+            with self.assertRaises(ValueError):                         # times must increase
+                writer.write_thermal_frame('thermal_left', th.celsius_to_raw(temps[0], 0.01), self.entry(9, 1.0))
+            with self.assertRaises(ValueError):                         # contract: kind / encoding
+                writer.write_thermal_frame('thermal_left', th.celsius_to_raw(temps[0], 0.01), dict(self.entry(9, 2.0), kind='rgb'))
+            writer.finish(dict(streams={'thermal_left': dict(kind='thermal', instrument=True, directory='thermal_left',
+                                                             encoding='png16_kelvin', unit='K', kelvin_per_lsb=0.01)}))
+            run = Run(writer.dir)
+            self.assertEqual(run.thermal_streams, ['thermal_left'])
+            frames = run.frames('thermal_left')
+            self.assertEqual([f['seq'] for f in frames], [1, 2, 3])
+            for f, t in zip(frames, temps):
+                back = run.load_thermal_c('thermal_left', f)
+                ok = np.isfinite(t)
+                np.testing.assert_allclose(back[ok], t[ok], atol=0.005 + 1e-9)
+                self.assertTrue(np.isnan(back[~ok]).all())
+            truth = writer.dir / 'truth' / 'thermal_left'
+            self.assertEqual(len(list(truth.glob('*.png'))), 3)
+            self.assertEqual(json.loads((truth / 'instances.json').read_text())['1'], '/World/Cart/test/bearing_1_left')
+            self.assertTrue((writer.dir / 'truth' / 'thermal_events.json').exists())
+            with self.assertRaises(ValueError):                         # observation reader cannot reach truth/
+                run.load_thermal_c('thermal_left', dict(file='../truth/thermal_events.json'))
+            with self.assertRaises(ValueError):
+                run.load_thermal_c('rgb_top', frames[0])
+
+
+class ThermalCaptureHelpers(unittest.TestCase):
+    def test_iron_palette_matches_the_viewer_stops(self):
+        rgb = th.colourise(np.array([[15.0, 80.0, 47.5, np.nan, 200.0]]), (15.0, 80.0))
+        self.assertEqual(rgb[0, 0].tolist(), [0, 0, 10])                   # stop 0.00
+        self.assertEqual(rgb[0, 1].tolist(), [255, 253, 232])              # stop 1.00
+        self.assertEqual(rgb[0, 2].tolist(), [184, 36, 107])               # stop 0.50
+        self.assertEqual(rgb[0, 3].tolist(), [0, 0, 10])                   # NaN -> cold end
+        self.assertEqual(rgb[0, 4].tolist(), [255, 253, 232])              # clipped
+        u = (0.41 * 65 + 15.0)                                             # between stops 0.32 and 0.50, JS Math.round
+        a, b = th.IRON_STOPS[2], th.IRON_STOPS[3]
+        f = (0.41 - a[0]) / (b[0] - a[0])
+        want = [int(np.floor(a[i] + (b[i] - a[i]) * f + 0.5)) for i in (1, 2, 3)]
+        self.assertEqual(th.colourise(np.array([[u]]), (15.0, 80.0))[0, 0].tolist(), want)
+        with self.assertRaises(ValueError):
+            th.colourise(np.zeros((1, 1)), (15, 80), 'rainbow')
+
+    def test_delivery_gate_for_segmentation_buffers(self):
+        from portal_core.image_stream import DeliveryGate, FrameSchedule
+        gate = DeliveryGate(FrameSchedule(0.0, 1.0, 30, step=1 / 60), (4, 6), 3, dtype=np.uint32, channels=None)
+        ok = np.zeros((4, 6), np.uint32)
+        self.assertEqual(gate.accept((0, 1), ok, lambda r: r[0] / r[1])[0], 1)
+        self.assertIsNone(gate.accept((1, 30), np.zeros((4, 6, 1), np.uint32), lambda r: r[0] / r[1]))   # 3-D rejected
+        self.assertIsNone(gate.accept((2, 30), ok.astype(np.uint16), lambda r: r[0] / r[1]))             # dtype rejected
+        self.assertEqual(gate.counters['shape_mismatch'], 2)
+        with self.assertRaises(RuntimeError):                                                                 # persistent
+            gate.accept((3, 30), ok[:2], lambda r: r[0] / r[1])
+        self.assertTrue(DeliveryGate(FrameSchedule(0, 1, 30), (4, 6), 2).accept((0, 1), np.zeros((4, 6, 3), np.uint8),
+                                                                                lambda r: 0.0))      # RGB default

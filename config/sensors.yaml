@@ -125,6 +125,10 @@ thermal:                    # FLIR A70 Image Streaming, 95° lens
     psf_sigma_px: 0.5       # [CHOICE] Gaussian blur; spec IFOV 2.9 mrad vs 2.59 mrad per pixel (95 deg / 640 px)
     bolometer_tau_s: 0.0    # [USER 2026-12-14, D5] detector lag not modelled for now
   render_mode: rtx_multitick  # [USER 2026-12-14, D7] RTX multi-tick at fps after a T2 validation; every_update = fallback
+  # [MEASURED 2026-12-14, Isaac Sim 6.2 RTX] OmniLensDistortionOpenCvPinholeAPI renders this camera with an effective
+  # focal ~5 % shorter than the schema fx; the schema fx/fy are multiplied by this factor so the rendered image matches the
+  # recorded calibration (static check: 1.35 / 4.25 px rms right / left). Recorded intrinsics are not scaled.
+  render_fx_scale: 1.0544
 
 lidar:                      # Ouster OS0-64
   model: Ouster OS0-64

@@ -1,0 +1,257 @@
+"""M3 thermal instruments (thermal_left / thermal_right) on the Single Pass stage (SENSOR_FUSION "M3 thermal contract").
+
+Each camera is wrapped as an RTX sensor camera (`isaacsim.sensors.experimental.rtx.RtxCamera`) rendering at its own tick
+rate (`sensors.thermal.render_mode: rtx_multitick`, validated 2026-12-14: 30 Hz on the 60 Hz timeline renders every 2nd
+update on the 1/30 s grid) with the OpenCV pinhole lens of the contract (spec FOV 95 x 74 deg). A Replicator writer per
+camera receives the instance-ID image, its ID -> prim path table and the reference time in one payload; `DeliveryGate`
+keeps one frame per cadence slot. Synthesis (synth/thermal.py) runs per stream on one worker thread, in frame order:
+radiometric PNG16 -> thermal_<side>/, instance mask -> truth/thermal_<side>/, live preview (iron JPEG + radiometric grid)
+every k-th frame. Lifecycle as sim/rgb_capture.py: start -> frames -> check -> stop -> finish -> close.
+"""
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+import numpy as np
+import omni.replicator.core as rep
+from isaacsim.core.simulation_manager import SimulationManager
+
+from portal_core.camera import instrument_camera_calibration
+from portal_core.image_stream import DeliveryGate, FrameSchedule, encode_jpeg
+from portal_core.thermal import (ENCODING, KIND, colourise, radiometric_grid, thermal_camera_parameters)
+from synth.thermal import MODEL, MODEL_VERSION, ThermalSynthesizer
+
+LENS_API = 'OmniLensDistortionOpenCvPinholeAPI'
+LENS_ATTR = 'omni:lensdistortion:opencvPinhole:'
+SEGMENTATION = 'instance_id_segmentation'                  # CameraSensor annotator name
+SEGMENTATION_OUT = 'instance_id_segmentation_fast'         # its Replicator annotator / payload key
+
+
+def _log() -> logging.Logger:
+    return logging.getLogger(__name__)
+
+
+def thermal_instances(sensors: dict) -> list[dict]:
+    return [i for i in sensors['instances'] if i['type'] == KIND]
+
+
+class ThermalFrameWriter(rep.Writer):
+    """Hands every delivered segmentation frame (IDs, ID -> prim path, reference time) of one camera to ThermalCapture."""
+
+    def __init__(self, capture=None, stream: str = '?'):
+        self.data_structure = 'renderProduct'
+        self.annotators = [rep.annotators.get(SEGMENTATION_OUT)]
+        self.capture, self.stream = capture, stream
+
+    def write(self, data):
+        ref = data.get('reference_time')
+        for payload in data.get('renderProducts', {}).values():
+            seg = payload.get(SEGMENTATION_OUT)
+            ids = seg.get('data') if isinstance(seg, dict) else seg
+            labels = seg.get('idToLabels', {}) if isinstance(seg, dict) else {}
+            self.capture.on_frame(self.stream, ref, ids, labels)
+
+
+_registered = False
+
+
+class ThermalCapture:
+    def __init__(self, stage, config: dict, paths, plan, matrix_col):
+        global _registered
+        from isaacsim.sensors.experimental.rtx import CameraSensor, RtxCamera
+        sensors = config['sensors']
+        if not thermal_instances(sensors):
+            raise ValueError('ThermalCapture needs at least one thermal instrument')
+        self.cfg, self.plan = config, plan
+        self.io = config['capture']['thermal_io']
+        self.th = sensors['thermal']
+        self.channels = {}
+        if not _registered:
+            rep.WriterRegistry.register(ThermalFrameWriter)
+            _registered = True
+        tick = float(self.th['fps']) if self.th['render_mode'] == 'rtx_multitick' else 0.0
+        for inst in thermal_instances(sensors):
+            stream = inst['id']
+            prm = thermal_camera_parameters(sensors, inst)
+            cal = instrument_camera_calibration(prm, sensors['camera_defaults'],
+                                                matrix_col(stage.GetPrimAtPath(paths.sensor(stream))), inst['frame'])
+            intr = cal['intrinsics']
+            d = intr['distortion']
+            scale = float(self.th['render_fx_scale'])          # renderer focal correction (measured; see config)
+            attrs = {LENS_ATTR + k: float(v) for k, v in dict(fx=intr['fx'] * scale, fy=intr['fy'] * scale, cx=intr['cx'], cy=intr['cy'],
+                                                             k1=d['k1'], k2=d['k2'], p1=d['p1'], p2=d['p2'], k3=d['k3']).items()}
+            from pxr import Gf
+            attrs[LENS_ATTR + 'imageSize'] = Gf.Vec2i(intr['width'], intr['height'])
+            attrs.update({'focalLength': float(intr['focal_mm']), 'horizontalAperture': float(intr['horizontal_aperture_mm']),
+                          'verticalAperture': float(intr['horizontal_aperture_mm']) * intr['height'] / intr['width']})
+            cam_path = paths.sensor_camera(stream)
+            if not stage.GetPrimAtPath(cam_path).IsValid():
+                raise RuntimeError(f'thermal camera missing from stage: {cam_path} (rebuild the scene: sim/scene.py)')
+            camera = RtxCamera(cam_path, tick_rate=tick, schemas=[LENS_API], attributes=attrs)
+            sensor = CameraSensor(camera, resolution=(intr['height'], intr['width']), annotators=[SEGMENTATION])
+            writer = rep.WriterRegistry.get(ThermalFrameWriter.__name__, init_params=dict(capture=self, stream=stream))
+            writer.attach([str(sensor.render_product.GetPath())])
+            self.channels[stream] = dict(camera=camera, sensor=sensor, writer=writer, calibration=cal, params=prm,
+                                         shape=(intr['height'], intr['width']), tick_rate=tick)
+        self.writer = None
+        self.failure: BaseException | None = None
+        self.stopped = True
+        self.closed = False
+        self.loop_timing: dict | None = None
+
+    def metadata(self, devices: dict, calibration: dict) -> None:
+        th = self.th
+        for stream, ch in self.channels.items():
+            intr = ch['calibration']['intrinsics']
+            devices[stream] = dict(
+                kind=KIND, model=th['model'], profile=dict(th),
+                effective=dict(resolution=[intr['width'], intr['height']], fps=th['fps'], hfov_deg=ch['params']['hfov_deg'],
+                               vfov_deg=ch['params']['vfov_deg'], distortion=intr['distortion'], netd_mk=th['netd_mk'],
+                               psf_sigma_px=th['synthesis']['psf_sigma_px'], bolometer_tau_s=th['synthesis']['bolometer_tau_s'],
+                               kelvin_per_lsb=th['recording']['kelvin_per_lsb'], render_mode=th['render_mode'],
+                               tick_rate_hz=ch['tick_rate']),
+                synthesis=dict(model=MODEL, version=MODEL_VERSION, note='synthetic, not radiometrically calibrated'))
+            calibration[stream] = ch['calibration']
+
+    # ---- pass lifecycle --------------------------------------------------------------------------------------------
+    def start(self, writer, *, origin_s: float, generation: str, epoch: int, publisher=None, defects=()) -> None:
+        if not self.stopped:
+            raise RuntimeError('ThermalCapture.start: previous pass not stopped')
+        self.origin_s, self.publisher = origin_s, publisher
+        self.identity = dict(generation=generation, epoch=epoch, pass_id=writer.pass_id)
+        self.failure = None
+        self.time_s = dict(callback=0.0, synth=0.0, wait=0.0)
+        preview_every = max(1, round(float(self.th['fps']) / float(self.th['preview']['rate_hz'])))
+        for stream, ch in self.channels.items():
+            ch['schedule'] = FrameSchedule(*self.plan.window, float(self.th['fps']), step=self.plan.dt)
+            ch['gate'] = DeliveryGate(ch['schedule'], ch['shape'], self.io['max_consecutive_bad_frames'],
+                                      dtype=np.uint32, channels=None)
+            ch['counters'] = dict(outside_pass=0, write_failed=0, previews=0)
+            ch['synth'] = ThermalSynthesizer(temperatures=self.cfg['temperatures'], scene_paths=self.cfg['scene']['paths'],
+                                             thermal=self.th, seed=self.cfg['runtime']['seed'], stream=stream,
+                                             defects=defects)
+            ch['pool'] = ThreadPoolExecutor(max_workers=1, thread_name_prefix=f'{stream}-synth')   # frame order
+            ch['slots'] = threading.BoundedSemaphore(self.io['max_pending_frames'])
+            ch['futures'] = []
+            ch['preview_every'] = preview_every
+        self.stopped = False
+        self.writer = writer
+
+    def on_frame(self, stream: str, ref, ids, labels) -> None:
+        """Writer callback (inside app.update()); failures are kept for check()."""
+        ch = self.channels[stream]
+        c = ch.get('counters')
+        if c is None:
+            return
+        if self.writer is None or self.failure is not None:
+            c['outside_pass'] += 1
+            return
+        t0 = time.perf_counter()
+        try:
+            data = ids.numpy() if hasattr(ids, 'numpy') else (None if ids is None else np.asarray(ids))
+            to_sim_t = SimulationManager._simulation_manager_interface.get_simulation_time_at_time
+            kept = ch['gate'].accept(ref, data, lambda r: float(to_sim_t(r)) - self.origin_s)
+            if kept is None:
+                return
+            seq, sim_t = kept
+            ref = (int(ref[0]), int(ref[1]))
+            entry = dict(self.identity, stream=stream, instrument=True, kind=KIND, seq=seq, sim_t=sim_t,
+                         raw_sim_t=float(to_sim_t(ref)),
+                         reference_time=dict(referenceTimeNumerator=ref[0], referenceTimeDenominator=ref[1]),
+                         encoding=ENCODING, kelvin_per_lsb=float(self.th['recording']['kelvin_per_lsb']))
+            frame = np.array(data, copy=True)
+            id_to_path = {int(k): str(v) for k, v in dict(labels).items()}
+            t1 = time.perf_counter()
+            ch['slots'].acquire()                                 # back-pressure: the loop waits, never drops
+            self.time_s['wait'] += time.perf_counter() - t1
+            future = ch['pool'].submit(self._process, stream, ch, frame, id_to_path, entry)
+            future.add_done_callback(lambda _f, s=ch['slots']: s.release())
+            ch['futures'].append(future)
+        except BaseException as exc:  # noqa: BLE001 - surfaced by check() on the simulation loop
+            self.failure = exc
+            _log().exception('thermal %s: frame handling failed', stream)
+        finally:
+            self.time_s['callback'] += time.perf_counter() - t0
+
+    def _process(self, stream: str, ch: dict, ids: np.ndarray, id_to_path: dict, entry: dict) -> None:
+        t0 = time.perf_counter()
+        f = ch['synth'].frame(ids, id_to_path, entry['seq'])
+        self.time_s['synth'] += time.perf_counter() - t0
+        self.writer_ref_or_live().write_thermal_frame(stream, f.raw, entry)
+        self.writer_ref_or_live().write_thermal_mask(stream, entry['sim_t'], f.mask)
+        if self.publisher is not None and entry['seq'] % ch['preview_every'] == 0:
+            pv = self.th['preview']
+            jpeg = encode_jpeg(colourise(f.observed_c, pv['range_c'], pv['palette']), pv['jpeg_quality'])
+            self.publisher.publish_frame(dict(entry, camera=ch['calibration'], width=int(ids.shape[1]), height=int(ids.shape[0]),
+                                              palette=pv['palette'], range_c=list(pv['range_c']), rendered_wall=time.time(),
+                                              radiometric=radiometric_grid(f.observed_c, pv['grid']), jpeg_bytes=len(jpeg)), jpeg)
+            ch['counters']['previews'] += 1
+
+    def writer_ref_or_live(self):
+        return self.writer if self.writer is not None else self.writer_ref
+
+    def check(self) -> None:
+        if self.failure is not None:
+            raise RuntimeError(f'thermal capture failed: {self.failure}') from self.failure
+
+    def stop(self) -> None:
+        """End of acquisition (idempotent): no new frames; every queued frame synthesised and written (errors kept)."""
+        if self.stopped:
+            return
+        self.writer_ref, self.writer = self.writer, None
+        self.stopped = True
+        self.process_errors = []
+        for stream, ch in self.channels.items():
+            for f in ch['futures']:
+                try:
+                    f.result()
+                except Exception as exc:  # noqa: BLE001 - reported by finish(), pass marked incomplete
+                    self.process_errors.append(f'{stream}: {type(exc).__name__}: {exc}')
+                    ch['counters']['write_failed'] += 1
+            ch['futures'] = []
+            ch['pool'].shutdown(wait=True)
+
+    def finish(self, streams: dict, diagnostics: dict) -> list[str]:
+        self.stop()
+        errors = list(self.process_errors)
+        if self.failure is not None:
+            errors.append(f'thermal capture failed: {type(self.failure).__name__}: {self.failure}')
+        writer = self.writer_ref
+        events = dict(model=MODEL, model_version=MODEL_VERSION, streams={})
+        for stream, ch in self.channels.items():
+            index = writer.frame_index.get(stream, [])
+            writer.write_thermal_instances(stream, ch['synth'].instances())
+            ev = ch['synth'].events()
+            events['defects'] = ev['defects']
+            events['streams'][stream] = ev
+            s = ch['schedule']
+            streams[stream] = dict(kind=KIND, instrument=True, directory=stream, index='frames.json', encoding=ENCODING,
+                                   unit='K', kelvin_per_lsb=float(self.th['recording']['kelvin_per_lsb']), frames=len(index),
+                                   frames_per_sim_s=float(self.th['fps']), resolution=[ch['shape'][1], ch['shape'][0]])
+            diagnostics[stream] = dict(frames_expected=s.expected, frames_expected_nominal=s.expected_nominal,
+                                       frames_kept=len(index), frames_missing=s.expected - len(index),
+                                       deliveries=dict(ch['gate'].counters, **ch['counters']))
+        writer.write_thermal_events(events)
+        n = max(sum(ch['gate'].counters['kept'] for ch in self.channels.values()), 1)
+        self.loop_timing = dict(callback_ms_per_kept_frame=round(self.time_s['callback'] * 1e3 / n, 3),
+                                synth_ms_per_frame=round(self.time_s['synth'] * 1e3 / n, 3),
+                                backpressure_wait_s=round(self.time_s['wait'], 3))
+        return errors
+
+    def close(self) -> None:
+        if self.closed:
+            return
+        self.closed = True
+        try:
+            self.stop()
+            for e in getattr(self, 'process_errors', []):
+                _log().error('thermal: %s (during cleanup)', e)
+        finally:
+            for ch in self.channels.values():
+                try:
+                    ch['writer'].detach()
+                except Exception:  # noqa: BLE001
+                    _log().exception('thermal writer detach failed')

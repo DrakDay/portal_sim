@@ -93,6 +93,67 @@ class RunWriter:
             p.write_text(json.dumps(data, indent=1), encoding='utf-8')
         return p
 
+    def write_thermal_frame(self, stream: str, raw: np.ndarray, entry: dict, *, compress_level: int = 6, executor=None):
+        """Append one radiometric thermal frame (16-bit PNG, M3 contract); never replace a sample. The index entry is
+        appended in acquisition order; with an executor the PNG encode/write runs there and its Future is returned."""
+        from .thermal import encode_png16, validate_frame_entry
+        t = float(entry['sim_t'])
+        if Path(stream).name != stream or stream in ('.', '..'):
+            raise ValueError('thermal stream must be a single path component')
+        if raw.dtype != np.uint16 or raw.ndim != 2:
+            raise ValueError('thermal frame requires an (H, W) uint16 raw image')
+        index = self.frame_index.setdefault(stream, [])
+        if index and t <= index[-1]['sim_t']:
+            raise ValueError(f'{stream}: frame times must increase strictly')
+        name = f'{t:020.9f}.png'
+        record = dict(entry, file=name, sim_t=t, width=int(raw.shape[1]), height=int(raw.shape[0]))
+        validate_frame_entry(record)
+        d = self.dir / stream
+        d.mkdir(exist_ok=True)
+        index.append(record)
+
+        def save() -> int:
+            data = encode_png16(raw, compress_level)
+            with (d / name).open('xb') as output:
+                output.write(data)
+            return len(data)
+        if executor is None:
+            save()
+            return None
+        return executor.submit(save)
+
+    def write_thermal_mask(self, stream: str, sim_t: float, mask: np.ndarray, *, compress_level: int = 6, executor=None):
+        """Truth: instance-index mask of one thermal frame (truth/<stream>/<sim_t>.png)."""
+        from . import truth
+        from .thermal import encode_png16
+        if Path(stream).name != stream or mask.dtype != np.uint16 or mask.ndim != 2:
+            raise ValueError('thermal mask requires a single-component stream and an (H, W) uint16 mask')
+        d = self.dir / truth.TRUTH_DIR / stream
+        d.mkdir(parents=True, exist_ok=True)
+        path = d / truth.thermal_mask_name(sim_t)
+
+        def save() -> int:
+            data = encode_png16(mask, compress_level)
+            with path.open('xb') as output:
+                output.write(data)
+            return len(data)
+        if executor is None:
+            save()
+            return None
+        return executor.submit(save)
+
+    def write_thermal_instances(self, stream: str, table: dict[str, str]) -> Path:
+        from . import truth
+        d = self.dir / truth.TRUTH_DIR / stream
+        d.mkdir(parents=True, exist_ok=True)
+        p = d / truth.THERMAL_INSTANCES_FILE
+        p.write_text(json.dumps(table, indent=1), encoding='utf-8')
+        return p
+
+    def write_thermal_events(self, events: dict) -> Path:
+        from .truth import THERMAL_EVENTS_FILE
+        return self.write_truth(THERMAL_EVENTS_FILE, events)
+
     def write_lidar_hits(self, stream: str, t_start: float, hit_index: np.ndarray) -> Path:
         """Per-point index into the hit prim table, same order as write_lidar_scan(stream, ..., t_start)."""
         from .truth import hits_name
@@ -109,7 +170,7 @@ class RunWriter:
 
     def truth_files(self) -> list[str]:
         from .truth import truth_dir
-        return sorted(f.name for f in truth_dir(self.dir).glob('*'))
+        return sorted(f.name for f in truth_dir(self.dir).glob('*'))      # thermal masks: one entry per stream directory
 
     INCOMPLETE_MARKER = 'INCOMPLETE.json'
 

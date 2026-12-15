@@ -87,6 +87,23 @@ def decode_grid(grid: dict) -> np.ndarray:
     return a.reshape(int(grid['height']), int(grid['width'])).astype(np.float32)
 
 
+# Ironbow palette stops (t, R, G, B), identical to viewer/projection.js IRON_STOPS (M3 T5) so the live preview JPEG and the
+# viewer colour bar agree.
+IRON_STOPS = ((0.00, 0, 0, 10), (0.15, 32, 8, 76), (0.32, 106, 13, 131), (0.50, 184, 36, 107), (0.68, 232, 93, 34),
+              (0.85, 252, 180, 34), (1.00, 255, 253, 232))
+
+
+def colourise(t_c: np.ndarray, range_c, palette: str = 'iron') -> np.ndarray:
+    """deg C image -> (H, W, 3) uint8 over the fixed range (display only; NaN -> the cold end)."""
+    if palette not in PALETTES:
+        raise ValueError(f'unknown thermal palette {palette!r}')
+    lo, hi = float(range_c[0]), float(range_c[1])
+    u = np.clip((np.nan_to_num(np.asarray(t_c, dtype=np.float64), nan=lo) - lo) / (hi - lo), 0.0, 1.0)
+    stops = np.asarray(IRON_STOPS, dtype=np.float64)
+    out = np.stack([np.interp(u, stops[:, 0], stops[:, c]) for c in (1, 2, 3)], axis=-1)
+    return np.floor(out + 0.5).astype(np.uint8)              # JavaScript Math.round, as the viewer
+
+
 # ---- optics --------------------------------------------------------------------------------------------------------
 def _radial(r2: float, d: dict) -> float:
     return 1.0 + r2 * (d['k1'] + r2 * (d['k2'] + r2 * d['k3']))
