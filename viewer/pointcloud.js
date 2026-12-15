@@ -108,3 +108,27 @@ function b64ToF32(b64) {
   for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
   return new Float32Array(buf);
 }
+function b64ToU16(b64) {
+  if (!b64) return new Uint16Array(0);
+  const bin = atob(b64), buf = new ArrayBuffer(bin.length), u8 = new Uint8Array(buf);
+  for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+  return new Uint16Array(buf);
+}
+function f16BitsToNumber(bits) {
+  const sign = (bits & 0x8000) ? -1 : 1;
+  const exp = (bits >> 10) & 0x1f;
+  const frac = bits & 0x03ff;
+  if (exp === 0) return frac === 0 ? sign * 0 : sign * Math.pow(2, -14) * (frac / 1024);
+  if (exp === 31) return frac === 0 ? sign * Infinity : NaN;
+  return sign * Math.pow(2, exp - 15) * (1 + frac / 1024);
+}
+function b64ToF16(b64) {
+  if (!b64) return new Float32Array(0);
+  const u8 = b64ToU8(b64);
+  const n = Math.floor(u8.length / 2);
+  const out = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    out[i] = f16BitsToNumber(u8[2 * i] | (u8[2 * i + 1] << 8));
+  }
+  return out;
+}

@@ -22,7 +22,13 @@ const S = {
   hitTargets: [],
   decodedScans: {},      // stream -> {key, xyz, range, intensity}
   decodedBg: {},         // stream -> {key, xyz}
-  decodedCloud: null,    // {key, xyz, src}
+  decodedCloud: null,    // {cloudRef, key, xyz, src, rgb, coloured, range, thermal}
+  thermalLive: false,
+  prevNonThermalMode: 'rgb',
+  activeThermalPreviewStream: null,
+  decodedThermalGrids: {}, // stream -> {frameRef, decoded}
+  simThermalCursor: null,
+  devThermalCursor: null,
   browser: { frames: [], lastSeq: null, missingSeq: 0, e2e: [] },
 };
 
@@ -162,9 +168,12 @@ class GlPointCloudLayer {
     if (!this.ready) return;
     const n = dec.xyz.length / 3;
     const unc = disp.uncoloured;
+    const thDisp = disp.thermal;
     const rng = disp.range_color_m;
+    const thRng = mode === 'thermal' ? FusionLogic.resolveThermalRange(cloud, null, disp) : null;
     const srcSig = mode === 'device' ? (cloud.sources || []).join(',') : '';
-    const key = `${dec.key}|${mode}|${unc.color}|${rng[0]}:${rng[1]}|${srcSig}`;
+    const thSig = mode === 'thermal' && thRng ? `${thRng[0]}:${thRng[1]}|${thDisp.unobserved_color}|${thDisp.palette}` : '';
+    const key = `${dec.key}|${mode}|${unc.color}|${rng[0]}:${rng[1]}|${srcSig}|${thSig}`;
     if (this.uploadKey === key) return;
     this.uploadKey = key;
     this.nTotal = n;
@@ -176,7 +185,7 @@ class GlPointCloudLayer {
     const pos = this.posData;
     const col = this.colData;
 
-    // Pack uncoloured points first [0..nUncol), coloured points second [nUncol..n) in two linear passes.
+    // Pack uncoloured/unobserved points first [0..nUncol), coloured/measured points second [nUncol..n) in two linear passes.
     let nUncol = 0;
     if (mode === 'device') {
       const srcPalette = (cloud.sources || []).map(s => rgbForLidar(s) || uncRgb);
@@ -186,6 +195,35 @@ class GlPointCloudLayer {
         col[3 * i] = c[0]; col[3 * i + 1] = c[1]; col[3 * i + 2] = c[2];
       }
       nUncol = 0;
+    } else if (mode === 'thermal') {
+      const thUncRgb = Projection.hexToRgb(thDisp.unobserved_color);
+      const th = dec.thermal;
+      const hasTh = Boolean(th && th.temperature && th.observed && thRng);
+      if (!hasTh) {
+        for (let i = 0; i < n; i++) {
+          pos[3 * i] = xyz[3 * i]; pos[3 * i + 1] = xyz[3 * i + 1]; pos[3 * i + 2] = xyz[3 * i + 2];
+          col[3 * i] = thUncRgb[0]; col[3 * i + 1] = thUncRgb[1]; col[3 * i + 2] = thUncRgb[2];
+        }
+        nUncol = n;
+      } else {
+        const obs = th.observed, temp = th.temperature;
+        const pal = thDisp.palette;
+        for (let i = 0; i < n; i++) {
+          if (obs[i] !== 1 || !Number.isFinite(temp[i])) nUncol++;
+        }
+        let wU = 0, wC = nUncol;
+        for (let i = 0; i < n; i++) {
+          const isM = obs[i] === 1 && Number.isFinite(temp[i]);
+          const o = (isM ? wC++ : wU++) * 3;
+          pos[o] = xyz[3 * i]; pos[o + 1] = xyz[3 * i + 1]; pos[o + 2] = xyz[3 * i + 2];
+          if (isM) {
+            const c = Projection.temperatureToRgb(temp[i], thRng[0], thRng[1], pal) || thUncRgb;
+            col[o] = c[0]; col[o + 1] = c[1]; col[o + 2] = c[2];
+          } else {
+            col[o] = thUncRgb[0]; col[o + 1] = thUncRgb[1]; col[o + 2] = thUncRgb[2];
+          }
+        }
+      }
     } else if (mode === 'range') {
       const rArr = dec.range;
       let wU = 0;
@@ -358,7 +396,11 @@ function applyPaletteTokens() {
   setCol('leg-blind-dot', c.coverage);
   setCol('leg-grid-dot', c.ref_grid);
   setBg('swatch-thermal', c.thermal);
+  setBg('swatch-thermal-live', c.thermal);
+  setBg('sim-thermal-swatch', c.thermal);
   setBg('swatch-acoustic', c.acoustic);
+  const ironCss = Projection.ironPaletteGradientCss();
+  document.querySelectorAll('.ramp-bar.thermal-iron').forEach(el => { el.style.background = ironCss; });
   const pair = $('swatch-lidar-pair');
   if (pair) {
     pair.innerHTML = lidarStreamIds().map(id =>
@@ -373,6 +415,38 @@ function hasPresentationStream() {
 }
 
 function rgbInstruments() { return ((S.cfg && S.cfg.instruments) || []).filter(i => i.type === 'rgb'); }
+function thermalInstruments() { return ((S.cfg && S.cfg.instruments) || []).filter(i => i.type === 'thermal'); }
+function thermalStreamIds() {
+  const fromInst = thermalInstruments().map(i => i.id);
+  const fromMeta = Object.entries((S.meta && S.meta.devices) || {}).filter(([, d]) => d.kind === 'thermal').map(([k]) => k);
+  const fromFrames = Object.entries(S.instrumentFrames || {}).filter(([, f]) => f && f.kind === 'thermal').map(([k]) => k);
+  return [...new Set([...fromInst, ...fromMeta, ...fromFrames])].sort();
+}
+
+function syncThermalAvailability() {
+  const disp = displayCfg();
+  const prevLive = S.thermalLive;
+  const curFrames = {};
+  for (const [k, f] of Object.entries(S.instrumentFrames || {})) {
+    if (f && Acq.isCurrent(S, f)) curFrames[k] = f;
+  }
+  S.thermalLive = FusionLogic.hasThermalData({
+    healthDevices: S.health && S.health.devices,
+    meta: S.meta,
+    cloud: S.cloud,
+    fusion: S.fusion,
+    instrumentFrames: curFrames,
+  });
+  FusionLogic.syncThermalLayerAvailability(S.layers, S.thermalLive, disp && disp.thermal);
+  const thIds = thermalStreamIds();
+  if (S.thermalLive && (!S.activeThermalPreviewStream || !thIds.includes(S.activeThermalPreviewStream))) {
+    S.activeThermalPreviewStream = thIds[0] || null;
+  }
+  if (S.thermalLive !== prevLive) {
+    syncStreamSubscriptions();
+  }
+  return S.thermalLive;
+}
 
 function syncViewModeResolution() {
   const metaKnown = S.meta !== null;
@@ -471,6 +545,9 @@ function currentSubscriptions() {
     selectedDevice: S.selected,
     selectedKind: selectedDeviceKind(),
     layers: S.layers,
+    thermalIds: thermalStreamIds(),
+    thermalLive: S.thermalLive,
+    activeThermalPreviewStream: S.activeThermalPreviewStream,
   });
 }
 
@@ -535,6 +612,7 @@ document.querySelectorAll('[data-cmd]').forEach(b => b.addEventListener('click',
 $('speed').addEventListener('change', e => send('speed', { rate: e.target.value === 'max' ? null : +e.target.value }));
 $('dev-select').addEventListener('change', e => {
   S.selected = e.target.value;
+  S.devThermalCursor = null;
   syncStreamSubscriptions();
   syncImages();
   scheduleRender({ sensors: true });
@@ -626,11 +704,37 @@ const rgbImages = {};
 function clearRgbImages() {
   for (const k of Object.keys(rgbImages)) delete rgbImages[k];
 }
+function getDecodedThermalGrid(stream, f) {
+  if (!f || !f.radiometric) return null;
+  const cached = S.decodedThermalGrids[stream];
+  if (cached && cached.frameRef === f) return cached.decoded;
+  const decoded = FusionLogic.decodeRadiometricGrid(f.radiometric);
+  S.decodedThermalGrids[stream] = { frameRef: f, decoded };
+  return decoded;
+}
+
 function onFrame(f) {
   const subs = currentSubscriptions();
   if (f.instrument) {
     S.instrumentFrames[f.stream] = f;
-    // Only decode JPEG when this camera's texture layer is enabled in Fusion view or selected on Sensors page.
+    if (f.kind === 'thermal') {
+      syncThermalAvailability();
+      if (S.page === 'overview' && S.viewMode === 'sim' && S.layers.thermal_preview.on) {
+        syncSimThermalPreviewImage();
+        updateThermalCursorDisplay('sim');
+        scheduleRender({ chrome: true });
+      }
+      if (S.page === 'sensors' && S.selected === f.stream) {
+        syncImages();
+        updateThermalCursorDisplay('dev');
+        scheduleRender({ sensors: true });
+      }
+      if (S.inspectorOpen && S.inspectedDevice === f.stream) {
+        scheduleRender({ inspector: true });
+      }
+      return;
+    }
+    // Only decode RGB JPEG when this camera's texture layer is enabled in Fusion view or selected on Sensors page.
     if (subs.rgb_streams.includes(f.stream)) {
       ensureRgbImageDecoded(f.stream);
       if (S.page === 'sensors' && S.selected === f.stream) syncImages();
@@ -651,6 +755,24 @@ function onFrame(f) {
   if (subs.presentation) syncImages();
 }
 
+function syncSimThermalPreviewImage() {
+  const img = $('sim-thermal-img');
+  const empty = $('sim-thermal-empty');
+  if (!img || !empty) return;
+  const stream = S.activeThermalPreviewStream;
+  const f = stream && (S.instrumentFrames || {})[stream];
+  if (f && Acq.isCurrent(S, f) && f.jpeg_b64) {
+    const src = 'data:image/jpeg;base64,' + f.jpeg_b64;
+    if (img.src !== src) img.src = src;
+    img.hidden = false;
+    empty.hidden = true;
+  } else {
+    img.removeAttribute('src');
+    img.hidden = true;
+    empty.hidden = false;
+  }
+}
+
 function syncImages() {
   const subs = currentSubscriptions();
   if (subs.presentation) {
@@ -661,9 +783,18 @@ function syncImages() {
     );
   }
   const f = (S.instrumentFrames || {})[S.selected];
-  if (S.page === 'sensors' && f && Acq.isCurrent(S, f) && subs.rgb_streams.includes(S.selected)) {
-    $('dev-frame').src = 'data:image/jpeg;base64,' + f.jpeg_b64;
+  const wantRgb = subs.rgb_streams && subs.rgb_streams.includes(S.selected);
+  const wantThermal = subs.thermal_streams && subs.thermal_streams.includes(S.selected);
+  if (S.page === 'sensors' && f && Acq.isCurrent(S, f) && f.jpeg_b64 && (wantRgb || wantThermal)) {
+    const src = 'data:image/jpeg;base64,' + f.jpeg_b64;
+    if ($('dev-frame').src !== src) $('dev-frame').src = src;
     $('dev-frame-wrap').hidden = false;
+  } else if (S.page === 'sensors' && S.selected !== 'presentation' && selectedDeviceKind() !== 'lidar') {
+    $('dev-frame').removeAttribute('src');
+    $('dev-frame-wrap').hidden = true;
+  }
+  if (S.page === 'overview' && S.viewMode === 'sim' && S.thermalLive && S.layers.thermal_preview.on) {
+    syncSimThermalPreviewImage();
   }
 }
 $('frame').addEventListener('load', () => {
@@ -696,24 +827,46 @@ function getDecodedBg(stream, b) {
 
 function getDecodedCloud(c) {
   if (!c || !c.xyz_b64) return null;
-  const key = `${c.t_end}:${c.shown}`;
-  if (S.decodedCloud && S.decodedCloud.key === key) return S.decodedCloud;
-  // rgb / coloured / range are fusion/ outputs relayed by the gateway; the viewer only maps them to pixels.
-  S.decodedCloud = { key, xyz: b64ToF32(c.xyz_b64), src: b64ToF32(c.source_b64),
-                     rgb: c.rgb_b64 ? b64ToU8(c.rgb_b64) : null, coloured: c.coloured_b64 ? b64ToU8(c.coloured_b64) : null,
-                     range: c.range_b64 ? b64ToF32(c.range_b64) : null };
+  if (S.decodedCloud && S.decodedCloud.cloudRef === c) return S.decodedCloud;
+  const th = c.thermal;
+  const thSig = th
+    ? `|th:${(th.streams || []).join(',')}:${(th.hotspots || []).length}:${(th.temperature_b64 || '').slice(0, 16)}`
+    : '';
+  const rgbSig = c.rgb_b64 ? `|rgb:${c.rgb_b64.slice(0, 16)}` : '';
+  const key = `${c.t_end}:${c.shown}${rgbSig}${thSig}`;
+  const decodedThermal = th ? {
+    unit: th.unit,
+    stat: th.stat,
+    temperature: th.temperature_b64 ? b64ToF32(th.temperature_b64) : null,
+    p90: th.p90_b64 ? b64ToF32(th.p90_b64) : null,
+    observed: th.observed_b64 ? b64ToU8(th.observed_b64) : null,
+    observations: th.observations_b64 ? b64ToU16(th.observations_b64) : null,
+    range_c: th.range_c || null,
+    hotspots: Array.isArray(th.hotspots) ? th.hotspots : [],
+    streams: Array.isArray(th.streams) ? th.streams : [],
+  } : null;
+  // rgb / coloured / range / thermal are fusion/ outputs relayed by the gateway; the viewer only maps them to pixels.
+  S.decodedCloud = {
+    cloudRef: c, key, xyz: b64ToF32(c.xyz_b64), src: b64ToF32(c.source_b64),
+    rgb: c.rgb_b64 ? b64ToU8(c.rgb_b64) : null, coloured: c.coloured_b64 ? b64ToU8(c.coloured_b64) : null,
+    range: c.range_b64 ? b64ToF32(c.range_b64) : null,
+    thermal: decodedThermal,
+  };
   return S.decodedCloud;
 }
 
 // ---------------------------------------------------------------- Fusion View Chrome (HUDs, Layers, KPI)
 function renderLayerPanel() {
   $('layer-panel').classList.toggle('collapsed', S.layerPanelCollapsed);
+  syncThermalAvailability();
   const L = S.layers;
   const dispCheck = displayConfigCheck();
   const disp = dispCheck.ok ? dispCheck.display : null;
   const dispMissing = S.cfg !== null && !dispCheck.ok;
   const ACTIVE_LAYERS = [
-    'lidar_scan', 'lidar_accum', 'fusion_bbox', 'alerts',
+    'lidar_scan', 'lidar_accum',
+    ...(S.thermalLive ? ['thermal'] : []),
+    'fusion_bbox', 'alerts',
     'sensor_markers', 'lidar_fov', 'rgb_frustum_outlines', 'coverage', 'removed_bg',
   ];
   let onCount = 0;
@@ -908,22 +1061,117 @@ function renderLayerPanel() {
   const acm = L.lidar_accum.colorMode;
   document.querySelectorAll('#accum-color-mode button').forEach(b => {
     b.classList.toggle('active', b.dataset.amode === acm);
-    b.disabled = dispMissing;
+    b.disabled = dispMissing || (b.dataset.amode === 'thermal' && !S.thermalLive);
   });
+  const decCloud = S.cloud && S.cloud.xyz_b64 ? getDecodedCloud(S.cloud) : null;
   const ci = FusionLogic.fusedCloudColourInfo(S.cloud);
+  const ti = FusionLogic.fusedCloudThermalInfo(S.cloud, decCloud && decCloud.thermal);
+  const thRng = disp ? FusionLogic.resolveThermalRange(S.cloud, null, disp) : null;
+  const isPlaceholder = FusionLogic.isThermalPlaceholder(S.cfg, S.meta);
+  const hotspots = FusionLogic.activeThermalHotspots(S.fusion, S.cloud);
   const legEl = $('accum-colour-legend');
   if (legEl) {
     const unc = disp ? disp.uncoloured : null;
     const sw = unc
       ? `<span class="swatch circle" style="background:${unc.color};opacity:${Math.max(0.45, unc.opacity).toFixed(2)};border:1px solid rgba(148,163,184,0.55);"></span>`
       : '<span class="swatch circle"></span>';
+    const thUnc = disp && disp.thermal ? disp.thermal : null;
+    const thSw = thUnc
+      ? `<span class="swatch circle" style="background:${thUnc.unobserved_color};opacity:${Math.max(0.45, thUnc.unobserved_opacity).toFixed(2)};border:1px solid rgba(148,163,184,0.55);"></span>`
+      : '<span class="swatch circle"></span>';
     let txt;
-    if (acm !== 'rgb') txt = acm === 'device' ? '按首个观测 LiDAR 着色' : '按融合报告的观测距离着色（range_color_m 色带）';
-    else if (ci.state === 'ok') txt = `RGB 着色 ${(100 * ci.coverage).toFixed(1)}% · ${ci.coloured.toLocaleString()} / ${ci.voxels.toLocaleString()} 体素<br>${sw}未着色 uncoloured ${ci.uncoloured.toLocaleString()}（无相机可见 · 暗色半透明）· 规则 ${ci.selection}`;
-    else if (ci.state === 'no_rgb') txt = `${sw}本采集无 RGB 相机数据 · 全部未着色（无相机可见）`;
-    else if (ci.state === 'no_colour') txt = `${sw}融合未输出颜色（RGB 着色关闭）· 全部未着色`;
-    else txt = '等待融合点云';
+    if (acm === 'thermal') {
+      if (ti.state === 'ok') {
+        const rngTxt = thRng ? `${thRng[0].toFixed(0)}–${thRng[1].toFixed(0)} °C` : '°C';
+        txt = `热像测温 ${(100 * ti.coverage).toFixed(1)}% · ${ti.observed.toLocaleString()} / ${ti.total.toLocaleString()} 体素 (${rngTxt} iron)<br>${thSw}未测温 not measured ${ti.unobserved.toLocaleString()}`;
+      } else if (ti.state === 'no_thermal') {
+        txt = `${thSw}尚无融合热像层数据 · 全部未测温 (not measured)`;
+      } else {
+        txt = '等待融合点云';
+      }
+    } else if (acm !== 'rgb') {
+      txt = acm === 'device' ? '按首个观测 LiDAR 着色' : '按融合报告的观测距离着色（range_color_m 色带）';
+    } else if (ci.state === 'ok') {
+      txt = `RGB 着色 ${(100 * ci.coverage).toFixed(1)}% · ${ci.coloured.toLocaleString()} / ${ci.voxels.toLocaleString()} 体素<br>${sw}未着色 uncoloured ${ci.uncoloured.toLocaleString()}（无相机可见 · 暗色半透明）· 规则 ${ci.selection}`;
+    } else if (ci.state === 'no_rgb') {
+      txt = `${sw}本采集无 RGB 相机数据 · 全部未着色（无相机可见）`;
+    } else if (ci.state === 'no_colour') {
+      txt = `${sw}融合未输出颜色（RGB 着色关闭）· 全部未着色`;
+    } else {
+      txt = '等待融合点云';
+    }
     legEl.innerHTML = txt;
+  }
+
+  // Live Thermal Layer card vs Planned M3/M4 Thermal card promotion
+  const liveThCard = $('live-thermal-card');
+  const plannedThCard = $('planned-thermal-card');
+  if (liveThCard) liveThCard.hidden = !S.thermalLive;
+  if (plannedThCard) plannedThCard.hidden = S.thermalLive;
+  const plannedTitle = $('planned-summary-title');
+  if (plannedTitle) plannedTitle.textContent = S.thermalLive ? '规划模态 · Planned (M4)' : '规划模态 · Planned (M3/M4)';
+  if (S.thermalLive && liveThCard) {
+    const thBadgePh = $('badge-thermal-placeholder');
+    if (thBadgePh) thBadgePh.hidden = !isPlaceholder;
+    const pal = (disp && disp.thermal && disp.thermal.palette) || 'iron';
+    const rMin = thRng ? `${thRng[0].toFixed(1)} °C` : '—';
+    const rMax = thRng ? `${thRng[1].toFixed(1)} °C` : '—';
+    $('thermal-ramp-min').textContent = rMin;
+    $('thermal-ramp-mid').textContent = `${pal} · °C`;
+    $('thermal-ramp-max').textContent = rMax;
+    $('sub-thermal-live').textContent = thRng
+      ? `FLIR A70 · ${pal} · ${thRng[0].toFixed(0)}–${thRng[1].toFixed(0)} °C`
+      : `FLIR A70 · ${pal}`;
+    const chipTh = $('chip-thermal');
+    if (ti.state === 'ok') {
+      chipTh.className = 'status-chip ok';
+      chipTh.textContent = `${(100 * ti.coverage).toFixed(0)}%`;
+    } else {
+      const anyFrame = thermalStreamIds().some(id => S.instrumentFrames[id] && Acq.isCurrent(S, S.instrumentFrames[id]));
+      chipTh.className = 'status-chip ' + (anyFrame ? 'ok' : 'empty');
+      chipTh.textContent = anyFrame ? 'LIVE' : '待数据';
+    }
+    const thLeg = $('thermal-layer-legend');
+    const thUnc = disp && disp.thermal;
+    const swU = thUnc
+      ? `<span class="swatch circle" style="background:${thUnc.unobserved_color};opacity:${Math.max(0.45, thUnc.unobserved_opacity).toFixed(2)};border:1px solid rgba(148,163,184,0.55);"></span>`
+      : '';
+    thLeg.innerHTML = ti.state === 'ok'
+      ? `已测温 ${ti.observed.toLocaleString()} / ${ti.total.toLocaleString()} (${ti.stat})<br>${swU}未测温 not measured: ${ti.unobserved.toLocaleString()}`
+      : `${swU}等待融合热像层（预览帧就绪即可读温）`;
+    const chkHs = $('chk-thermal_hotspots');
+    if (chkHs) { chkHs.checked = Boolean(L.thermal_hotspots.on); chkHs.disabled = dispMissing; }
+    const chipHs = $('chip-thermal_hotspots');
+    if (chipHs) {
+      chipHs.className = 'status-chip ' + (hotspots.length > 0 ? 'err' : 'empty');
+      chipHs.textContent = String(hotspots.length);
+    }
+    const chkPrev = $('chk-thermal_preview');
+    if (chkPrev) { chkPrev.checked = Boolean(L.thermal_preview.on); chkPrev.disabled = dispMissing; }
+    const chkFr = $('chk-thermal_frustum_outlines');
+    if (chkFr) { chkFr.checked = Boolean(L.thermal_frustum_outlines.on); chkFr.disabled = dispMissing; }
+
+    const hsListEl = $('thermal-hotspot-list');
+    if (hsListEl) {
+      if (hotspots.length > 0) {
+        hsListEl.hidden = false;
+        hsListEl.innerHTML = hotspots.map((h, idx) => {
+          const lbl = FusionLogic.formatHotspotLabel(h);
+          const targetDev = (h.evidence && Array.isArray(h.evidence.streams) && h.evidence.streams.find(s => s.startsWith('thermal')))
+            || (h.side ? `thermal_${h.side}` : (thermalStreamIds()[0] || ''));
+          return `<button class="thermal-hotspot-item" data-hs-inspect="${targetDev}" title="点击检视 ${targetDev}">` +
+            `<span class="hs-title"><span>#${h.id ?? idx} ${lbl.partLabel}</span><span>${lbl.stateLabel}</span></span>` +
+            `<span class="hs-stats mono">${lbl.statsLine} · ${lbl.detailLine}</span>` +
+            `</button>`;
+        }).join('');
+        hsListEl.querySelectorAll('[data-hs-inspect]').forEach(btn => {
+          btn.addEventListener('click', () => { if (btn.dataset.hsInspect) openInspector(btn.dataset.hsInspect); });
+        });
+      } else {
+        hsListEl.hidden = true;
+        hsListEl.innerHTML = '';
+      }
+    }
   }
 
   const vox = (S.fusion && S.fusion.accumulated) || (S.cloud && S.cloud.points) || 0;
@@ -1009,6 +1257,9 @@ function renderFusionChrome() {
 
   const dispCheck = displayConfigCheck();
   const disp = dispCheck.ok ? dispCheck.display : null;
+
+  // Fusion view floating Thermal Colour Bar + Hotspots HUD, and Sim view live Thermal Preview HUD
+  renderThermalHuds(disp);
   const now = Date.now() / 1000;
   const st = (S.status && S.status.state) || null;
   const hasCurFrame = Boolean(S.frame && Acq.isCurrent(S, S.frame));
@@ -1119,6 +1370,16 @@ function renderFusionChrome() {
         rows.push([inst.id, `#${rSt.seq ?? '—'} · ${rSt.simT !== null ? rSt.simT.toFixed(3) + ' s' : '—'}`, rSt.state === 'stale' ? 'warn' : '']);
       } else {
         rows.push([inst.id, rSt.state === 'not_captured' ? '未采集 · not cap' : '缺失 · missing', rSt.state === 'not_captured' ? '' : 'err']);
+      }
+    }
+  }
+  if (S.thermalLive) {
+    for (const tid of thermalStreamIds()) {
+      const tf = (S.instrumentFrames || {})[tid];
+      if (tf && Acq.isCurrent(S, tf)) {
+        rows.push([tid, `#${tf.seq ?? '—'} · ${tf.sim_t !== null && tf.sim_t !== undefined ? (+tf.sim_t).toFixed(3) + ' s' : '—'}`, '']);
+      } else if (S.viewMode === 'sim' && S.layers.thermal_preview.on && tid === S.activeThermalPreviewStream) {
+        rows.push([tid, '无热像帧 · no frame', 'warn']);
       }
     }
   }
@@ -1247,6 +1508,11 @@ function renderStage() {
       drawRgbFrustumOutlines(ctx, project, L.rgb_frustum_outlines.opacity, disp);
     }
 
+    // 2a-th. Thermal camera frusta wireframes (Sim & Fusion; default OFF via viewer.display.thermal)
+    if (S.thermalLive && L.thermal_frustum_outlines.on) {
+      drawThermalFrustumOutlines(ctx, project, L.thermal_frustum_outlines.opacity, disp);
+    }
+
     // 2b. Coverage & Vertical-FOV Blind Zone annotations (Sim & Fusion; default OFF)
     if (L.coverage.on) {
       drawCoverageAnnotations(ctx, project, L.coverage.opacity, disp);
@@ -1263,8 +1529,14 @@ function renderStage() {
         ? S.fusion.displacement : (S.cloud.displacement ?? 0);
       const dec = getDecodedCloud(S.cloud);
       if (dec) {
-        const colSt = FusionLogic.resolveFusedPointStyle(disp, L.lidar_accum.opacity, true);
-        const uncSt = FusionLogic.resolveFusedPointStyle(disp, L.lidar_accum.opacity, false);
+        const isThermalMode = L.lidar_accum.colorMode === 'thermal';
+        const effOp = isThermalMode ? L.thermal.opacity : L.lidar_accum.opacity;
+        const colSt = isThermalMode
+          ? FusionLogic.resolveThermalPointStyle(disp, effOp, true)
+          : FusionLogic.resolveFusedPointStyle(disp, effOp, true);
+        const uncSt = isThermalMode
+          ? FusionLogic.resolveThermalPointStyle(disp, effOp, false)
+          : FusionLogic.resolveFusedPointStyle(disp, effOp, false);
         let drewGl = false;
         if (glCloudLayer.ready) {
           glCloudLayer.uploadIfNeeded(dec, S.cloud, L.lidar_accum.colorMode, disp);
@@ -1277,8 +1549,7 @@ function renderStage() {
           ctx.save();
           const fills = fusedPointFills(dec, S.cloud, L.lidar_accum.colorMode, disp);
           const pts = dec.xyz;
-          // Uncoloured voxels first (dark, semi-transparent, smaller from viewer.display.uncoloured), coloured on top,
-          // so measured colour is never hidden and uncoloured geometry stays clearly distinct from the white cart frame.
+          // Uncoloured / unobserved voxels first, measured coloured / temperature voxels on top.
           for (const pass of [0, 1]) {
             const isColPass = pass === 1;
             const st = isColPass ? colSt : uncSt;
@@ -1331,6 +1602,14 @@ function renderStage() {
     // 6. Clickable Sensor Mount Markers & Labels (Sim & Fusion; default ON via config/viewer.yaml)
     if (L.sensor_markers.on) {
       drawSensorNodes(ctx, project, L.sensor_markers.opacity);
+    }
+
+    // 7. Thermal Hotspot 3D Markers (drawn on top of sensor labels so hotspot callouts stay legible)
+    const hotspots = FusionLogic.activeThermalHotspots(S.fusion, S.cloud);
+    if (S.thermalLive && L.thermal_hotspots.on && hotspots.length > 0) {
+      const dx = (S.fusion && S.fusion.displacement !== null && S.fusion.displacement !== undefined)
+        ? S.fusion.displacement : ((S.cloud && S.cloud.displacement) ?? 0);
+      drawThermalHotspots(ctx, project, hotspots, dx, L.thermal_hotspots.opacity, disp);
     }
   }
 
@@ -1556,6 +1835,234 @@ function drawRgbFrustumOutlines(ctx, project, opacity, disp) {
   ctx.restore();
 }
 
+function drawThermalFrustumOutlines(ctx, project, opacity, disp) {
+  const thInsts = thermalInstruments();
+  ctx.save();
+  for (const inst of thInsts) {
+    if (!FusionLogic.isLayerDeviceVisible(S.layers, 'thermal_frustum_outlines', inst.id)) continue;
+    drawSensorFrustumWireframe(ctx, project, inst, opacity, disp);
+  }
+  ctx.restore();
+}
+
+function drawThermalHotspots(ctx, project, hotspots, dx, opacity, disp) {
+  const color = (disp && disp.thermal && disp.thermal.hotspot_color) || '#f43f5e';
+  const [cr, cg, cb] = Projection.hexToRgb(color);
+  ctx.save();
+  ctx.globalAlpha = opacity;
+  for (let idx = 0; idx < hotspots.length; idx++) {
+    const h = hotspots[idx];
+    const lbl = FusionLogic.formatHotspotLabel(h);
+    if (!lbl || !Array.isArray(h.centroid_cart_m) || h.centroid_cart_m.length < 3) continue;
+    const cx = h.centroid_cart_m[0] + dx, cy = h.centroid_cart_m[1], cz = h.centroid_cart_m[2];
+    const cPx = project(cx, cy, cz);
+    if (!cPx) continue;
+
+    // Optional 3D hotspot bounding box in portal frame
+    if (h.bbox_cart_m && Array.isArray(h.bbox_cart_m.min) && Array.isArray(h.bbox_cart_m.max)) {
+      const [x0, y0, z0] = h.bbox_cart_m.min, [x1, y1, z1] = h.bbox_cart_m.max;
+      const cs = [
+        [x0 + dx, y0, z0], [x1 + dx, y0, z0], [x1 + dx, y1, z0], [x0 + dx, y1, z0],
+        [x0 + dx, y0, z1], [x1 + dx, y0, z1], [x1 + dx, y1, z1], [x0 + dx, y1, z1],
+      ].map(p => project(p[0], p[1], p[2]));
+      if (cs.every(Boolean)) {
+        ctx.strokeStyle = `rgba(${cr}, ${cg}, ${cb}, 0.85)`;
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([4, 3]);
+        for (const [a, b] of [[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]]) {
+          ctx.beginPath(); ctx.moveTo(cs[a][0], cs[a][1]); ctx.lineTo(cs[b][0], cs[b][1]); ctx.stroke();
+        }
+        ctx.setLineDash([]);
+      }
+    }
+
+    // Concentric hotspot marker + crosshair at centroid
+    ctx.beginPath(); ctx.arc(cPx[0], cPx[1], 11, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(${cr}, ${cg}, ${cb}, 0.22)`; ctx.fill();
+    ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.stroke();
+    ctx.beginPath(); ctx.arc(cPx[0], cPx[1], 3.5, 0, Math.PI * 2);
+    ctx.fillStyle = '#fff'; ctx.fill();
+    ctx.strokeStyle = color; ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(cPx[0] - 15, cPx[1]); ctx.lineTo(cPx[0] - 7, cPx[1]);
+    ctx.moveTo(cPx[0] + 7, cPx[1]); ctx.lineTo(cPx[0] + 15, cPx[1]);
+    ctx.moveTo(cPx[0], cPx[1] - 15); ctx.lineTo(cPx[0], cPx[1] - 7);
+    ctx.moveTo(cPx[0], cPx[1] + 7); ctx.lineTo(cPx[0], cPx[1] + 15);
+    ctx.stroke();
+
+    // Callout card with part label and max/stat(mean) temperature
+    const line1 = `HOTSPOT #${h.id ?? idx} · ${lbl.partLabel} [${lbl.stateLabel}]`;
+    const line2 = lbl.statsLine;
+    ctx.font = '700 10.5px "JetBrains Mono", Consolas, monospace';
+    const w1 = ctx.measureText(line1).width;
+    ctx.font = '600 10px "JetBrains Mono", Consolas, monospace';
+    const w2 = ctx.measureText(line2).width;
+    const bw = Math.max(w1, w2) + 16, bh = 34;
+    const bx = cPx[0] + 18;
+    const by = cPx[1] - bh - 18 - (idx % 3) * 8;
+    ctx.strokeStyle = `rgba(${cr}, ${cg}, ${cb}, 0.85)`; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(cPx[0] + 8, cPx[1] - 6); ctx.lineTo(bx, by + bh * 0.65); ctx.stroke();
+    ctx.fillStyle = 'rgba(18, 9, 14, 0.92)';
+    roundRect(ctx, bx, by, bw, bh, 4); ctx.fill(); ctx.stroke();
+    ctx.font = '700 10.5px "JetBrains Mono", Consolas, monospace';
+    ctx.fillStyle = '#fda4af';
+    ctx.fillText(line1, bx + 8, by + 13.5);
+    ctx.font = '600 10px "JetBrains Mono", Consolas, monospace';
+    ctx.fillStyle = '#fef3c7';
+    ctx.fillText(line2, bx + 8, by + 27.5);
+
+    const targetDev = (h.evidence && Array.isArray(h.evidence.streams) && h.evidence.streams.find(s => s.startsWith('thermal')))
+      || (h.side ? `thermal_${h.side}` : (thermalStreamIds()[0] || null));
+    if (targetDev) {
+      const tip = `${line1} | ${line2} | ${lbl.detailLine} · 点击检视 ${targetDev}`;
+      S.hitTargets.push({ x: cPx[0], y: cPx[1], r: 18, device: targetDev, label: tip });
+      S.hitTargets.push({ x: bx + bw / 2, y: by + bh / 2, r: Math.max(24, bw / 2), device: targetDev, label: tip });
+    }
+  }
+  ctx.restore();
+}
+
+function renderThermalHuds(disp) {
+  const isPlaceholder = FusionLogic.isThermalPlaceholder(S.cfg, S.meta);
+  const hotspots = FusionLogic.activeThermalHotspots(S.fusion, S.cloud);
+  const decCloud = S.cloud && S.cloud.xyz_b64 ? getDecodedCloud(S.cloud) : null;
+  const ti = FusionLogic.fusedCloudThermalInfo(S.cloud, decCloud && decCloud.thermal);
+  const thRng = disp ? FusionLogic.resolveThermalRange(S.cloud, null, disp) : null;
+
+  // 1. Fusion View Floating Thermal Colour Bar HUD
+  const barEl = $('hud-thermal-bar');
+  const showBar = Boolean(
+    S.viewMode === 'fusion' && S.thermalLive && disp &&
+    (S.layers.lidar_accum.colorMode === 'thermal' || (S.layers.thermal_hotspots.on && hotspots.length > 0))
+  );
+  if (barEl) {
+    barEl.hidden = !showBar;
+    if (showBar) {
+      const pal = disp.thermal.palette || 'iron';
+      $('hud-thermal-palette-chip').textContent = pal;
+      $('hud-thermal-placeholder').hidden = !isPlaceholder;
+      if (thRng) {
+        const [lo, hi] = thRng;
+        const ticks = [0, 0.25, 0.5, 0.75, 1].map(u => `${(lo + u * (hi - lo)).toFixed(0)}°C`);
+        $('hud-thermal-ticks').innerHTML = ticks.map(t => `<span>${t}</span>`).join('');
+      }
+      const swU = `<span class="swatch circle" style="background:${disp.thermal.unobserved_color};opacity:${Math.max(0.45, disp.thermal.unobserved_opacity).toFixed(2)};border:1px solid rgba(148,163,184,0.6);"></span>`;
+      $('hud-thermal-unobs-legend').innerHTML = ti.state === 'ok'
+        ? `${swU}<span><strong>not measured</strong> ${ti.unobserved.toLocaleString()} / ${ti.total.toLocaleString()} (${(100 * ti.coverage).toFixed(1)}% 测温)</span>`
+        : `${swU}<span><strong>not measured</strong> · 等待热像融合点云</span>`;
+      const hsWrap = $('hud-thermal-hotspots');
+      if (hotspots.length > 0 && S.layers.thermal_hotspots.on) {
+        hsWrap.hidden = false;
+        hsWrap.innerHTML = hotspots.map((h, idx) => {
+          const lbl = FusionLogic.formatHotspotLabel(h);
+          const targetDev = (h.evidence && Array.isArray(h.evidence.streams) && h.evidence.streams.find(s => s.startsWith('thermal')))
+            || (h.side ? `thermal_${h.side}` : (thermalStreamIds()[0] || ''));
+          return `<button class="thermal-hotspot-item" data-hud-hs="${targetDev}">` +
+            `<span class="hs-title"><span>#${h.id ?? idx} ${lbl.partLabel}</span><span>${lbl.stateLabel}</span></span>` +
+            `<span class="hs-stats mono">${lbl.statsLine} · ${lbl.detailLine}</span>` +
+            `</button>`;
+        }).join('');
+        hsWrap.querySelectorAll('[data-hud-hs]').forEach(btn => {
+          btn.addEventListener('click', () => { if (btn.dataset.hudHs) openInspector(btn.dataset.hudHs); });
+        });
+      } else {
+        hsWrap.hidden = true;
+        hsWrap.innerHTML = '';
+      }
+    }
+  }
+
+  // 2. Sim View Floating Thermal Preview HUD with Radiometric Cursor Readout
+  const prevEl = $('hud-thermal-preview');
+  const showPrev = Boolean(S.viewMode === 'sim' && S.thermalLive && S.layers.thermal_preview.on && disp);
+  if (prevEl) {
+    prevEl.hidden = !showPrev;
+    if (showPrev) {
+      $('sim-thermal-placeholder').hidden = !isPlaceholder;
+      const thIds = thermalStreamIds();
+      const tabsEl = $('sim-thermal-tabs');
+      const sig = thIds.join(',') + '|' + (S.activeThermalPreviewStream || '');
+      if (tabsEl.dataset.sig !== sig) {
+        tabsEl.dataset.sig = sig;
+        tabsEl.innerHTML = thIds.map(id => {
+          const short = id.replace('thermal_', '');
+          const act = id === S.activeThermalPreviewStream ? 'active' : '';
+          return `<button class="thermal-tab-btn ${act}" data-sim-th="${id}" title="${id}">${short}</button>`;
+        }).join('');
+        tabsEl.querySelectorAll('[data-sim-th]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            S.activeThermalPreviewStream = btn.dataset.simTh;
+            S.simThermalCursor = null;
+            syncStreamSubscriptions();
+            syncSimThermalPreviewImage();
+            updateThermalCursorDisplay('sim');
+            scheduleRender({ chrome: true });
+          });
+        });
+      }
+      syncSimThermalPreviewImage();
+      const curF = S.activeThermalPreviewStream && S.instrumentFrames[S.activeThermalPreviewStream];
+      const hasCurF = Boolean(curF && Acq.isCurrent(S, curF));
+      const pRng = FusionLogic.resolveThermalRange(null, hasCurF ? curF : null, disp);
+      $('sim-thermal-min').textContent = pRng ? `${pRng[0].toFixed(1)} °C` : '—';
+      $('sim-thermal-max').textContent = pRng ? `${pRng[1].toFixed(1)} °C` : '—';
+      const pal = (hasCurF && curF.palette) || disp.thermal.palette || 'iron';
+      const rateHz = disp.thermal.preview_rate_hz;
+      $('sim-thermal-meta').textContent = hasCurF
+        ? `${pal} · #${curF.seq ?? '—'} · ${curF.sim_t !== undefined ? (+curF.sim_t).toFixed(2) + 's' : ''}`
+        : `${pal} · ${rateHz} Hz`;
+      updateThermalCursorDisplay('sim');
+    }
+  }
+}
+
+function updateThermalCursorDisplay(target) {
+  const isSim = target === 'sim';
+  const stream = isSim ? S.activeThermalPreviewStream : S.selected;
+  const cursor = isSim ? S.simThermalCursor : S.devThermalCursor;
+  const chEl = $(isSim ? 'sim-thermal-crosshair' : 'dev-thermal-crosshair');
+  const roEl = $(isSim ? 'sim-thermal-readout' : 'dev-thermal-readout');
+  const barValEl = isSim ? null : $('dev-thermal-cursor-val');
+  const f = stream && (S.instrumentFrames || {})[stream];
+  const isThermalFrame = Boolean(f && Acq.isCurrent(S, f) && f.kind === 'thermal');
+
+  if (!isThermalFrame) {
+    if (chEl) chEl.hidden = true;
+    if (roEl) {
+      roEl.hidden = !isSim;
+      roEl.textContent = '无热像帧 · No Thermal Frame';
+    }
+    if (barValEl) barValEl.textContent = '无热像帧 · — °C';
+    return;
+  }
+  if (roEl) roEl.hidden = false;
+  if (!cursor || cursor.stream !== stream) {
+    if (chEl) chEl.hidden = true;
+    const grid = f.radiometric;
+    const idleTxt = grid ? `悬停读温 · grid ${grid.width}×${grid.height} (°C)` : '悬停读温 · °C';
+    if (roEl) roEl.textContent = idleTxt;
+    if (barValEl) barValEl.textContent = idleTxt;
+    return;
+  }
+  const decoded = getDecodedThermalGrid(stream, f);
+  const sample = decoded ? FusionLogic.sampleRadiometricGrid(decoded, cursor.normX, cursor.normY) : null;
+  if (chEl) {
+    chEl.hidden = false;
+    chEl.style.left = `${cursor.elemX.toFixed(1)}px`;
+    chEl.style.top = `${cursor.elemY.toFixed(1)}px`;
+  }
+  let txt;
+  if (!sample) {
+    txt = `无辐射网格 · px (${cursor.pxX}, ${cursor.pxY})`;
+  } else if (!sample.valid) {
+    txt = `未测温 (NaN) · px (${cursor.pxX}, ${cursor.pxY})`;
+  } else {
+    txt = `${sample.tempC.toFixed(1)} °C · px (${cursor.pxX}, ${cursor.pxY})`;
+  }
+  if (roEl) roEl.textContent = txt;
+  if (barValEl) barValEl.textContent = txt;
+}
+
 // Draw enabled RGB instrument camera frusta in the 3D Fusion viewport with the latest frame textured onto
 // each camera's calibrated image plane (recorded intrinsics, extrinsics, distortion). Missing frames stay missing.
 function drawRgbCameraLayers(ctx, orbitCamera, rect, disp) {
@@ -1769,7 +2276,7 @@ function drawSensorNodes(ctx, project, opacity = 1.0) {
     ctx.fillStyle = isNotCap ? '#10151d' : col; ctx.fill();
     ctx.strokeStyle = col; ctx.lineWidth = 1.8; ctx.stroke();
 
-    if (inst.type === 'lidar' || inst.type === 'rgb' || isSel) {
+    if (inst.type === 'lidar' || inst.type === 'rgb' || (inst.type === 'thermal' && !isNotCap) || isSel) {
       const txt = inst.id + (isNotCap ? ' · 未采集' : '');
       ctx.font = '600 10px "JetBrains Mono", Consolas, monospace';
       const tw = ctx.measureText(txt).width + 10;
@@ -1857,6 +2364,21 @@ function fusedPointFills(dec, cloud, mode, disp) {
     const hex = (cloud.sources || []).map(s => hexForLidar(s));
     return { isColoured: () => true, fill: i => hex[dec.src[i]] || neutral };
   }
+  if (mode === 'thermal') {
+    const thNeutral = disp.thermal.unobserved_color;
+    const th = dec.thermal;
+    const thRng = FusionLogic.resolveThermalRange(cloud, null, disp);
+    if (!th || !th.temperature || !th.observed || !thRng) {
+      return { isColoured: () => false, fill: () => thNeutral };
+    }
+    const pal = disp.thermal.palette || 'iron';
+    return {
+      isColoured: i => th.observed[i] === 1 && Number.isFinite(th.temperature[i]),
+      fill: i => (th.observed[i] === 1 && Number.isFinite(th.temperature[i]))
+        ? (Projection.colorByTemperature(th.temperature[i], thRng[0], thRng[1], pal) || thNeutral)
+        : thNeutral,
+    };
+  }
   if (mode === 'range') {
     const rng = disp.range_color_m;
     return { isColoured: i => Boolean(dec.range && Number.isFinite(dec.range[i])),
@@ -1877,17 +2399,27 @@ function renderPiP() {
     emptyEl.hidden = true;
     const dec = getDecodedCloud(c);
     const cols = new Uint8Array(dec.src.length * 3);
-    const useRgb = S.layers.lidar_accum.colorMode === 'rgb' && dec.rgb && dec.coloured;
-    const uncRgb = Projection.hexToRgb(disp.uncoloured.color);
-    const uncOp = disp.uncoloured.opacity;
+    const mode = S.layers.lidar_accum.colorMode;
+    const useThermal = mode === 'thermal' && dec.thermal && dec.thermal.temperature && dec.thermal.observed;
+    const useRgb = mode === 'rgb' && dec.rgb && dec.coloured;
+    const thRng = useThermal ? FusionLogic.resolveThermalRange(c, null, disp) : null;
+    const uncRgb = Projection.hexToRgb(useThermal ? disp.thermal.unobserved_color : disp.uncoloured.color);
+    const uncOp = useThermal ? disp.thermal.unobserved_opacity : disp.uncoloured.opacity;
     const neutralRgb = [
       Math.round(7 + uncOp * (uncRgb[0] - 7)),
       Math.round(9 + uncOp * (uncRgb[1] - 9)),
       Math.round(13 + uncOp * (uncRgb[2] - 13)),
     ];
     for (let i = 0; i < dec.src.length; i++) {
-      if (useRgb) cols.set(dec.coloured[i] === 1 ? dec.rgb.subarray(3 * i, 3 * i + 3) : neutralRgb, 3 * i);
-      else cols.set(rgbForLidar(c.sources[dec.src[i]] || ''), 3 * i);
+      if (useThermal && thRng) {
+        const isM = dec.thermal.observed[i] === 1 && Number.isFinite(dec.thermal.temperature[i]);
+        const tc = isM ? Projection.temperatureToRgb(dec.thermal.temperature[i], thRng[0], thRng[1], disp.thermal.palette) : null;
+        cols.set(tc || neutralRgb, 3 * i);
+      } else if (useRgb) {
+        cols.set(dec.coloured[i] === 1 ? dec.rgb.subarray(3 * i, 3 * i + 3) : neutralRgb, 3 * i);
+      } else {
+        cols.set(rgbForLidar(c.sources[dec.src[i]] || ''), 3 * i);
+      }
     }
     // Recenter cart cloud around its X center for clear framing in PiP
     const dims = c.dimensions;
@@ -2016,6 +2548,26 @@ function buildDeviceDetailRows(id) {
     } else {
       raw.push(['RGB frame', 'Missing in this acquisition', 'err']);
     }
+  } else if (h.kind === 'thermal') {
+    const f = (S.instrumentFrames || {})[id];
+    const isPh = FusionLogic.isThermalPlaceholder(S.cfg, S.meta);
+    if (f && Acq.isCurrent(S, f)) {
+      raw.push(
+        ['Source', isPh ? 'Thermal instrument · PLACEHOLDER temperatures' : 'Thermal instrument data', isPh ? 'warn' : ''],
+        ['Frame / resolution', `#${f.seq} · ${f.width}×${f.height}`],
+        ['Acquisition time', fmt(f.sim_t, 6, ' s')],
+        ['Encoding / step', `${f.encoding || '—'} · ${fmt(f.kelvin_per_lsb, 3, ' K/LSB')}`],
+        ['Preview palette / range', `${f.palette || '—'} · ${Array.isArray(f.range_c) ? `${(+f.range_c[0]).toFixed(1)} – ${(+f.range_c[1]).toFixed(1)} °C` : '—'}`],
+        ['Radiometric grid', f.radiometric ? `${f.radiometric.width}×${f.radiometric.height} (float16 ${String(f.radiometric.dtype).replace(/</g, '&lt;').replace(/>/g, '&gt;')}, °C)` : '—']
+      );
+      if (meta.synthesis && meta.synthesis.note) {
+        raw.push(['Synthesis note', meta.synthesis.note, 'warn']);
+      }
+    } else if (h.state === 'not captured') {
+      raw.push(['采集状态 Capture', '未采集 · not captured', ''], ['缺失策略', '不生成假热图、不插值', '']);
+    } else {
+      raw.push(['Thermal frame', '本 epoch 尚无热像预览帧 · no frame', 'err']);
+    }
   } else if (id === 'presentation') {
     if (Acq.frameSrc(S)) {
       raw.push(
@@ -2046,6 +2598,16 @@ function buildDeviceDetailRows(id) {
   } else if (inst) {
     if (inst.fov_deg) calib.push(['视场 FOV deg', `${inst.fov_deg[0]}° × ${inst.fov_deg[1]}°`]);
     if (inst.resolution) calib.push(['分辨率', `${inst.resolution[0]}×${inst.resolution[1]}`]);
+    if (h.kind === 'thermal') {
+      const intr = meta.intrinsics || inst.intrinsics;
+      if (intr && intr.distortion) {
+        calib.push(['畸变 k1', `${Number(intr.distortion.k1).toFixed(6)} (${intr.distortion.model || 'opencv_pinhole'})`]);
+      }
+      if (meta.effective) {
+        if (meta.effective.netd_mk !== undefined) calib.push(['NETD', `${meta.effective.netd_mk} mK`]);
+        if (meta.effective.render_mode) calib.push(['Render mode', meta.effective.render_mode]);
+      }
+    }
     if (inst.bracket_offset_xyz) calib.push(['外伸支架偏移 m', `[${inst.bracket_offset_xyz.join(', ')}]`]);
   }
   return { raw, timing, calib, h, inst, meta };
@@ -2114,8 +2676,30 @@ function renderSensors() {
   $('dev-badge').textContent = h.state;
   $('dev-badge').className = 'status-chip ' + (h.state === 'ok' ? 'ok' : (h.state === 'not captured' ? 'notcap' : (h.state === 'stale' ? 'warn' : 'err')));
   const isLidar = h.kind === 'lidar';
+  const isThermal = h.kind === 'thermal';
   $('dev-pc').hidden = !isLidar;
   syncImages();
+  const wrap = $('dev-frame-wrap');
+  if (wrap) wrap.classList.toggle('thermal-cursor', isThermal);
+  const devThBar = $('dev-thermal-bar');
+  const disp = displayCfg();
+  if (devThBar) {
+    const showThBar = isThermal && h.state !== 'not captured' && Boolean(disp);
+    devThBar.hidden = !showThBar;
+    if (showThBar) {
+      const tf = (S.instrumentFrames || {})[id];
+      const hasTf = Boolean(tf && Acq.isCurrent(S, tf));
+      const pRng = FusionLogic.resolveThermalRange(null, hasTf ? tf : null, disp);
+      $('dev-thermal-placeholder').hidden = !FusionLogic.isThermalPlaceholder(S.cfg, S.meta);
+      $('dev-thermal-min').textContent = pRng ? `${pRng[0].toFixed(1)} °C` : '—';
+      $('dev-thermal-max').textContent = pRng ? `${pRng[1].toFixed(1)} °C` : '—';
+      $('dev-thermal-mid').textContent = `${(hasTf && tf.palette) || disp.thermal.palette || 'iron'} · fixed range (°C)`;
+      updateThermalCursorDisplay('dev');
+    } else {
+      if ($('dev-thermal-crosshair')) $('dev-thermal-crosshair').hidden = true;
+      if ($('dev-thermal-readout')) $('dev-thermal-readout').hidden = true;
+    }
+  }
   const missing = $('dev-missing');
   missing.hidden = h.state === 'ok';
   missing.textContent = h.state === 'not captured' ? `未采集：${h.reason}` : h.state === 'no data' ? '本 epoch 尚无数据 · no data'
@@ -2193,8 +2777,81 @@ if (scanBudgetEl) {
     postDisplayOptions({ max_points_per_scan: v });
   });
 }
+// Thermal layer controls (live thermal cloud toggle, opacity, hotspots, Sim preview, frustum outlines)
+const chkThermal = $('chk-thermal');
+if (chkThermal) {
+  chkThermal.addEventListener('change', e => {
+    FusionLogic.setThermalCloudEnabled(S.layers, e.target.checked, S.prevNonThermalMode);
+    scheduleRender({ chrome: true, stage: true, pip: true });
+  });
+}
+const slThermal = document.querySelector('[data-opacity="thermal"]');
+if (slThermal) {
+  slThermal.addEventListener('input', e => {
+    FusionLogic.setLayerOpacity(S.layers, 'thermal', (+e.target.value) / 100);
+    const vEl = document.querySelector('[data-opacity-val="thermal"]');
+    if (vEl) vEl.textContent = e.target.value + '%';
+    scheduleRender({ stage: true });
+  });
+}
+const chkThHotspots = $('chk-thermal_hotspots');
+if (chkThHotspots) {
+  chkThHotspots.addEventListener('change', e => {
+    FusionLogic.setLayerEnabled(S.layers, 'thermal_hotspots', e.target.checked);
+    scheduleRender({ chrome: true, stage: true });
+  });
+}
+const chkThPreview = $('chk-thermal_preview');
+if (chkThPreview) {
+  chkThPreview.addEventListener('change', e => {
+    FusionLogic.setLayerEnabled(S.layers, 'thermal_preview', e.target.checked);
+    syncStreamSubscriptions();
+    syncSimThermalPreviewImage();
+    scheduleRender({ chrome: true });
+  });
+}
+const chkThFrustums = $('chk-thermal_frustum_outlines');
+if (chkThFrustums) {
+  chkThFrustums.addEventListener('change', e => {
+    FusionLogic.setLayerEnabled(S.layers, 'thermal_frustum_outlines', e.target.checked);
+    scheduleRender({ chrome: true, stage: true });
+  });
+}
+
+// Radiometric cursor readout handlers for Sim view thermal preview and Sensors page thermal preview
+function bindThermalCursorEvents(wrapId, imgId, target) {
+  const wrap = $(wrapId), img = $(imgId);
+  if (!wrap || !img) return;
+  wrap.addEventListener('mousemove', e => {
+    const stream = target === 'sim' ? S.activeThermalPreviewStream : S.selected;
+    const f = stream && (S.instrumentFrames || {})[stream];
+    if (!f || !Acq.isCurrent(S, f) || f.kind !== 'thermal') return;
+    const r = wrap.getBoundingClientRect();
+    const ox = e.clientX - r.left, oy = e.clientY - r.top;
+    const natW = img.naturalWidth || f.width || 640;
+    const natH = img.naturalHeight || f.height || 480;
+    const hit = FusionLogic.imageCursorToNorm(ox, oy, r.width, r.height, natW, natH);
+    const cur = hit ? { stream, normX: hit.normX, normY: hit.normY, pxX: hit.pxX, pxY: hit.pxY, elemX: ox, elemY: oy } : null;
+    if (target === 'sim') S.simThermalCursor = cur;
+    else S.devThermalCursor = cur;
+    updateThermalCursorDisplay(target);
+  });
+  wrap.addEventListener('mouseleave', () => {
+    if (target === 'sim') S.simThermalCursor = null;
+    else S.devThermalCursor = null;
+    updateThermalCursorDisplay(target);
+  });
+}
+bindThermalCursorEvents('sim-thermal-img-wrap', 'sim-thermal-img', 'sim');
+bindThermalCursorEvents('dev-frame-wrap', 'dev-frame', 'dev');
+
 document.querySelectorAll('#accum-color-mode button').forEach(b => {
-  b.addEventListener('click', () => { FusionLogic.setFusedColorMode(S.layers, b.dataset.amode); scheduleRender({ chrome: true, stage: true, pip: true }); });
+  b.addEventListener('click', () => {
+    const mode = b.dataset.amode;
+    if (mode !== 'thermal') S.prevNonThermalMode = mode;
+    FusionLogic.setFusedColorMode(S.layers, mode);
+    scheduleRender({ chrome: true, stage: true, pip: true });
+  });
 });
 document.querySelectorAll('#lidar-color-mode button').forEach(b => {
   b.addEventListener('click', () => { FusionLogic.setLidarColorMode(S.layers, b.dataset.cmode); scheduleRender({ chrome: true, stage: true }); });
@@ -2261,10 +2918,12 @@ window.addEventListener('resize', () => { scheduleRender({ stage: true, pip: tru
 function applySnapshot(s) {
   Acq.begin(S, s);
   clearRgbImages();
-  S.decodedScans = {}; S.decodedBg = {}; S.decodedCloud = null; glCloudLayer.uploadKey = null;
+  S.decodedScans = {}; S.decodedBg = {}; S.decodedCloud = null; S.decodedThermalGrids = {};
+  S.simThermalCursor = null; S.devThermalCursor = null; glCloudLayer.uploadKey = null;
   if (s.client_id) { S.clientId = s.client_id; S.lastSubSig = null; }
   S.status = s.status; S.meta = s.meta; S.health = s.health; S.conn = s.sim_connected;
   S.fusion = s.fusion; S.cloud = s.fusion_cloud; S.scans = s.scans || {}; S.removedBg = s.removed_bg || {};
+  syncThermalAvailability();
   syncViewModeResolution();
   if (s.display_options && typeof s.display_options.max_points_per_scan === 'number' && S.scanPointBudget === null) {
     S.scanPointBudget = s.display_options.max_points_per_scan;
@@ -2304,8 +2963,10 @@ function connect() {
   es.addEventListener('snapshot', e => applySnapshot(JSON.parse(e.data)));
   es.addEventListener('meta', e => {
     const m = JSON.parse(e.data);
-    Acq.begin(S, m); clearRgbImages(); S.decodedScans = {}; S.decodedBg = {}; S.decodedCloud = null; glCloudLayer.uploadKey = null;
+    Acq.begin(S, m); clearRgbImages(); S.decodedScans = {}; S.decodedBg = {}; S.decodedCloud = null;
+    S.decodedThermalGrids = {}; S.simThermalCursor = null; S.devThermalCursor = null; glCloudLayer.uploadKey = null;
     S.meta = m;
+    syncThermalAvailability();
     syncViewModeResolution();
     syncImages(); renderAll();
   });
@@ -2354,6 +3015,9 @@ async function init() {
   const disp = displayCfg();
   if (disp && disp.overlays) {
     FusionLogic.applyDisplayOverlayDefaults(S.layers, disp.overlays);
+  }
+  if (disp && disp.thermal) {
+    FusionLogic.applyDisplayThermalDefaults(S.layers, disp.thermal);
   }
   if (disp && disp.scan_point_budget && S.scanPointBudget === null) {
     S.scanPointBudget = disp.scan_point_budget.default;

@@ -61,7 +61,7 @@ class Gateway:
                 stream = entry.get('stream', 'presentation')
                 inst_flag = bool(entry.get('instrument'))
                 is_cur = self.state.is_current(msg.get('acq')) and stream in self.state.devices
-                events = self.state.on_frame(msg, include_jpeg=self.hub.any_wants_frame(stream, inst_flag))
+                events = self.state.on_frame(msg, include_jpeg=self.hub.any_wants_frame(stream, inst_flag, kind=entry.get('kind')))
                 if is_cur and self.fusion is not None and inst_flag and msg.get('jpeg') is not None:
                     self.fusion.submit_frame(msg, msg.get('acq'))   # current instrument frames always feed fusion
             elif kind == 'status':
@@ -92,7 +92,7 @@ class Gateway:
             return snap, client
 
     ALLOWED_DISPLAY_KEYS = frozenset({'removed_bg', 'max_points_per_scan', 'client_id', 'subscriptions'})
-    ALLOWED_SUBSCRIPTION_KEYS = frozenset({'presentation', 'scans', 'rgb_streams'})
+    ALLOWED_SUBSCRIPTION_KEYS = frozenset({'presentation', 'scans', 'rgb_streams', 'thermal_streams'})
 
     def set_display_options(self, body: dict) -> tuple[int, dict]:
         """Update display-only gateway preferences & per-client SSE stream subscriptions (never alters fusion)."""
@@ -131,6 +131,10 @@ class Gateway:
                 rs = sub['rgb_streams']
                 if rs is not None and (not isinstance(rs, list) or not all(isinstance(s, str) and s for s in rs)):
                     return 400, dict(ok=False, error='subscriptions.rgb_streams must be a list of non-empty strings or null')
+            if 'thermal_streams' in sub:
+                ts = sub['thermal_streams']
+                if ts is not None and (not isinstance(ts, list) or not all(isinstance(s, str) and s for s in ts)):
+                    return 400, dict(ok=False, error='subscriptions.thermal_streams must be a list of non-empty strings or null')
             client_id, sub_spec = cid, sub
         with self.lock:
             client = None
@@ -151,6 +155,7 @@ class Gateway:
                     presentation=sub_spec.get('presentation'),
                     scans=sub_spec.get('scans'),
                     rgb_streams=(sub_spec['rgb_streams'] if 'rgb_streams' in sub_spec else ...),
+                    thermal_streams=(sub_spec['thermal_streams'] if 'thermal_streams' in sub_spec else ...),
                 )
                 subs_out = client.subscriptions()
                 # Immediately backfill cached latest frames/scans for streams this client just enabled.
@@ -163,15 +168,27 @@ class Gateway:
                         p = self.state.latest_scan_payload(s)
                         if p is not None:
                             client.push('scan', p)
+                all_frame_streams = sorted(set(self.state.last_frames) | set(self.state._last_raw_frames))
+                is_thermal = lambda st: (self.state.devices.get(st) and self.state.devices[st].kind == 'thermal')  # noqa: E731
                 new_rs = subs_out['rgb_streams']
                 prev_rs = prev['rgb_streams']
                 if new_rs is None:
-                    candidates = (sorted(s for s in set(self.state.last_frames) | set(self.state._last_raw_frames)
-                                         if s != 'presentation' and s not in prev_rs)
-                                  if prev_rs is not None else [])
+                    rgb_cands = ([s for s in all_frame_streams if s != 'presentation' and not is_thermal(s) and s not in prev_rs]
+                                 if prev_rs is not None else [])
                 else:
-                    candidates = [s for s in new_rs if prev_rs is not None and s not in prev_rs]
-                for s in candidates:
+                    rgb_cands = [s for s in new_rs if prev_rs is not None and s not in prev_rs]
+                for s in rgb_cands:
+                    p = self.state.latest_frame_payload(s)
+                    if p is not None:
+                        client.push('frame', p)
+                new_ts = subs_out.get('thermal_streams')
+                prev_ts = prev['thermal_streams']
+                if new_ts is None:
+                    th_cands = ([s for s in all_frame_streams if is_thermal(s) and s not in prev_ts]
+                                if prev_ts is not None else [])
+                else:
+                    th_cands = [s for s in new_ts if prev_ts is not None and s not in prev_ts]
+                for s in th_cands:
                     p = self.state.latest_frame_payload(s)
                     if p is not None:
                         client.push('frame', p)

@@ -64,6 +64,17 @@ display:
     color: '#64748b'         # [CHOICE] 中暗冷灰蓝（避免与白色车架混淆，同时在深色画布上清晰可读）
     opacity: 0.65            # [CHOICE] 相对融合点云不透明度的倍率（半透明，低于已着色体素）
     point_size_px: 2.2       # [CHOICE] 未着色点像素尺寸（略小于已着色点 2.6 px）
+  thermal:                   # [CHOICE] M3 热像显示层默认配置（仅显示，不改变融合计算；调色板与固定温区取自 sensors.thermal.preview）
+    cloud_layer_default: false       # [CHOICE] 融合点云是否默认切换为热像温度着色（false = 保持 RGB 默认，有热像数据时可切换）
+    hotspots_default: true           # [CHOICE] 融合视图热点 3D 标注默认开关（有热点数据时绘制）
+    preview_in_sim_default: true     # [CHOICE] 仿真视图热像预览面板默认开关（仅在存在热像流时激活显示）
+    frustum_outlines_default: false  # [CHOICE] 热像相机 3D 视锥线框默认开关（默认关闭，同其他投影线框）
+    default_opacity: 0.90            # [CHOICE] 热像图层默认不透明度
+    unobserved_color: '#475569'      # [CHOICE] 热像模式下未测温体素（not measured）显示颜色（冷灰，与 iron 色带区分）
+    unobserved_opacity: 0.45         # [CHOICE] 未测温体素相对不透明度倍率
+    unobserved_point_size_px: 2.0    # [CHOICE] 未测温体素像素尺寸
+    hotspot_color: '#f43f5e'         # [CHOICE] 热像热点 3D 框与标记强调色
+    placeholder_temperatures: true   # [PLACEHOLDER, to be confirmed by user] temperatures.yaml 数值尚为占位值，界面显示 PLACEHOLDER 徽标；用户确认真实温度表后置为 false
   colors:                    # [CHOICE] 色盲友好传感器调色板（Okabe-Ito 适配深色监控主题）
     lidar_palette: ['#38bdf8', '#fb923c', '#2dd4bf', '#c084fc']
     fusion_accum: '#2dd4bf'

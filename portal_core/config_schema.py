@@ -1208,6 +1208,22 @@ class ViewerUncolouredStyle:
 
 
 @dataclass(frozen=True)
+class ViewerThermalDisplay:
+    """Display-only M3 thermal layer defaults and styling (palette/range come from sensors.thermal.preview)."""
+
+    cloud_layer_default: bool
+    hotspots_default: bool
+    preview_in_sim_default: bool
+    frustum_outlines_default: bool
+    default_opacity: Fraction
+    unobserved_color: HexColor
+    unobserved_opacity: Fraction
+    unobserved_point_size_px: Annotated[float, Bounds(0.5, 8.0)]
+    hotspot_color: HexColor
+    placeholder_temperatures: bool
+
+
+@dataclass(frozen=True)
 class ViewerDisplay:
     """Tunable display thresholds and layer defaults for the unified Fusion View."""
 
@@ -1221,6 +1237,7 @@ class ViewerDisplay:
     rgb_frustum: ViewerRgbFrustum
     overlays: ViewerDisplayOverlays
     uncoloured: ViewerUncolouredStyle
+    thermal: ViewerThermalDisplay
     colors: ViewerDisplayColors
 
 

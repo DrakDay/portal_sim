@@ -334,11 +334,59 @@ const Projection = (() => {
     return `rgb(${v},${Math.min(255, v + 8)},${Math.min(255, v + 18)})`;
   }
 
+  // Standard FLIR ironbow palette (cold dark indigo -> purple -> magenta -> orange -> yellow -> white-hot).
+  // Display-only colour map for temperatures in deg C; never derive temperatures from palette colours.
+  const IRON_STOPS = [
+    [0.00, 0,   0,   10],
+    [0.15, 32,  8,   76],
+    [0.32, 106, 13,  131],
+    [0.50, 184, 36,  107],
+    [0.68, 232, 93,  34],
+    [0.85, 252, 180, 34],
+    [1.00, 255, 253, 232],
+  ];
+
+  function ironPaletteRgb(tNorm) {
+    if (!Number.isFinite(tNorm)) return null;
+    const t = Math.max(0, Math.min(1, tNorm));
+    for (let i = 1; i < IRON_STOPS.length; i++) {
+      const a = IRON_STOPS[i - 1], b = IRON_STOPS[i];
+      if (t <= b[0]) {
+        const u = (t - a[0]) / Math.max(1e-9, b[0] - a[0]);
+        return [
+          Math.round(a[1] + (b[1] - a[1]) * u),
+          Math.round(a[2] + (b[2] - a[2]) * u),
+          Math.round(a[3] + (b[3] - a[3]) * u),
+        ];
+      }
+    }
+    const last = IRON_STOPS[IRON_STOPS.length - 1];
+    return [last[1], last[2], last[3]];
+  }
+
+  function temperatureToRgb(tempC, minC, maxC, palette = 'iron') {
+    if (!Number.isFinite(tempC) || !Number.isFinite(minC) || !Number.isFinite(maxC) || maxC <= minC) return null;
+    if (palette !== 'iron') return null;
+    return ironPaletteRgb((tempC - minC) / (maxC - minC));
+  }
+
+  function colorByTemperature(tempC, minC, maxC, palette = 'iron') {
+    const rgb = temperatureToRgb(tempC, minC, maxC, palette);
+    return rgb ? `rgb(${rgb[0]},${rgb[1]},${rgb[2]})` : null;
+  }
+
+  function ironPaletteGradientCss() {
+    const stops = IRON_STOPS.map(([t, r, g, b]) => `rgb(${r},${g},${b}) ${Math.round(t * 100)}%`);
+    return `linear-gradient(90deg, ${stops.join(', ')})`;
+  }
+
   return {
     lookAtPose, projectPoint, distortionIsZero, distortNormalized, undistortNormalized, pixelRay,
     cameraFromOriginRpy, cameraImagePlaneGrid, solveAffineTriangle,
     fitAspectRect, projectToCanvas, orbitFromPose, makeOrbitCamera,
-    rpyToRotationMatrix, sensorFrustumCorners, lidarBlindZoneGeometry, hexToRgb, colorByRange, colorByIntensity,
+    rpyToRotationMatrix, sensorFrustumCorners, lidarBlindZoneGeometry, hexToRgb,
+    colorByRange, colorByIntensity,
+    IRON_STOPS, ironPaletteRgb, temperatureToRgb, colorByTemperature, ironPaletteGradientCss,
   };
 })();
 

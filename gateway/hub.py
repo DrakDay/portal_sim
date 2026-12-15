@@ -18,10 +18,11 @@ class BrowserClient:
         self.closed = False
         # Display-only per-client stream filter (default = all streams, backwards-compatible).
         # Fusion, recording, and device health are completely unaffected by browser subscriptions.
-        self._subs: dict = dict(presentation=True, scans=True, rgb_streams=None)
+        self._subs: dict = dict(presentation=True, scans=True, rgb_streams=None, thermal_streams=None)
 
     def set_subscription(self, *, presentation: bool | None = None, scans: bool | None = None,
-                         rgb_streams: set[str] | frozenset[str] | None = ..., ) -> dict:
+                         rgb_streams: set[str] | frozenset[str] | None = ...,
+                         thermal_streams: set[str] | frozenset[str] | None = ...) -> dict:
         with self.cv:
             prev = dict(self._subs)
             if presentation is not None:
@@ -30,13 +31,19 @@ class BrowserClient:
                 self._subs['scans'] = bool(scans)
             if rgb_streams is not ...:
                 self._subs['rgb_streams'] = None if rgb_streams is None else frozenset(rgb_streams)
+            if thermal_streams is not ...:
+                self._subs['thermal_streams'] = None if thermal_streams is None else frozenset(thermal_streams)
             return prev
 
     def subscriptions(self) -> dict:
         with self.cv:
             rs = self._subs['rgb_streams']
-            return dict(presentation=self._subs['presentation'], scans=self._subs['scans'],
-                        rgb_streams=None if rs is None else sorted(rs))
+            ts = self._subs['thermal_streams']
+            out = dict(presentation=self._subs['presentation'], scans=self._subs['scans'],
+                       rgb_streams=None if rs is None else sorted(rs))
+            if ts is not None:
+                out['thermal_streams'] = sorted(ts)
+            return out
 
     def wants(self, event: str, payload) -> bool:
         with self.cv:
@@ -44,6 +51,9 @@ class BrowserClient:
                 return bool(self._subs['scans'])
             if event == 'frame' and isinstance(payload, dict):
                 if payload.get('instrument'):
+                    if payload.get('kind') == 'thermal':
+                        ts = self._subs['thermal_streams']
+                        return ts is None or payload.get('stream') in ts
                     rs = self._subs['rgb_streams']
                     return rs is None or payload.get('stream') in rs
                 return bool(self._subs['presentation'])
@@ -62,9 +72,14 @@ class BrowserClient:
                 return
             if event == 'frame' and isinstance(payload, dict):
                 if payload.get('instrument'):
-                    rs = self._subs['rgb_streams']
-                    if rs is not None and payload.get('stream') not in rs:
-                        return
+                    if payload.get('kind') == 'thermal':
+                        ts = self._subs['thermal_streams']
+                        if ts is not None and payload.get('stream') not in ts:
+                            return
+                    else:
+                        rs = self._subs['rgb_streams']
+                        if rs is not None and payload.get('stream') not in rs:
+                            return
                 elif not self._subs['presentation']:
                     return
             self.q.push(dict(type=kind if kind in self.q.limits else 'other', event=event), payload,
@@ -127,13 +142,13 @@ class BrowserHub:
             return no_ever
         return any(c.wants('scan', None) for c in clients)
 
-    def any_wants_frame(self, stream: str, instrument: bool) -> bool:
+    def any_wants_frame(self, stream: str, instrument: bool, kind: str | None = None) -> bool:
         with self.lock:
             clients = list(self.clients)
             no_ever = self.connects == 0
         if not clients:
             return no_ever
-        probe = dict(stream=stream, instrument=instrument)
+        probe = dict(stream=stream, instrument=instrument, kind=kind)
         return any(c.wants('frame', probe) for c in clients)
 
     def broadcast(self, events) -> None:

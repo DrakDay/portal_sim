@@ -145,6 +145,12 @@ class GatewayState:
             period = dev.get('scan_period_ns')
             if dev.get('kind') == 'rgb':
                 period = 1e9 / dev['profile']['fps']
+            elif dev.get('kind') == 'thermal':
+                eff = dev.get('effective') or {}
+                sinfo = (meta.get('streams') or {}).get(stream) or {}
+                fps = sinfo.get('preview_hz') or sinfo.get('frames_per_sim_s') or eff.get('fps')
+                if fps:
+                    period = 1e9 / float(fps)
             self.devices[stream] = DeviceHealth(stream, dev.get('kind', 'unknown'), w,
                                                 nominal_period_s=period * 1e-9 if period else None)
         pres = (meta.get('streams') or {}).get('presentation')
@@ -179,7 +185,9 @@ class GatewayState:
             elev = [float(v) for v in raw_elev if v is not None]
             vfov_bounds_deg = [round(min(elev), 2), round(max(elev), 2)] if len(elev) >= 2 else None
             out[stream] = dict(kind=dev.get('kind'), frame_id=cal.get('frame_id'),
-                               profile=dev.get('profile'), intrinsics=cal.get('intrinsics'), pose=cal.get('pose'),
+                               model=dev.get('model'), profile=dev.get('profile'),
+                               effective=dev.get('effective'), synthesis=dev.get('synthesis'),
+                               intrinsics=cal.get('intrinsics'), pose=cal.get('pose'),
                                origin=origin, rpy_deg=rpy_deg, vfov_bounds_deg=vfov_bounds_deg,
                                native_channels=dev.get('native_channels'), scan_period_ns=dev.get('scan_period_ns'),
                                revision=hw.get('revision'), channels=hw.get('channels'), rotation_hz=hw.get('rotation_hz'),
@@ -263,8 +271,10 @@ class GatewayState:
         dev = self.devices.get(stream)
         if dev is None:
             return []
+        rendered_wall = entry.get('rendered_wall')
+        latency = (frame['received_wall'] - rendered_wall) if rendered_wall is not None else None
         dev.sample(sim_t=entry.get('sim_t'), wall=frame['received_wall'],
-                   latency_s=frame['received_wall'] - entry['rendered_wall'], seq=entry.get('seq'))
+                   latency_s=latency, seq=entry.get('seq'))
         raw = dict(entry=entry, jpeg=frame['jpeg'], received_wall=frame['received_wall'])
         self._last_raw_frames[stream] = raw
         self.last_frames.pop(stream, None)

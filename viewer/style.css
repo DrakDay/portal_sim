@@ -273,8 +273,17 @@ html, body {
 
 .layer-subcontrols { display: flex; flex-direction: column; gap: 5px; padding-top: 4px; border-top: 1px solid var(--border-subtle); }
 .mini-seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; background: var(--bg-canvas); padding: 2px; border-radius: var(--radius-sm); border: 1px solid var(--border-subtle); }
+.mini-seg.cols-4 { grid-template-columns: repeat(4, 1fr); }
 .mini-seg button { border: none; background: transparent; color: var(--text-muted); font-size: var(--text-2xs); padding: 3px 4px; border-radius: 3px; cursor: pointer; font-family: inherit; }
 .mini-seg button.active { background: var(--bg-surface-3); color: var(--text-primary); font-weight: 600; }
+.mini-seg button:disabled { opacity: 0.35; cursor: not-allowed; }
+
+.placeholder-badge {
+  display: inline-flex; align-items: center; padding: 1px 5px; border-radius: 3px;
+  font-family: var(--font-mono); font-size: 9px; font-weight: 700; letter-spacing: 0.04em;
+  color: #fde68a; background: rgba(245, 158, 11, 0.22); border: 1px solid rgba(245, 158, 11, 0.65);
+  white-space: nowrap; flex-shrink: 0; vertical-align: middle;
+}
 
 .side-checks { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; font-size: var(--text-2xs); color: var(--text-secondary); }
 .side-checks label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
@@ -282,7 +291,21 @@ html, body {
 .color-ramp { display: flex; flex-direction: column; gap: 2px; }
 .ramp-bar { height: 6px; border-radius: 3px; background: linear-gradient(90deg, #facc15 0%, #2dd4bf 45%, #38bdf8 75%, #3b82f6 100%); }
 .ramp-bar.intensity { background: linear-gradient(90deg, #444e5e 0%, #94a3b8 55%, #f8fafc 100%); }
+.ramp-bar.thermal-iron { background: linear-gradient(90deg, rgb(0,0,10) 0%, rgb(32,8,76) 15%, rgb(106,13,131) 32%, rgb(184,36,107) 50%, rgb(232,93,34) 68%, rgb(252,180,34) 85%, rgb(255,253,232) 100%); border: 1px solid rgba(255,255,255,0.12); }
+.ramp-bar.tall { height: 10px; border-radius: 4px; }
 .ramp-labels { display: flex; justify-content: space-between; font-size: 9px; color: var(--text-muted); }
+
+.thermal-sub-toggles { display: flex; flex-direction: column; gap: 4px; padding-top: 4px; border-top: 1px dashed var(--border-subtle); font-size: var(--text-2xs); color: var(--text-secondary); }
+.thermal-sub-toggles label { display: flex; align-items: center; gap: 5px; cursor: pointer; }
+.thermal-hotspot-list { display: flex; flex-direction: column; gap: 3px; padding-top: 4px; border-top: 1px solid var(--border-subtle); }
+.thermal-hotspot-item {
+  display: flex; flex-direction: column; gap: 1px; padding: 4px 6px; border-radius: var(--radius-sm);
+  background: rgba(244, 63, 94, 0.10); border: 1px solid rgba(244, 63, 94, 0.35);
+  color: var(--text-primary); font-size: 10px; text-align: left; cursor: pointer; font-family: inherit;
+}
+.thermal-hotspot-item:hover { background: rgba(244, 63, 94, 0.18); border-color: rgba(244, 63, 94, 0.65); }
+.thermal-hotspot-item .hs-title { font-weight: 700; color: #fda4af; display: flex; justify-content: space-between; gap: 4px; }
+.thermal-hotspot-item .hs-stats { font-size: 9.5px; color: var(--text-secondary); }
 
 .budget-control { display: flex; flex-direction: column; gap: 2px; padding-top: 3px; border-top: 1px dashed var(--border-subtle); }
 .budget-row { display: flex; align-items: center; gap: 6px; }
@@ -402,6 +425,71 @@ html, body {
 .pip-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; color: var(--text-muted); font-size: var(--text-xs); text-align: center; padding: 12px; }
 .pip-foot { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 5px 9px; border-top: 1px solid var(--border-subtle); font-size: 10px; color: var(--text-secondary); white-space: nowrap; }
 
+/* Thermal Preview HUD (Sim View) & Thermal Colour Bar HUD (Fusion View) */
+.hud-thermal-preview {
+  top: 76px; left: var(--sp-3); width: 296px; border-radius: var(--radius-lg);
+  background: var(--bg-glass-strong); backdrop-filter: blur(12px);
+  border: 1px solid rgba(232, 121, 249, 0.38); box-shadow: var(--shadow-float);
+  overflow: hidden; display: flex; flex-direction: column;
+}
+.thermal-tab-strip { display: inline-flex; gap: 3px; }
+.thermal-tab-btn {
+  border: 1px solid var(--border-default); background: var(--bg-surface-2); color: var(--text-secondary);
+  font-family: var(--font-mono); font-size: 9.5px; padding: 1px 6px; border-radius: 3px; cursor: pointer;
+}
+.thermal-tab-btn.active { background: rgba(232, 121, 249, 0.22); border-color: #e879f9; color: #fdf4ff; font-weight: 700; }
+.thermal-preview-wrap {
+  position: relative; width: 100%; aspect-ratio: 4/3; background: #06080c; overflow: hidden; cursor: crosshair;
+}
+.thermal-preview-wrap img { width: 100%; height: 100%; object-fit: contain; display: block; user-select: none; }
+.thermal-preview-foot { padding: 6px 9px; border-top: 1px solid var(--border-subtle); display: flex; flex-direction: column; gap: 3px; background: rgba(16, 21, 29, 0.85); }
+
+.thermal-crosshair {
+  position: absolute; pointer-events: none; width: 18px; height: 18px;
+  transform: translate(-50%, -50%); border: 1.5px solid #fff; border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.85), 0 0 8px rgba(252, 180, 34, 0.75);
+}
+.thermal-crosshair::before, .thermal-crosshair::after {
+  content: ""; position: absolute; background: rgba(255, 255, 255, 0.9);
+}
+.thermal-crosshair::before { left: 50%; top: -5px; width: 1px; height: 26px; transform: translateX(-50%); }
+.thermal-crosshair::after { top: 50%; left: -5px; height: 1px; width: 26px; transform: translateY(-50%); }
+
+.thermal-cursor-badge {
+  position: absolute; left: 6px; bottom: 6px; pointer-events: none;
+  padding: 3px 7px; border-radius: var(--radius-sm);
+  background: rgba(10, 14, 20, 0.88); border: 1px solid rgba(252, 180, 34, 0.55);
+  color: #fef3c7; font-size: 10.5px; font-weight: 600; white-space: nowrap;
+}
+
+.hud-thermal-bar {
+  bottom: var(--sp-3); right: var(--sp-3); width: 292px; padding: 9px 11px;
+  border-radius: var(--radius-lg); background: var(--bg-glass-strong); backdrop-filter: blur(12px);
+  border: 1px solid rgba(232, 121, 249, 0.42); box-shadow: var(--shadow-float);
+  display: flex; flex-direction: column; gap: 6px;
+}
+.th-hud-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.th-hud-title { font-size: var(--text-xs); font-weight: 700; color: var(--text-primary); }
+.th-hud-badges { display: inline-flex; align-items: center; gap: 4px; }
+.th-hud-ticks { display: flex; justify-content: space-between; font-size: 9.5px; color: var(--text-secondary); }
+.th-hud-unobs { display: flex; align-items: center; gap: 6px; font-size: 10px; color: var(--text-secondary); padding-top: 3px; border-top: 1px solid var(--border-subtle); }
+.th-hud-hotspots { display: flex; flex-direction: column; gap: 4px; padding-top: 4px; border-top: 1px solid var(--border-subtle); }
+
+/* Sensors Page Thermal Colour Bar & Cursor Readout */
+.frame-wrap.thermal-cursor { cursor: crosshair; }
+.dev-thermal-bar {
+  display: flex; flex-direction: column; gap: 5px; padding: 8px 10px;
+  border-radius: var(--radius-sm); background: var(--bg-surface-0);
+  border: 1px solid rgba(232, 121, 249, 0.35);
+}
+.dev-thermal-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.dev-thermal-title { font-size: var(--text-xs); font-weight: 600; color: var(--text-primary); }
+.dev-thermal-cursor {
+  margin-left: auto; font-size: var(--text-sm); font-weight: 700; color: #fde68a;
+  padding: 2px 8px; border-radius: var(--radius-sm); background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.4);
+}
+
 .stage-tooltip {
   position: absolute; z-index: 20; pointer-events: none; padding: 5px 9px; border-radius: var(--radius-sm);
   background: rgba(11, 14, 19, 0.94); border: 1px solid var(--border-strong); color: var(--text-primary);
@@ -520,6 +608,8 @@ html, body {
   .hud-time-align { min-width: 214px; padding: 6px 9px; }
   .hud-pip { width: 240px; }
   .pip-canvas-wrap { height: 138px; }
+  .hud-thermal-preview { width: 248px; top: 68px; }
+  .hud-thermal-bar { width: 248px; }
   .kpi-cell { padding: 5px 8px; }
   .dev-chip { padding: 0 7px; gap: 4px; }
   .health-strip { padding: 0 var(--sp-3); gap: 4px; }
