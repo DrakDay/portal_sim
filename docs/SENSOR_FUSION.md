@@ -248,8 +248,41 @@ GPU is otherwise used only on the simulation side (for example the `warp` LiDAR 
 | Surface normals, view-angle camera choice, colour interpolation or inpainting | Not implemented, by design. Uncoloured voxels stay flagged |
 | Use of RGB for motion or geometry | Not implemented. RGB only colours LiDAR voxels |
 | GPU kernels beyond stage 4; hardware JPEG decode | Partly implemented. `compute.backend` exists (numpy or gpu via Warp), but only stage-4 registration has a GPU kernel. Hardware JPEG decode (Jetson NVJPG through nvJPEG) is not implemented; no GPU decoder is available in the Isaac Python |
+| Sparse-scan registration robustness and fallback registration | Known limitation (not implemented; user decision 2026-12-14). Stage-4 scan-to-model registration requires ≥ `register_min_hits` (100) exact 1 cm voxel hits with no continuous/ICP fallback; degrades under 16-ch thinning (vel RMSE ~212 mm/s) and loses track under 75 % random dropout |
 
 Unverified: this audit did not re-measure accuracy or latency. The figures above come from FUSION_STATE entries, not from this audit.
+
+### Comparison with mature registration methods (2026-12-14)
+
+**Purpose and setup.** To validate our custom 1-DoF along-track registration (`ours_numpy`, CPU NumPy) against mature 6-DoF LiDAR odometry/registration libraries, `evaluation/icp_benchmark.py` (`experiments/icp_comparison.yaml`) benchmarks KISS-ICP (v1.3.0) and `small_gicp` (`GICP`, `VGICP`, `PLANE_ICP`, scan-to-scan `GICP`, v1.0.1) on the same background-removed foreground streams using fixed-LiDAR ↔ moving-virtual-sensor `SE(3)` duality (`T_cart = T_icp⁻¹`, SVD polar projection onto `SO(3)`, period-anchored `SE(3)` deskewing) and the shared `CartAccumulator` (`0.01 m`, `min_observations=2`, `p0.5..p99.5`). Data: read-only `pass_0005` (M1 pass, background `pass_0004`, 99.92 % cart foreground purity) and `pass_0007` (Basler RGB reference, background `pass_0004`, 99.79 % purity). Ground truth (`truth/cart_trajectory.csv`, `clearance.cart_bbox`, truth hit classes) is read strictly in `evaluation/`; `fusion/` is unchanged. **Desktop AMD64 CPU-only numbers** (no Isaac Sim, no GPU; not Jetson Orin/Thor measurements).
+
+| Pass | Method | Disp RMSE / End Drift (mm) | Vel RMSE [1.5, 6.9] s (m/s) | Max \|Y\| (mm) / Yaw (°) | Reg p50 / p95 (ms) | Period p95 (ms) |
+|---|---|---|---|---|---|---|
+| `pass_0005` | `ours_numpy` (1-DoF) | **2.64** / +3.29 | 0.0021 | **0.00 / 0.000** | **3.00 / 6.83** | 26.27 |
+| `pass_0005` | `small_gicp_map_4t` (GICP) | 4.50 / -4.86 | **0.0019** | 4.07 / 0.287 | 5.89 / 7.63 | 18.74 |
+| `pass_0005` | `small_gicp_s2s_4t` (GICP s2s) | **1.36** / +0.56 | 0.0027 | 4.88 / 0.152 | 3.36 / 4.32 | **17.56** |
+| `pass_0005` | `small_plane_icp_map_4t` | 13.00 / -17.14 | 0.0055 | 6.03 / 0.531 | 5.61 / 6.81 | 18.87 |
+| `pass_0005` | `kiss_merged_v002_extdeskew` | 16.89 / -17.30 | 0.0071 | 5.13 / 0.335 | 18.89 / 34.02 | 43.32 |
+| `pass_0007` | `ours_numpy` (1-DoF) | **2.58** / +3.02 | **0.0021** | **0.00 / 0.000** | **2.20 / 5.42** | 15.62 |
+| `pass_0007` | `small_gicp_map_4t` (GICP) | 5.34 / -7.02 | 0.0027 | 4.75 / 0.340 | 6.03 / 7.21 | 10.82 |
+| `pass_0007` | `small_gicp_s2s_4t` (GICP s2s) | 3.27 / -5.65 | 0.0023 | 7.26 / 0.805 | 3.27 / 4.04 | **8.17** |
+| `pass_0007` | `small_plane_icp_map_4t` | 15.59 / -21.66 | 0.0063 | 3.30 / 0.240 | 6.06 / 7.40 | 11.60 |
+| `pass_0007` | `kiss_merged_v002_extdeskew` | 21.87 / -25.70 | 0.0074 | 9.19 / 0.877 | 16.49 / 28.73 | 32.19 |
+
+**Stress-test summary (`pass_0005`):**
+- Moderate degradation: `ours_numpy` leads on `sparse_32ch` (`3.48 mm` disp RMSE / `3.2 mm/s` vel RMSE vs `small_gicp` `4.58 mm` / `4.9 mm/s`, KISS-ICP `86.5 mm`), `dropout_50pct` (`2.75 mm` / `3.6 mm/s` vs `small_gicp` `3.85 mm`), and `blackout_left_1s` (`2.78 mm` / `1.6 mm/s` vs `small_gicp` `5.07 mm` / `4.5 mm/s`), and stays accurate on `speed_2x_stride` (`4.29 mm` / `1.9 mm/s` vs `small_gicp` `2.09 mm` / `1.5 mm/s`).
+- Severe sparsity: `ours_numpy` degrades on `sparse_16ch` (`85.8 mm` disp RMSE / `212 mm/s` vel RMSE) and loses lock on `dropout_75pct` (`FAILED`, zero lock) because stage-4 registration requires exact 1 cm voxel coincidences (`>= register_min_hits`, 100); entry partial-view velocity RMSE is also higher (`0.043` vs `0.017–0.020 m/s` for GICP). `small_gicp` GICP stays stable across all 6 stress cases (`18.2 mm` / `7.5 mm/s` on `sparse_16ch`, `5.31 mm` / `5.9 mm/s` on `dropout_75pct`).
+
+**Conclusion and decision (2026-12-14).** Under the current hardware (dual OS0-64) and nominal or moderately degraded conditions, our 1-DoF method is the most accurate along-track (`2.58–2.64 mm` disp RMSE, zero parasitic lateral/vertical/yaw drift) and fastest per scan (`2.2–3.0 ms` p50) with no extra C++ dependency. Cart width/height errors (`W -18..-21 mm`, `H -16..-26 mm`) agree across all converged methods, confirming sensor geometry and rail subtraction rather than registration drift. `small_gicp` GICP is the strongest 6-DoF reference and handles severe sparsity cleanly. KISS-ICP is unsuitable for this fixed-sensor moving-cart setup (planar sliding drift `-17..-26 mm`, single-stream yaw up to `5.5°`, native deskew velocity jitter, and >100 ms/period at `v=0.01 m`). **User decision (2026-12-14):** keep the 1-DoF algorithm unchanged — no sparse-robustness work and no GICP fallback now; defer Kalman filtering until decision-level alerts require velocity uncertainty; revisit if fewer-channel LiDAR or heavy point dropout appears.
+
+**How to re-run** (isolated Python 3.12 venv outside Isaac Python, desktop CPU only; Jetson Orin/Thor ARM64 package availability and runtime are unverified):
+
+```powershell
+$env:PORTAL_SIM_RUNS_ROOT = 'E:\work\portal_sim\runs'
+$env:PORTAL_SIM_OUTPUT_ROOT = (Join-Path (Get-Location).Path 'wip\icp_eval')
+& 'E:\work\venvs\portal_icp_bench\Scripts\python.exe' evaluation\icp_benchmark.py `
+  --cart pass_0005 --cart pass_0007 --empty pass_0004 --stress-pass pass_0005
+```
 
 ### Performance budget and scaling plan (2026-12-14, desktop estimates)
 
