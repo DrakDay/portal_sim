@@ -119,6 +119,18 @@ class OnlineLidarFusion:
             logger.warning('RGB add_frame failed for %s; ignoring frame', stream, exc_info=True)
             return False
 
+    def flush_colour(self, timeout_s: float | None = None) -> int:
+        """Colour scans still waiting for frame decodes (on_demand policy); call at the end of a pass before reading
+        the final coloured cloud. Returns the number of scans completed."""
+        if self._colour is None:
+            return 0
+        try:
+            return self._colour.flush(timeout_s)
+        except Exception:  # noqa: BLE001 - colour failure must never drop geometry
+            self._colour_errors += 1
+            logger.warning('RGB colour flush failed', exc_info=True)
+            return 0
+
     def close(self) -> None:
         """Release the RGB decode workers of this acquisition."""
         if self._colour is not None:

@@ -47,4 +47,9 @@ rgb_colour:
   zbuffer_max_dilate_cells: 12   # [CHOICE] 按深度换算的深度缓冲膨胀半径上限（格），防止贴近 min_depth_m 的噪点过度遮挡
   occlusion_tolerance_m: 0.03    # [CHOICE] 比该格最近深度远出此值即视为被遮挡（含体素尺寸与斜面深度差）
   sample_width_px: 600           # [CHOICE] 取色图像最小宽度：取宽度仍 >= 此值的最大 JPEG DCT 缩放（1/2、1/4、1/8）或整数方框缩小；2448/1224 宽均解码为 612，颜色取最近像素
-  decode_threads: 2              # [CHOICE] 帧到达即在后台线程解码（不占每圈融合路径）；0 = 每圈首次使用时在融合线程解码
+  decode_threads: 2              # [CHOICE] 后台解码线程数；0 = 在融合线程同步解码（确定性参考）
+  # [CHOICE 2026-12-14] on_demand：每圈每台相机只选时间最近的帧并只解码被选中的帧（后台），解码未完成的圈排队、后续调用再着色，
+  # 结果与同步解码一致；on_arrival：旧行为，每帧到达即解码，取已解码的最近帧（可能不是时间最近帧，未用帧也解码）
+  decode_policy: on_demand
+  jpeg_decoder: pil              # [CHOICE] pil | opencv（cv2 缩放解码，与 PIL 同像素；单帧快约 17 % 但整圈回放无收益，2026-12-14 台式机；无 cv2 时回退 PIL）。Jetson 目标为 NVJPG 硬件解码（nvJPEG，未实现、未验证）
+  stable_count: 0                # [CHOICE] 体素已有 >= 此数的颜色观测即不再重投影取色（只更新距离），0 = 关闭；取舍见 SENSOR_FUSION 性能节

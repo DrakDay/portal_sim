@@ -2,7 +2,8 @@
 
   python tools/bench_fusion.py --replay pass_0005 --background pass_0004 [--no-rgb] [--json out.json]
 
-Replays scans and RGB frames in acquisition order as fast as possible (like tools/run_fusion.py --rate 0) and times
+Replays scans and RGB frames in acquisition order (as fast as possible, or paced with --rate like tools/run_fusion.py)
+and times
 each pipeline stage of docs/SENSOR_FUSION.md "Implemented fusion algorithms" by wrapping the component methods of one
 OnlineLidarFusion instance (fusion code itself is not modified):
   1 preprocess   ScanPreprocessor.process minus the background lookup (device profile, transform, corridor)
@@ -59,7 +60,8 @@ def stats_ms(values) -> dict:
                 max=round(float(a.max()), 3), mean=round(float(a.mean()), 3))
 
 
-def bench(app_cfg, replay: str, background: str | None, *, rgb: bool) -> dict:
+def bench(app_cfg, replay: str, background: str | None, *, rgb: bool, save: Path | None = None,
+          rate: float = 0.0) -> dict:
     cfg, resources = app_cfg.as_dict(), app_cfg.resources
     lidar_cfg, fc = cfg['sensors']['lidar'], cfg['fusion']['lidar_online']
     cart, envelope = cfg['portal']['cart'], cfg['portal']['envelope']
@@ -86,7 +88,12 @@ def bench(app_cfg, replay: str, background: str | None, *, rgb: bool) -> dict:
     per = {k: [] for k in STAGES}
     frame_s, periods = [], {}
     pct = tuple(fc['extent_percentiles'])
-    for _, is_scan, stream, entry in items:
+    wall0, t_first = time.perf_counter(), items[0][0] if items else 0.0
+    for t_item, is_scan, stream, entry in items:
+        if rate:                                                  # deliver at simulation pace (live-like timing)
+            delay = wall0 + (t_item - t_first) / rate - time.perf_counter()
+            if delay > 0:
+                time.sleep(delay)
         if not is_scan:
             jpeg = run.frame_jpeg(stream, entry)
             f0 = time.perf_counter()
@@ -109,13 +116,26 @@ def bench(app_cfg, replay: str, background: str | None, *, rgb: bool) -> dict:
         for k in STAGES:
             per[k].append(row[k])
         periods[round(r['t_start'], 3)] = periods.get(round(r['t_start'], 3), 0.0) + total
+    f0 = time.perf_counter()
+    flushed = fusion.flush_colour()
+    flush_s = time.perf_counter() - f0
+    rows, colour = fusion.coloured_cart_cloud()
+    colour_summary = colour['summary'] if colour is not None else None
+    if save is not None:
+        save.mkdir(parents=True, exist_ok=True)
+        np.save(save / 'cart_cloud.npy', fusion.cart_cloud())
+        if colour is not None:
+            np.savez(save / 'cart_cloud_rgb.npz', rows=rows, rgb=colour['rgb'], count=colour['count'],
+                     coloured=colour['coloured'], range_m=colour['range_m'])
+        (save / 'scans.json').write_text(json.dumps(fusion.results), encoding='utf-8')
     fusion.close()
     budget = fc['latency_budget_s']
     pp = np.asarray(list(periods.values()))
-    return dict(pass_id=run.manifest['pass_id'], replay=str(replay), background=background, rgb=bool(rgb),
+    return dict(pass_id=run.manifest['pass_id'], replay=str(replay), background=background, rgb=bool(rgb), rate=rate,
                 scans=len(per['total']), frames=len(frame_s), accumulated=len(fusion.acc_keys),
                 v_est_final=fusion.v_est, rgb_cameras=fusion.rgb_cameras,
-                stages_ms={k: stats_ms(v) for k, v in per.items()}, add_frame_ms=stats_ms(frame_s),
+                stages_ms={k: stats_ms(v) for k, v in per.items()}, add_frame_ms=stats_ms(frame_s), colour=colour_summary,
+                colour_flush=dict(scans=flushed, ms=round(flush_s * 1e3, 3)),
                 per_period_ms=stats_ms(pp), budget_ms=budget * 1e3, periods_over_budget=int((pp > budget).sum()),
                 host=dict(machine=platform.machine(), processor=platform.processor(), python=platform.python_version(),
                           numpy=np.__version__),
@@ -127,10 +147,12 @@ def main():
     ap.add_argument('--replay', required=True)
     ap.add_argument('--background')
     ap.add_argument('--no-rgb', action='store_true')
+    ap.add_argument('--rate', type=float, default=0.0, help='1.0 = simulation pace (live-like), 0 = as fast as possible')
     ap.add_argument('--output-root', help='override runtime.output_root (background cache)')
     ap.add_argument('--set', action='append', default=[], metavar='KEY=VALUE',
                     help='fusion section override, e.g. --set compute.backend=gpu (JSON value or bare string)')
     ap.add_argument('--json', help='write the result to this file')
+    ap.add_argument('--save', help='also write cart_cloud.npy, cart_cloud_rgb.npz and scans.json to this directory')
     a = ap.parse_args()
     overrides = {}
     if a.output_root:
@@ -146,7 +168,7 @@ def main():
         except json.JSONDecodeError:
             node[leaf] = value                                   # bare string, e.g. compute.backend=gpu
     app_cfg = load_config(overrides=overrides or None)
-    res = bench(app_cfg, a.replay, a.background, rgb=not a.no_rgb)
+    res = bench(app_cfg, a.replay, a.background, rgb=not a.no_rgb, save=Path(a.save) if a.save else None, rate=a.rate)
     text = json.dumps(res, indent=1)
     if a.json:
         Path(a.json).write_text(text, encoding='utf-8')

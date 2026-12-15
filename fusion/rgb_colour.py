@@ -19,6 +19,7 @@ Per LiDAR scan (all parameters from config/fusion.yaml rgb_colour):
 """
 from __future__ import annotations
 
+import importlib.util
 import io
 import logging
 import math
@@ -36,6 +37,44 @@ from .background import voxel_keys
 logger = logging.getLogger(__name__)
 SELECTION_RULES = ('nearest', 'centre', 'weighted')
 _FAILED = object()
+
+
+JPEG_DECODERS = ('pil', 'opencv')
+_OPENCV_REDUCED = {1: 'IMREAD_COLOR', 2: 'IMREAD_REDUCED_COLOR_2', 4: 'IMREAD_REDUCED_COLOR_4', 8: 'IMREAD_REDUCED_COLOR_8'}
+
+
+def decode_jpeg_reduced(jpeg: bytes, sample_width_px: int, decoder: str = 'pil') -> np.ndarray:
+    """RGB uint8 image decoded at the smallest JPEG DCT scale (1, 1/2, 1/4, 1/8) whose width is still >= ceil(w / k),
+    k = max(1, w // sample_width_px) (the size PIL's draft() picks).
+
+    decoder 'opencv' uses cv2.imdecode with the matching IMREAD_REDUCED_COLOR_* flag (libjpeg-turbo scaled IDCT, the
+    same pixels as PIL on the recorded frames, about 17 % faster on the desktop); it falls back to PIL when OpenCV is
+    missing or cannot decode. A hardware decoder (Jetson NVJPG through nvJPEG) is a target, not implemented.
+    """
+    from PIL import Image
+    with Image.open(io.BytesIO(jpeg)) as im:
+        w, h = im.size
+        k = max(1, w // sample_width_px)
+        if decoder == 'opencv':
+            img = _decode_opencv(jpeg, w, k)
+            if img is not None:
+                return img
+        if k > 1:
+            im.draft('RGB', (-(-w // k), -(-h // k)))
+        return np.asarray(im.convert('RGB'))
+
+
+def _decode_opencv(jpeg: bytes, w: int, k: int) -> np.ndarray | None:
+    try:
+        import cv2
+    except ImportError:
+        return None
+    need = -(-w // k)
+    factor = max(f for f in _OPENCV_REDUCED if -(-w // f) >= need)
+    bgr = cv2.imdecode(np.frombuffer(jpeg, np.uint8), getattr(cv2, _OPENCV_REDUCED[factor]))
+    if bgr is None:
+        return None
+    return np.ascontiguousarray(bgr[:, :, ::-1])
 
 
 def _validate_calibration(calib: dict | None, stream: str) -> dict | None:
@@ -80,8 +119,11 @@ class FrameStore:
     use. Failed decodes are marked permanently and never retried.
     """
 
-    def __init__(self, stream: str, calibration: dict | None, keep_s: float, sample_width_px: int, executor=None):
+    def __init__(self, stream: str, calibration: dict | None, keep_s: float, sample_width_px: int, executor=None,
+                 *, decode_on_arrival: bool = True, jpeg_decoder: str = 'pil'):
         self.stream = stream
+        self.decode_on_arrival = decode_on_arrival
+        self.jpeg_decoder = jpeg_decoder
         self.calibration = _validate_calibration(calibration, stream)
         self.keep_s, self.sample_width_px = keep_s, sample_width_px
         self.executor = executor
@@ -91,6 +133,7 @@ class FrameStore:
         self._decode_s = 0.0
         self._decoded_count = 0
         self._decode_errors = 0
+        self.received = 0
 
     @property
     def decoded(self) -> int:
@@ -120,7 +163,8 @@ class FrameStore:
             return                                       # out of order or repeated: keep the first delivery
         item = (t, entry, jpeg, rgb)
         self.frames.append(item)
-        if self.executor is not None:
+        self.received += 1
+        if self.executor is not None and self.decode_on_arrival:
             self._decoded[t] = self.executor.submit(self._decode, item)
         while self.frames and self.frames[0][0] < t - self.keep_s:
             old = self.frames.popleft()
@@ -141,12 +185,7 @@ class FrameStore:
         _, _, jpeg, rgb = item
         from PIL import Image
         if jpeg is not None:
-            with Image.open(io.BytesIO(jpeg)) as im:
-                w, h = im.size
-                k = max(1, w // self.sample_width_px)
-                if k > 1:
-                    im.draft('RGB', (-(-w // k), -(-h // k)))
-                img = np.asarray(im.convert('RGB'))
+            img = decode_jpeg_reduced(jpeg, self.sample_width_px, self.jpeg_decoder)
         else:
             arr = np.asarray(rgb, np.uint8)
             k = max(1, arr.shape[1] // self.sample_width_px)
@@ -194,6 +233,29 @@ class FrameStore:
             return None
         self._decoded[t] = img
         return img
+
+    def request(self, item) -> tuple[np.ndarray | None, str]:
+        """Decoded image of one buffered frame for on-demand decoding: (img, 'ok'), (None, 'pending') after starting or
+        while running a background decode, or (None, 'failed'). Never blocks with an executor; decodes synchronously
+        without one. Only frames actually requested are ever decoded."""
+        t = item[0]
+        state = self._decoded.get(t)
+        if state is None and self.executor is not None:
+            self._decoded[t] = self.executor.submit(self._decode, item)
+            return None, 'pending'
+        if hasattr(state, 'done') and not state.done():
+            return None, 'pending'
+        img = self.image(item)
+        return (img, 'ok') if img is not None else (None, 'failed')
+
+    def wait(self, item, timeout_s: float | None = None) -> None:
+        """Block until a requested background decode of this frame has finished (end-of-pass flush only)."""
+        state = self._decoded.get(item[0])
+        if hasattr(state, 'done'):
+            try:
+                state.exception(timeout=timeout_s)
+            except Exception:  # noqa: BLE001 - timeout/cancel: the frame is reported as failed or pending by request()
+                pass
 
     def nearest_ready(self, t: float, max_offset_s: float) -> tuple[tuple | None, np.ndarray | None, str]:
         """Nearest already-decoded frame within max_offset_s without blocking on pending futures.
@@ -403,13 +465,46 @@ class VoxelColours:
         return rgb, count, rng
 
 
+DECODE_POLICIES = ('on_demand', 'on_arrival')
+
+
+class _ColourJob:
+    """Inputs of one scan's colouring plus the frame chosen per camera (None = camera abstains)."""
+
+    __slots__ = ('stream', 'xyz', 'times', 'displacement', 'v_est', 'model_xyz', 't_ref', 'items', 'images',
+                 'pending_skips', 't_submit')
+
+    def __init__(self, stream, xyz, times, displacement, v_est, model_xyz, t_ref):
+        self.stream, self.xyz, self.times, self.displacement = stream, xyz, times, displacement
+        self.v_est, self.model_xyz, self.t_ref = v_est, model_xyz, t_ref
+        self.items: dict[str, tuple | None] = {}
+        self.images: dict[str, np.ndarray | None] = {}
+        self.pending_skips = 0
+        self.t_submit = time.perf_counter()
+
+
 class RgbColouriser:
-    """Online RGB colouring of the cart-frame fused cloud (one instance per acquisition, owned by OnlineLidarFusion)."""
+    """Online RGB colouring of the cart-frame fused cloud (one instance per acquisition, owned by OnlineLidarFusion).
+
+    decode_policy (config rgb_colour.decode_policy):
+      on_demand   per scan and camera the frame nearest in time is chosen; only chosen frames are decoded (in the
+                  background with decode_threads > 0). A scan whose frames are still decoding is queued and coloured on
+                  a later call once they are ready (FIFO, never blocking the LiDAR path); flush() completes the queue.
+                  Result equals synchronous decoding (decode_threads 0).
+      on_arrival  every frame is decoded in the background when it arrives; a scan uses the nearest frame whose decode
+                  has finished (or skips the camera and counts pending_skips).
+    stable_count > 0: returns whose voxel already holds that many colour observations are not re-projected (their
+    colour is stable); they still update the voxel's observation range and are counted as skipped_stable.
+    """
 
     def __init__(self, manifest: dict, cfg: dict, voxel_m: float, sensor_origins: dict[str, np.ndarray]):
         self.c = cfg
         if cfg['selection'] not in SELECTION_RULES:
             raise ValueError(f'rgb_colour.selection: expected one of {SELECTION_RULES}, got {cfg["selection"]!r}')
+        self.policy = cfg.get('decode_policy', 'on_arrival')
+        if self.policy not in DECODE_POLICIES:
+            raise ValueError(f'rgb_colour.decode_policy: expected one of {DECODE_POLICIES}, got {self.policy!r}')
+        self.stable_count = int(cfg.get('stable_count', 0))
         self.voxel_m = voxel_m
         self.sensor_origins = sensor_origins
         calib = manifest.get('calibration') or {}
@@ -417,11 +512,22 @@ class RgbColouriser:
         threads = int(cfg['decode_threads'])
         self._executor = (ThreadPoolExecutor(threads, thread_name_prefix='rgb-decode')
                           if threads > 0 and self.cameras else None)
-        self.stores = {s: FrameStore(s, calib.get(s), cfg['frame_buffer_s'], cfg['sample_width_px'], self._executor)
+        decoder = cfg.get('jpeg_decoder', 'pil')
+        if decoder not in JPEG_DECODERS:
+            raise ValueError(f'rgb_colour.jpeg_decoder: expected one of {JPEG_DECODERS}, got {decoder!r}')
+        if decoder == 'opencv' and importlib.util.find_spec('cv2') is None:
+            logger.warning('rgb_colour.jpeg_decoder opencv requested but cv2 is not installed; using PIL')
+            decoder = 'pil'
+        self.jpeg_decoder = decoder
+        self.stores = {s: FrameStore(s, calib.get(s), cfg['frame_buffer_s'], cfg['sample_width_px'], self._executor,
+                                     decode_on_arrival=self.policy == 'on_arrival', jpeg_decoder=decoder)
                        for s in self.cameras}
         self.voxels = VoxelColours()
+        self._jobs: deque[_ColourJob] = deque()
+        self._t_ref: dict[str, tuple[float, float | None]] = {}   # LiDAR stream -> (last t_ref, last period)
         self.last: dict | None = None
-        self.totals = dict(scans=0, points=0, coloured=0, no_frame=0, pending_skips=0)
+        self.totals = dict(scans=0, points=0, coloured=0, no_frame=0, pending_skips=0, skipped_stable=0,
+                           deferred=0, max_queue=0, prefetched=0)
 
     def close(self) -> None:
         if self._executor is not None:
@@ -433,62 +539,177 @@ class RgbColouriser:
             return False
         if entry.get('camera') is not None:
             store.set_calibration(entry['camera'])
+        received = store.received
         store.add(entry, jpeg=jpeg, rgb=rgb)
+        if store.received > received:
+            self._prefetch(store)
         return True
+
+    def _predicted_t_ref(self) -> list[float]:
+        """Next scan reference time per LiDAR stream, extrapolated from its last two (period ~ 1 / rotation rate)."""
+        return [t + dt for t, dt in self._t_ref.values() if dt is not None and dt > 0]
+
+    def _prefetch(self, store: FrameStore) -> None:
+        """on_demand: start decoding a just-arrived frame when it is the frame a coming scan will most likely choose
+        (within half this camera's measured frame interval of a predicted scan time). Only affects latency: scans
+        still select the exact nearest frame and wait for it if the prediction missed."""
+        if self.policy != 'on_demand' or self._executor is None or len(store.frames) < 2 or store.calibration is None:
+            return
+        item = store.frames[-1]
+        half = 0.5 * (item[0] - store.frames[-2][0])
+        if any(abs(item[0] - p) <= half for p in self._predicted_t_ref()):
+            store.request(item)
+            self.totals['prefetched'] += 1
+
+    @property
+    def pending_jobs(self) -> int:
+        return len(self._jobs)
 
     def colour_scan(self, stream: str, xyz: np.ndarray, times: np.ndarray, displacement: np.ndarray, v_est: float,
                     model_xyz: np.ndarray) -> dict:
         """Colour one accumulated scan. xyz: portal-frame returns, times: their acquisition times, displacement: cart
-        displacement at each return's time, model_xyz: cart-frame voxel positions (occluders)."""
+        displacement at each return's time, model_xyz: cart-frame voxel positions (occluders).
+
+        Returns this call's colouring statistics: with on_demand, 'deferred' tells whether this scan was queued, and
+        'coloured' / 'per_camera' cover every scan completed during the call (queued earlier scans included).
+        """
         t0 = time.perf_counter()
         n = len(xyz)
-        t_ref = float(times.mean()) if n else 0.0
-        views, colours, used, offsets = [], [], [], {}
-        pending_skips = 0
+        job = _ColourJob(stream, xyz, times, displacement, v_est, model_xyz, float(times.mean()) if n else 0.0)
+        if n:
+            last = self._t_ref.get(stream)
+            self._t_ref[stream] = (job.t_ref, None if last is None else job.t_ref - last[0])
+        self._select_frames(job)
+        self._jobs.append(job)
+        done = self._drain(block=False)
+        self.totals['max_queue'] = max(self.totals['max_queue'], len(self._jobs))
+        deferred = job in self._jobs
+        if deferred:
+            self.totals['deferred'] += 1
+        stats = self._merge(done)
+        own = next((d for j, d in done if j is job), None)
+        self.last = dict(available=True, points=n, coloured=stats['coloured'], per_camera=stats['per_camera'],
+                         frame_offset_s=own['frame_offset_s'] if own else
+                         {c: (None if it is None else it[0] - job.t_ref) for c, it in job.items.items()},
+                         pending_skips=job.pending_skips, deferred=deferred, completed_scans=len(done),
+                         pending_scans=len(self._jobs), skipped_stable=stats['skipped_stable'],
+                         colour_s=time.perf_counter() - t0)
+        return self.last
+
+    def flush(self, timeout_s: float | None = None) -> int:
+        """Wait for queued scans' frame decodes and colour them (end of pass). Returns the number completed."""
+        return len(self._drain(block=True, timeout_s=timeout_s))
+
+    # Stage-8 steps ----------------------------------------------------------------------------------------------
+
+    def _select_frames(self, job: _ColourJob) -> None:
+        """Choose the frame per camera: nearest in time (on_demand) or nearest already decoded (on_arrival)."""
         for cam in self.cameras:
             store = self.stores[cam]
-            if not n or store.calibration is None:
-                offsets[cam] = None
+            if not len(job.xyz) or store.calibration is None:
+                job.items[cam] = None
                 continue
-            item, img, status = store.nearest_ready(t_ref, self.c['max_frame_offset_s'])
+            if self.policy == 'on_arrival':
+                item, img, status = store.nearest_ready(job.t_ref, self.c['max_frame_offset_s'])
+                if status == 'pending':
+                    job.pending_skips += 1
+                job.items[cam], job.images[cam] = (item, img) if img is not None else (None, None)
+            else:
+                item = store.nearest(job.t_ref, self.c['max_frame_offset_s'])
+                job.items[cam] = item
+                if item is not None:
+                    store.request(item)                       # starts the background decode if not cached
+
+    def _ready(self, job: _ColourJob) -> bool:
+        for cam, item in job.items.items():
+            if item is None or cam in job.images:
+                continue
+            img, status = self.stores[cam].request(item)
             if status == 'pending':
-                pending_skips += 1
-            if item is None or img is None:
+                return False
+            job.images[cam] = img                             # None when the decode failed: camera abstains
+        return True
+
+    def _drain(self, *, block: bool, timeout_s: float | None = None) -> list[tuple[_ColourJob, dict]]:
+        """Colour queued scans whose frames are decoded, in FIFO order; stop at the first not ready unless block."""
+        done = []
+        while self._jobs:
+            job = self._jobs[0]
+            if not self._ready(job):
+                if not block:
+                    break
+                for cam, item in job.items.items():
+                    if item is not None and cam not in job.images:
+                        self.stores[cam].wait(item, timeout_s)
+                if not self._ready(job):
+                    for cam, item in job.items.items():   # timed out: those cameras abstain for this scan
+                        job.images.setdefault(cam, None)
+            self._jobs.popleft()
+            done.append((job, self._run_job(job)))
+        return done
+
+    @staticmethod
+    def _merge(done: list[tuple[_ColourJob, dict]]) -> dict:
+        per_cam: dict[str, int] = {}
+        for _, d in done:
+            for cam, k in d['per_camera'].items():
+                per_cam[cam] = per_cam.get(cam, 0) + k
+        return dict(coloured=sum(d['coloured'] for _, d in done), per_camera=per_cam,
+                    skipped_stable=sum(d['skipped_stable'] for _, d in done))
+
+    def _stable_mask(self, keys: np.ndarray) -> np.ndarray:
+        """Returns whose voxel colour is already stable (>= stable_count colour observations); none when disabled."""
+        if self.stable_count <= 0:
+            return np.zeros(len(keys), bool)
+        return self.voxels.lookup(keys)[1] >= self.stable_count
+
+    def _run_job(self, job: _ColourJob) -> dict:
+        """Project, occlusion-test, sample and select colour for one scan, then accumulate it per voxel."""
+        xyz, times, displacement, v_est, n = job.xyz, job.times, job.displacement, job.v_est, len(job.xyz)
+        cart = xyz.copy()
+        cart[:, 0] -= displacement
+        keys = voxel_keys(cart, self.voxel_m)
+        stable = self._stable_mask(keys)
+        active = np.flatnonzero(~stable)
+        views, colours, used, offsets = [], [], [], {}
+        for cam in self.cameras:
+            item, img = job.items.get(cam), job.images.get(cam)
+            if item is None or img is None or not len(active):
                 offsets[cam] = None
                 continue
+            store = self.stores[cam]
             t_f = item[0]
-            pts = xyz.copy()
-            pts[:, 0] += v_est * (t_f - times)                       # cart surface at frame time
-            s_f = float(displacement[0] + v_est * (t_f - times[0]))  # cart displacement at frame time
-            occ = model_xyz.copy()
+            pts = xyz[active].copy()
+            pts[:, 0] += v_est * (t_f - times[active])                # cart surface at frame time
+            s_f = float(displacement[0] + v_est * (t_f - times[0]))   # cart displacement at frame time
+            occ = job.model_xyz.copy()
             occ[:, 0] += s_f
             view = visible_in_camera(pts, occ, store.calibration, self.c, voxel_m=self.voxel_m)
             intr = store.calibration['intrinsics']
-            col = np.zeros((n, 3))
+            col = np.zeros((len(active), 3))
             if view['visible'].any():
                 idx = np.flatnonzero(view['visible'])
                 col[idx] = sample_colours(img, view['u'][idx], view['v'][idx], int(intr['width']), int(intr['height']))
             views.append(view)
             colours.append(col)
             used.append(cam)
-            offsets[cam] = t_f - t_ref
-        rgb, coloured, chosen = select_colours(views, colours, self.c['selection'], n)
+            offsets[cam] = t_f - job.t_ref
+        rgb_a, coloured_a, chosen_a = select_colours(views, colours, self.c['selection'], len(active))
+        rgb, coloured, chosen = np.zeros((n, 3)), np.zeros(n, bool), np.full(n, -1)
+        rgb[active], coloured[active], chosen[active] = rgb_a, coloured_a, chosen_a
         if not views:
             self.totals['no_frame'] += 1
-        cart = xyz.copy()
-        cart[:, 0] -= displacement
-        keys = voxel_keys(cart, self.voxel_m)
-        origin = self.sensor_origins.get(stream)
+        origin = self.sensor_origins.get(job.stream)
         ranges = (np.linalg.norm(xyz - origin, axis=1) if origin is not None else np.full(n, np.nan))
         self.voxels.add(keys, ranges, rgb, coloured)
         per_cam = {cam: int((chosen == i).sum()) for i, cam in enumerate(used)}
         self.totals['scans'] += 1
         self.totals['points'] += n
         self.totals['coloured'] += int(coloured.sum())
-        self.totals['pending_skips'] += pending_skips
-        self.last = dict(available=True, points=n, coloured=int(coloured.sum()), per_camera=per_cam,
-                         frame_offset_s=offsets, pending_skips=pending_skips, colour_s=time.perf_counter() - t0)
-        return self.last
+        self.totals['pending_skips'] += job.pending_skips
+        self.totals['skipped_stable'] += int(stable.sum())
+        return dict(coloured=int(coloured.sum()), per_camera=per_cam, frame_offset_s=offsets,
+                    skipped_stable=int(stable.sum()))
 
     def cloud_colours(self, keys: np.ndarray) -> dict:
         rgb, count, rng = self.voxels.lookup(keys)
@@ -501,5 +722,9 @@ class RgbColouriser:
                                  frames_decoded=sum(st.decoded for st in self.stores.values()),
                                  decode_s_total=sum(st.decode_s for st in self.stores.values()),
                                  decode_pending_skips=self.totals['pending_skips'],
+                                 decode_policy=self.policy, jpeg_decoder=self.jpeg_decoder, frames_received=sum(st.received for st in self.stores.values()),
+                                 deferred_scans=self.totals['deferred'], pending_scans=len(self._jobs),
+                                 max_queued_scans=self.totals['max_queue'], frames_prefetched=self.totals['prefetched'],
+                                 stable_count=self.stable_count, skipped_stable=self.totals['skipped_stable'],
                                  decode_errors=sum(st.decode_errors for st in self.stores.values()),
                                  max_frame_offset_s=self.c['max_frame_offset_s']))

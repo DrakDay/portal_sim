@@ -157,6 +157,7 @@ def main():
                    v_est_final=fusion.v_est, accumulated_points=len(fusion.acc_keys),
                    lidar_devices=lidar_provenance(fusion.devices), lidar_config_override=a.use_current_lidar_config,
                    compute=fusion.compute.describe())
+    fusion.flush_colour()
     rows, colour = fusion.coloured_cart_cloud()
     fusion.close()
     if colour is not None:

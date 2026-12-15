@@ -441,6 +441,9 @@ class RgbColour:
     occlusion_tolerance_m: Nonnegative
     sample_width_px: Annotated[int, Bounds(16, 8192)]
     decode_threads: Annotated[int, Bounds(0, 16)]
+    decode_policy: Literal['on_demand', 'on_arrival']
+    jpeg_decoder: Literal['pil', 'opencv']
+    stable_count: Unsigned
 
 
 @dataclass(frozen=True)
