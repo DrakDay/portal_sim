@@ -253,12 +253,9 @@ class SourceContractTests(unittest.TestCase):
             'presentation.presets.*': {'label'},
         }
         # M3 thermal (T0 2026-12-14): operational keys whose consumer is a scheduled milestone. Remove each entry when its
-        # consumer lands: hotspot -> T4 (fusion thermal mapping),
-        # batch.healthy_passes -> T6 (evaluation batch). (synthesis -> T1, render_mode -> T2: landed.)
+        # consumer lands: batch.healthy_passes -> T6 (evaluation batch). (synthesis -> T1, render_mode -> T2,
+        # fusion.thermal/hotspot -> T4: landed.)
         metadata.update({
-            'fusion.thermal': {'hotspot'},
-            'fusion.thermal.hotspot': {'abs_threshold_c', 'delta_vs_median_c', 'statistic', 'min_voxels',
-                                       'cluster_gap_voxels', 'max_part_distance_m'},
             'temperatures.batch': {'healthy_passes'},
         })
         # Measured source data is retained as a group. The loader also checks the gauge used by the wheel.

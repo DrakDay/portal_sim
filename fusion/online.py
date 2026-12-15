@@ -18,6 +18,7 @@ from .compute import ComputeBackend
 from .motion import MotionEstimator
 from .preprocessing import ScanPreprocessor
 from .rgb_colour import RgbColouriser
+from .thermal_map import ThermalMapper
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +42,11 @@ class OnlineLidarFusion:
         self._colour = (RgbColouriser(manifest, rc, c['accumulate_voxel_m'], {s: T[:3, 3] for s, T in transforms.items()})
                         if rc.get('enabled') else None)
         self._colour_errors = 0
+        tc = fusion_cfg.get('thermal') or {}
+        self._thermal = (ThermalMapper(manifest, tc, c['accumulate_voxel_m'], projection_cfg=rc)
+                         if tc.get('enabled') else None)
+        self._thermal_errors = 0
+        self._last_thermal_hotspots: list[dict] = []
         self._extent_percentiles = tuple(c['extent_percentiles'])
         self._expected_streams = max(1, len(profiles))
         self._win_t_end: float | None = None
@@ -108,8 +114,28 @@ class OnlineLidarFusion:
     def rgb_cameras(self) -> list[str]:
         return [] if self._colour is None else list(self._colour.cameras)
 
-    def add_frame(self, stream: str, entry: dict, *, jpeg: bytes | None = None, rgb: np.ndarray | None = None) -> bool:
-        """Buffer one RGB instrument frame (current acquisition) for colouring later scans. False if not used."""
+    @property
+    def thermal_cameras(self) -> list[str]:
+        return [] if self._thermal is None else list(self._thermal.cameras)
+
+    def add_thermal_frame(self, stream: str, entry: dict, *, png16: bytes | None = None,
+                          raw: np.ndarray | None = None, temp_c: np.ndarray | None = None) -> bool:
+        """Buffer one radiometric thermal frame (current acquisition) for mapping later scans. False if not used."""
+        if self._thermal is None:
+            return False
+        try:
+            return self._thermal.add_frame(stream, entry, png16=png16, raw=raw, temp_c=temp_c)
+        except Exception:  # noqa: BLE001 - malformed thermal frame must never disrupt online LiDAR fusion
+            self._thermal_errors += 1
+            logger.warning('Thermal add_thermal_frame failed for %s; ignoring frame', stream, exc_info=True)
+            return False
+
+    def add_frame(self, stream: str, entry: dict, *, jpeg: bytes | None = None, rgb: np.ndarray | None = None,
+                  png16: bytes | None = None, raw: np.ndarray | None = None,
+                  temp_c: np.ndarray | None = None) -> bool:
+        """Buffer one instrument frame (RGB or thermal, current acquisition) for later scans. False if not used."""
+        if entry.get('kind') == 'thermal' or (self._thermal is not None and stream in self._thermal.stores):
+            return self.add_thermal_frame(stream, entry, png16=png16, raw=raw, temp_c=temp_c)
         if self._colour is None:
             return False
         try:
@@ -165,6 +191,8 @@ class OnlineLidarFusion:
                                                      occupancy=self._accumulator.occupancy)
         new_points = 0
         colour = None
+        thermal = None
+        thermal_hotspots = list(self._last_thermal_hotspots)
         if displacement is not None:
             new_points = self._accumulator.add(foreground, displacement, self._source_index[stream])
             if self._colour is not None and len(foreground):
@@ -177,6 +205,23 @@ class OnlineLidarFusion:
                                    stream, float(t_end), exc_info=True)
                     colour = dict(available=False, error=f'{type(exc).__name__}: {exc}',
                                   points=int(len(foreground)), coloured=0)
+            if self._thermal is not None and len(foreground):
+                try:
+                    thermal = self._thermal.map_scan(stream, foreground, times, displacement, float(self.v_est),
+                                                     self._accumulator.positions())
+                    if self._thermal.cameras and thermal['mapped'] > 0:
+                        rows, keys = self._accumulator.cloud_keys()
+                        if len(rows):
+                            self._last_thermal_hotspots = self._thermal.detect_cloud_hotspots(
+                                rows, keys, extent_percentiles=self._extent_percentiles)
+                            thermal_hotspots = list(self._last_thermal_hotspots)
+                except Exception as exc:  # noqa: BLE001 - thermal failure must never drop LiDAR geometry/tracking
+                    self._thermal_errors += 1
+                    logger.warning('Thermal mapping failed on %s scan t_end=%.6f; emitting geometry without thermal',
+                                   stream, float(t_end), exc_info=True)
+                    thermal = dict(available=False, error=f'{type(exc).__name__}: {exc}',
+                                   points=int(len(foreground)), mapped=0)
+                    thermal_hotspots = []
         elif self._colour is not None and self._colour.pending_jobs:
             self.drain_colour()                       # no accumulation (stall/tail): still complete decoded scans
         proc = time.perf_counter() - t0
@@ -194,7 +239,8 @@ class OnlineLidarFusion:
                       bbox_portal=bbox,
                       accumulated=len(self.acc_keys),
                       new_accumulated=new_points, proc_s=proc,
-                      colour=colour, latency_s=time.time() - scan['published_wall'])
+                      colour=colour, thermal=thermal, thermal_hotspots=thermal_hotspots,
+                      latency_s=time.time() - scan['published_wall'])
         self.results.append(result)
         return result
 
@@ -222,3 +268,23 @@ class OnlineLidarFusion:
             return rows, None
         colour['summary']['colour_errors'] = getattr(self, '_colour_errors', 0)
         return rows, colour
+
+    def thermal_cart_cloud(self, min_observations: int | None = None) -> tuple[np.ndarray, dict | None]:
+        """cart_cloud() rows plus per-voxel thermal statistics, candidate hotspots and the contract thermal layer.
+        Thermal is None when thermal mapping is disabled or unavailable (geometry rows are always returned)."""
+        rows, keys = self._accumulator.cloud_keys(min_observations)
+        if self._thermal is None:
+            return rows, None
+        try:
+            thermal = self._thermal.cloud_thermal(rows, keys, extent_percentiles=self._extent_percentiles)
+        except Exception:  # noqa: BLE001 - cloud thermal lookup must never drop geometry cloud
+            self._thermal_errors += 1
+            logger.warning('Thermal thermal_cart_cloud failed; returning geometry cloud without thermal', exc_info=True)
+            return rows, None
+        thermal['summary']['thermal_errors'] = getattr(self, '_thermal_errors', 0)
+        return rows, thermal
+
+    def thermal_layer(self, min_observations: int | None = None) -> dict | None:
+        """Contract thermal layer (THERMAL_LAYER_KEYS) aligned with cart_cloud(min_observations), or None."""
+        _, thermal = self.thermal_cart_cloud(min_observations)
+        return None if thermal is None else thermal['layer']

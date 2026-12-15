@@ -120,6 +120,16 @@ Copy this block for the next development session. Use actual evidence and leave 
   - **验证**：全套 312 测试通过（新增 2-D DeliveryGate、iron 调色板、热像写读与 truth 隔离）。结束后无本会话 `kit.exe`。
   - **下一步**：T3 live 端到端需与 T5（`c841d53`）网关/查看器合并后验证；时间偏移排查待定。
 
+- 2026-12-14 — **M3 热像 T4：融合侧温度映射与热点检测（纯 CPU、合成数据验证）**。分支 `feat/m3-thermal-fusion-agy`（自 `feat/m3-thermal` T0 提交 `2bc8623`），仅本地提交、未推送、未合并；未运行 Isaac Sim、未占用 GPU；严格限于 `fusion/`（未修改 `gateway/`、`viewer/`、`portal_core/`、`config/`）。
+  - **改动**：
+    - `fusion/projection.py`（新）：从 `fusion/rgb_colour.py` 抽离共享的相机标定校验、运动补偿、带畸变投影与按深度缩放的 z-buffer 遮挡，并加入严格逐位等价的深度裁剪、两段近/远遮挡早退、查询 ROI 裁剪与级联 radius-1 最小滤波，以及 NaN 安全的标量取样 `sample_scalar` 与多相机选择 `select_scalar`。`fusion/rgb_colour.py` 复用并重导出全部既有符号，RGB 输出逐位不变（由双测试证明，含 >2,000 遮挡点与畸变场景）。
+    - `fusion/thermal_map.py`（新）：`ThermalFrameStore`（接受 `png16_kelvin` 0.01 K、`raw` uint16、`temp_c` 浮点数组或实时 `radiometric` 网格；`raw == 0` 视作 NaN 无数据；绝不从伪彩反推；损坏帧永久标错不重试）；`VoxelThermal`（有界 `accumulation_samples` float32 环形缓冲、有序键 `np.insert` 索引、惰性脏行 `median`/`p90`/`max`、精确观测计数、`observed = count >= min_observations`、逐体素证据流/帧号/时间窗）；`cluster_voxel_keys`（纯 NumPy `searchsorted` + 并查集 3D 连通分量，支持 `cluster_gap_voxels`）；`detect_hotspots`（`abs_threshold_c` 或 `t_reference_c + delta_vs_median_c` 双阈值、`min_voxels` 过滤、以阶段 6 稳健 X 外包中点换算 `centroid_rel_m` 并调用 `portal_core.thermal.associate_part`、`state="candidate"`）；`ThermalMapper` 输出严格符合 `THERMAL_LAYER_KEYS` 与 `HOTSPOT_KEYS` 契约。
+    - `fusion/online.py`：集成 `ThermalMapper`（`thermal_cameras`、`add_thermal_frame`、`add_frame` 热像路由、每圈结果 `thermal`/`thermal_hotspots`、`thermal_cart_cloud`、`thermal_layer`），与 RGB 同等异常隔离（热像故障不影响几何点云、`v_est`、`bbox_portal`）。
+    - `tests/test_thermal_fusion.py`（16 个确定性合成用例）、`tests/test_config_layer.py`（移除 T4 `fusion.thermal` / `hotspot` 待消费清单项）、`tests/test_boundaries.py`（`OBSERVATION_MODULES` 加入 `fusion.projection` 与 `fusion.thermal_map`）；`docs/SENSOR_FUSION.md`（阶段 9、计算后端、成本模型与 M3 契约状态）。
+  - **合成计时（台式机 AMD64 CPU，无 GPU，非 Jetson Orin/Thor 指标）**：2,500 前景点、18,000 遮挡体素、2 台 FLIR A70 640×480（`k1 = −0.118725`）40 圈：`map_scan` p50 **2.72 ms** / p95 **3.05 ms** / max **3.24 ms**（满足 ≤ 3 ms/圈目标）；首次 `cloud_thermal`（含全量查表+聚类+base64 图层编码）6.93 ms；增量热态 `detect_cloud_hotspots` 1.21 ms。
+  - **验证**：`& "$env:ISAAC_SIM_DIR\python.bat" -m unittest discover -s tests` → **320 OK**（6 个既有 Warp GPU / 可选 ICP venv 跳过；含 16 个新 T4 用例、67 个 RGB 用例、配置键消费检查、truth/temperatures/synth 边界检查）。
+  - **未验证 / 下一步**：尚无实录热像数据，全部结果来自合成夹具；未接入 `gateway/`（留待 T4+T5 集成，通过 `OnlineLidarFusion.thermal_layer()` / `thermal_cart_cloud()` 与 `result['thermal_hotspots']` 接线）；待 T2 产出真实录制与 T6 `evaluation/thermal_accuracy.py` 在真实热像录制与 Jetson 上复测精度与耗时。
+
 - 2026-12-14 — **M3 热像 T0：决定、配置与接口契约**。分支 `feat/m3-thermal`（自本地 `main` `a294fa1`），仅本地提交；未运行 Isaac，未改 `fusion/`、`viewer/`、`gateway/`。
   - **用户决定 D1–D9**（记录于 PROJECT_SPEC 热像一节）：A70 95°，规格视场 95° × 74° 用畸变系数实现；temperatures.yaml 全部为占位值待确认（D2）；16 位 PNG 0.01 K；采集时合成、掩码存 truth；不建模测辐射热计时间常数；live 15 Hz iron 固定范围；RTX 多 tick 30 Hz 先验证、失败回退；热点可用标称部件位置关联；hot_bearing / hot_wheel 每批 10 遍。
   - **配置**：新 `config/temperatures.yaml` + `TemperaturesConfig`；`sensors.thermal` 新增 `distortion`（k1 −0.118725，推出 fx 341.515 px、VFOV 74.000°，加载器校验 ±0.5° 与角点单调）、`recording`、`preview`、`synthesis`、`render_mode`；`capture.pass.defects`（manifest `plan.defects` 改为记录配置值）；`fusion.yaml thermal:`（映射、热点阈值占位、8 个标称部件位置）。
