@@ -275,6 +275,31 @@ class SideSensor:
 
 
 @dataclass(frozen=True)
+class ThermalRecording:
+    """Recorded radiometric frames (decision D3): 16-bit PNG, raw = round(T_kelvin / kelvin_per_lsb)."""
+
+    format: Literal['png16_kelvin']
+    kelvin_per_lsb: Positive
+
+
+@dataclass(frozen=True)
+class ThermalPreview:
+    """Live display stream (decision D6): colour-mapped JPEG + radiometric grid for cursor readout."""
+
+    rate_hz: Positive
+    palette: Literal['iron']
+    range_c: Interval
+    jpeg_quality: Annotated[int, Bounds(1, 100)]
+    grid: Resolution                       # radiometric grid (width, height) sent with each preview frame
+
+
+@dataclass(frozen=True)
+class ThermalSynthesis:
+    psf_sigma_px: Nonnegative              # Gaussian optics blur in pixels (0 = none)
+    bolometer_tau_s: Nonnegative           # first-order detector lag; 0 = not modelled (decision D5)
+
+
+@dataclass(frozen=True)
 class Thermal(SideSensor):
     frame_origin: Literal['front_face']
     spectral_band_um: Clip
@@ -285,7 +310,11 @@ class Thermal(SideSensor):
     ifov_mrad: Positive
     bit_depth: PositiveInt
     min_focus_m: Positive
-    distortion: tuple[float, ...] | None
+    distortion: LensDistortion
+    recording: ThermalRecording
+    preview: ThermalPreview
+    synthesis: ThermalSynthesis
+    render_mode: Literal['rtx_multitick', 'every_update']   # decision D7: multi-tick at fps, fallback every update
     bracket_offset_xyz: Vec3 = (0, 0, 0)  # direct mount
 
 
@@ -352,6 +381,16 @@ class SensorsConfig:
 
 
 @dataclass(frozen=True)
+class Defect:
+    """Injected fault of one pass (generation side; manifest plan.defects; config/temperatures.yaml faults)."""
+
+    type: Literal['hot_bearing', 'hot_wheel']
+    axle: Annotated[int, Bounds(1)]
+    side: Side
+    delta_c: Positive
+
+
+@dataclass(frozen=True)
 class PassPlan:
     cart_present: bool
     speed_mps: Positive
@@ -359,6 +398,7 @@ class PassPlan:
     x_end: float
     warmup_s: Nonnegative
     tail_s: Nonnegative
+    defects: tuple[Defect, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -465,10 +505,42 @@ class Compute:
 
 
 @dataclass(frozen=True)
+class NominalPart:
+    """Nominal part position in the cart frame (decision D8; design values from config/cart_model.yaml, not truth)."""
+
+    name: Annotated[str, 'identifier']
+    xyz_m: Vec3
+    radius_m: Positive
+
+
+@dataclass(frozen=True)
+class ThermalHotspot:
+    abs_threshold_c: float          # voxel temperature above this is hot
+    delta_vs_median_c: Positive     # ... or this much above the median of all observed cart voxels
+    statistic: Literal['median', 'p90']
+    min_voxels: PositiveInt
+    cluster_gap_voxels: PositiveInt  # voxels within this many voxel steps join one cluster
+    max_part_distance_m: Positive   # cluster centroid farther than this from every nominal part -> part null
+
+
+@dataclass(frozen=True)
+class ThermalFusion:
+    enabled: bool
+    max_frame_offset_s: Positive
+    frame_buffer_s: Positive
+    sampling: Literal['nearest', 'bilinear']
+    accumulation_samples: PositiveInt
+    min_observations: PositiveInt
+    hotspot: ThermalHotspot
+    nominal_parts: tuple[NominalPart, ...]
+
+
+@dataclass(frozen=True)
 class FusionConfig:
     compute: Compute
     lidar_online: Online
     rgb_colour: RgbColour
+    thermal: ThermalFusion
 
 
 @dataclass(frozen=True)
@@ -1165,3 +1237,53 @@ class ViewerConfig:
     speed: ViewerSpeed
     fusion: ViewerFusion
     display: ViewerDisplay
+
+
+@dataclass(frozen=True)
+class PartTemperature:
+    name: Annotated[str, 'identifier']
+    normal_c: float
+    emissivity: Annotated[float, Bounds(0, 1, strict_minimum=True)]
+
+
+@dataclass(frozen=True)
+class CartPartTemperature(PartTemperature):
+    match: Annotated[tuple[str, ...], 'nonempty']
+
+
+@dataclass(frozen=True)
+class StaticPartTemperature(PartTemperature):
+    scene_path: str
+
+
+@dataclass(frozen=True)
+class BackgroundTemperature:
+    normal_c: float
+    emissivity: Annotated[float, Bounds(0, 1, strict_minimum=True)]
+
+
+@dataclass(frozen=True)
+class FaultType:
+    parts: Annotated[tuple[str, ...], 'nonempty']
+    delta_c: Annotated[tuple[Positive, Positive], 'increasing']
+
+
+@dataclass(frozen=True)
+class FaultBatch:
+    passes: PositiveInt
+    types: Annotated[tuple[Literal['hot_bearing', 'hot_wheel'], ...], 'nonempty']
+    sides: Annotated[tuple[Side, ...], 'nonempty']
+    axles: Annotated[tuple[Annotated[int, Bounds(1)], ...], 'nonempty']
+    healthy_passes: Unsigned
+
+
+@dataclass(frozen=True)
+class TemperaturesConfig:
+    """config/temperatures.yaml: generation-side thermal truth (fusion/ and gateway/ never read it)."""
+
+    ambient_c: float
+    background: BackgroundTemperature
+    cart_parts: Annotated[tuple[CartPartTemperature, ...], 'nonempty']
+    static_parts: tuple[StaticPartTemperature, ...]
+    faults: dict[Literal['hot_bearing', 'hot_wheel'], FaultType]
+    batch: FaultBatch

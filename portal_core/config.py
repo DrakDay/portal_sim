@@ -25,7 +25,7 @@ import yaml
 from .config_schema import (
     DEFAULT_RUNS_ROOT, ISAAC_PYTHON_SERVER_PORT, Bounds, CaptureConfig, CartModelConfig, CartValidationConfig,
     EvaluationConfig, FusionConfig, HitClassesConfig, SUPPORTED_MOUNTS, LabRoomConfig, MaterialName, PortalConfig, PresentationConfig,
-    RuntimeConfig, SceneConfig, SensorsConfig, ViewerConfig,
+    RuntimeConfig, SceneConfig, SensorsConfig, TemperaturesConfig, ViewerConfig,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -321,6 +321,7 @@ class Config:
     presentation: PresentationConfig
     cart_validation: CartValidationConfig
     viewer: ViewerConfig
+    temperatures: TemperaturesConfig
     runtime: RuntimeConfig
     resources: ResourceRoots
     files: Mapping[str, Path]
@@ -414,6 +415,7 @@ def _validate(cfg: Config) -> None:
     _require(bool(c.lidar.sides) and len(set(c.lidar.sides)) == len(c.lidar.sides)
              and set(c.lidar.sides) <= lidar_sides, 'capture.lidar.sides', 'expected unique configured LiDAR sides')
     _validate_scene_paths(cfg)
+    _validate_thermal(cfg)
     _require(c.pass_.x_start < c.pass_.x_end, 'capture.pass.x_end', 'must exceed x_start')
     array = s.acoustic.array_geometry
     _require(s.acoustic.channels == array.rows * array.cols, 'sensors.acoustic.channels', 'must equal rows × cols')
@@ -543,6 +545,47 @@ def _validate_instances(s: SensorsConfig) -> None:
         pose = (inst.type, inst.mount, inst.side)
         _require(pose not in seen, f'sensors.instances.{k}', f'same type, mount and side as sensors.instances.{seen.get(pose)}')
         seen[pose] = k
+
+
+def _validate_thermal(cfg: Config) -> None:
+    """M3: thermal optics vs spec FOV, preview, temperature rules, injected defects and nominal parts."""
+    from dataclasses import asdict
+    from portal_core.thermal import thermal_intrinsics
+    th = cfg.sensors.thermal
+    intr = thermal_intrinsics(th.resolution, th.fov_deg, asdict(th.distortion), cfg.sensors.camera_defaults.horizontal_aperture_mm)
+    _require(abs(intr['vfov_deg'] - th.fov_deg[1]) <= 0.5, 'sensors.thermal.distortion',
+             f"implies a vertical FOV of {intr['vfov_deg']:.2f} deg, spec fov_deg[1] is {th.fov_deg[1]} (tolerance 0.5)")
+    xe, ye = (math.tan(math.radians(a) / 2) for a in th.fov_deg)
+    d = th.distortion
+    r2 = xe * xe + ye * ye                                  # image corner: the radial map must still be increasing
+    _require(1 + r2 * (3 * d.k1 + r2 * (5 * d.k2 + 7 * d.k3 * r2)) > 0, 'sensors.thermal.distortion',
+             'radial distortion folds over before the image corner')
+    w, h = th.resolution
+    gw, gh = th.preview.grid
+    _require(w % gw == 0 and h % gh == 0, 'sensors.thermal.preview.grid', f'must divide the resolution {w}x{h}')
+    _require(th.preview.rate_hz <= th.fps, 'sensors.thermal.preview.rate_hz', 'must not exceed sensors.thermal.fps')
+    _require(th.fps <= cfg.capture.timeline.updates_hz, 'sensors.thermal.fps', 'must not exceed capture.timeline.updates_hz')
+    tp = cfg.temperatures
+    _require('*' in tp.cart_parts[-1].match, f'temperatures.cart_parts.{len(tp.cart_parts) - 1}.match',
+             "the last rule must match every cart prim ('*')")
+    names = [r.name for r in tp.cart_parts] + [r.name for r in tp.static_parts] + ['background']
+    _require(len(set(names)) == len(names), 'temperatures', 'part rule names must be unique')
+    paths = asdict(cfg.scene.paths)
+    for k, r in enumerate(tp.static_parts):
+        _require(r.scene_path in paths, f'temperatures.static_parts.{k}.scene_path', f'not a scene.paths key {sorted(paths)}')
+    for name in tp.batch.types:
+        _require(name in tp.faults, 'temperatures.batch.types', f'{name} has no temperatures.faults entry')
+    n_axles = len(cfg.cart_model.axle.x)
+    for k, axle in enumerate(tp.batch.axles):
+        _require(axle <= n_axles, f'temperatures.batch.axles.{k}', f'the cart has {n_axles} axles')
+    for k, dfx in enumerate(cfg.capture.pass_.defects):
+        key = f'capture.pass.defects.{k}'
+        _require(dfx.type in tp.faults, f'{key}.type', 'no temperatures.faults entry')
+        lo, hi = tp.faults[dfx.type].delta_c
+        _require(lo <= dfx.delta_c <= hi, f'{key}.delta_c', f'outside temperatures.faults.{dfx.type}.delta_c [{lo}, {hi}]')
+        _require(dfx.axle <= n_axles, f'{key}.axle', f'the cart has {n_axles} axles')
+    parts = [q.name for q in cfg.fusion.thermal.nominal_parts]
+    _require(len(set(parts)) == len(parts), 'fusion.thermal.nominal_parts', 'names must be unique')
 
 
 def _validate_scene_paths(cfg: Config) -> None:

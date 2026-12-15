@@ -10,6 +10,9 @@ pass:
   x_end: 0.8
   warmup_s: 1.0              # 车停在 x_start，背景加载稳定；期间及跨越边界的扫描丢弃，只计数
   tail_s: 0.3                # 到达 x_end 后继续采集，补完最后一圈扫描
+  # [USER 2026-12-14, D9] injected faults of this pass (generation side; manifest plan.defects; temperatures.yaml faults).
+  # Example: [{type: hot_bearing, axle: 1, side: left, delta_c: 40.0}]. delta_c must lie in faults.<type>.delta_c.
+  defects: []
 
 timeline:
   updates_hz: 60             # 每次 app.update() 推进 1/60 s。更新前在会话层显式设置下一步的小车位姿

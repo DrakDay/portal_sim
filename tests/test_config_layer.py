@@ -36,7 +36,7 @@ LEGACY_HARNESS = {'tests/test_m1_regression.py', 'tests/test_pure_functions.py',
 
 
 def sources():
-    for package in ('portal_core', 'sim', 'fusion', 'evaluation', 'gateway', 'tools', 'tests'):
+    for package in ('portal_core', 'sim', 'synth', 'fusion', 'evaluation', 'gateway', 'tools', 'tests'):
         for path in sorted((ROOT / package).rglob('*.py')):     # includes the sim/scene/ package
             relative = path.relative_to(ROOT).as_posix()
             if relative not in LEGACY_HARNESS and path != Path(__file__) and 'fixtures' not in path.parts:
@@ -252,6 +252,17 @@ class SourceContractTests(unittest.TestCase):
             'presentation': {'jpeg_quality'},
             'presentation.presets.*': {'label'},
         }
+        # M3 thermal (T0 2026-12-14): operational keys whose consumer is a scheduled milestone. Remove each entry when its
+        # consumer lands: synthesis -> T1 (synth/thermal.py), render_mode -> T2 (sim thermal capture), hotspot -> T4
+        # (fusion thermal mapping), batch.healthy_passes -> T6 (evaluation batch).
+        metadata.update({
+            'sensors.thermal': metadata['sensors.thermal'] | {'synthesis', 'render_mode'},
+            'sensors.thermal.synthesis': {'psf_sigma_px', 'bolometer_tau_s'},
+            'fusion.thermal': {'hotspot'},
+            'fusion.thermal.hotspot': {'abs_threshold_c', 'delta_vs_median_c', 'statistic', 'min_voxels',
+                                       'cluster_gap_voxels', 'max_part_distance_m'},
+            'temperatures.batch': {'healthy_passes'},
+        })
         # Measured source data is retained as a group. The loader also checks the gauge used by the wheel.
         metadata_groups = {'lab_room.measured'}
         consumed = set()

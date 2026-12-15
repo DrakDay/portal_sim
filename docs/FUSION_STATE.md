@@ -102,6 +102,13 @@ Copy this block for the next development session. Use actual evidence and leave 
 
 ## Session log
 
+- 2026-12-14 — **M3 热像 T0：决定、配置与接口契约**。分支 `feat/m3-thermal`（自本地 `main` `a294fa1`），仅本地提交；未运行 Isaac，未改 `fusion/`、`viewer/`、`gateway/`。
+  - **用户决定 D1–D9**（记录于 PROJECT_SPEC 热像一节）：A70 95°，规格视场 95° × 74° 用畸变系数实现；temperatures.yaml 全部为占位值待确认（D2）；16 位 PNG 0.01 K；采集时合成、掩码存 truth；不建模测辐射热计时间常数；live 15 Hz iron 固定范围；RTX 多 tick 30 Hz 先验证、失败回退；热点可用标称部件位置关联；hot_bearing / hot_wheel 每批 10 遍。
+  - **配置**：新 `config/temperatures.yaml` + `TemperaturesConfig`；`sensors.thermal` 新增 `distortion`（k1 −0.118725，推出 fx 341.515 px、VFOV 74.000°，加载器校验 ±0.5° 与角点单调）、`recording`、`preview`、`synthesis`、`render_mode`；`capture.pass.defects`（manifest `plan.defects` 改为记录配置值）；`fusion.yaml thermal:`（映射、热点阈值占位、8 个标称部件位置）。
+  - **契约**：SENSOR_FUSION「M3 thermal contract」+ 纯模块 `portal_core/thermal.py`（16 位 PNG 编解码、辐射网格、内参、帧条目 / 热像图层 / 热点校验与编解码、`associate_part`）；生成侧 `synth/thermal_parts.py`（部件温度、故障、宽带发射率表观温度）。边界测试：`fusion/`、`gateway/` 不读 `temperatures`、不导入 `synth`。
+  - **验证**：`tests/test_m3_thermal_contract.py`（配置默认值与占位标记、规格视场经畸变投影到像边、13 个校验键路径、PNG16 往返 ±0.005 °C、辐射网格、帧条目、图层往返、热点、部件关联、合成部件与故障、边界）；全套测试见提交。T1/T2/T4/T6 的配置键暂列于 `test_schema_fields_are_read_or_recorded` 的待消费清单，随各里程碑落地移除。
+  - **下一步**：T4（融合）与 T5（查看器）由其他工作者按此提交并行；本会话继续 T1（`synth/thermal.py`），T2/T3 的 Isaac / GPU 运行先征得同意。
+
 - 2026-12-14 — **仿真速度（sim 侧，向实时推进）**。分支 `perf/sim-realtime`（自本地 `main` `01ecc81`），仅本地提交；未改动 `fusion/`、`viewer/`、`gateway/`。RTX 5080 桌面数值，仅为估计（Jetson Orin/Thor 未测）。
   - **先测量**：manifest 新增 `capture_diagnostics.loop_timing`（每次更新 ms：`app.update`、LiDAR 写回调、每圈回波处理、RGB 回调、位姿、演示帧抓取、其他），live 另记 `realtime_factor_step_wall`。基线（`main`）：dataset 0.097×（171 ms/更新：RTX 渲染+引擎约 82、LiDAR 写回调约 79〔objId 逐条 Python 解析约 40 ms/圈 + 回波处理含 Warp 重投射〕、RGB 回调 4–7）；live（含网关）0.158×（105 ms：渲染约 49、LiDAR 回调约 52、RGB 2.5、演示帧 0.6）。
   - **已实现（录制数据语义不变，确定性测试）**：(1) objId 解码：保留 64 位原始字，`StableIdTable` 以一次 searchsorted 对照已登记的稳定 ID（3DGS 命中为逐图元 ID，每圈约 10⁴ 个不同 ID），解析 40 → 0.3 ms/圈，与 `parse_object_ids` + `dict.get` 一致（含低位字冲突）；(2) LiDAR 回波处理 FIFO 工作线程（`capture.lidar.processing_queue`，默认 4），与内联处理逐位一致（测试），有界不丢，在 live 通道关闭和写盘前排空；(3) 每次更新的分项计时。

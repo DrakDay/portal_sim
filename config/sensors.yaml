@@ -108,7 +108,23 @@ thermal:                    # FLIR A70 Image Streaming, 95° lens
   ifov_mrad: 2.9            # [SPEC]
   bit_depth: 16             # [SPEC]
   min_focus_m: 0.1          # [SPEC] 约值
-  distortion: null          # TODO 真机标定后补
+  # [USER 2026-12-14, D1] spec FOV 95 x 74 deg at 640 x 480 with lens distortion (not pure pinhole). Smallest radial model
+  # reproducing it: k1 so that the image edges map to +-47.5 deg (H) and +-37 deg (V); fx = 341.51 px follows
+  # (portal_core.thermal.thermal_intrinsics). [DERIVED from spec FOV] replace with the calibrated lens.
+  distortion: {model: opencv_pinhole, k1: -0.118725, k2: 0.0, p1: 0.0, p2: 0.0, k3: 0.0}
+  recording:                # [USER 2026-12-14, D3] lossless 16-bit PNG, raw = round(T_kelvin / kelvin_per_lsb)
+    format: png16_kelvin
+    kelvin_per_lsb: 0.01    # 0.01 K steps, 0..655.35 K
+  preview:                  # [USER 2026-12-14, D6] live display only (recorded frames are radiometric PNG)
+    rate_hz: 15
+    palette: iron
+    range_c: [15.0, 80.0]   # [PLACEHOLDER, to be confirmed by user] fixed colour range, deg C
+    jpeg_quality: 80
+    grid: [160, 120]        # [CHOICE] radiometric float16 grid sent with each preview frame (cursor deg C readout)
+  synthesis:
+    psf_sigma_px: 0.5       # [CHOICE] Gaussian blur; spec IFOV 2.9 mrad vs 2.59 mrad per pixel (95 deg / 640 px)
+    bolometer_tau_s: 0.0    # [USER 2026-12-14, D5] detector lag not modelled for now
+  render_mode: rtx_multitick  # [USER 2026-12-14, D7] RTX multi-tick at fps after a T2 validation; every_update = fallback
 
 lidar:                      # Ouster OS0-64
   model: Ouster OS0-64

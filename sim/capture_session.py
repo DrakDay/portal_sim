@@ -443,7 +443,7 @@ class CaptureSession:
             # Generation-only (outside OBSERVATION_MANIFEST_KEYS): never read by fusion.
             plan=dict(seed=self.config.runtime.seed, cart_present=plan.cart_present, speed_mps=plan.speed_mps,
                       x_start=plan.x_start, x_end=plan.x_end, warmup_s=plan.warmup_s, tail_s=plan.tail_s,
-                      motion_window_s=[plan.t_move0, plan.t_move1], defects=[]),
+                      motion_window_s=[plan.t_move0, plan.t_move1], defects=[dict(d) for d in cap['pass']['defects']]),
             resolved_config=cfg,
             truth_files=writer.truth_files()[:5] + ['...'],
         )

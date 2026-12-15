@@ -66,3 +66,32 @@ rgb_colour:
   max_pending_scans: 8           # [CHOICE] 等待解码的着色圈上限（约 0.4 s 双 LiDAR）；超出丢弃最旧一圈（只记距离不着色，计 dropped_overflow）
   pending_poll_s: 0.05           # [CHOICE] 网关空闲（无新扫描）时检查已解码待着色圈并发布最终彩色点云的间隔
   stable_count: 0                # [CHOICE] 体素已有 >= 此数的颜色观测即不再重投影取色（只更新距离），0 = 关闭；取舍见 SENSOR_FUSION 性能节
+
+# M3 thermal mapping (contract: SENSOR_FUSION "M3 thermal contract"; implementation T4). Reads recorded/streamed
+# radiometric frames only; never config/temperatures.yaml.
+thermal:
+  enabled: true
+  max_frame_offset_s: 0.017      # [CHOICE] half the 30 Hz frame interval
+  frame_buffer_s: 0.5            # [CHOICE] recent frames kept per camera
+  sampling: nearest              # [CHOICE] nearest | bilinear on deg C values
+  accumulation_samples: 32       # [CHOICE] per-voxel temperature observations kept (float32 ring)
+  min_observations: 2            # [CHOICE] fewer observations -> voxel not reported as observed
+  hotspot:
+    abs_threshold_c: 50.0        # [PLACEHOLDER, to be confirmed by user]
+    delta_vs_median_c: 15.0      # [PLACEHOLDER, to be confirmed by user]
+    statistic: p90               # [CHOICE] per-voxel statistic compared with the thresholds
+    min_voxels: 3                # [CHOICE]
+    cluster_gap_voxels: 1        # [CHOICE] 26-neighbourhood clustering
+    max_part_distance_m: 0.08    # [CHOICE]
+  # [USER 2026-12-14, D8] nominal part positions, cart frame (x along track from the cart centre, y left, z rail top).
+  # [DERIVED from config/cart_model.yaml design values] axle x = cart_model.axle.x (axle 1 = first entry), wheel centre
+  # z = wheel.tread_radius, wheel y = rail gauge / 2, bearing y = bearing_fastener.center_y. Not truth.
+  nominal_parts:
+    - {name: bearing_1_left, xyz_m: [-0.266, 0.4655, 0.114], radius_m: 0.04}
+    - {name: bearing_1_right, xyz_m: [-0.266, -0.4655, 0.114], radius_m: 0.04}
+    - {name: bearing_2_left, xyz_m: [0.266, 0.4655, 0.114], radius_m: 0.04}
+    - {name: bearing_2_right, xyz_m: [0.266, -0.4655, 0.114], radius_m: 0.04}
+    - {name: wheel_1_left, xyz_m: [-0.266, 0.4035, 0.114], radius_m: 0.126}
+    - {name: wheel_1_right, xyz_m: [-0.266, -0.4035, 0.114], radius_m: 0.126}
+    - {name: wheel_2_left, xyz_m: [0.266, 0.4035, 0.114], radius_m: 0.126}
+    - {name: wheel_2_right, xyz_m: [0.266, -0.4035, 0.114], radius_m: 0.126}

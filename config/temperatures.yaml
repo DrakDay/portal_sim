@@ -1,0 +1,44 @@
+# M3 thermal synthesis: per-part temperatures and emissivities (GENERATION SIDE ONLY).
+# Read by synth/ and sim/ (thermal capture) and by evaluation/; fusion/ and gateway/ must never read this file
+# (tests/test_boundaries.py). Every value below is a [PLACEHOLDER, to be confirmed by user] (decision D2, 2026-12-14).
+#
+# Apparent temperature model (SENSOR_FUSION "M3 thermal contract"): broadband
+#   T_app^4 = emissivity * T_part^4 + (1 - emissivity) * T_reflected^4     (kelvin; T_reflected = ambient_c)
+# Pixels whose instance has no matching rule (3DGS room, unlabelled) use `background`.
+
+ambient_c: 20.0                 # [PLACEHOLDER, to be confirmed by user] lab air and reflected temperature
+
+background:                     # 3DGS room / pixels without a prim rule
+  normal_c: 20.0                # [PLACEHOLDER, to be confirmed by user]
+  emissivity: 0.95              # [PLACEHOLDER, to be confirmed by user]
+
+# Cart parts: fnmatch patterns on the prim path relative to scene.paths.cart_component (e.g. bearing_1_left_washer).
+# First matching rule wins; the last rule must match everything ('*').
+cart_parts:
+  - {name: bearing, match: ['bearing_*'], normal_c: 35.0, emissivity: 0.90}     # [PLACEHOLDER, to be confirmed by user]
+  - {name: wheel, match: ['wheel_*'], normal_c: 28.0, emissivity: 0.85}         # [PLACEHOLDER, to be confirmed by user] painted
+  - {name: axle, match: ['axle_*'], normal_c: 30.0, emissivity: 0.30}           # [PLACEHOLDER, to be confirmed by user] bare steel
+  - {name: body, match: ['*'], normal_c: 22.0, emissivity: 0.90}                # [PLACEHOLDER, to be confirmed by user]
+
+# Static scene prims by scene.yaml paths key (prefix match on the prim path).
+static_parts:
+  - {name: rails, scene_path: rails, normal_c: 20.0, emissivity: 0.30}          # [PLACEHOLDER, to be confirmed by user]
+  - {name: portal, scene_path: portal_frame, normal_c: 20.0, emissivity: 0.90}  # [PLACEHOLDER, to be confirmed by user]
+  - {name: sensors, scene_path: sensors, normal_c: 25.0, emissivity: 0.90}      # [PLACEHOLDER, to be confirmed by user]
+
+# Fault types (decision D9). A fault raises every cart prim matching `parts` (axle and side substituted) by delta_c.
+faults:
+  hot_bearing:
+    parts: ['bearing_{axle}_{side}', 'bearing_{axle}_{side}_*']
+    delta_c: [20.0, 60.0]       # [PLACEHOLDER, to be confirmed by user] allowed overheat range (min, max)
+  hot_wheel:
+    parts: ['wheel_{axle}_{side}', 'wheel_{axle}_{side}/*']
+    delta_c: [15.0, 40.0]       # [PLACEHOLDER, to be confirmed by user]
+
+# Evaluation batch (decision D9): one fault per pass, type / side / axle / delta_c drawn with the runtime seed.
+batch:
+  passes: 10                    # [USER 2026-12-14]
+  types: [hot_bearing, hot_wheel]
+  sides: [left, right]
+  axles: [1, 2]
+  healthy_passes: 0             # [CHOICE] extra passes without a fault (false-alarm baseline); 0 = none in the batch
