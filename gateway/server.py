@@ -4,7 +4,10 @@
   GET  /api/config            instruments, presets, speed choices, source kind
   GET  /api/snapshot          current state (reconnecting browsers start from here)
   GET  /api/events            text/event-stream: meta, status, health, scan, frame, fusion, fusion_cloud, ack, connection
+  GET  /api/runs              recorded passes (observation manifest summary only) and the current source
   POST /api/control           {"cmd": ..., "args": {...}} -> the simulator's (or replay's) acknowledgement
+  POST /api/source            {"kind": "live"} | {"kind": "replay", "pass": ...}: switch the data source
+  GET  /api/sim, POST /api/sim  live simulator process: launch options, status; {"action": "start"|"stop"}
 There is no route to the simulator's python_server or to any recorded file other than through the observation reader.
 """
 from __future__ import annotations
@@ -63,7 +66,13 @@ def make_server(gateway, host: str, port: int, viewer_dir: Path, client_config: 
             elif route.startswith('/viewer/'):
                 self._static(route[len('/viewer/'):])
             elif route == '/api/config':
-                self._json(200, client_config)
+                self._json(200, getattr(gateway, 'client_config', None) or client_config)
+            elif route == '/api/sim':
+                status = getattr(gateway, 'sim_status', None)
+                self._json(200, status() if status else dict(enabled=False))
+            elif route == '/api/runs':
+                lister = getattr(gateway, 'list_runs', None)
+                self._json(200, lister() if lister else dict(runs=[]))
             elif route == '/api/snapshot':
                 self._json(200, gateway.snapshot())
             elif route == '/api/events':
@@ -73,7 +82,7 @@ def make_server(gateway, host: str, port: int, viewer_dir: Path, client_config: 
 
         def do_POST(self):
             route = self.path.split('?', 1)[0]
-            if route not in ('/api/control', '/api/display'):
+            if route not in ('/api/control', '/api/display', '/api/source', '/api/sim'):
                 self._json(404, dict(error='not found'))
                 return
             n = int(self.headers.get('Content-Length') or 0)
@@ -85,7 +94,13 @@ def make_server(gateway, host: str, port: int, viewer_dir: Path, client_config: 
             except ValueError:
                 self._json(400, dict(ok=False, error='invalid JSON'))
                 return
-            code, result = gateway.control(body) if route == '/api/control' else gateway.set_display_options(body)
+            handler = {'/api/control': gateway.control, '/api/display': gateway.set_display_options,
+                       '/api/source': getattr(gateway, 'switch_source', None),
+                       '/api/sim': getattr(gateway, 'sim_action', None)}[route]
+            if handler is None:
+                self._json(404, dict(error='not found'))
+                return
+            code, result = handler(body)
             self._json(code, result)
 
         def _events(self):

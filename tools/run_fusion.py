@@ -8,8 +8,9 @@
            lossless_sample_width_px; jpeg = the display JPEG the gateway uses); --rgb-source overrides it
            (--rgb-lossless = --rgb-source png). Live always uses the live JPEG.
   experiments: --set rgb_colour.sampling=bilinear (repeatable fusion-section override, JSON value or bare string)
-Writes <output root>/<pass_id>/fusion_online_<live|replay>/results.json, cart_cloud.npy and, with RGB colouring,
-cart_cloud_rgb.npz (rows, rgb, count, coloured, range_m).
+Writes <output root>/<pass_id>/fusion_online_<live|replay>/results.json, cart_cloud.npy, alert.json (Alert JSON of the
+final fused cloud, fusion/decision.py) with alert_diagnostics.json and, with RGB colouring, cart_cloud_rgb.npz
+(rows, rgb, count, coloured, range_m).
 """
 from __future__ import annotations
 
@@ -197,6 +198,10 @@ def main():
                    compute=fusion.compute.describe())
     rows, colour = fusion.coloured_cart_cloud()
     t_rows, thermal = fusion.thermal_cart_cloud() if fusion.thermal_cameras else (None, None)
+    t_final = max((r['t_end'] for r in res), default=0.0)
+    alert, alert_diag = fusion.alert(thermal['hotspots'] if thermal is not None else [], t_final)
+    if alert is not None:
+        summary['alert'] = alert
     if thermal is not None:
         summary['thermal'] = dict(thermal['summary'], hotspots=thermal['layer']['hotspots'],
                                   scans_mapped=sum(1 for r in res if r.get('thermal') and r['thermal'].get('mapped')))
@@ -220,6 +225,9 @@ def main():
     if thermal is not None:
         resources.writable(out / 'thermal_layer.json').write_text(json.dumps(thermal['layer']), encoding='utf-8')
         np.save(resources.writable(out / 'cart_cloud_thermal_rows.npy'), t_rows)
+    if alert is not None:                             # final decision of the pass, from the final fused cloud
+        resources.writable(out / 'alert.json').write_text(json.dumps(alert, indent=1), encoding='utf-8')
+        resources.writable(out / 'alert_diagnostics.json').write_text(json.dumps(alert_diag, indent=1), encoding='utf-8')
     log.info('Fusion summary %s', json.dumps(summary))
 
 

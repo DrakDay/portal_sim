@@ -69,7 +69,7 @@ V5 将原 V4 的 CLAUDE.md 正文移至本文件，沿用 V4 的 Single Pass 决
 - 由此产生的约束：
   1. **ARM CPU，单核性能低于台式机**（具体差距未验证）。逐点、逐体素的融合阶段（预处理、背景扣除、配准、累积、投影着色）须能在 GPU 上运行。
   2. **CPU/GPU 共享内存**。设计数据流时以减少不必要的拷贝和常驻副本为目标，并按共享内存预算评估显存/内存占用。
-  3. **Orin 与 Thor 的 JetPack/CUDA 版本不同**。计算后端（CPU NumPy 或 GPU）须由配置选择，同一份融合代码在两种后端下运行，结果一致性由测试保证。当前融合代码只有 CPU NumPy 实现（见 SENSOR_FUSION.md “Implemented fusion algorithms”），GPU 后端尚未实现。
+  3. **Orin 与 Thor 的 JetPack/CUDA 版本不同**。计算后端（CPU NumPy 或 GPU）须由配置选择，同一份融合代码在两种后端下运行，结果一致性由测试保证。当前融合代码默认全部为 CPU NumPy；`config/fusion.yaml` `compute.backend: gpu` 时仅第 4 阶段配准有 NVIDIA Warp GPU 核，结果与 NumPy 逐位一致，其余阶段仍在 CPU（见 SENSOR_FUSION.md “Compute backend per stage”，2026-12-14）。
 
 ## 工作规矩（必须遵守）
 

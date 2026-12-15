@@ -203,7 +203,7 @@ class FusionWorker:
         result = dict(stream=r['stream'], t_start=r['t_start'], t_end=r['t_end'], points=r['points'],
                       foreground=r['foreground'], v_scan=r['v_scan'], v_est=r['v_est'],
                       displacement=r.get('displacement'), track_displacement=r.get('track_displacement'),
-                      track_t=r.get('track_t'), bbox_portal=bbox, alerts=[], removed_bg=removed_bg,
+                      track_t=r.get('track_t'), bbox_portal=bbox, alert=r.get('alert'), removed_bg=removed_bg,
                       accumulated=r['accumulated'], colour=r.get('colour'),
                       proc_ms=(r['proc_s'] + extra_s) * 1e3, latency_ms=latency_ms, budget_ms=self.budget_s * 1e3,
                       processed=self.processed, backlog=self.backlog(), background=self.background is not None)

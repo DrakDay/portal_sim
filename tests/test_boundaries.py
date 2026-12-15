@@ -18,10 +18,10 @@ SCRIPT_ENTRYPOINTS = {'tools/validate_cart.py'}
 # Importable without Isaac Sim / pxr; checked by actually importing them.
 PURE_MODULES = ('sim.geometry', 'sim.usd_paths', 'sim.runtime', 'sim.asset_signatures', 'sim.lidar_settings',
                 'sim.room_proxy', 'sim.scene', 'sim.scene.context', 'sim.scene.placement',
-                'sim.scene.cart_sources', 'sim.capture_plan', 'sim.lidar_returns', 'sim.render_latency',
+                'sim.scene.cart_sources', 'sim.capture_plan', 'sim.live_options', 'sim.lidar_returns', 'sim.render_latency',
                 'portal_core.camera', 'portal_core.live_control', 'portal_core.live_metrics',
                 'gateway', 'gateway.state', 'gateway.hub', 'gateway.app', 'gateway.server', 'gateway.sources',
-                'gateway.fusion_worker', 'gateway.__main__')
+                'gateway.fusion_worker', 'gateway.sim_launcher', 'gateway.__main__')
 GUARDED_ENTRYPOINTS = ('sim/scene.py', 'sim/capture.py', 'sim/live.py', 'tools/audit_scene.py', 'tools/open_scene.py')
 ISAAC_PREFIXES = ('isaacsim', 'omni', 'pxr', 'carb')
 # Module-level calls allowed in import-safe modules (pure constructors).
@@ -32,10 +32,10 @@ TRUTH_MODULE = 'portal_core.truth'
 # Observation side (PROJECT_STRUCTURE §1, ENGINEERING_STANDARDS §4): importing these must not load the truth module.
 OBSERVATION_MODULES = ('portal_core', 'portal_core.run_io', 'portal_core.live', 'portal_core.lidar', 'portal_core.config',
                        'fusion.lidar_merge', 'fusion.background', 'fusion.online', 'fusion.preprocessing', 'fusion.motion',
-                       'fusion.accumulation', 'fusion.projection', 'fusion.rgb_colour', 'fusion.thermal_map',
+                       'fusion.accumulation', 'fusion.projection', 'fusion.rgb_colour', 'fusion.thermal_map', 'fusion.decision',
                        'tools.run_fusion', 'portal_core.camera', 'portal_core.live_control', 'portal_core.live_metrics',
                        'gateway.state', 'gateway.hub', 'gateway.app', 'gateway.server', 'gateway.sources',
-                       'gateway.fusion_worker', 'gateway.__main__')
+                       'gateway.fusion_worker', 'gateway.sim_launcher', 'gateway.__main__')
 # Code allowed to import the truth module: the truth writer, capture-side labelling, evaluation, the allowlisted
 # diagnostic viewer.
 TRUTH_IMPORTERS = ('portal_core/writer.py', 'sim/', 'evaluation/', 'tools/pointcloud_view.py')

@@ -105,3 +105,16 @@ thermal:
     - {name: wheel_1_right, xyz_m: [-0.266, -0.4035, 0.114], radius_m: 0.126}
     - {name: wheel_2_left, xyz_m: [0.266, 0.4035, 0.114], radius_m: 0.126}
     - {name: wheel_2_right, xyz_m: [0.266, -0.4035, 0.114], radius_m: 0.126}
+# 决策层（M4 最小闭环，2026-12-15，fusion/decision.py）：热点 -> Alert JSON（PROJECT_SPEC 告警输出）。
+# 只用融合自己的输出（热点、部件关联、证据流），不读真值。无部件、部件名无法解析或部件无规则的热点不报告（弃权，写入诊断）。
+decision:
+  enabled: true
+  cart_id_format: '{pass_id}/cart{index}'   # [CHOICE] 每遍一辆被追踪的小车（index 0）；真机接入车号后改为外部车号
+  min_score: 0.0                 # [CHOICE] 分数低于此值不报告；0 = 所有通过热点规则的部件都报告
+  score:
+    # [CHOICE 2026-12-15] 分数 = clip((簇温度统计中位 - 该簇须超过的阈值) / full_excess_c, 0, 1)，不是概率。
+    # 阈值 = min(abs_threshold_c, 参考温度 + apparent_rise_c)。10 °C：表观超出阈值 10 °C 即满分（温度表为占位值，待 D2）
+    full_excess_c: 10.0
+  rules:                         # [USER 2026-12-14 D9 故障类型] 过热须有热像证据（SENSOR_FUSION §5 step 4）
+    - {component: bearing, type: bearing_overheat, requires: thermal}
+    - {component: wheel, type: wheel_overheat, requires: thermal}

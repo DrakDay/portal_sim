@@ -25,6 +25,8 @@ def parse_args(argv=None) -> argparse.Namespace:
     ap.add_argument('--output-root', help='override runtime.output_root')
     ap.add_argument('--defect', action='append', metavar='TYPE:AXLE:SIDE:DELTA_C',
                     help='inject a thermal fault in every pass (capture.pass.defects), e.g. hot_bearing:1:left:40')
+    ap.add_argument('--speed', type=float, metavar='MPS', help='override capture.pass.speed_mps (cart speed, m/s)')
+    ap.add_argument('--rgb', choices=['on', 'off'], help='override capture.rgb_enabled (off = no RGB instruments)')
     args, _ = ap.parse_known_args(argv)
     return args
 
@@ -39,7 +41,7 @@ def main(argv=None) -> int:
 
     config = load_config(overrides=config_overrides(argparse.Namespace(
         empty=args.empty, gpu_device=args.gpu_device, output_root=args.output_root, lidar_bodies=None,
-        defect=args.defect)))
+        defect=args.defect, speed=args.speed, rgb=args.rgb)))
     scene = Path(args.scene) if args.scene else ROOT / config.scene.output
     if not scene.is_file():
         raise FileNotFoundError(f'scene not found: {scene}')

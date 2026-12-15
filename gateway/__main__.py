@@ -2,6 +2,7 @@
 
   live:    python -m gateway --live [--background pass_0004]     (sim/live.py running or started later)
   replay:  python -m gateway --replay pass_0005 [--rate 1.0] [--background pass_0004]
+The viewer can switch between live and any recorded pass at runtime (POST /api/source); the flag picks the start.
 Then open http://<runtime.gateway.host>:<runtime.gateway.port>/ in a browser on this machine.
 """
 from __future__ import annotations
@@ -206,6 +207,8 @@ def build_client_config(app_cfg, *, source_kind: str, bg_pass: str | None, repla
             coverage=bool(ov_cfg.coverage),
             sensor_markers=bool(ov_cfg.sensor_markers),
         ),
+        orbit_presets=[dict(name=o.name, label=o.label, yaw_deg=float(o.yaw_deg), pitch_deg=float(o.pitch_deg),
+                            dist_m=float(o.dist_m)) for o in disp.orbit_presets],
         uncoloured=dict(
             color=unc_cfg.color,
             opacity=float(unc_cfg.opacity),
@@ -275,7 +278,7 @@ def main(argv=None) -> int:
     from portal_core.config import load_config
     from .app import Gateway
     from .server import make_server
-    from .sources import LiveLink, ReplaySource
+    from .sources import LiveLink, ReplaySource, discover_runs
     from .state import LIVE, REPLAY
 
     overrides = {}
@@ -297,18 +300,52 @@ def main(argv=None) -> int:
     source_kind = LIVE if a.live else REPLAY
     gateway = Gateway(source_kind, viewer_cfg=viewer, presets=presets, instruments=instruments, fusion_factory=factory)
     gateway_ref.append(gateway)
-    replay_manifest = None
-    if a.live:
-        source = LiveLink(live, gateway.on_message, gateway.on_connection, ack_timeout_s=viewer.control_ack_timeout_s)
-    else:
-        run = Run(app_cfg.resources.run_input(a.replay))
-        replay_manifest = run.manifest
-        source = ReplaySource(run, gateway.on_message, rate=a.rate, status_hz=viewer.status_hz, rtf_window_s=viewer.rtf_window_s,
-                              thermal_palettes=app_cfg.as_dict()['sensors']['thermal']['palettes'])
+    bg_for_client = bg_pass if background else None
+
+    def make_source(kind, pass_name, on_message, on_connection):
+        """Data source + browser configuration for live or a recorded pass (also used by POST /api/source)."""
+        if kind == LIVE:
+            source = LiveLink(live, on_message, on_connection, ack_timeout_s=viewer.control_ack_timeout_s)
+            return source, build_client_config(app_cfg, source_kind=LIVE, bg_pass=bg_for_client, replay_pass=None)
+        run_dir = app_cfg.resources.run_input(pass_name)
+        if not (run_dir / 'manifest.json').is_file():
+            raise FileNotFoundError(f'{pass_name}: no recorded pass with a manifest under runtime.runs_root')
+        run = Run(run_dir)
+        if not run.lidar_streams:
+            raise ValueError(f'{pass_name}: the recording has no LiDAR streams')
+        source = ReplaySource(run, on_message, rate=a.rate, status_hz=viewer.status_hz,
+                              rtf_window_s=viewer.rtf_window_s,
+                              thermal_palettes=app_cfg.as_dict()['sensors']['thermal']['palettes'],
+                              prepare_threads=viewer.replay.prepare_threads, lookahead_items=viewer.replay.lookahead_items)
+        return source, build_client_config(app_cfg, source_kind=REPLAY, bg_pass=bg_for_client, replay_pass=pass_name,
+                                           replay_manifest=run.manifest)
+
+    gateway.set_source_factory(make_source)
+    if viewer.sim_launch.enabled:
+        from portal_core.live_control import ControlClient
+        from .sim_launcher import SimLauncher, launch_schema
+
+        def shutdown_sim():
+            client = ControlClient(live.host, live.control_port, connect_timeout_s=live.connect_attempt_timeout_s)
+            try:
+                client.request('shutdown', {}, timeout_s=viewer.control_ack_timeout_s)
+            finally:
+                client.close()
+
+        def to_live():
+            if gateway.state.source != LIVE:
+                gateway.switch_source(dict(kind=LIVE))
+
+        gateway.launcher = SimLauncher(root=ROOT, log_dir=app_cfg.resources.writable(app_cfg.resources.output / 'sim_live_logs'),
+                                       settings=viewer.sim_launch, load_config=load_config, on_started=to_live,
+                                       shutdown=shutdown_sim)
+        gateway.launch_schema = launch_schema(app_cfg)
+    gateway.set_run_lister(lambda: discover_runs(app_cfg.resources.runs))
+    on_message, on_connection = gateway.bound_callbacks()
+    source, client_config = make_source(source_kind, a.replay, on_message, on_connection)
+    gateway.client_config, gateway.replay_pass = client_config, a.replay
+    if not a.live:
         gateway.on_connection(True, None)
-    client_config = build_client_config(app_cfg, source_kind=source_kind,
-                                        bg_pass=bg_pass if background else None, replay_pass=a.replay,
-                                        replay_manifest=replay_manifest)
     server = make_server(gateway, gw.host, gw.port, ROOT / 'viewer', client_config, keepalive_s=viewer.browser.keepalive_s)
     gateway.start(source)
     if a.replay and a.rate is not None:

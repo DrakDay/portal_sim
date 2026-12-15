@@ -525,8 +525,8 @@ class GatewayEndToEndTests(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as cm:
             urllib.request.urlopen(bad, timeout=5)
         self.assertEqual(cm.exception.code, 400)
-        with urllib.request.urlopen(base + '/', timeout=5) as r:
-            self.assertIn(b'Overview', r.read())
+        with urllib.request.urlopen(base + '/', timeout=5) as r:      # the viewer page (2026-12-15 redesign: no
+            self.assertIn(b'<script src="/viewer/app.js">', r.read())    # English UI text to look for)
         for path in ('/viewer/../portal_core/config.py', '/viewer/..%2F..%2Fconfig%2Fruntime.yaml'):
             with self.assertRaises(urllib.error.HTTPError):
                 urllib.request.urlopen(base + path, timeout=5)

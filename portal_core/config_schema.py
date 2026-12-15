@@ -578,11 +578,37 @@ class ThermalFusion:
 
 
 @dataclass(frozen=True)
+class DecisionRule:
+    """One per-defect rule of fusion/decision.py: a hotspot on <component>_<axle>_<side> becomes defect `type`."""
+
+    component: Annotated[str, 'identifier']
+    type: Annotated[str, 'identifier']
+    requires: Literal['thermal', 'lidar', 'rgb', 'acoustic']   # modality that must be among the evidence streams
+
+
+@dataclass(frozen=True)
+class DecisionScore:
+    full_excess_c: Positive         # apparent excess over the hotspot threshold at which the score reaches 1
+
+
+@dataclass(frozen=True)
+class DecisionConfig:
+    """Decision-level fusion (M4 thin slice): hotspots -> Alert JSON (fusion/decision.py)."""
+
+    enabled: bool
+    cart_id_format: str             # str.format with {pass_id} and {index} (tracked cart index within the pass)
+    min_score: Annotated[float, Bounds(0.0, 1.0)]
+    score: DecisionScore
+    rules: Annotated[tuple[DecisionRule, ...], 'nonempty']
+
+
+@dataclass(frozen=True)
 class FusionConfig:
     compute: Compute
     lidar_online: Online
     rgb_colour: RgbColour
     thermal: ThermalFusion
+    decision: DecisionConfig
 
 
 @dataclass(frozen=True)
@@ -618,6 +644,13 @@ class ThermalAccuracyConfig:
 
 
 @dataclass(frozen=True)
+class AlertAccuracyConfig:
+    """evaluation/alert_accuracy.py (M4): Alert JSON defects vs injected faults, matched on (type, location)."""
+
+    alert_types: dict[str, str]          # injected fault type (capture.pass.defects) -> Alert JSON defect type
+
+
+@dataclass(frozen=True)
 class RenderLatencyCheck:
     """tools/check_render_latency.py: every stream's cart position must match truth at its stamped time."""
 
@@ -636,6 +669,7 @@ class EvaluationConfig:
     motion_margin_s: Nonnegative
     colour_accuracy: ColourAccuracyConfig
     thermal_accuracy: ThermalAccuracyConfig
+    alert_accuracy: AlertAccuracyConfig
     render_latency_check: RenderLatencyCheck
 
 
@@ -1202,6 +1236,23 @@ class ViewerFusion:
     cloud_max_hz: Positive
 
 
+@dataclass(frozen=True)
+class ViewerReplay:
+    """Gateway replay (gateway/sources.py ReplaySource): recorded items are prepared ahead on worker threads."""
+
+    prepare_threads: PositiveInt     # PNG decode + display JPEG encode workers (PIL releases the GIL while coding)
+    lookahead_items: PositiveInt     # recorded items (scans, frames) prepared ahead of delivery
+
+
+@dataclass(frozen=True)
+class ViewerSimLaunch:
+    """Starting / stopping sim/live.py from the viewer through the gateway (gateway/sim_launcher.py)."""
+
+    enabled: bool
+    stop_timeout_s: Positive         # after the shutdown command, end the process tree if it is still running
+    log_tail_lines: PositiveInt      # last simulator output lines shown in the viewer
+
+
 HexColor = Annotated[str, 'hex_color']
 
 
@@ -1264,6 +1315,17 @@ class ViewerDisplayOverlays:
 
 
 @dataclass(frozen=True)
+class ViewerOrbitPreset:
+    """One 3D Fusion-view camera button (display only; the target is the fused cart box centre)."""
+
+    name: Annotated[str, 'identifier']
+    label: str
+    yaw_deg: Annotated[float, Bounds(-180.0, 180.0)]
+    pitch_deg: Annotated[float, Bounds(-85.0, 85.0)]
+    dist_m: Positive
+
+
+@dataclass(frozen=True)
 class ViewerUncolouredStyle:
     """Display-only style for fused voxels with no camera colour observation (dark & semi-transparent)."""
 
@@ -1301,6 +1363,7 @@ class ViewerDisplay:
     coverage: ViewerCoverage
     rgb_frustum: ViewerRgbFrustum
     overlays: ViewerDisplayOverlays
+    orbit_presets: Annotated[tuple[ViewerOrbitPreset, ...], 'nonempty']
     uncoloured: ViewerUncolouredStyle
     thermal: ViewerThermalDisplay
     colors: ViewerDisplayColors
@@ -1318,6 +1381,8 @@ class ViewerConfig:
     browser: ViewerBrowser
     speed: ViewerSpeed
     fusion: ViewerFusion
+    replay: ViewerReplay
+    sim_launch: ViewerSimLaunch
     display: ViewerDisplay
 
 

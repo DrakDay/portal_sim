@@ -5,7 +5,7 @@ All coding agents (Claude Code, Codex, Antigravity/Gemini, and others) use this 
 ## Start a task
 
 1. Read [Project specification](docs/PROJECT_SPEC.md) for scope, measured geometry, environment and constraints.
-2. Read [Project state](docs/FUSION_STATE.md) for verified work, gaps and the next checkpoint.
+2. Read [Project state](docs/FUSION_STATE.md) for verified work, gaps and the next checkpoint. Open [the session log](docs/FUSION_LOG.md) only for the history of a specific item.
 3. Read the relevant sections of [Architecture](docs/SENSOR_FUSION.md) for design, interfaces, experiments and acceptance criteria. Review all three documents before implementing changes across modules.
 4. Before adding code or directories, check [Repository structure](docs/PROJECT_STRUCTURE.md) for where each stage's code lives and which layers may import Isaac Sim or read truth.
 5. Read [Engineering standards](docs/ENGINEERING_STANDARDS.md) for hardcoding, configuration, dependency, error/logging, testing, automated-check and role rules.
@@ -26,11 +26,12 @@ All coding agents (Claude Code, Codex, Antigravity/Gemini, and others) use this 
 | Architecture, interfaces, experiment design or acceptance criteria | docs/SENSOR_FUSION.md |
 | Repository layout, module boundaries, stage order and version-control policy | docs/PROJECT_STRUCTURE.md |
 | Engineering standards and agent roles | docs/ENGINEERING_STANDARDS.md |
-| Implementation status, evidence, blockers and next action | docs/FUSION_STATE.md |
+| Current implementation status, evidence, blockers and next action (one page, rewritten in place) | docs/FUSION_STATE.md |
+| Dated session details: commands, numbers, review rounds (append only) | docs/FUSION_LOG.md |
 | Shared workflow or document routing | AGENTS.md |
 | Claude-specific compatibility only | CLAUDE.md |
 
-Update only affected documents. After development, refresh the handoff with changed paths, observed results and a concrete next step. For read-only tasks, report findings without editing. Before writing a handoff, recheck the current file and preserve newer entries. Record unresolved conflicts rather than silently changing measurements or promoting plans to completed work.
+Update only affected documents. After development, refresh the handoff in FUSION_STATE.md (status table, blockers, latest handoff) and append the dated details to FUSION_LOG.md, with changed paths, observed results and a concrete next step. For read-only tasks, report findings without editing. Before writing a handoff, recheck the current file and preserve newer entries. Record unresolved conflicts rather than silently changing measurements or promoting plans to completed work.
 
 All coding agents must access the same current files. Separate clones and branches require the relevant code, configuration and documentation changes to be transferred together. Do not rely on private chat memory. Do not commit, push or publish unless requested.
 

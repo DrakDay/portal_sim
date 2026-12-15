@@ -34,6 +34,7 @@ def parse_args(argv=None) -> argparse.Namespace:
                     help='override capture.render_latency.enabled (off = raw RTX stamps, A/B comparison only)')
     ap.add_argument('--defect', action='append', metavar='TYPE:AXLE:SIDE:DELTA_C',
                     help='inject a thermal fault (capture.pass.defects), e.g. hot_bearing:1:left:40; repeatable')
+    ap.add_argument('--speed', type=float, metavar='MPS', help='override capture.pass.speed_mps (cart speed, m/s)')
     ap.add_argument('--motion', choices=['constant', 'steps'],
                     help='override capture.pass.motion.profile (steps: render-state time check, tools/check_render_latency.py)')
     args, _ = ap.parse_known_args(argv)
@@ -60,6 +61,8 @@ def config_overrides(args: argparse.Namespace) -> dict:
         capture['render_latency'] = {'enabled': args.render_latency == 'on'}
     if getattr(args, 'defect', None):
         capture.setdefault('pass', {})['defects'] = [parse_defect(d) for d in args.defect]
+    if getattr(args, 'speed', None) is not None:
+        capture.setdefault('pass', {})['speed_mps'] = float(args.speed)
     if getattr(args, 'motion', None) is not None:
         capture.setdefault('pass', {})['motion'] = {'profile': args.motion}
     if args.lidar_bodies is not None:

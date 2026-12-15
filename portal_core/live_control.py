@@ -10,6 +10,7 @@ Wire format: one JSON object per line (UTF-8). Request {"id", "cmd", "args"}; re
 from __future__ import annotations
 
 import json
+import math
 import queue
 import socket
 import threading
@@ -24,7 +25,10 @@ STATES = (IDLE, RUNNING, PAUSED, COMPLETED, STOPPED)
 # Commands a client may send. 'shutdown' ends the simulator process (operator / test harness; the gateway does not
 # expose it to the browser).
 COMMANDS = ('start', 'pause', 'resume', 'reset', 'speed', 'view', 'shutdown')
-BROWSER_COMMANDS = ('start', 'pause', 'resume', 'reset', 'speed', 'view')
+# 'seek' (jump to a pass time) exists only for recorded passes (gateway ReplaySource); a live simulation cannot jump
+# in time, so it is not a simulator command and the live link rejects it before the simulator sees it.
+REPLAY_COMMANDS = ('seek',)
+BROWSER_COMMANDS = ('start', 'pause', 'resume', 'reset', 'speed', 'view') + REPLAY_COMMANDS
 # Internal event, not a command: the planned pass reached its end and the run was written.
 PASS_COMPLETE = 'pass_complete'
 
@@ -36,6 +40,7 @@ _TRANSITIONS = {
     'speed': {s: s for s in (IDLE, RUNNING, PAUSED, COMPLETED)},
     'view': {s: s for s in (IDLE, RUNNING, PAUSED, COMPLETED)},
     'shutdown': {s: STOPPED for s in (IDLE, RUNNING, PAUSED, COMPLETED)},
+    'seek': {s: PAUSED for s in (IDLE, RUNNING, PAUSED, COMPLETED)},   # replay: re-deliver up to t, then hold
     PASS_COMPLETE: {RUNNING: COMPLETED},
 }
 
@@ -87,6 +92,11 @@ def parse_command(msg: dict, *, presets, speed_choices, allow_unthrottled: bool,
             raise CommandRejected(f'speed rate must be one of {list(speed_choices)} or null')
         else:
             args = dict(rate=float(rate))
+    elif cmd == 'seek':
+        t = args.get('t')
+        if set(args) != {'t'} or isinstance(t, bool) or not isinstance(t, (int, float)) or not math.isfinite(t) or t < 0:
+            raise CommandRejected('seek needs t: pass time in seconds (finite, >= 0)')
+        args = dict(t=float(t))
     elif args:
         raise CommandRejected(f'{cmd!r} takes no arguments')
     return Command(cid, cmd, dict(args))

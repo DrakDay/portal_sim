@@ -25,6 +25,19 @@ speed:
   choices: [0.1, 0.25, 0.5, 1.0]
   allow_unthrottled: true    # 允许“尽快”（不限速）
 
+replay:
+  # [CHOICE 2026-12-15] 回放的录制数据（PNG 解码约 100 ms/帧、显示 JPEG 编码）由工作线程提前准备，按录制顺序投递。
+  # 单线程时 pass_0010（3 路 5 MP RGB）回放仅约 0.1× 实时；线程数按开发台式机设定，Jetson 上须重测
+  prepare_threads: 6
+  lookahead_items: 48
+
+sim_launch:
+  # [USER 2026-12-15] 查看器里选配置并点「启动」即启动 sim/live.py（网关子进程，仅本机回环；浏览器只发送选项，不执行代码）。
+  # 点击「启动」即视为用户批准这一次 Isaac 运行。false = 只能在 PowerShell 手动启动
+  enabled: true
+  stop_timeout_s: 30.0       # [CHOICE] 发送 shutdown 后等待退出的时间，超时结束进程树（写出本遍数据可能需数秒）
+  log_tail_lines: 40         # [CHOICE] 查看器里显示的仿真输出行数
+
 fusion:
   enabled: true              # 网关内运行在线双 LiDAR 融合（fusion/online.py，参数见 fusion.yaml）
   background_pass: null      # 空轨对照 pass（runs_root 下的目录名），用于静态背景去除；null = 不去背景。命令行 --background 覆盖
@@ -60,6 +73,13 @@ display:
     rgb_frustum_outlines: false  # [CHOICE] RGB 相机视锥线框（独立于 RGB 纹理像平面层；默认关闭）
     coverage: false          # [CHOICE] 覆盖与垂直盲区线（默认关闭）
     sensor_markers: true     # [CHOICE] 传感器安装位标记与文字标签（默认开启）
+  orbit_presets:             # [CHOICE 2026-12-15 新版查看器] 3D 融合视图的视角按钮（仅显示，不影响演示相机与融合）
+    # yaw：相机所在方向绕 Z 轴角度（0 = 从 +X 行进方向看回来，90 = 从 +Y 左侧看），pitch：仰角；目标点为融合跟踪框中心
+    - {name: oblique, label: 斜视, yaw_deg: -135.0, pitch_deg: 28.0, dist_m: 3.2}
+    - {name: top, label: 俯视, yaw_deg: -90.0, pitch_deg: 82.0, dist_m: 2.8}
+    - {name: left, label: 左侧, yaw_deg: 90.0, pitch_deg: 8.0, dist_m: 2.6}
+    - {name: right, label: 右侧, yaw_deg: -90.0, pitch_deg: 8.0, dist_m: 2.6}
+    - {name: front, label: 正面, yaw_deg: 0.0, pitch_deg: 12.0, dist_m: 2.8}
   uncoloured:                # [CHOICE] 融合点云中无相机观测（未着色）体素的显示样式（深冷灰半透明，既清晰可见又与白色/银色车架区分）
     color: '#64748b'         # [CHOICE] 中暗冷灰蓝（避免与白色车架混淆，同时在深色画布上清晰可读）
     opacity: 0.65            # [CHOICE] 相对融合点云不透明度的倍率（半透明，低于已着色体素）

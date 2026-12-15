@@ -15,6 +15,7 @@ from portal_core.lidar import resolve_lidar_devices
 from .accumulation import CartAccumulator, cart_bbox_portal, cloud_dimensions
 from .background import Background
 from .compute import ComputeBackend
+from .decision import decide
 from .motion import MotionEstimator
 from .preprocessing import ScanPreprocessor
 from .rgb_colour import RgbColouriser
@@ -48,6 +49,12 @@ class OnlineLidarFusion:
         self._thermal_errors = 0
         self._last_thermal_hotspots: list[dict] = []
         self._extent_percentiles = tuple(c['extent_percentiles'])
+        self._pass_id = manifest['pass_id']
+        self._decision = fusion_cfg['decision']
+        self._hotspot_cfg = fusion_cfg['thermal']['hotspot']
+        # stream id -> instrument kind, for the decision rules' required evidence (recorded streams, then devices)
+        self._modalities = {s: v['kind'] for section in ('devices', 'streams')
+                            for s, v in (manifest.get(section) or {}).items() if isinstance(v, dict) and 'kind' in v}
         self._expected_streams = max(1, len(profiles))
         self._win_t_end: float | None = None
         self._win_s_end: dict[str, float] = {}
@@ -182,6 +189,13 @@ class OnlineLidarFusion:
         if self._colour is not None:
             self._colour.close()
 
+    def alert(self, hotspots: list[dict], timestamp: float) -> tuple[dict, dict] | tuple[None, None]:
+        """Alert JSON and diagnostics sidecar from candidate hotspots (fusion/decision.py); (None, None) if disabled."""
+        if not self._decision['enabled']:
+            return None, None
+        return decide(hotspots, pass_id=self._pass_id, timestamp=timestamp, decision_cfg=self._decision,
+                      hotspot_cfg=self._hotspot_cfg, modalities=self._modalities)
+
     def process(self, scan: dict) -> dict:
         t0 = time.perf_counter()
         stream, points = scan['stream'], scan['points']
@@ -231,15 +245,17 @@ class OnlineLidarFusion:
         if self._last_dims is None and len(self.acc_keys) > 0:
             self.cart_dimensions()
         bbox = cart_bbox_portal(self._last_dims, win_disp, v_est=self.v_est, v_scan=v_scan, t=t_end)
+        alert, alert_diagnostics = self.alert(thermal_hotspots, float(t_end))
         result = dict(stream=stream, t_start=scan['entry']['t_start'], t_end=t_end, points=int(len(points)),
                       profile_points=int(profile_points), foreground=int(len(foreground)), v_scan=v_scan, v_est=self.v_est,
                       displacement=win_disp,
                       track_displacement=None if track is None else float(track[1]),
                       track_t=None if track is None else float(track[0]),
                       bbox_portal=bbox,
-                      accumulated=len(self.acc_keys),
+                      accumulated=len(self.acc_keys), scan_accumulated=displacement is not None,
                       new_accumulated=new_points, proc_s=proc,
                       colour=colour, thermal=thermal, thermal_hotspots=thermal_hotspots,
+                      alert=alert, alert_diagnostics=alert_diagnostics,
                       latency_s=time.time() - scan['published_wall'])
         self.results.append(result)
         return result

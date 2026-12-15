@@ -1,646 +1,179 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Rail Cart Inspection Portal · 统一融合视图 Fusion View</title>
-<link rel="stylesheet" href="/viewer/style.css">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>轨道小车检测门架</title>
+  <link rel="stylesheet" href="/viewer/style.css">
 </head>
 <body>
 <div id="app">
-
-  <!-- ===================== 1. PERSISTENT HEADER ===================== -->
-  <header class="app-header" id="header">
-    <div id="source-badge" class="mode-badge" title="数据来源模式：LIVE 实时仿真 / REPLAY 录制回放">
-      <span class="mode-dot"></span>
-      <span id="source-badge-text">—</span>
+  <!-- ============================ top bar ============================ -->
+  <header class="topbar">
+    <div class="brand">
+      <span id="src-badge" class="src-badge">—</span>
+      <div class="brand-text">
+        <span class="brand-title">轨道小车检测门架</span>
+        <span class="brand-pass mono" id="pass-label">—</span>
+      </div>
+      <select id="source-select" class="btn-select source-select" title="数据来源：实时仿真或某一遍录制"></select>
+      <button id="btn-sim" class="btn sim-btn" hidden title="实时仿真进程：配置、启动、停止"><span class="dot" id="sim-dot"></span><span id="sim-btn-text">仿真</span></button>
     </div>
 
-    <div class="brand-block">
-      <div class="brand-title">轨道小车检测门架 <span class="brand-en">Rail Cart Inspection Portal</span></div>
-      <div class="brand-sub">Single Pass · Unified Fusion View</div>
-    </div>
-
-    <nav class="ws-nav" aria-label="Workspaces">
-      <a href="#overview" data-page="overview" class="ws-tab active">
-        <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="2" y="2" width="12" height="12" rx="2"/><circle cx="8" cy="8" r="2.5"/><path d="M8 2v2M8 12v2M2 8h2M12 8h2"/></svg>
-        融合视图 <span class="tab-en">Overview</span>
-      </a>
-      <a href="#sensors" data-page="sensors" class="ws-tab">
-        <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="8" cy="8" r="5.5"/><circle cx="8" cy="8" r="1.8"/></svg>
-        传感器 <span class="tab-en">Sensors</span>
-      </a>
-      <span class="ws-tab planned" title="V2 规划工作区：多组合 A/B 融合对比">融合实验 <span class="tab-en">Lab · V2</span></span>
-      <span class="ws-tab planned" title="V3 规划工作区：标定、遮挡与外参验证">标定 <span class="tab-en">Calib · V3</span></span>
-      <span class="ws-tab planned" title="V3 规划工作区：部件级异常与 Alert JSON">缺陷 <span class="tab-en">Defects · V3</span></span>
+    <nav class="tabs" aria-label="页面">
+      <a href="#fusion" data-page="fusion" class="tab active">融合视图</a>
+      <a href="#sensors" data-page="sensors" class="tab">传感器</a>
     </nav>
 
-    <div class="header-telemetry">
-      <div class="h-stat">
-        <span class="h-label">过车 Pass / Epoch</span>
-        <span class="h-val mono"><span id="h-pass">—</span> <span class="h-val-sub" id="h-epoch">—</span></span>
-      </div>
-      <div class="h-stat">
-        <span class="h-label">仿真时间 Sim t</span>
-        <span class="h-val mono" id="h-simt">—</span>
-      </div>
-      <div class="h-stat" title="运行时实测实时因子 = 滑动窗口内仿真时间增量 / 墙钟增量（慢动作属正常现象，实际值随机器动态变化）">
-        <span class="h-label">实测实时因子 RTF <span class="rtf-tag" id="h-rtf-tag">运行时实测·慢动作正常</span></span>
-        <span class="h-val mono"><span id="h-rtf">—</span> <span class="h-val-sub" id="h-req">—</span></span>
-      </div>
-      <div class="h-stat">
-        <span class="h-label">状态 State</span>
-        <span id="h-state" class="state-pill idle"><span class="state-dot"></span><span id="h-state-text">—</span></span>
-      </div>
-      <div class="h-stat">
-        <span class="h-label">连接 Connection</span>
-        <span id="h-conn" class="conn-chip err"><span id="h-conn-text">未连接</span></span>
-      </div>
+    <div class="transport">
+      <button id="btn-play" class="btn primary" title="空格键">▶ 开始</button>
+      <button id="btn-reset" class="btn" title="回到起点">⟲ 重置</button>
+      <label class="speed">速度
+        <select id="speed"></select>
+      </label>
+      <span id="ack" class="ack" hidden></span>
     </div>
+
+    <div class="clock">
+      <span class="clock-t mono" id="clock-t">—</span>
+      <span class="clock-sub" id="clock-sub">—</span>
+    </div>
+
+    <div class="conn" id="conn"><span class="dot"></span><span id="conn-text">连接中…</span></div>
   </header>
 
-  <!-- ===================== 2. CONTROLS BAR ===================== -->
-  <section class="controls-bar" id="controls" aria-label="Simulation and View Controls">
-    <div class="ctrl-group">
-      <button class="btn" data-cmd="start">
-        <svg viewBox="0 0 16 16" fill="currentColor"><path d="M4 3l9 5-9 5V3z"/></svg>启动 Start
-      </button>
-      <button class="btn" data-cmd="pause">
-        <svg viewBox="0 0 16 16" fill="currentColor"><rect x="3.5" y="3" width="3" height="10" rx="0.6"/><rect x="9.5" y="3" width="3" height="10" rx="0.6"/></svg>暂停 Pause
-      </button>
-      <button class="btn" data-cmd="resume">
-        <svg viewBox="0 0 16 16" fill="currentColor"><rect x="3" y="3" width="2.2" height="10" rx="0.5"/><path d="M6.8 3l6.8 5-6.8 5V3z"/></svg>继续 Resume
-      </button>
-      <button class="btn" data-cmd="reset">
-        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 8a5 5 0 1 1 1.5 3.6"/><path d="M3 4.5V8h3.5"/></svg>重置 Reset
-      </button>
-    </div>
-
-    <div class="ctrl-sep"></div>
-
-    <div class="ctrl-group" title="请求的仿真速率上限（仅限速，不加速；实际速率以实测 RTF 为准）">
-      <span class="ctrl-label">速率 Speed</span>
-      <select id="speed" class="select-ctrl"></select>
-    </div>
-
-    <div class="ctrl-sep"></div>
-
-    <div class="ctrl-group">
-      <span class="ctrl-label">视图 Mode</span>
-      <div class="seg" id="mode-switch" role="radiogroup" aria-label="View mode">
-        <button class="seg-btn active" data-mode="sim" title="Isaac Sim 演示渲染视图（非仪器数据）叠加标定图层">
-          仿真视图 Sim <span class="mini-tag" id="mode-sim-tag">演示·非仪器</span>
-        </button>
-        <button class="seg-btn" data-mode="fusion" title="3D 融合视图：门架坐标系交互点云、追踪框与 RGB 相机视锥图层">
-          融合视图 Fusion
-        </button>
-      </div>
-    </div>
-
-    <div class="ctrl-sep"></div>
-
-    <div class="ctrl-group">
-      <span class="ctrl-label">视角 Preset</span>
-      <div class="seg" id="views"></div>
-    </div>
-
-    <div id="ack" class="ack-pill mono">—</div>
-  </section>
-
-  <!-- ===================== 3A. PAGE: FUSION VIEW (OVERVIEW) ===================== -->
-  <div id="page-overview" class="page workspace">
-
-    <!-- LEFT: OVERLAY LAYER PANEL -->
-    <aside id="layer-panel" class="layer-panel" aria-label="Overlay Layers">
-      <div class="panel-head">
-        <div class="panel-head-title">
-          <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M8 2L14 5.5 8 9 2 5.5 8 2z"/><path d="M2 8.5L8 12l6-3.5"/><path d="M2 11.5L8 15l6-3.5"/></svg>
-          <span>叠加图层 <span class="panel-head-sub">Layers</span></span>
-        </div>
-        <button class="btn icon-only" id="btn-toggle-layers" title="折叠/展开图层面板">
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M10 3L5 8l5 5"/></svg>
-        </button>
-      </div>
-
-      <div class="collapsed-rail">
-        <span class="rail-text">叠加图层 LAYERS</span>
-      </div>
-
-      <div class="layer-scroll">
-        <div class="layer-notice">
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="8" cy="8" r="6"/><path d="M8 7v4M8 4.8v.4"/></svg>
-          <span>仅控制<strong>显示层</strong>开关与透明度，不改变融合计算输入。点击画面叠加层可检视对应设备。</span>
-        </div>
-
-        <!-- Fusion View Only: Per-Camera RGB Frustum + Textured Image Plane Layers -->
-        <div id="rgb-layers-section" class="rgb-layers-section" hidden>
-          <div class="layer-section-hdr">
-            <span>RGB 相机视锥 · RGB Cameras (3D)</span>
-            <span class="mono" id="rgb-layer-count">0/0</span>
-          </div>
-          <div id="rgb-layers-list" class="rgb-layers-list"></div>
-        </div>
-
-        <div class="layer-section-hdr">
-          <span>实时可用层 · Active Layers</span>
-          <span class="mono" id="active-layer-count">4/9</span>
-        </div>
-
-        <!-- Layer 1: LiDAR Current Scan -->
-        <div class="layer-card" data-layer-card="lidar_scan">
-          <div class="layer-top">
-            <input type="checkbox" class="layer-toggle" id="chk-lidar_scan">
-            <span class="swatch-pair" id="swatch-lidar-pair"></span>
-            <div class="layer-name-wrap">
-              <span class="layer-name">LiDAR 当前扫描</span>
-              <span class="layer-sub">Current Scan · Portal Frame</span>
-            </div>
-            <span class="status-chip empty" id="chip-lidar_scan">—</span>
-          </div>
-          <div class="layer-opacity-row">
-            <span class="opacity-lbl">透明度</span>
-            <input type="range" class="opacity-slider" data-opacity="lidar_scan" min="0" max="100" value="88">
-            <span class="opacity-val mono" data-opacity-val="lidar_scan">88%</span>
-          </div>
-          <div class="layer-subcontrols">
-            <div class="mini-seg" id="lidar-color-mode">
-              <button class="active" data-cmode="device">按设备</button>
-              <button data-cmode="range">按距离</button>
-              <button data-cmode="intensity">按强度</button>
-            </div>
-            <div class="side-checks" id="lidar-side-row"></div>
-            <div class="color-ramp" id="lidar-ramp" hidden>
-              <div class="ramp-bar" id="lidar-ramp-bar"></div>
-              <div class="ramp-labels mono"><span id="ramp-min">0.2 m</span><span id="ramp-mid">测距 Range</span><span id="ramp-max">3.5 m</span></div>
-            </div>
-            <div class="budget-control" title="仅调整浏览器显示抽稀预算，不改变融合与录制全分辨率">
-              <div class="budget-row">
-                <span class="budget-lbl">点预算 Budget</span>
-                <input type="range" class="opacity-slider" id="scan-budget">
-                <span class="budget-val mono" id="scan-budget-val">—</span>
-              </div>
-              <div class="budget-meta mono" id="scan-sampling-info">抽稀 —（仅显示，融合全分辨率）</div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Layer 2: LiDAR Fused Accumulation -->
-        <div class="layer-card active" data-layer-card="lidar_accum">
-          <div class="layer-top">
-            <input type="checkbox" class="layer-toggle" id="chk-lidar_accum" checked>
-            <span class="swatch" id="swatch-lidar_accum"></span>
-            <div class="layer-name-wrap">
-              <span class="layer-name">彩色融合点云</span>
-              <span class="layer-sub">Fused Voxel Cloud · RGB 着色 · 运动补偿</span>
-            </div>
-            <span class="status-chip empty" id="chip-lidar_accum">0</span>
-          </div>
-          <div class="layer-opacity-row">
-            <span class="opacity-lbl">透明度</span>
-            <input type="range" class="opacity-slider" data-opacity="lidar_accum" min="0" max="100" value="90">
-            <span class="opacity-val mono" data-opacity-val="lidar_accum">90%</span>
-          </div>
-          <div class="layer-subcontrols">
-            <div class="mini-seg cols-4" id="accum-color-mode" title="融合点云着色方式（仅显示；颜色与温度由 fusion/ 计算）">
-              <button class="active" data-amode="rgb">RGB</button>
-              <button data-amode="thermal" id="btn-amode-thermal" disabled title="热像温度着色（有热像数据时可用）">温度 °C</button>
-              <button data-amode="device">设备</button>
-              <button data-amode="range">距离</button>
-            </div>
-            <div class="budget-meta" id="accum-colour-legend">等待融合点云</div>
-          </div>
-        </div>
-
-        <!-- Layer 2b: Live Thermal Layer (promoted from Planned M3 once thermal streams/data exist) -->
-        <div class="layer-card" id="live-thermal-card" data-layer-card="thermal" hidden>
-          <div class="layer-top">
-            <input type="checkbox" class="layer-toggle" id="chk-thermal">
-            <span class="swatch" id="swatch-thermal-live"></span>
-            <div class="layer-name-wrap">
-              <span class="layer-name">热像温度 Thermal °C <span class="placeholder-badge" id="badge-thermal-placeholder" title="config/temperatures.yaml 当前为占位数值，待用户确认" hidden>PLACEHOLDER</span></span>
-              <span class="layer-sub" id="sub-thermal-live">M3 · FLIR A70 · iron</span>
-            </div>
-            <span class="status-chip empty" id="chip-thermal">—</span>
-          </div>
-          <div class="layer-opacity-row">
-            <span class="opacity-lbl">透明度</span>
-            <input type="range" class="opacity-slider" data-opacity="thermal" min="0" max="100" value="90">
-            <span class="opacity-val mono" data-opacity-val="thermal">90%</span>
-          </div>
-          <div class="layer-subcontrols">
-            <div class="color-ramp" id="thermal-layer-ramp">
-              <div class="ramp-bar thermal-iron" id="thermal-layer-ramp-bar"></div>
-              <div class="ramp-labels mono"><span id="thermal-ramp-min">15.0 °C</span><span id="thermal-ramp-mid">iron · °C</span><span id="thermal-ramp-max">80.0 °C</span></div>
-            </div>
-            <div class="budget-meta" id="thermal-layer-legend">等待热像融合图层</div>
-            <div class="thermal-sub-toggles">
-              <label><input type="checkbox" id="chk-thermal_hotspots" checked> 热点标注 Hotspots <span class="status-chip empty" id="chip-thermal_hotspots">0</span></label>
-              <label><input type="checkbox" id="chk-thermal_preview" checked> Sim 热像预览</label>
-              <label><input type="checkbox" id="chk-thermal_frustum_outlines"> 热像视锥线框</label>
-            </div>
-            <div class="thermal-hotspot-list" id="thermal-hotspot-list" hidden></div>
-          </div>
-        </div>
-
-        <!-- Layer 3: Fusion Result (3D Cart BBox from Fusion Estimate Only) -->
-        <div class="layer-card active" data-layer-card="fusion_bbox">
-          <div class="layer-top">
-            <input type="checkbox" class="layer-toggle" id="chk-fusion_bbox" checked>
-            <span class="swatch hollow" id="swatch-fusion_bbox"></span>
-            <div class="layer-name-wrap">
-              <span class="layer-name">融合追踪结果</span>
-              <span class="layer-sub">Fusion BBox · 估计位置 / 速度 / L×W×H</span>
-            </div>
-            <span class="status-chip empty" id="chip-fusion_bbox">—</span>
-          </div>
-          <div class="layer-opacity-row">
-            <span class="opacity-lbl">透明度</span>
-            <input type="range" class="opacity-slider" data-opacity="fusion_bbox" min="0" max="100" value="100">
-            <span class="opacity-val mono" data-opacity-val="fusion_bbox">100%</span>
-          </div>
-        </div>
-
-        <!-- Layer 4: Alerts -->
-        <div class="layer-card active" data-layer-card="alerts">
-          <div class="layer-top">
-            <input type="checkbox" class="layer-toggle" id="chk-alerts" checked>
-            <span class="swatch" id="swatch-alerts"></span>
-            <div class="layer-name-wrap">
-              <span class="layer-name">告警标注 Alerts</span>
-              <span class="layer-sub" id="sub-alerts">0 条告警 · defects: []</span>
-            </div>
-            <span class="status-chip empty" id="chip-alerts">0 条</span>
-          </div>
-          <div class="layer-opacity-row">
-            <span class="opacity-lbl">透明度</span>
-            <input type="range" class="opacity-slider" data-opacity="alerts" min="0" max="100" value="100">
-            <span class="opacity-val mono" data-opacity-val="alerts">100%</span>
-          </div>
-        </div>
-
-        <!-- Layer 5: Sensor Mount Markers & Labels (default ON, configurable in config/viewer.yaml) -->
-        <div class="layer-card active" data-layer-card="sensor_markers">
-          <div class="layer-top">
-            <input type="checkbox" class="layer-toggle" id="chk-sensor_markers" checked>
-            <span class="swatch circle" id="swatch-sensor_markers"></span>
-            <div class="layer-name-wrap">
-              <span class="layer-name">传感器标记与标签</span>
-              <span class="layer-sub">Sensor Markers &amp; Labels · 点击检视</span>
-            </div>
-            <span class="status-chip ok" id="chip-sensor_markers">—</span>
-          </div>
-          <div class="layer-opacity-row">
-            <span class="opacity-lbl">透明度</span>
-            <input type="range" class="opacity-slider" data-opacity="sensor_markers" min="0" max="100" value="100">
-            <span class="opacity-val mono" data-opacity-val="sensor_markers">100%</span>
-          </div>
-          <div class="layer-subcontrols">
-            <div class="side-checks" id="markers-device-row"></div>
-          </div>
-        </div>
-
-        <!-- Layer 6: LiDAR FOV Frusta Wireframes (default OFF, configurable in config/viewer.yaml) -->
-        <div class="layer-card" data-layer-card="lidar_fov">
-          <div class="layer-top">
-            <input type="checkbox" class="layer-toggle" id="chk-lidar_fov">
-            <span class="swatch hollow" id="swatch-lidar_fov"></span>
-            <div class="layer-name-wrap">
-              <span class="layer-name">LiDAR 视场视锥</span>
-              <span class="layer-sub">LiDAR FOV Frusta · 投影线框</span>
-            </div>
-            <span class="status-chip empty" id="chip-lidar_fov">OFF</span>
-          </div>
-          <div class="layer-opacity-row">
-            <span class="opacity-lbl">透明度</span>
-            <input type="range" class="opacity-slider" data-opacity="lidar_fov" min="0" max="100" value="55">
-            <span class="opacity-val mono" data-opacity-val="lidar_fov">55%</span>
-          </div>
-          <div class="layer-subcontrols">
-            <div class="side-checks" id="lidar-fov-device-row"></div>
-          </div>
-        </div>
-
-        <!-- Layer 7: RGB Camera Frustum Outlines (separate from RGB texture planes; default OFF) -->
-        <div class="layer-card" data-layer-card="rgb_frustum_outlines">
-          <div class="layer-top">
-            <input type="checkbox" class="layer-toggle" id="chk-rgb_frustum_outlines">
-            <span class="swatch hollow" id="swatch-rgb_frustum_outlines"></span>
-            <div class="layer-name-wrap">
-              <span class="layer-name">RGB 相机视锥线框</span>
-              <span class="layer-sub">RGB Frustum Outlines · 独立于纹理层</span>
-            </div>
-            <span class="status-chip empty" id="chip-rgb_frustum_outlines">OFF</span>
-          </div>
-          <div class="layer-opacity-row">
-            <span class="opacity-lbl">透明度</span>
-            <input type="range" class="opacity-slider" data-opacity="rgb_frustum_outlines" min="0" max="100" value="60">
-            <span class="opacity-val mono" data-opacity-val="rgb_frustum_outlines">60%</span>
-          </div>
-          <div class="layer-subcontrols">
-            <div class="side-checks" id="rgb-outline-device-row"></div>
-          </div>
-        </div>
-
-        <!-- Layer 8: Coverage & Blind Zone Lines (default OFF, configurable in config/viewer.yaml) -->
-        <div class="layer-card" data-layer-card="coverage">
-          <div class="layer-top">
-            <input type="checkbox" class="layer-toggle" id="chk-coverage">
-            <span class="swatch dashed" id="swatch-coverage"></span>
-            <div class="layer-name-wrap">
-              <span class="layer-name">覆盖与盲区标注</span>
-              <span class="layer-sub" id="sub-coverage">Coverage · 垂直视场盲锥 &amp; 轨面参考</span>
-            </div>
-            <span class="status-chip empty" id="chip-coverage">OFF</span>
-          </div>
-          <div class="layer-opacity-row">
-            <span class="opacity-lbl">透明度</span>
-            <input type="range" class="opacity-slider" data-opacity="coverage" min="0" max="100" value="70">
-            <span class="opacity-val mono" data-opacity-val="coverage">70%</span>
-          </div>
-          <div class="layer-subcontrols">
-            <div class="side-checks" id="coverage-device-row"></div>
-          </div>
-          <div class="cov-legend" id="coverage-legend">
-            <div class="cov-legend-item"><span class="swatch circle" id="leg-obs-dot"></span><span><strong>观测点</strong> 真实回波（缺失不填充）</span></div>
-            <div class="cov-legend-item"><span class="swatch dashed" id="leg-blind-dot"></span><span id="leg-blind-txt"><strong>垂直盲区</strong> FOV 盲锥与地面足迹</span></div>
-            <div class="cov-legend-item"><span class="swatch grid-sw" id="leg-grid-dot"></span><span id="leg-grid-txt"><strong>参考网格</strong> 轨面高度 z=0（非观测地面）</span></div>
-          </div>
-        </div>
-
-        <!-- Layer 9: Removed Background Points -->
-        <div class="layer-card" data-layer-card="removed_bg">
-          <div class="layer-top">
-            <input type="checkbox" class="layer-toggle" id="chk-removed_bg">
-            <span class="swatch circle" id="swatch-removed_bg"></span>
-            <div class="layer-name-wrap">
-              <span class="layer-name">已去除背景点</span>
-              <span class="layer-sub" id="sub-removed_bg">Removed BG · 空轨基准</span>
-            </div>
-            <span class="status-chip empty" id="chip-removed_bg">OFF</span>
-          </div>
-          <div class="layer-opacity-row">
-            <span class="opacity-lbl">透明度</span>
-            <input type="range" class="opacity-slider" data-opacity="removed_bg" min="0" max="100" value="45">
-            <span class="opacity-val mono" data-opacity-val="removed_bg">45%</span>
-          </div>
-        </div>
-
-        <!-- Planned M3 / M4 Group (Collapsed by default until M3/M4 data exists) -->
-        <details id="planned-group" class="planned-group">
-          <summary class="planned-summary">
-            <span id="planned-summary-title">规划模态 · Planned (M3/M4)</span>
-            <span class="status-chip notcap" id="planned-badge">未采集</span>
-          </summary>
-          <div class="planned-body">
-            <div class="layer-card not-captured" id="planned-thermal-card" data-planned-card="thermal">
-              <div class="layer-top">
-                <input type="checkbox" class="layer-toggle" id="chk-thermal-planned" disabled>
-                <span class="swatch" id="swatch-thermal" style="opacity:0.45;"></span>
-                <div class="layer-name-wrap">
-                  <span class="layer-name muted-name">热像温度 Thermal °C</span>
-                  <span class="layer-sub">M3 · FLIR A70 (640×480)</span>
-                </div>
-                <span class="status-chip notcap">未采集</span>
-              </div>
-              <div class="notcap-explain">
-                无采集数据（not captured）· 接入热像流后自动升级为实时图层，不叠加假热图。
-                <br><button class="notcap-action" data-inspect-kind="thermal">查看热像标定与规格 →</button>
-              </div>
-            </div>
-
-            <div class="layer-card not-captured" data-layer-card="acoustic">
-              <div class="layer-top">
-                <input type="checkbox" class="layer-toggle" id="chk-acoustic" disabled>
-                <span class="swatch" id="swatch-acoustic" style="opacity:0.45;"></span>
-                <div class="layer-name-wrap">
-                  <span class="layer-name muted-name">声学定位图 Acoustic</span>
-                  <span class="layer-sub">M4 · 64ch 被动声学阵列</span>
-                </div>
-                <span class="status-chip notcap">未采集</span>
-              </div>
-              <div class="notcap-explain">
-                无采集数据（not captured）· M4 阶段接入波束成形，不伪造声源热点。
-                <br><button class="notcap-action" data-inspect-kind="acoustic">查看声学标定与规格 →</button>
-              </div>
-            </div>
-          </div>
-        </details>
-      </div>
-    </aside>
-
-    <!-- CENTER: UNIFIED MAIN STAGE -->
-    <main class="stage-wrap" id="stage-wrap">
-      <!-- Hidden backing img element synced by Acq.syncImages; painted onto stage-canvas -->
-      <img id="frame" alt="" hidden>
+  <!-- ============================ fusion page ============================ -->
+  <main id="page-fusion" class="page fusion-page">
+    <section class="stage" id="stage">
       <canvas id="stage-canvas"></canvas>
+      <img id="sim-frame" alt="" hidden>
 
-      <!-- Top-left: Base Image Provenance Banner -->
-      <div id="hud-base" class="hud hud-base-banner demo">
-        <span id="hud-base-tag" class="base-tag demo">演示渲染 · 非仪器</span>
-        <div class="base-meta">
-          <span id="hud-base-title" class="base-meta-title">Isaac Sim Presentation</span>
-          <span id="hud-base-sub" class="base-meta-sub">独立演示相机，不计入配置的仪器 · 等待画面</span>
+      <div class="toolbar">
+        <div class="seg" id="view-mode" hidden>
+          <button data-mode="fusion" class="active">3D 融合</button>
+          <button data-mode="sim">仿真画面全屏</button>
+        </div>
+        <div class="seg" id="colour-mode" title="融合点云着色">
+          <button data-cmode="rgb" class="active">彩色</button>
+          <button data-cmode="thermal">温度</button>
+          <button data-cmode="device">按 LiDAR</button>
+          <button data-cmode="range">距离</button>
+        </div>
+        <div class="seg" id="cam-presets" title="3D 视角"></div>
+        <select id="sim-presets" class="btn-select" hidden title="演示相机视角（实时仿真）"></select>
+        <div class="menu-wrap">
+          <button class="btn" id="btn-layers">图层 ▾</button>
+          <div class="menu" id="layer-menu" hidden></div>
         </div>
       </div>
 
-      <!-- Top-right: Time-Alignment HUD -->
-      <div id="hud-time-align" class="hud hud-time-align">
-        <div class="ta-head">
-          <span>时间对齐 · Time Alignment</span>
-          <span id="ta-badge" class="ta-badge idle">等待数据</span>
-        </div>
-        <div class="ta-rows mono" id="ta-rows"></div>
-        <div id="ta-note" class="ta-note">时间戳为 pass 相对仿真秒 (float64) · 缺失/过期绝不插值</div>
+      <div class="pip" id="pip" hidden>
+        <div class="pip-head"><span>Isaac 演示画面 · 非仪器</span><button id="pip-expand" title="全屏显示演示画面">⤢</button><button id="pip-close" title="隐藏小窗（图层菜单可再打开）">×</button></div>
+        <div class="pip-body"><img id="pip-img" alt=""><div class="pip-msg" id="pip-msg">等待画面…</div></div>
       </div>
 
-      <!-- Stage Alert Banner (Stale / Replay Notice) -->
-      <div id="hud-stage-alert" class="hud hud-stage-alert" hidden>
-        <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 2.2L14.5 13.5H1.5L8 2.2z"/><path d="M8 6.5v3.2M8 11.5v.5"/></svg>
-        <span id="hud-stage-alert-text"></span>
+      <div class="sim-panel" id="sim-panel" hidden>
+        <header><h2>实时仿真</h2><span class="sub" id="sim-state">—</span><button class="x" id="sim-panel-close" title="收起">×</button></header>
+        <div class="sim-body">
+          <div class="form-row"><label>小车</label>
+            <div class="seg" id="opt-cart"><button data-v="cart" class="active">有车过门</button><button data-v="empty">空轨（背景基准）</button></div></div>
+          <div class="form-row"><label for="opt-speed">车速</label>
+            <div><input type="number" id="opt-speed" step="0.05" min="0.05"> m/s <span class="hint" id="opt-speed-hint"></span></div></div>
+          <div class="form-row"><label>RGB 相机</label>
+            <div class="seg" id="opt-rgb"><button data-v="on" class="active">开</button><button data-v="off">关（只有 LiDAR + 热像）</button></div></div>
+          <div class="form-row top"><label>故障注入</label>
+            <div class="defects"><div id="opt-defects"></div><button class="btn small" id="opt-add-defect">+ 添加故障</button>
+              <div class="hint">温升为真实温升；热像看到的表观温升要乘以发射率。温度表为占位值。</div></div></div>
+          <div class="form-row top"><label>命令</label><code class="cmd" id="opt-cmd">—</code></div>
+          <div class="sim-log" id="sim-log" hidden></div>
+          <div class="sim-error" id="sim-error" hidden></div>
+        </div>
+        <footer>
+          <span class="hint" id="sim-foot-hint">场景加载约 1–2 分钟；每次「▶ 开始」跑一遍过车并写入 runs/。</span>
+          <button class="btn" id="sim-stop" hidden>■ 停止仿真</button>
+          <button class="btn primary big" id="sim-start">启动实时仿真</button>
+        </footer>
       </div>
 
-      <!-- Honest Missing / Not-Captured Base Overlay Card -->
-      <div id="stage-empty-card" class="missing-frame-card" hidden>
-        <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="#f87171" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 5l18 14"/></svg>
-        <h4 id="empty-card-title">无画面 · No Frame</h4>
-        <p id="empty-card-body"></p>
-        <div class="missing-actions" id="empty-card-actions"></div>
+      <div class="stage-note" id="stage-note" hidden></div>
+      <div class="stage-empty" id="stage-empty" hidden></div>
+
+      <div class="kpis" id="kpis">
+        <div class="kpi"><span>速度</span><b id="kpi-v" class="mono">—</b></div>
+        <div class="kpi"><span>尺寸 长×宽×高</span><b id="kpi-dims" class="mono">—</b></div>
+        <div class="kpi"><span>融合体素</span><b id="kpi-vox" class="mono">—</b></div>
+        <div class="kpi"><span id="kpi-cov-label">着色覆盖</span><b id="kpi-cov" class="mono">—</b></div>
+        <div class="kpi"><span>每圈耗时 / 预算</span><b id="kpi-proc" class="mono">—</b></div>
       </div>
 
-      <!-- Bottom-left: Compact Fusion Telemetry Strip -->
-      <div id="hud-fusion-kpi" class="hud hud-fusion-kpi">
-        <div class="kpi-cell">
-          <span class="kpi-lbl">估计速度 v_est</span>
-          <span id="kpi-vest" class="kpi-val na mono">—</span>
-        </div>
-        <div class="kpi-cell">
-          <span class="kpi-lbl">外包尺寸 L × W × H</span>
-          <span id="kpi-dims" class="kpi-val mono">—</span>
-        </div>
-        <div class="kpi-cell">
-          <span class="kpi-lbl">前景 / 累积体素</span>
-          <span id="kpi-pts" class="kpi-val mono">—</span>
-        </div>
-        <div class="kpi-cell">
-          <span class="kpi-lbl">处理耗时 / 预算</span>
-          <span id="kpi-proc" class="kpi-val mono">—</span>
-        </div>
-        <div class="kpi-cell">
-          <span class="kpi-lbl">背景基准 BG</span>
-          <span id="kpi-bg" class="kpi-val mono">—</span>
-        </div>
-      </div>
+      <div class="legend" id="legend" hidden></div>
+      <div class="tooltip" id="tooltip" hidden></div>
+    </section>
 
-      <!-- Sim View: Live Thermal Preview HUD with Radiometric Cursor Readout (shown when thermal streams exist) -->
-      <div id="hud-thermal-preview" class="hud hud-thermal-preview" hidden>
-        <div class="pip-head">
-          <div class="pip-title">
-            <span class="swatch" id="sim-thermal-swatch"></span>
-            <span>热像预览 Thermal</span>
-            <span class="placeholder-badge" id="sim-thermal-placeholder" title="config/temperatures.yaml 当前为占位数值，待用户确认" hidden>PLACEHOLDER</span>
-          </div>
-          <div class="thermal-tab-strip" id="sim-thermal-tabs"></div>
-        </div>
-        <div class="thermal-preview-wrap" id="sim-thermal-img-wrap">
-          <img id="sim-thermal-img" alt="Thermal preview">
-          <div id="sim-thermal-crosshair" class="thermal-crosshair" hidden></div>
-          <div id="sim-thermal-readout" class="thermal-cursor-badge mono">移动鼠标读温 · °C</div>
-          <div id="sim-thermal-empty" class="pip-empty">
-            <span>等待热像预览帧 · No Thermal Frame</span>
-          </div>
-        </div>
-        <div class="thermal-preview-foot">
-          <div class="ramp-bar thermal-iron" id="sim-thermal-ramp-bar"></div>
-          <div class="ramp-labels mono">
-            <span id="sim-thermal-min">15.0 °C</span>
-            <span id="sim-thermal-meta">iron · 15 Hz</span>
-            <span id="sim-thermal-max">80.0 °C</span>
-          </div>
-        </div>
-      </div>
+    <aside class="side">
+      <section class="panel" id="alerts-panel">
+        <header class="panel-head">
+          <h2>告警</h2>
+          <span class="count" id="alert-count">0</span>
+          <span class="tag warn" id="placeholder-tag" hidden title="config/temperatures.yaml 中的温度均为占位值，待确认">温度为占位值</span>
+        </header>
+        <div id="alert-list" class="alert-list"></div>
+        <details class="hotspots" id="hotspot-box" hidden>
+          <summary>候选热点 <span id="hotspot-count">0</span></summary>
+          <div id="hotspot-list"></div>
+        </details>
+      </section>
 
-      <!-- Fusion View: Floating Thermal Colour Bar & Hotspots HUD (occupies bottom-right when PiP hides) -->
-      <div id="hud-thermal-bar" class="hud hud-thermal-bar" hidden>
-        <div class="th-hud-head">
-          <span class="th-hud-title">热像温度 Thermal (°C)</span>
-          <div class="th-hud-badges">
-            <span class="status-chip empty mono" id="hud-thermal-palette-chip">iron</span>
-            <span class="placeholder-badge" id="hud-thermal-placeholder" title="config/temperatures.yaml 当前为占位数值，待用户确认" hidden>PLACEHOLDER</span>
-          </div>
-        </div>
-        <div class="ramp-bar thermal-iron tall" id="hud-thermal-ramp-bar"></div>
-        <div class="th-hud-ticks mono" id="hud-thermal-ticks"></div>
-        <div class="th-hud-unobs" id="hud-thermal-unobs-legend"></div>
-        <div class="th-hud-hotspots" id="hud-thermal-hotspots" hidden></div>
-      </div>
+      <section class="panel">
+        <header class="panel-head"><h2>传感器</h2><span class="sub" id="sensor-summary">—</span></header>
+        <div class="sensor-mini" id="sensor-mini"></div>
+      </section>
 
-      <!-- Bottom-right: PiP 3D Point Cloud in Cart Frame (auto-hides in Fusion view) -->
-      <div id="hud-pip" class="hud hud-pip">
-        <div class="pip-head">
-          <div class="pip-title">
-            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M8 1.8L13.8 5v6L8 14.2 2.2 11V5L8 1.8z"/><path d="M8 8.2V14M8 8.2L13.8 5M8 8.2L2.2 5"/></svg>
-            <span>画中画 3D 点云 <span class="pip-sub">Cart Frame</span></span>
-          </div>
-          <button class="btn icon-only" id="btn-pip-reset" style="height:20px;padding:0 5px;" title="重置 3D 视角">
-            <svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 8a5 5 0 1 1 1.5 3.6"/><path d="M3 4.5V8h3.5"/></svg>
-          </button>
-        </div>
-        <div class="pip-canvas-wrap">
-          <canvas id="pip-canvas" width="320" height="184"></canvas>
-          <div id="pip-empty" class="pip-empty">
-            <span>尚无融合点云 · No Cart Cloud</span>
-          </div>
-        </div>
-        <div class="pip-foot mono">
-          <span id="pip-voxels">0 体素</span>
-          <span id="pip-legend"></span>
-        </div>
-      </div>
-
-      <div id="stage-tooltip" class="stage-tooltip" hidden></div>
-    </main>
-
-    <!-- RIGHT: DEVICE INSPECTOR DRAWER -->
-    <aside id="inspector-drawer" class="inspector-drawer closed" aria-label="Device Inspector">
-      <div class="panel-head">
-        <div class="panel-head-title">
-          <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3l2 1.5"/></svg>
-          <span>设备检视器 <span class="panel-head-sub">Inspector</span></span>
-        </div>
-        <button class="btn icon-only" id="btn-close-inspector" title="关闭检视器">
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 4l8 8M12 4l-8 8"/></svg>
-        </button>
-      </div>
-      <div class="insp-tabs" id="insp-tabs"></div>
-      <div class="insp-body" id="insp-body"></div>
+      <section class="panel grow">
+        <header class="panel-head"><h2>过车信息</h2></header>
+        <table class="kv mono" id="pass-info"></table>
+      </section>
     </aside>
+  </main>
 
-  </div>
+  <!-- ============================ sensors page ============================ -->
+  <main id="page-sensors" class="page sensors-page" hidden>
+    <section class="sensor-main">
+      <div class="focus-bar" id="focus-bar" hidden>
+        <button class="btn" id="focus-back" title="Esc">← 全部传感器</button>
+        <div class="focus-chips" id="focus-chips"></div>
+      </div>
+      <div class="sensor-grid" id="sensor-grid"></div>
+      <div class="focus-view" id="focus-view" hidden>
+        <canvas id="focus-pc"></canvas>
+        <img id="focus-img" alt="">
+        <div class="focus-msg" id="focus-msg" hidden></div>
+        <div class="focus-tools" id="focus-tools"></div>
+        <div class="crosshair" id="focus-cross" hidden></div>
+        <span class="readout" id="focus-readout" hidden></span>
+        <div class="focus-bar-legend" id="focus-legend" hidden></div>
+      </div>
+    </section>
+    <aside class="side prop-panel" id="prop-panel"></aside>
+  </main>
 
-  <!-- ===================== 3B. PAGE: SENSORS ===================== -->
-  <div id="page-sensors" class="page sensors-page" hidden>
-    <div class="sensors-toolbar">
-      <label class="ctrl-label">设备 Device <select id="dev-select" class="select-ctrl"></select></label>
-      <span id="dev-badge" class="status-chip empty">—</span>
-      <span id="dev-title" class="sensors-dev-title">—</span>
+  <!-- ============================ timeline ============================ -->
+  <footer class="timeline">
+    <span class="tl-t mono" id="tl-start">0.00 s</span>
+    <div class="tl-track" id="tl-track" title="回放时点击或拖动可跳转">
+      <div class="tl-fill" id="tl-fill"></div>
+      <div class="tl-marks" id="tl-marks"></div>
+      <div class="tl-head" id="tl-head"></div>
+      <div class="tl-hover" id="tl-hover" hidden></div>
     </div>
-    <div class="sensors-grid">
-      <div class="panel sensors-view-panel">
-        <canvas id="dev-pc" width="760" height="440"></canvas>
-        <div class="frame-wrap" id="dev-frame-wrap" hidden>
-          <img id="dev-frame" alt="">
-          <div id="dev-thermal-crosshair" class="thermal-crosshair" hidden></div>
-          <div id="dev-thermal-readout" class="thermal-cursor-badge mono" hidden>移动鼠标读温 · °C</div>
-        </div>
-        <div id="dev-thermal-bar" class="dev-thermal-bar" hidden>
-          <div class="dev-thermal-head">
-            <span class="dev-thermal-title">热像辐射预览 · Radiometric Thermal</span>
-            <span class="placeholder-badge" id="dev-thermal-placeholder" title="config/temperatures.yaml 当前为占位数值，待用户确认" hidden>PLACEHOLDER</span>
-            <span class="dev-thermal-cursor mono" id="dev-thermal-cursor-val">悬停读温 · Hover for °C</span>
-          </div>
-          <div class="ramp-bar thermal-iron tall" id="dev-thermal-ramp-bar"></div>
-          <div class="ramp-labels mono">
-            <span id="dev-thermal-min">15.0 °C</span>
-            <span id="dev-thermal-mid">iron · fixed range</span>
-            <span id="dev-thermal-max">80.0 °C</span>
-          </div>
-        </div>
-        <div id="dev-missing" class="missing-block" hidden></div>
-      </div>
-      <div class="panel sensors-data-panel">
-        <h3>数据与标定 Data & Calibration <small>单位、时间戳、速率、丢失</small></h3>
-        <table id="dev-table" class="kv-table mono"><tbody></tbody></table>
-      </div>
-    </div>
-  </div>
-
-  <!-- ===================== 4. TIMELINE BAR ===================== -->
-  <section class="timeline-bar" aria-label="Pass Timeline">
-    <div class="tl-time-box mono" id="tl-time">0.000 s <span>/ —</span></div>
-    <div class="tl-track-wrap">
-      <div class="tl-track-meta mono">
-        <span>0.000 s</span>
-        <span id="tl-center-meta">Single Pass · 连续仿真时间轴</span>
-        <span id="tl-right-meta">—</span>
-      </div>
-      <div class="tl-track" id="tl-track">
-        <div class="tl-progress" id="tl-progress" style="width: 0%;"></div>
-        <div class="tl-ticks"></div>
-        <div class="tl-playhead" id="tl-playhead" style="left: 0%;"></div>
-      </div>
-    </div>
-    <div class="tl-mode-note" id="tl-mode-note">—</div>
-  </section>
-
-  <!-- ===================== 5. PER-DEVICE HEALTH STRIP ===================== -->
-  <footer class="health-strip" id="health-strip" aria-label="Per-Device Health Strip">
-    <span class="health-label">设备健康 Health</span>
+    <span class="tl-t mono" id="tl-end">—</span>
+    <span class="tl-note" id="tl-note">—</span>
   </footer>
-
 </div>
-<script src="/viewer/acquisition.js"></script>
+
 <script src="/viewer/projection.js"></script>
 <script src="/viewer/fusion_logic.js"></script>
+<script src="/viewer/acquisition.js"></script>
 <script src="/viewer/pointcloud.js"></script>
 <script src="/viewer/app.js"></script>
 </body>

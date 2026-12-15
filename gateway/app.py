@@ -16,15 +16,22 @@ from portal_core.live import acquisition
 from portal_core.live_control import BROWSER_COMMANDS, CommandRejected, ack, parse_command
 
 from .hub import BrowserHub
-from .state import LIVE, GatewayState
+from .state import LIVE, REPLAY, GatewayState
 
 logger = logging.getLogger(__name__)
 
 
 class Gateway:
     def __init__(self, source_kind: str, *, viewer_cfg, presets: dict, instruments: list[dict], fusion_factory=None):
-        self.cfg, self.presets = viewer_cfg, presets
+        self.cfg, self.presets, self.instruments = viewer_cfg, presets, instruments
         self.state = GatewayState(source_kind, instruments, viewer_cfg=viewer_cfg)
+        self.client_config: dict | None = None        # /api/config of the current source (set by the composer)
+        self.replay_pass: str | None = None
+        self._source_factory = None                   # (kind, pass, on_message, on_connection) -> (source, client_config)
+        self._source_token = 0                        # callbacks of a replaced source are ignored
+        self._switch_lock = threading.Lock()
+        self.launcher = None                           # gateway/sim_launcher.SimLauncher (viewer.sim_launch)
+        self.launch_schema: dict | None = None
         self.hub = BrowserHub(viewer_cfg.browser.queues)
         self.lock = threading.RLock()
         self.source = None
@@ -72,6 +79,8 @@ class Gateway:
             self._publish(events)
 
     def on_connection(self, connected: bool, reason: str | None) -> None:
+        if connected and self.launcher is not None and self.state.source == LIVE:
+            self.launcher.mark_connected()
         with self.lock:
             changed = connected != self.state.sim_connected or not connected
             if changed and (connected or reason):
@@ -245,8 +254,96 @@ class Gateway:
         self._health_thread.start()
         source.start()
 
+    # ---- source selection (browser: live <-> replay of a recorded pass) ------------------------------------------
+    def set_source_factory(self, factory) -> None:
+        """factory(kind, replay_pass, on_message, on_connection) -> (source, client_config); raises ValueError /
+        FileNotFoundError for an unusable choice. Callbacks it receives are bound to that source only."""
+        self._source_factory = factory
+
+    def bound_callbacks(self):
+        """(on_message, on_connection) for a new source: once it is replaced, its late messages are dropped."""
+        with self.lock:
+            self._source_token += 1
+            token = self._source_token
+
+        def on_message(msg):
+            if token == self._source_token:
+                self.on_message(msg)
+
+        def on_connection(connected, reason):
+            if token == self._source_token:
+                self.on_connection(connected, reason)
+        return on_message, on_connection
+
+    def set_run_lister(self, lister) -> None:
+        self._run_lister = lister
+
+    def list_runs(self) -> dict:
+        lister = getattr(self, '_run_lister', None)
+        return dict(runs=lister() if lister else [], source=self.state.source, replay_pass=self.replay_pass,
+                    switchable=self._source_factory is not None)
+
+    def switch_source(self, body) -> tuple[int, dict]:
+        """POST /api/source {"kind": "live"} | {"kind": "replay", "pass": "<pass_id>"}. Stops the current source, starts
+        the new one with a fresh state; browsers get a 'source' event and reload their configuration."""
+        if self._source_factory is None:
+            return 409, dict(ok=False, error='source switching is not available in this gateway')
+        if not isinstance(body, dict) or set(body) - {'kind', 'pass'} or body.get('kind') not in (LIVE, REPLAY):
+            return 400, dict(ok=False, error='expected {"kind": "live"} or {"kind": "replay", "pass": "<pass_id>"}')
+        kind, pass_name = body['kind'], body.get('pass')
+        if kind == REPLAY and (not isinstance(pass_name, str) or not pass_name):
+            return 400, dict(ok=False, error='replay needs a recorded pass')
+        if kind == LIVE and pass_name is not None:
+            return 400, dict(ok=False, error='live takes no pass')
+        with self._switch_lock:
+            on_message, on_connection = self.bound_callbacks()
+            try:
+                source, client_config = self._source_factory(kind, pass_name, on_message, on_connection)
+            except (ValueError, OSError) as exc:
+                with self.lock:
+                    self._source_token -= 1               # keep the running source's callbacks valid
+                return 400, dict(ok=False, error=str(exc))
+            old, self.source = self.source, None
+            if old is not None:
+                old.close()
+            with self.lock:
+                self.state = GatewayState(kind, self.instruments, viewer_cfg=self.cfg)
+                self.client_config, self.replay_pass = client_config, (pass_name if kind == REPLAY else None)
+                self.removed_bg_requested = False
+                self._publish([('source', dict(source=kind, replay_pass=self.replay_pass))])
+            self.source = source
+            source.start()
+            if kind == REPLAY:
+                self.on_connection(True, None)
+        logger.info('source switched to %s%s', kind, f' {pass_name}' if pass_name else '')
+        return 200, dict(ok=True, source=kind, replay_pass=self.replay_pass)
+
+    # ---- live simulator process (viewer 启动 / 停止) ----------------------------------------------------------------
+    def sim_status(self) -> dict:
+        if self.launcher is None:
+            return dict(enabled=False)
+        return dict(enabled=True, schema=self.launch_schema, process=self.launcher.status(),
+                    sim_connected=self.state.sim_connected if self.state.source == LIVE else None)
+
+    def sim_action(self, body) -> tuple[int, dict]:
+        """POST /api/sim {"action": "start", "options": {...}} | {"action": "stop"}."""
+        if self.launcher is None:
+            return 409, dict(ok=False, error='starting the simulator from the viewer is disabled (viewer.sim_launch.enabled)')
+        if not isinstance(body, dict) or body.get('action') not in ('start', 'stop') or set(body) - {'action', 'options'}:
+            return 400, dict(ok=False, error='expected {"action": "start", "options": {...}} or {"action": "stop"}')
+        try:
+            if body['action'] == 'start':
+                return 200, dict(ok=True, process=self.launcher.start(body.get('options') or {}))
+            return 200, dict(ok=True, process=self.launcher.stop())
+        except ValueError as exc:
+            return 400, dict(ok=False, error=str(exc))
+        except (RuntimeError, OSError) as exc:
+            return 409, dict(ok=False, error=str(exc))
+
     def close(self) -> None:
         self._stopped = True
+        if self.launcher is not None:
+            self.launcher.close()
         if self.source is not None:
             self.source.close()
         if self.fusion is not None:
