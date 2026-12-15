@@ -39,6 +39,12 @@ class FusionWorker:
         self.processed = 0
         self.errors = 0
         self.budget_s = fusion_cfg['lidar_online']['latency_budget_s']
+        # Deferred RGB colour (fusion decode_policy on_demand) can finish after the last scan of a pass: while fusion
+        # reports pending colour work and no message arrives, poll at this interval and publish the completed cloud.
+        self.pending_poll_s = (fusion_cfg.get('rgb_colour') or {}).get('pending_poll_s')
+        self.colour_dropped = 0                       # pending colour scans dropped at reset/shutdown (never re-used)
+        self.late_clouds = 0                          # cloud-only updates published after deferred colour completed
+        self._last_r: dict | None = None
         self.thread = threading.Thread(target=self._run, daemon=True, name='fusion')
         self.thread.start()
 
@@ -55,16 +61,24 @@ class FusionWorker:
     def backlog(self) -> int:
         return self.q.qsize()
 
+    def _pending_colour(self) -> int:
+        return int(getattr(self.fusion, 'pending_colour', 0) or 0) if self.fusion is not None else 0
+
     def _run(self):
         while True:
-            item = self.q.get()
+            timeout = self.pending_poll_s if self.pending_poll_s and self._pending_colour() else None
+            try:
+                item = self.q.get(timeout=timeout)
+            except queue.Empty:
+                self._idle_colour()
+                continue
             if item is _STOP:
                 return
             kind, data, acq = item
             try:
                 if kind == 'meta':
-                    self.acq, self.processed = acq, 0
-                    self._close_fusion()
+                    self._close_fusion()                  # pending colour of the old acquisition is dropped, counted
+                    self.acq, self.processed, self._last_r = acq, 0, None
                     if data.get('pass_id') and data.get('devices'):
                         self.fusion = OnlineLidarFusion(data, self.lidar_cfg, self.fusion_cfg, self.portal_cfg, self.background,
                                                         compute_device=self.compute_device)
@@ -80,46 +94,65 @@ class FusionWorker:
                 self.errors += 1
                 logger.exception('fusion failed on %s', kind)
 
+    def _idle_colour(self) -> None:
+        """No message while colour work is pending: complete decoded scans and publish the cloud for this acquisition."""
+        try:
+            if self.fusion is None or self._last_r is None or not self.fusion.drain_colour():
+                return
+            cloud, _ = self._cloud(self._last_r)
+            self.late_clouds += 1
+            self.on_result(None, cloud, self.acq)
+        except Exception:  # noqa: BLE001 - keep serving
+            self.errors += 1
+            logger.exception('fusion idle colour drain failed')
+
+    def _cloud(self, r: dict) -> tuple[dict, dict | None]:
+        """Display cloud from fusion outputs (relay only) and the refreshed portal bbox."""
+        bbox = r.get('bbox_portal')
+        colour = None
+        colour_unavailable_reason = None
+        if hasattr(self.fusion, 'coloured_cart_cloud'):
+            try:
+                c, colour = self.fusion.coloured_cart_cloud()
+            except Exception as exc:  # noqa: BLE001 - colour failure must never drop geometry cloud
+                logger.warning('coloured_cart_cloud failed; emitting geometry cloud without colour', exc_info=True)
+                c = self.fusion.cart_cloud()
+                colour = None
+                colour_unavailable_reason = f'{type(exc).__name__}: {exc}'
+        else:
+            c = self.fusion.cart_cloud()
+        dims = self.fusion.cart_dimensions(c) if hasattr(self.fusion, 'cart_dimensions') else None
+        if hasattr(self.fusion, 'cart_bbox_portal'):
+            bbox = self.fusion.cart_bbox_portal(t=r['t_end'], v_scan=r['v_scan'])
+        k = downsample_stride(len(c), self.cloud_max) if len(c) else 1
+        sel = c[::k]
+        cloud = dict(points=int(len(c)), shown=int(len(sel)), frame='cart',
+                     xyz_b64=encode_f32(sel[:, :3]) if len(sel) else '',
+                     source_b64=encode_f32(sel[:, 3]) if len(sel) else '',
+                     sources=list(self.fusion._source_index), dimensions=dims,
+                     displacement=r.get('displacement'), t_end=r['t_end'])
+        if colour is not None:                        # relay fusion's per-voxel colour; nothing computed here
+            try:
+                cloud.update(rgb_b64=encode_u8(colour['rgb'][::k]) if len(sel) else '',
+                             coloured_b64=encode_u8(colour['coloured'][::k]) if len(sel) else '',
+                             range_b64=encode_f32(colour['range_m'][::k]) if len(sel) else '',
+                             colour=colour['summary'])
+            except Exception as exc:  # noqa: BLE001 - colour relay error must never drop geometry cloud
+                logger.warning('fusion cloud colour relay failed; emitting geometry cloud without colour', exc_info=True)
+                colour_unavailable_reason = f'{type(exc).__name__}: {exc}'
+        if colour_unavailable_reason is not None:
+            cloud['colour'] = dict(available=False, error=colour_unavailable_reason)
+        return cloud, bbox
+
     def _process(self, scan: dict, acq: dict) -> None:
         r = self.fusion.process(scan)
+        self._last_r = r
         t_extra0 = time.perf_counter()
         self.processed += 1
         cloud = None
         bbox = r.get('bbox_portal')
         if self.processed % self.cloud_every == 0:
-            colour = None
-            colour_unavailable_reason = None
-            if hasattr(self.fusion, 'coloured_cart_cloud'):
-                try:
-                    c, colour = self.fusion.coloured_cart_cloud()
-                except Exception as exc:  # noqa: BLE001 - colour failure must never drop geometry cloud
-                    logger.warning('coloured_cart_cloud failed; emitting geometry cloud without colour', exc_info=True)
-                    c = self.fusion.cart_cloud()
-                    colour = None
-                    colour_unavailable_reason = f'{type(exc).__name__}: {exc}'
-            else:
-                c = self.fusion.cart_cloud()
-            dims = self.fusion.cart_dimensions(c) if hasattr(self.fusion, 'cart_dimensions') else None
-            if hasattr(self.fusion, 'cart_bbox_portal'):
-                bbox = self.fusion.cart_bbox_portal(t=r['t_end'], v_scan=r['v_scan'])
-            k = downsample_stride(len(c), self.cloud_max) if len(c) else 1
-            sel = c[::k]
-            cloud = dict(points=int(len(c)), shown=int(len(sel)), frame='cart',
-                         xyz_b64=encode_f32(sel[:, :3]) if len(sel) else '',
-                         source_b64=encode_f32(sel[:, 3]) if len(sel) else '',
-                         sources=list(self.fusion._source_index), dimensions=dims,
-                         displacement=r.get('displacement'), t_end=r['t_end'])
-            if colour is not None:                        # relay fusion's per-voxel colour; nothing computed here
-                try:
-                    cloud.update(rgb_b64=encode_u8(colour['rgb'][::k]) if len(sel) else '',
-                                 coloured_b64=encode_u8(colour['coloured'][::k]) if len(sel) else '',
-                                 range_b64=encode_f32(colour['range_m'][::k]) if len(sel) else '',
-                                 colour=colour['summary'])
-                except Exception as exc:  # noqa: BLE001 - colour relay error must never drop geometry cloud
-                    logger.warning('fusion cloud colour relay failed; emitting geometry cloud without colour', exc_info=True)
-                    colour_unavailable_reason = f'{type(exc).__name__}: {exc}'
-            if colour_unavailable_reason is not None:
-                cloud['colour'] = dict(available=False, error=colour_unavailable_reason)
+            cloud, bbox = self._cloud(r)
         removed_bg = None
         want_bg = True if self._want_removed_bg is None else bool(self._want_removed_bg())
         if want_bg and self.background is not None and hasattr(self.fusion, 'last_removed_background'):
@@ -152,6 +185,17 @@ class FusionWorker:
 
     def _close_fusion(self) -> None:
         fusion, self.fusion = self.fusion, None
+        discard = getattr(fusion, 'discard_colour', None)
+        if discard is not None:
+            try:
+                dropped = discard()
+            except Exception:  # noqa: BLE001 - shutdown must proceed
+                dropped = 0
+                logger.warning('discarding pending colour work failed', exc_info=True)
+            if dropped:
+                self.colour_dropped += dropped
+                logger.info('acquisition ended with %d scan(s) still waiting for RGB decodes; dropped (not coloured)',
+                            dropped)
         close = getattr(fusion, 'close', None)
         if close is not None:
             close()

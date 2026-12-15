@@ -139,6 +139,9 @@ def main():
             log.info('%-11s t %6.2f  fg %5d  v %s m/s  acc %6d  proc %5.1f ms  latency %6.1f ms',
                      r['stream'], r['t_start'], r['foreground'], v, r['accumulated'],
                      r['proc_s'] * 1e3, r['latency_s'] * 1e3)
+    f0 = time.perf_counter()
+    flushed = fusion.flush_colour()                   # deferred colour work is part of the end-to-end cost
+    flush_s = time.perf_counter() - f0
     wall = time.perf_counter() - wall0
     res = fusion.results
     proc = np.array([r['proc_s'] for r in res]); lat = np.array([r['latency_s'] for r in res])
@@ -157,7 +160,6 @@ def main():
                    v_est_final=fusion.v_est, accumulated_points=len(fusion.acc_keys),
                    lidar_devices=lidar_provenance(fusion.devices), lidar_config_override=a.use_current_lidar_config,
                    compute=fusion.compute.describe())
-    fusion.flush_colour()
     rows, colour = fusion.coloured_cart_cloud()
     fusion.close()
     if colour is not None:
@@ -166,6 +168,7 @@ def main():
                                      colour_ms_p50=round(float(np.median(cs)) * 1e3, 2) if len(cs) else None,
                                      colour_ms_p95=round(float(np.percentile(cs, 95)) * 1e3, 2) if len(cs) else None,
                                      colour_ms_max=round(float(cs.max()) * 1e3, 2) if len(cs) else None,
+                                     final_flush=dict(scans=flushed, ms=round(flush_s * 1e3, 2)),
                                      source='png' if a.rgb_lossless else ('live_jpeg' if a.live else 'display_jpeg'))
     out = resources.result_dir(manifest['pass_id'], f'fusion_online_{mode}')
     out.mkdir(parents=True, exist_ok=True)

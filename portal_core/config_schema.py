@@ -443,6 +443,8 @@ class RgbColour:
     decode_threads: Annotated[int, Bounds(0, 16)]
     decode_policy: Literal['on_demand', 'on_arrival']
     jpeg_decoder: Literal['pil', 'opencv']
+    max_pending_scans: PositiveInt
+    pending_poll_s: Positive
     stable_count: Unsigned
 
 
@@ -452,6 +454,7 @@ class Compute:
 
     backend: Literal['numpy', 'gpu']
     gpu_min_points: Unsigned
+    gpu_max_failures: PositiveInt
 
 
 @dataclass(frozen=True)

@@ -9,7 +9,7 @@ import numpy as np
 import warp as wp
 
 from .background import _OFF
-from .motion import occupancy_grid, registration_scores as _registration_scores_numpy
+from .motion import occupancy_grid, registration_scores as _registration_scores_numpy, yz_in_packed_range
 
 
 @wp.kernel
@@ -33,6 +33,8 @@ def _registration_kernel(fg: wp.array2d(dtype=wp.float64), s: wp.array(dtype=wp.
 def registration_scores(wp_mod, device: str, fg: np.ndarray, s: np.ndarray, deltas: np.ndarray, voxel_m: float,
                         model_keys: np.ndarray, occupancy=None) -> np.ndarray:
     """GPU version of fusion.motion.registration_scores (same result)."""
+    if not yz_in_packed_range(fg, voxel_m):                      # packed-key semantics: exact NumPy path
+        return _registration_scores_numpy(fg, s, deltas, voxel_m, model_keys)
     grid, lo = occupancy if occupancy is not None else occupancy_grid(model_keys)
     if grid is None:
         return _registration_scores_numpy(fg, s, deltas, voxel_m, model_keys, occupancy=(grid, lo))

@@ -92,6 +92,24 @@ class GpuEquivalenceTests(unittest.TestCase):
                 np.testing.assert_array_equal(
                     gpu.registration_scores(fg, s, DELTAS, 0.01, acc.model_keys, occupancy=acc.occupancy()), ref)
 
+    def test_gpu_out_of_packed_range_equals_numpy(self):
+        from fusion.background import voxel_keys
+        gpu = ComputeBackend('gpu', gpu_min_points=0)
+        fg = np.array([[0.0, 0.4, 0.0], [0.0, 0.1, 0.0]])
+        model = np.unique(voxel_keys(fg, 0.00001))
+        np.testing.assert_array_equal(gpu.registration_scores(fg, np.zeros(2), np.zeros(1), 0.00001, model),
+                                      registration_scores(fg, np.zeros(2), np.zeros(1), 0.00001, model))
+
+    def test_real_gpu_runtime_failure_falls_back(self):
+        import fusion.compute_warp as cw
+        gpu = ComputeBackend('gpu', gpu_min_points=0, gpu_max_failures=1)
+        acc, scans = _model_and_scans(20)
+        fg, s = scans[0]
+        with patch.object(cw, 'registration_scores', side_effect=RuntimeError('cudaErrorLaunchFailure')):
+            got = gpu.registration_scores(fg, s, DELTAS, 0.01, acc.model_keys)
+        np.testing.assert_array_equal(got, registration_scores(fg, s, DELTAS, 0.01, acc.model_keys))
+        self.assertEqual(gpu.active, 'numpy')
+
     def test_below_threshold_runs_on_cpu(self):
         gpu = ComputeBackend('gpu', gpu_min_points=10 ** 9)
         self.assertFalse(gpu.use_gpu(10 ** 6))

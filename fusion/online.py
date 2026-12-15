@@ -119,6 +119,26 @@ class OnlineLidarFusion:
             logger.warning('RGB add_frame failed for %s; ignoring frame', stream, exc_info=True)
             return False
 
+    @property
+    def pending_colour(self) -> int:
+        """Scans waiting for frame decodes before they can be coloured (decode_policy on_demand)."""
+        return 0 if self._colour is None else self._colour.pending_jobs
+
+    def drain_colour(self) -> int:
+        """Colour queued scans whose frames are decoded, without blocking. Returns the number completed."""
+        if self._colour is None:
+            return 0
+        try:
+            return self._colour.drain()
+        except Exception:  # noqa: BLE001 - colour failure must never drop geometry
+            self._colour_errors += 1
+            logger.warning('RGB colour drain failed', exc_info=True)
+            return 0
+
+    def discard_colour(self) -> int:
+        """Drop queued colour work (acquisition reset / shutdown) with a count; it is never applied elsewhere."""
+        return 0 if self._colour is None else self._colour.discard_pending()
+
     def flush_colour(self, timeout_s: float | None = None) -> int:
         """Colour scans still waiting for frame decodes (on_demand policy); call at the end of a pass before reading
         the final coloured cloud. Returns the number of scans completed."""
@@ -157,6 +177,8 @@ class OnlineLidarFusion:
                                    stream, float(t_end), exc_info=True)
                     colour = dict(available=False, error=f'{type(exc).__name__}: {exc}',
                                   points=int(len(foreground)), coloured=0)
+        elif self._colour is not None and self._colour.pending_jobs:
+            self.drain_colour()                       # no accumulation (stall/tail): still complete decoded scans
         proc = time.perf_counter() - t0
         track = self._motion.track
         win_disp = self._update_window_displacement(stream, t_end, track, self.v_est,
@@ -187,6 +209,8 @@ class OnlineLidarFusion:
     def coloured_cart_cloud(self, min_observations: int | None = None) -> tuple[np.ndarray, dict | None]:
         """cart_cloud() rows plus per-voxel colour (rgb uint8, count, coloured flag, observation range) and a summary
         with the colour coverage of the fused voxels. Colour is None when RGB colouring is disabled or unavailable."""
+        if self._colour is not None and self._colour.pending_jobs:
+            self.drain_colour()
         rows, keys = self._accumulator.cloud_keys(min_observations)
         if self._colour is None:
             return rows, None

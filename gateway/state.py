@@ -247,11 +247,13 @@ class GatewayState:
         if not self.is_current(acq):                     # computed for an earlier acquisition
             self.rejected['fusion'] += 1
             return []
-        self.fusion_last = dict(self.envelope(), **result)
-        rbg = result.get('removed_bg')
-        if rbg is not None and rbg.get('stream'):
-            self.last_removed_bg[rbg['stream']] = rbg
-        events = [('fusion', self.fusion_last)]
+        events = []
+        if result is not None:                           # None: cloud-only update (e.g. colour completed after the pass)
+            self.fusion_last = dict(self.envelope(), **result)
+            rbg = result.get('removed_bg')
+            if rbg is not None and rbg.get('stream'):
+                self.last_removed_bg[rbg['stream']] = rbg
+            events.append(('fusion', self.fusion_last))
         if cloud is not None:
             self.fusion_cloud = dict(self.envelope(), **cloud)
             events.append(('fusion_cloud', self.fusion_cloud))

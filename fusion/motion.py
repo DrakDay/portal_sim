@@ -21,8 +21,11 @@ def registration_scores(fg: np.ndarray, s: np.ndarray, deltas: np.ndarray, voxel
     px = bx[None, :] - deltas[:, None]                                    # (D, N)
     ix = np.floor(px / voxel_m).astype(np.int64) + _OFF
     iyz = np.floor(fg[:, 1:] / voxel_m).astype(np.int64) + _OFF
-    grid, lo = occupancy if occupancy is not None else occupancy_grid(model_keys)
-    if grid is None:                                                      # model too spread out for a dense grid
+    # The dense grid decodes model keys into canonical fields; it equals the packed-key lookup only while every query
+    # Y/Z index fits its 16-bit field (outside it voxel_keys carries into the next field). Otherwise use packed keys.
+    in_range = bool(len(iyz)) and int(iyz.min()) >= 0 and int(iyz.max()) < _S
+    grid, lo = (None, None) if not in_range else (occupancy if occupancy is not None else occupancy_grid(model_keys))
+    if grid is None:                                                      # out of field range or model too spread out
         keys = (ix * _S + iyz[:, 0]) * _S + iyz[:, 1]
         pos = np.searchsorted(model_keys, keys)
         pos[pos == len(model_keys)] = 0
@@ -44,6 +47,16 @@ def registration_scores(fg: np.ndarray, s: np.ndarray, deltas: np.ndarray, voxel
 # Upper bound on the dense occupancy grid used by registration (cells, 1 byte each). The cart model spans about
 # 1 m x 1 m x 0.3 m (~3e5 cells at 1 cm); beyond this bound the exact sorted-key lookup is used instead.
 _MAX_GRID_CELLS = 1 << 26
+
+
+def yz_in_packed_range(fg: np.ndarray, voxel_m: float) -> bool:
+    """True when every point's Y and Z voxel index fits the packed 16-bit key fields (floor is monotonic, so the
+    extremes decide). Dense-grid lookups (NumPy or GPU) are exact only then."""
+    if not len(fg):
+        return True
+    lo = np.floor(fg[:, 1:].min(axis=0) / voxel_m).astype(np.int64) + _OFF
+    hi = np.floor(fg[:, 1:].max(axis=0) / voxel_m).astype(np.int64) + _OFF
+    return bool((lo >= 0).all() and (hi < _S).all())
 
 
 def key_indices(keys: np.ndarray) -> np.ndarray:
@@ -120,10 +133,34 @@ class MotionEstimator:
         count = np.where(valid, (hi_a - lo_a) * nz, 0).astype(np.float64)
         return s_ab - mb * s_a - ma * s_b + count * ma * mb
 
+    @staticmethod
+    def _correlation_float32(a: np.ndarray, b: np.ndarray, max_lag: int) -> np.ndarray:
+        """Correlation with the original float32 per-lag reduction for the lags that can decide the result.
+
+        The exact float64 correlation finds every lag whose float32 value can be within rounding of the maximum (bound E
+        on |float32 - exact| below); only those lags and their refinement neighbours are reduced in float32, exactly as
+        the original implementation did (same centring, same slices, same np.sum). All other lags are set to -inf: they
+        are strictly below the float32 maximum, so argmax, ties (first index wins) and the parabola equal the original.
+        """
+        exact = MotionEstimator._correlation(a, b, max_lag)
+        n = len(a)
+        terms = int(np.prod(np.shape(a), dtype=np.int64))
+        # Centring (float32 mean), products and pairwise float32 summation of at most `terms` values of magnitude <= 1:
+        # error <= ~(log2(terms) + 2) * u * terms with u = 2**-24; a factor 8 margin keeps the bound conservative.
+        bound = 8.0 * (np.log2(max(terms, 2)) + 2.0) * 2.0 ** -24 * terms
+        candidates = np.flatnonzero(exact >= exact.max() - 2.0 * bound)
+        need = np.unique(np.clip(np.concatenate([candidates - 1, candidates, candidates + 1]), 0, len(exact) - 1))
+        a32, b32 = a - a.mean(), b - b.mean()
+        cc = np.full(len(exact), -np.inf, np.float32)
+        for k in need.tolist():                                  # a handful of lags (ties + neighbours), not all lags
+            l = k - max_lag
+            cc[k] = np.sum(a32[max(0, -l):n - max(0, l)] * b32[max(0, l):n - max(0, -l)])
+        return cc
+
     def _shift(self, a: np.ndarray, b: np.ndarray, max_lag: int) -> float | None:
         """Lag along X (bins) maximising correlation of b against a; parabolic sub-bin refinement."""
         lags = np.arange(-max_lag, max_lag + 1)
-        cc = self._correlation(a, b, max_lag)
+        cc = self._correlation_float32(a, b, max_lag)
         k = int(np.argmax(cc))
         if cc[k] <= 0:
             return None

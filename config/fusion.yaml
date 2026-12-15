@@ -4,6 +4,7 @@
 compute:
   backend: numpy                 # [CHOICE] numpy | gpu；部署目标 Jetson Orin/Thor 上的取舍待实机测量
   gpu_min_points: 2000           # [CHOICE 台式机 RTX 5080 实测 2026-12-14，Orin/Thor 须重测] 单次调用输入点数低于此值时仍走 CPU（GPU 固定开销约 0.6 ms，交叉点约 1500–2000 点）
+  gpu_max_failures: 3            # [CHOICE] 运行期 GPU 调用失败（CUDA 启动/分配/同步）时该次改用 numpy 重算；累计达到此数后本会话停用 GPU
 lidar_online:
   # 静态背景：空轨过车（cart_present: false）所有回波按体素占据建模，在线扣除（墙、3DGS、代理钢轨/门架、外壳）
   # 2026-12-11：3DGS 回波替换为代理 mesh 求交后，静止场景逐圈抖动 |dr| 中位 0.3 mm、p90 1.1 mm，
@@ -52,4 +53,6 @@ rgb_colour:
   # 结果与同步解码一致；on_arrival：旧行为，每帧到达即解码，取已解码的最近帧（可能不是时间最近帧，未用帧也解码）
   decode_policy: on_demand
   jpeg_decoder: pil              # [CHOICE] pil | opencv（cv2 缩放解码，与 PIL 同像素；单帧快约 17 % 但整圈回放无收益，2026-12-14 台式机；无 cv2 时回退 PIL）。Jetson 目标为 NVJPG 硬件解码（nvJPEG，未实现、未验证）
+  max_pending_scans: 8           # [CHOICE] 等待解码的着色圈上限（约 0.4 s 双 LiDAR）；超出丢弃最旧一圈（只记距离不着色，计 dropped_overflow）
+  pending_poll_s: 0.05           # [CHOICE] 网关空闲（无新扫描）时检查已解码待着色圈并发布最终彩色点云的间隔
   stable_count: 0                # [CHOICE] 体素已有 >= 此数的颜色观测即不再重投影取色（只更新距离），0 = 关闭；取舍见 SENSOR_FUSION 性能节

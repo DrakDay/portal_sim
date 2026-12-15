@@ -21,10 +21,14 @@ BACKENDS = ('numpy', 'gpu')
 
 
 class ComputeBackend:
-    def __init__(self, backend: str = 'numpy', *, device: str | None = None, gpu_min_points: int = 0):
+    def __init__(self, backend: str = 'numpy', *, device: str | None = None, gpu_min_points: int = 0,
+                 gpu_max_failures: int = 1):
         if backend not in BACKENDS:
             raise ValueError(f'fusion.compute.backend: expected one of {BACKENDS}, got {backend!r}')
         self.requested, self.device, self.gpu_min_points = backend, device, int(gpu_min_points)
+        self.gpu_max_failures = max(1, int(gpu_max_failures))
+        self.gpu_failures = 0
+        self.last_failure: str | None = None
         self.active, self.reason = 'numpy', 'configured' if backend == 'numpy' else ''
         self._wp = None
         self._kernels = None
@@ -50,14 +54,28 @@ class ComputeBackend:
     @classmethod
     def from_config(cls, fusion_cfg: dict, device: str | None = None) -> 'ComputeBackend':
         c = fusion_cfg.get('compute') or {}
-        return cls(c.get('backend', 'numpy'), device=device, gpu_min_points=c.get('gpu_min_points', 0))
+        return cls(c.get('backend', 'numpy'), device=device, gpu_min_points=c.get('gpu_min_points', 0),
+                   gpu_max_failures=c.get('gpu_max_failures', 1))
 
     def use_gpu(self, n: int) -> bool:
         return self.active == 'gpu' and n >= self.gpu_min_points
 
     def describe(self) -> dict:
         return dict(requested=self.requested, active=self.active, reason=self.reason, device=self.device,
-                    gpu_min_points=self.gpu_min_points)
+                    gpu_min_points=self.gpu_min_points, gpu_failures=self.gpu_failures,
+                    gpu_max_failures=self.gpu_max_failures, last_failure=self.last_failure)
+
+    def _gpu_failed(self, kernel: str, exc: Exception) -> None:
+        """Record a runtime GPU failure; after gpu_max_failures the session continues on NumPy only."""
+        self.gpu_failures += 1
+        self.last_failure = f'{kernel}: {type(exc).__name__}: {exc}'
+        if self.gpu_failures >= self.gpu_max_failures:
+            self.active = 'numpy'
+            self.reason = f'gpu disabled after {self.gpu_failures} runtime failure(s), numpy fallback: {self.last_failure}'
+            logger.error('fusion compute backend: %s', self.reason, exc_info=exc)
+        else:
+            logger.warning('fusion compute backend: GPU %s failed (%d/%d), this call recomputed on numpy',
+                           kernel, self.gpu_failures, self.gpu_max_failures, exc_info=exc)
 
     # Kernels -----------------------------------------------------------------------------------------------------
 
@@ -66,8 +84,12 @@ class ComputeBackend:
         from .motion import registration_scores
         if not self.use_gpu(len(fg)) or not len(model_keys) or not len(fg):
             return registration_scores(fg, s, deltas, voxel_m, model_keys, occupancy=occupancy)
-        return self._kernels.registration_scores(self._wp, self.device, fg, s, deltas, voxel_m, model_keys,
-                                                 occupancy=occupancy)
+        try:
+            return self._kernels.registration_scores(self._wp, self.device, fg, s, deltas, voxel_m, model_keys,
+                                                     occupancy=occupancy)
+        except Exception as exc:  # noqa: BLE001 - CUDA launch/alloc/sync failure: same result from the CPU path
+            self._gpu_failed('registration_scores', exc)
+            return registration_scores(fg, s, deltas, voxel_m, model_keys, occupancy=occupancy)
 
 
 NUMPY = ComputeBackend('numpy')

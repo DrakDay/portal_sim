@@ -134,6 +134,8 @@ class FrameStore:
         self._decoded_count = 0
         self._decode_errors = 0
         self.received = 0
+        self._buffered: set[float] = set()       # timestamps currently in self.frames
+        self.evicted_requests = 0
 
     @property
     def decoded(self) -> int:
@@ -163,11 +165,13 @@ class FrameStore:
             return                                       # out of order or repeated: keep the first delivery
         item = (t, entry, jpeg, rgb)
         self.frames.append(item)
+        self._buffered.add(t)
         self.received += 1
         if self.executor is not None and self.decode_on_arrival:
             self._decoded[t] = self.executor.submit(self._decode, item)
         while self.frames and self.frames[0][0] < t - self.keep_s:
             old = self.frames.popleft()
+            self._buffered.discard(old[0])
             fut = self._decoded.pop(old[0], None)
             if fut is not None and hasattr(fut, 'cancel'):
                 fut.cancel()
@@ -239,6 +243,9 @@ class FrameStore:
         while running a background decode, or (None, 'failed'). Never blocks with an executor; decodes synchronously
         without one. Only frames actually requested are ever decoded."""
         t = item[0]
+        if t not in self._buffered:              # evicted (frame_buffer_s): never decode or re-cache it again
+            self.evicted_requests += 1
+            return None, 'evicted'
         state = self._decoded.get(t)
         if state is None and self.executor is not None:
             self._decoded[t] = self.executor.submit(self._decode, item)
@@ -250,6 +257,8 @@ class FrameStore:
 
     def wait(self, item, timeout_s: float | None = None) -> None:
         """Block until a requested background decode of this frame has finished (end-of-pass flush only)."""
+        if item[0] not in self._buffered:
+            return
         state = self._decoded.get(item[0])
         if hasattr(state, 'done'):
             try:
@@ -505,6 +514,7 @@ class RgbColouriser:
         if self.policy not in DECODE_POLICIES:
             raise ValueError(f'rgb_colour.decode_policy: expected one of {DECODE_POLICIES}, got {self.policy!r}')
         self.stable_count = int(cfg.get('stable_count', 0))
+        self.max_pending = max(1, int(cfg.get('max_pending_scans', 8)))
         self.voxel_m = voxel_m
         self.sensor_origins = sensor_origins
         calib = manifest.get('calibration') or {}
@@ -527,7 +537,8 @@ class RgbColouriser:
         self._t_ref: dict[str, tuple[float, float | None]] = {}   # LiDAR stream -> (last t_ref, last period)
         self.last: dict | None = None
         self.totals = dict(scans=0, points=0, coloured=0, no_frame=0, pending_skips=0, skipped_stable=0,
-                           deferred=0, max_queue=0, prefetched=0)
+                           deferred=0, max_queue=0, prefetched=0, dropped_overflow=0, dropped_reset=0,
+                           evicted=0, per_camera={})
 
     def close(self) -> None:
         if self._executor is not None:
@@ -582,6 +593,9 @@ class RgbColouriser:
         self._select_frames(job)
         self._jobs.append(job)
         done = self._drain(block=False)
+        while len(self._jobs) > self.max_pending:                # bounded backlog: drop the oldest, keep its ranges
+            self._abstain(self._jobs.popleft())
+            self.totals['dropped_overflow'] += 1
         self.totals['max_queue'] = max(self.totals['max_queue'], len(self._jobs))
         deferred = job in self._jobs
         if deferred:
@@ -597,8 +611,28 @@ class RgbColouriser:
         return self.last
 
     def flush(self, timeout_s: float | None = None) -> int:
-        """Wait for queued scans' frame decodes and colour them (end of pass). Returns the number completed."""
+        """Wait for queued scans' frame decodes and colour them (end of pass). Returns the number completed; their
+        statistics are kept in the pass totals (summary per_camera / coloured_points)."""
         return len(self._drain(block=True, timeout_s=timeout_s))
+
+    def drain(self) -> int:
+        """Colour queued scans whose frames have finished decoding, without blocking (call when no new scan arrives,
+        e.g. a stationary tail or an idle gateway). Returns the number completed."""
+        return len(self._drain(block=False))
+
+    def discard_pending(self) -> int:
+        """Drop queued scans without colouring them (acquisition reset / shutdown): their returns still record the
+        observation range, never colour. Returns the number dropped (also counted as dropped_reset)."""
+        n = len(self._jobs)
+        while self._jobs:
+            self._abstain(self._jobs.popleft())
+        self.totals['dropped_reset'] += n
+        return n
+
+    def _abstain(self, job: _ColourJob) -> None:
+        """Account a scan that will not be coloured: ranges only, every camera abstains."""
+        job.images = {cam: None for cam in job.items}
+        self._run_job(job)
 
     # Stage-8 steps ----------------------------------------------------------------------------------------------
 
@@ -627,7 +661,9 @@ class RgbColouriser:
             img, status = self.stores[cam].request(item)
             if status == 'pending':
                 return False
-            job.images[cam] = img                             # None when the decode failed: camera abstains
+            if status == 'evicted':
+                self.totals['evicted'] += 1
+            job.images[cam] = img                             # None when failed or evicted: camera abstains
         return True
 
     def _drain(self, *, block: bool, timeout_s: float | None = None) -> list[tuple[_ColourJob, dict]]:
@@ -703,6 +739,8 @@ class RgbColouriser:
         ranges = (np.linalg.norm(xyz - origin, axis=1) if origin is not None else np.full(n, np.nan))
         self.voxels.add(keys, ranges, rgb, coloured)
         per_cam = {cam: int((chosen == i).sum()) for i, cam in enumerate(used)}
+        for cam, k in per_cam.items():
+            self.totals['per_camera'][cam] = self.totals['per_camera'].get(cam, 0) + k
         self.totals['scans'] += 1
         self.totals['points'] += n
         self.totals['coloured'] += int(coloured.sum())
@@ -726,5 +764,9 @@ class RgbColouriser:
                                  deferred_scans=self.totals['deferred'], pending_scans=len(self._jobs),
                                  max_queued_scans=self.totals['max_queue'], frames_prefetched=self.totals['prefetched'],
                                  stable_count=self.stable_count, skipped_stable=self.totals['skipped_stable'],
+                                 scans_accounted=self.totals['scans'], coloured_points=self.totals['coloured'],
+                                 per_camera=dict(self.totals['per_camera']), max_pending_scans=self.max_pending,
+                                 dropped_overflow=self.totals['dropped_overflow'],
+                                 dropped_reset=self.totals['dropped_reset'], evicted_frames=self.totals['evicted'],
                                  decode_errors=sum(st.decode_errors for st in self.stores.values()),
                                  max_frame_offset_s=self.c['max_frame_offset_s']))
