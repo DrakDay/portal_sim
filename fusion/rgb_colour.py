@@ -37,9 +37,10 @@ import numpy as np
 from portal_core.camera import DISTORTION_KEYS, project_points
 
 from .background import voxel_keys
+from .projection import (SAMPLING_METHODS, SELECTION_RULES, _min_filter_2d, depth_buffer, dilate_cells_for_depth,
+                         motion_compensate_to_frame, validate_camera_calibration, visible_in_camera)
 
 logger = logging.getLogger(__name__)
-SELECTION_RULES = ('nearest', 'centre', 'weighted')
 _FAILED = object()
 
 
@@ -83,35 +84,7 @@ def _decode_opencv(jpeg: bytes, w: int, k: int) -> np.ndarray | None:
 
 def _validate_calibration(calib: dict | None, stream: str) -> dict | None:
     """Validate camera intrinsics and pose once; log and return None if malformed."""
-    if calib is None:
-        return None
-    try:
-        if not isinstance(calib, dict):
-            raise TypeError(f'expected dict, got {type(calib).__name__}')
-        intr, pose = calib['intrinsics'], calib['pose']
-        if not isinstance(intr, dict) or not isinstance(pose, dict):
-            raise TypeError('intrinsics and pose must be dicts')
-        w, h = int(intr['width']), int(intr['height'])
-        fx, fy = float(intr['fx']), float(intr['fy'])
-        cx, cy = float(intr['cx']), float(intr['cy'])
-        if w <= 0 or h <= 0 or not (math.isfinite(fx) and fx > 0 and math.isfinite(fy) and fy > 0):
-            raise ValueError(f'invalid image size/focal length: {w}x{h}, fx={fx}, fy={fy}')
-        if not (math.isfinite(cx) and math.isfinite(cy)):
-            raise ValueError(f'non-finite principal point: ({cx}, {cy})')
-        dist = intr.get('distortion')
-        if dist is not None:
-            for k in DISTORTION_KEYS:
-                if not math.isfinite(float(dist[k])):
-                    raise ValueError(f'non-finite distortion.{k}')
-        for axis in ('eye', 'forward', 'right', 'up'):
-            vec = np.asarray(pose[axis], np.float64)
-            if vec.shape != (3,) or not np.isfinite(vec).all():
-                raise ValueError(f'invalid pose.{axis}')
-    except Exception:  # noqa: BLE001 - malformed calibration disables that camera instead of failing scans
-        logger.warning('Invalid RGB calibration for %s; camera disabled until valid calibration arrives',
-                       stream, exc_info=True)
-        return None
-    return calib
+    return validate_camera_calibration(calib, stream, label='RGB', log=logger)
 
 
 class FrameStore:
@@ -293,97 +266,6 @@ class FrameStore:
             if img is not None:
                 return item, img, 'ok'
         return None, None, ('pending' if saw_pending else 'failed')
-
-
-def _min_filter_2d(grid: np.ndarray, radius: int) -> np.ndarray:
-    """Separable 2D square min-filter of radius cells (inf outside image); identical to full (2r+1)^2 box min."""
-    if radius <= 0:
-        return grid
-    h, w = grid.shape
-    pad_x = np.pad(grid, ((0, 0), (radius, radius)), constant_values=np.inf)
-    horiz = pad_x[:, radius:radius + w].copy()
-    for dx in range(-radius, radius + 1):
-        if dx != 0:
-            np.minimum(horiz, pad_x[:, radius + dx:radius + dx + w], out=horiz)
-    pad_y = np.pad(horiz, ((radius, radius), (0, 0)), constant_values=np.inf)
-    out = pad_y[radius:radius + h, :].copy()
-    for dy in range(-radius, radius + 1):
-        if dy != 0:
-            np.minimum(out, pad_y[radius + dy:radius + dy + h, :], out=out)
-    return out
-
-
-def dilate_cells_for_depth(depth: np.ndarray, fx: float, fy: float, scale: float, radius_m: float,
-                           max_dilate: int) -> np.ndarray:
-    """Per-point z-buffer dilation radius (cells) from the projected metric radius at each point's depth."""
-    d = np.asarray(depth, np.float64)
-    if radius_m <= 0.0 or max_dilate <= 0:
-        return np.zeros(len(d), np.int64)
-    f_cell = max(float(fx), float(fy)) * float(scale)
-    radii = np.ceil(f_cell * (float(radius_m) / np.maximum(d, 1e-9))).astype(np.int64)
-    return np.clip(radii, 0, int(max_dilate))
-
-
-def depth_buffer(u: np.ndarray, v: np.ndarray, depth: np.ndarray, width: int, height: int, cells_w: int,
-                 dilate: int | np.ndarray) -> tuple[np.ndarray, float]:
-    """Minimum depth per cell of a cells_w-wide grid over the image (inf = empty), min-filtered by +-dilate cells
-    (either a uniform scalar radius or a per-point integer radius array derived from projected voxel footprint)."""
-    scale = cells_w / float(width)
-    cells_h = max(1, int(math.ceil(height * scale)))
-    grid = np.full((cells_h, cells_w), np.inf)
-    cu = np.floor(u * scale).astype(np.int64)
-    cv = np.floor(v * scale).astype(np.int64)
-    ok = (cu >= 0) & (cu < cells_w) & (cv >= 0) & (cv < cells_h)
-    if not ok.any():
-        return grid, scale
-    if np.ndim(dilate) == 0:
-        np.minimum.at(grid, (cv[ok], cu[ok]), depth[ok])
-        return _min_filter_2d(grid, int(dilate)), scale
-    radii = np.asarray(dilate, np.int64)[ok]
-    cv_ok, cu_ok, d_ok = cv[ok], cu[ok], depth[ok]
-    for r in np.unique(radii).tolist():
-        m = radii == r
-        if r <= 0:
-            np.minimum.at(grid, (cv_ok[m], cu_ok[m]), d_ok[m])
-        else:
-            layer = np.full((cells_h, cells_w), np.inf)
-            np.minimum.at(layer, (cv_ok[m], cu_ok[m]), d_ok[m])
-            np.minimum(grid, _min_filter_2d(layer, int(r)), out=grid)
-    return grid, scale
-
-
-def visible_in_camera(points: np.ndarray, occluders: np.ndarray, calib: dict, cfg: dict, *,
-                      voxel_m: float) -> dict:
-    """Project points (at frame time) into one camera; visibility against the depth buffer of occluders (+ points).
-
-    Returns u, v (full-resolution pixels), depth, normalized radius and a visible mask.
-    """
-    intr = calib['intrinsics']
-    w, h = int(intr['width']), int(intr['height'])
-    u, v, depth, valid = project_points(points, calib, min_depth_m=cfg['min_depth_m'])
-    m = float(cfg['image_margin_px'])
-    inside = valid & (u >= m) & (u < w - m) & (v >= m) & (v < h - m)
-    visible = inside.copy()
-    if cfg['occlusion'] and inside.any():
-        ou, ov, od, ovalid = project_points(occluders, calib, min_depth_m=cfg['min_depth_m'])
-        all_u = np.concatenate([ou[ovalid], u[inside]])
-        all_v = np.concatenate([ov[ovalid], v[inside]])
-        all_d = np.concatenate([od[ovalid], depth[inside]])
-        cells_w = int(cfg['zbuffer_width_cells'])
-        scale = cells_w / float(w)
-        radius_m = float(cfg['zbuffer_dilate_voxels']) * float(voxel_m)
-        dilate = dilate_cells_for_depth(all_d, intr['fx'], intr['fy'], scale, radius_m,
-                                        int(cfg['zbuffer_max_dilate_cells']))
-        grid, scale = depth_buffer(all_u, all_v, all_d, w, h, cells_w, dilate)
-        idx = np.flatnonzero(inside)
-        zb = grid[np.floor(v[idx] * scale).astype(np.int64), np.floor(u[idx] * scale).astype(np.int64)]
-        visible[idx] = depth[idx] <= zb + float(cfg['occlusion_tolerance_m'])
-    radius = np.full(len(points), np.inf)
-    radius[inside] = np.hypot((u[inside] - intr['cx']) / intr['fx'], (v[inside] - intr['cy']) / intr['fy'])
-    return dict(u=u, v=v, depth=depth, radius=radius, visible=visible)
-
-
-SAMPLING_METHODS = ('nearest', 'bilinear')
 
 
 def sample_colours(image: np.ndarray, u: np.ndarray, v: np.ndarray, width: int, height: int,
@@ -838,11 +720,8 @@ class RgbColouriser:
                 continue
             store = self.stores[cam]
             t_f = item[0]
-            pts = xyz[active].copy()
-            pts[:, 0] += v_est * (t_f - times[active])                # cart surface at frame time
-            s_f = float(displacement[0] + v_est * (t_f - times[0]))   # cart displacement at frame time
-            occ = job.model_xyz.copy()
-            occ[:, 0] += s_f
+            pts, occ = motion_compensate_to_frame(xyz[active], times[active], displacement[0], times[0], v_est, t_f,
+                                                  job.model_xyz)
             view = visible_in_camera(pts, occ, store.calibration, self.c, voxel_m=self.voxel_m)
             intr = store.calibration['intrinsics']
             col = np.zeros((len(active), 3))
