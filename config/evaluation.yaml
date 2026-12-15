@@ -12,3 +12,14 @@ near_field:
   comparison_min_range_m: 0.5
 # Exclude bootstrap and stopping transitions from steady-state speed scoring.
 motion_margin_s: 0.5
+colour_accuracy:
+  # Provisional evaluation choices, not acceptance limits: 3 accumulation voxels.
+  surface_max_distance_m: 0.03
+  # Gross raw error: per-voxel sRGB RMSE on the 0..255 scale.
+  gross_rgb_rmse: 60.0
+  # Exposure-insensitive linear RGB direction error; provisional gross threshold.
+  gross_chroma_angle_deg: 20.0
+  # Exclude near-black vectors from angle scoring (direction is undefined at zero).
+  dark_linear_norm: 0.01
+  # CPU memory/work partition only; does not change nearest-surface results.
+  query_batch_size: 256

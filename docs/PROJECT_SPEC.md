@@ -62,6 +62,15 @@ V5 将原 V4 的 CLAUDE.md 正文移至本文件，沿用 V4 的 Single Pass 决
 - PowerShell 运行脚本用 `& "$env:ISAAC_SIM_DIR\python.bat" <script>`。Python 用 pathlib，不写死路径分隔符。
 - 带实时控制启动 GUI 用 `& "$env:ISAAC_SIM_DIR\isaac-sim.bat" --enable isaacsim.code_editor.python_server`。
 
+### 目标部署计算平台（用户决定 2026-12-14）
+
+- 融合部署目标为 **NVIDIA Jetson AGX Orin** 和 **NVIDIA Jetson Thor**。目前尚无实物。
+- 当前性能数字（每圈处理时间、时延、RTF 等）均在开发台式机 GPU（RTX 5080）上测得，只作为估计，不得当作目标平台指标呈现。实物到货后须在真实 Orin/Thor 上重新测量。两款平台的核心数、算力、频率等规格未在本项目中核实，文档不引用。
+- 由此产生的约束：
+  1. **ARM CPU，单核性能低于台式机**（具体差距未验证）。逐点、逐体素的融合阶段（预处理、背景扣除、配准、累积、投影着色）须能在 GPU 上运行。
+  2. **CPU/GPU 共享内存**。设计数据流时以减少不必要的拷贝和常驻副本为目标，并按共享内存预算评估显存/内存占用。
+  3. **Orin 与 Thor 的 JetPack/CUDA 版本不同**。计算后端（CPU NumPy 或 GPU）须由配置选择，同一份融合代码在两种后端下运行，结果一致性由测试保证。当前融合代码只有 CPU NumPy 实现（见 SENSOR_FUSION.md “Implemented fusion algorithms”），GPU 后端尚未实现。
+
 ## 工作规矩（必须遵守）
 
 1. 交互模式只用来探索。通过 python_server（127.0.0.1:8226）在 GUI 调好的内容必须固化成 sim/、tools/ 等目录下的 standalone 脚本（见 PROJECT_STRUCTURE.md）或 assets/ 下的 USD。
