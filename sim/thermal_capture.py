@@ -20,8 +20,8 @@ import omni.replicator.core as rep
 from isaacsim.core.simulation_manager import SimulationManager
 
 from portal_core.camera import instrument_camera_calibration
-from portal_core.image_stream import DeliveryGate, FrameSchedule, encode_jpeg
-from portal_core.thermal import (ENCODING, KIND, colourise, radiometric_grid, thermal_camera_parameters)
+from portal_core.image_stream import DeliveryGate, FrameSchedule
+from portal_core.thermal import ENCODING, KIND, live_frame, thermal_camera_parameters
 from synth.thermal import MODEL, MODEL_VERSION, ThermalSynthesizer
 
 LENS_API = 'OmniLensDistortionOpenCvPinholeAPI'
@@ -195,11 +195,8 @@ class ThermalCapture:
         self.writer_ref_or_live().write_thermal_frame(stream, f.raw, entry)
         self.writer_ref_or_live().write_thermal_mask(stream, entry['sim_t'], f.mask)
         if self.publisher is not None and entry['seq'] % ch['preview_every'] == 0:
-            pv = self.th['preview']
-            jpeg = encode_jpeg(colourise(f.observed_c, pv['range_c'], pv['palette']), pv['jpeg_quality'])
-            self.publisher.publish_frame(dict(entry, camera=ch['calibration'], width=int(ids.shape[1]), height=int(ids.shape[0]),
-                                              palette=pv['palette'], range_c=list(pv['range_c']), rendered_wall=time.time(),
-                                              radiometric=radiometric_grid(f.observed_c, pv['grid']), jpeg_bytes=len(jpeg)), jpeg)
+            live_entry, jpeg = live_frame(entry, f.observed_c, ch['calibration'], self.th['preview'], time.time())
+            self.publisher.publish_frame(live_entry, jpeg)
             ch['counters']['previews'] += 1
 
     def writer_ref_or_live(self):

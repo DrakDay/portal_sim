@@ -209,3 +209,15 @@ def associate_part(centroid_rel_m, nominal_parts, max_distance_m: float) -> tupl
     if best_d is None or best_d > max_distance_m:
         return None, None
     return best, best_d
+
+
+def live_frame(entry: dict, t_c: np.ndarray, calibration: dict, preview: dict, rendered_wall: float) -> tuple[dict, bytes]:
+    """Live channel thermal frame (contract "Live (D6)"): entry with LIVE_ENTRY_KEYS + the iron-palette preview JPEG.
+    preview: sensors.thermal.preview (palette, range_c, jpeg_quality, grid). Used by sim capture and gateway replay."""
+    from portal_core.image_stream import encode_jpeg
+    jpeg = encode_jpeg(colourise(t_c, preview['range_c'], preview['palette']), preview['jpeg_quality'])
+    h, w = np.asarray(t_c).shape
+    out = dict(entry, camera=calibration, width=int(w), height=int(h), palette=preview['palette'],
+               range_c=list(preview['range_c']), rendered_wall=rendered_wall,
+               radiometric=radiometric_grid(t_c, preview['grid']), jpeg_bytes=len(jpeg))
+    return out, jpeg

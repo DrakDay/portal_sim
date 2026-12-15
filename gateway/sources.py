@@ -16,6 +16,7 @@ from portal_core.live import LiveSource, acquisition
 from portal_core.live_control import (IDLE, PASS_COMPLETE, RUNNING, CommandRejected, ControlClient, Pacer,
                                       ack, next_state)
 from portal_core.live_metrics import RtfMeter
+from portal_core.thermal import live_frame
 
 logger = logging.getLogger(__name__)
 
@@ -80,6 +81,15 @@ class ReplaySource:
         self.generation = uuid.uuid4().hex[:12]              # this replay session (acquisition identity)
         self.items = sorted((e['t_end'], s, e) for s in run.lidar_streams for e in run.scans(s))
         self.items += [(e['sim_t'], s, e) for s in run.rgb_streams for e in run.frames(s)]
+        # Thermal (M3): published like the live channel (contract "Live (D6)"): every preview_every-th recorded frame,
+        # iron JPEG + radiometric grid, preview settings from the recorded device profile.
+        self.thermal_preview = {}
+        for s in run.thermal_streams:
+            prof = run.manifest['devices'][s]['profile']
+            pv = prof['preview']
+            every = max(1, round(float(prof['fps']) / float(pv['rate_hz'])))
+            self.thermal_preview[s] = pv
+            self.items += [(e['sim_t'], s, e) for e in run.frames(s) if int(e['seq']) % every == 0]
         self.items.sort(key=lambda item: (item[0], item[1]))
         self.cursor = 0
         self.sim_t: float | None = None
@@ -157,15 +167,25 @@ class ReplaySource:
                         if self.state != RUNNING or self.epoch != epoch:
                             continue
                 is_rgb = stream in self.run.rgb_streams
-                data = self.run.frame_jpeg(stream, entry) if is_rgb else self.run.load_scan(stream, entry)
+                is_thermal = stream in self.thermal_preview
                 now = time.time()
+                if is_thermal:
+                    th_entry, data = live_frame(dict(entry, stream=stream), self.run.load_thermal_c(stream, entry),
+                                                self.run.manifest['calibration'][stream], self.thermal_preview[stream], now)
+                else:
+                    data = self.run.frame_jpeg(stream, entry) if is_rgb else self.run.load_scan(stream, entry)
                 with self.lock:                          # check and deliver atomically w.r.t. control()
                     if self.state != RUNNING or self.epoch != epoch:
                         continue
                     self.cursor += 1
                     self.sim_t = t_end
                     self.rtf.add(t_end, time.perf_counter())
-                    if is_rgb:
+                    if is_thermal:
+                        frame_entry = dict(th_entry, generation=self.generation, epoch=epoch, pass_id=self.run.pass_id,
+                                           instrument=True)
+                        self.on_message(dict(type='frame', acq=acquisition(self.generation, epoch),
+                                             entry=frame_entry, jpeg=data, received_wall=now, published_wall=now))
+                    elif is_rgb:
                         frame_entry = dict(entry, stream=stream, generation=self.generation, epoch=epoch,
                                            pass_id=self.run.pass_id, rendered_wall=now,
                                            camera=self.run.manifest['calibration'][stream],

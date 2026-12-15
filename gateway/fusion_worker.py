@@ -14,7 +14,10 @@ import queue
 import threading
 import time
 
+import numpy as np
+
 from fusion.online import OnlineLidarFusion
+from portal_core.thermal import decode_thermal_layer, encode_thermal_layer
 
 from .state import downsample_stride, encode_f32, encode_u8
 
@@ -145,7 +148,25 @@ class FusionWorker:
                 colour_unavailable_reason = f'{type(exc).__name__}: {exc}'
         if colour_unavailable_reason is not None:
             cloud['colour'] = dict(available=False, error=colour_unavailable_reason)
+        if hasattr(self.fusion, 'thermal_cart_cloud') and getattr(self.fusion, 'thermal_cameras', None):
+            cloud['thermal'] = self._thermal_layer(c, k)
         return cloud, bbox
+
+    def _thermal_layer(self, c, k: int) -> dict | None:
+        """Fusion's contract thermal layer for the displayed points (relay only: the same stride as the cloud)."""
+        try:
+            rows, thermal = self.fusion.thermal_cart_cloud()
+            if thermal is None:
+                return None
+            if len(rows) != len(c) or not np.array_equal(rows[:, :3], c[:, :3]):
+                raise ValueError('thermal cloud rows differ from the displayed cart cloud')
+            src = thermal['layer']
+            a = decode_thermal_layer(src)
+            return encode_thermal_layer(a['temperature'][::k], a['p90'][::k], a['observed'][::k], a['observations'][::k],
+                                        range_c=src['range_c'], hotspots=src['hotspots'], streams=src['streams'])
+        except Exception as exc:  # noqa: BLE001 - thermal relay error must never drop the geometry cloud
+            logger.warning('fusion thermal layer relay failed; cloud without thermal', exc_info=True)
+            return dict(available=False, error=f'{type(exc).__name__}: {exc}')
 
     def _process(self, scan: dict, acq: dict) -> None:
         r = self.fusion.process(scan)

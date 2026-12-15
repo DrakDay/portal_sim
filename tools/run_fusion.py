@@ -45,18 +45,22 @@ def iter_live_scans_and_frames(source: LiveSource, *, feed_rgb: bool = True):
             scan = dict(msg)
             del scan['type'], scan['acq']
             yield scan
-        elif kind == 'frame' and feed_rgb:
+        elif kind == 'frame':
             if msg.get('acq') != acq:
                 continue
             entry = msg.get('entry') or {}
+            if not feed_rgb and entry.get('kind') != 'thermal':
+                continue
             if entry.get('instrument') and msg.get('jpeg') is not None and 'stream' in entry:
                 yield dict(kind='frame', stream=entry['stream'], entry=entry, jpeg=msg['jpeg'])
 
 
-def iter_scans_and_frames(run: Run, rate: float | None, *, lossless: bool):
-    """Scans (by t_end) and RGB frames (by sim_t) of a recorded pass in acquisition order, like the gateway replay."""
+def iter_scans_and_frames(run: Run, rate: float | None, *, lossless: bool, feed_rgb: bool = True):
+    """Scans (by t_end), RGB and thermal frames (by sim_t) of a recorded pass in acquisition order, like the gateway
+    replay. Thermal frames are fed at full rate and resolution as deg C (recorded png16_kelvin)."""
+    frame_streams = (run.rgb_streams if feed_rgb else []) + run.thermal_streams
     items = sorted([(e['t_end'], 1, s, e) for s in run.lidar_streams for e in run.scans(s)]
-                   + [(e['sim_t'], 0, s, e) for s in run.rgb_streams for e in run.frames(s)], key=lambda i: i[:3])
+                   + [(e['sim_t'], 0, s, e) for s in frame_streams for e in run.frames(s)], key=lambda i: i[:3])
     wall0, t0 = time.time(), items[0][0] if items else 0.0
     for t, is_scan, stream, entry in items:
         if rate:
@@ -67,6 +71,9 @@ def iter_scans_and_frames(run: Run, rate: float | None, *, lossless: bool):
         if is_scan:
             yield dict(stream=stream, entry=entry, points=run.load_scan(stream, entry), received_wall=now,
                        published_wall=now if not rate else wall0 + (t - t0) / rate)
+        elif stream in run.thermal_streams:
+            yield dict(kind='frame', stream=stream, entry=dict(entry, camera=run.manifest['calibration'][stream]),
+                       temp_c=run.load_thermal_c(stream, entry))
         elif lossless:
             yield dict(kind='frame', stream=stream, entry=entry, rgb=run.load_rgb(stream, entry))
         else:
@@ -144,8 +151,9 @@ def main():
     else:
         run = Run(resources.run_input(a.replay))
         manifest, mode = run.manifest, f'replay_x{a.rate:g}'
-        scans = (run.iter_scans(rate=a.rate or None) if a.no_rgb or not run.rgb_streams
-                 else iter_scans_and_frames(run, a.rate or None, lossless=rgb_source == 'png'))
+        feed_rgb = not a.no_rgb and bool(run.rgb_streams)
+        scans = (iter_scans_and_frames(run, a.rate or None, lossless=rgb_source == 'png', feed_rgb=feed_rgb)
+                 if feed_rgb or run.thermal_streams else run.iter_scans(rate=a.rate or None))
     log = logging.LoggerAdapter(logger, {'run_id': manifest['pass_id']})
     if a.live:
         log.info('Connected to %s:%s', live.host, live.port)
@@ -156,7 +164,8 @@ def main():
     for scan in scans:
         if scan.get('kind') == 'frame':
             f0 = time.perf_counter()
-            fusion.add_frame(scan['stream'], scan['entry'], jpeg=scan.get('jpeg'), rgb=scan.get('rgb'))
+            fusion.add_frame(scan['stream'], scan['entry'], jpeg=scan.get('jpeg'), rgb=scan.get('rgb'),
+                             temp_c=scan.get('temp_c'))
             frame_s.append(time.perf_counter() - f0)
             continue
         r = fusion.process(scan)
@@ -187,6 +196,10 @@ def main():
                    lidar_devices=lidar_provenance(fusion.devices), lidar_config_override=a.use_current_lidar_config,
                    compute=fusion.compute.describe())
     rows, colour = fusion.coloured_cart_cloud()
+    t_rows, thermal = fusion.thermal_cart_cloud() if fusion.thermal_cameras else (None, None)
+    if thermal is not None:
+        summary['thermal'] = dict(thermal['summary'], hotspots=thermal['layer']['hotspots'],
+                                  scans_mapped=sum(1 for r in res if r.get('thermal') and r['thermal'].get('mapped')))
     fusion.close()
     if colour is not None:
         cs = np.array([r['colour']['colour_s'] for r in res if r.get('colour') and r['colour'].get('colour_s') is not None])
@@ -204,6 +217,9 @@ def main():
     if colour is not None:
         np.savez(resources.writable(out / 'cart_cloud_rgb.npz'), rows=rows, rgb=colour['rgb'], count=colour['count'],
                  coloured=colour['coloured'], range_m=colour['range_m'])
+    if thermal is not None:
+        resources.writable(out / 'thermal_layer.json').write_text(json.dumps(thermal['layer']), encoding='utf-8')
+        np.save(resources.writable(out / 'cart_cloud_thermal_rows.npy'), t_rows)
     log.info('Fusion summary %s', json.dumps(summary))
 
 
