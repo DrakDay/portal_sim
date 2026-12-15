@@ -59,8 +59,13 @@ class Run:
     def frames(self, stream: str) -> list[dict]:
         return json.loads(self._rgb_path(stream, 'frames.json').read_text(encoding='utf-8'))
 
+    def _require_rgb(self, stream: str) -> None:
+        if stream not in self.rgb_streams:
+            raise ValueError(f'{stream}: not a recorded RGB observation stream')
+
     def load_rgb(self, stream: str, entry: dict) -> np.ndarray:
         from PIL import Image
+        self._require_rgb(stream)
         with Image.open(self._rgb_path(stream, entry['file'])) as image:
             return np.asarray(image.convert('RGB')).copy()
 
@@ -79,6 +84,7 @@ class Run:
 
     def frame_jpeg(self, stream: str, entry: dict) -> bytes:
         """Display encoding only, using the recorded profile, never current sensor configuration."""
+        self._require_rgb(stream)
         import io
         from PIL import Image
         buffer = io.BytesIO()

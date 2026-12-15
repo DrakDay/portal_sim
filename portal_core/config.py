@@ -579,6 +579,11 @@ def _validate_thermal(cfg: Config) -> None:
     gw, gh = th.preview.grid
     _require(w % gw == 0 and h % gh == 0, 'sensors.thermal.preview.grid', f'must divide the resolution {w}x{h}')
     _require(th.preview.rate_hz <= th.fps, 'sensors.thermal.preview.rate_hz', 'must not exceed sensors.thermal.fps')
+    _require(th.preview.palette in th.palettes, 'sensors.thermal.preview.palette', 'must be a key of sensors.thermal.palettes')
+    for name, stops in th.palettes.items():
+        ts = [s[0] for s in stops]
+        _require(len(ts) >= 2 and ts[0] == 0.0 and ts[-1] == 1.0 and all(a < b for a, b in zip(ts, ts[1:])),
+                 f'sensors.thermal.palettes.{name}', 'stops need t from 0 to 1, strictly increasing')
     _require(th.fps <= cfg.capture.timeline.updates_hz, 'sensors.thermal.fps', 'must not exceed capture.timeline.updates_hz')
     tp = cfg.temperatures
     _require('*' in tp.cart_parts[-1].match, f'temperatures.cart_parts.{len(tp.cart_parts) - 1}.match',

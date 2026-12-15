@@ -63,8 +63,10 @@ class DeviceHealth:
     """Per-stream counters and measured rates for the current epoch."""
 
     def __init__(self, stream: str, kind: str, rate_window_s: float, *, nominal_period_s: float | None = None,
-                 instrument: bool = True):
+                 instrument: bool = True, seq_stride: int = 1):
+        """seq_stride: recorded-frame sequence step between delivered frames (thermal live preview: every n-th frame)."""
         self.stream, self.kind, self.instrument = stream, kind, instrument
+        self.seq_stride = max(1, int(seq_stride))
         self.nominal_period_s = nominal_period_s
         self.rate = RateMeter(rate_window_s)
         self.received = 0
@@ -76,12 +78,13 @@ class DeviceHealth:
         self.extra: dict = {}
 
     def sample(self, *, sim_t: float | None, wall: float, latency_s: float | None, seq: int | None = None) -> None:
-        if self.kind == 'rgb' and seq is not None and self.last_seq is None:
-            self.missing += max(0, seq - 1)
+        k = self.seq_stride
+        if self.kind in ('rgb', 'thermal') and seq is not None and self.last_seq is None:
+            self.missing += max(0, -(-seq // k) - 1)          # frames before the first delivered one
         if self.kind == 'lidar' and sim_t is not None:
             self.missing += missing_periods(self.last_t, sim_t, self.nominal_period_s or 0.0)
-        if seq is not None and self.last_seq is not None and seq > self.last_seq + 1:
-            self.missing += seq - self.last_seq - 1
+        if seq is not None and self.last_seq is not None and seq > self.last_seq + k:
+            self.missing += (seq - self.last_seq) // k - 1
         self.received += 1
         self.last_t, self.last_wall, self.latency_s = sim_t, wall, latency_s
         if seq is not None:
@@ -145,13 +148,16 @@ class GatewayState:
             period = dev.get('scan_period_ns')
             if dev.get('kind') == 'rgb':
                 period = 1e9 / dev['profile']['fps']
-            elif dev.get('kind') == 'thermal':
+            stride = 1
+            if dev.get('kind') == 'thermal':
                 eff = dev.get('effective') or {}
                 sinfo = (meta.get('streams') or {}).get(stream) or {}
                 fps = sinfo.get('preview_hz') or sinfo.get('frames_per_sim_s') or eff.get('fps')
                 if fps:
                     period = 1e9 / float(fps)
-            self.devices[stream] = DeviceHealth(stream, dev.get('kind', 'unknown'), w,
+                    if sinfo.get('preview_hz') and eff.get('fps'):     # delivered preview: every n-th recorded seq
+                        stride = max(1, round(float(eff['fps']) / float(sinfo['preview_hz'])))
+            self.devices[stream] = DeviceHealth(stream, dev.get('kind', 'unknown'), w, seq_stride=stride,
                                                 nominal_period_s=period * 1e-9 if period else None)
         pres = (meta.get('streams') or {}).get('presentation')
         if pres is not None:

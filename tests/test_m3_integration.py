@@ -16,6 +16,7 @@ from portal_core import LIDAR_DTYPE, Run, RunWriter  # noqa: E402
 from portal_core import thermal as th  # noqa: E402
 
 PREVIEW = dict(rate_hz=15.0, range_c=[0.0, 100.0], palette='iron', jpeg_quality=80, grid=[16, 12])
+STOPS = [[0.0, 0, 0, 10], [0.5, 184, 36, 107], [1.0, 255, 253, 232]]
 
 
 def wait_until(cond, timeout=5.0):
@@ -41,7 +42,8 @@ def thermal_run(tmp: str, n: int = 6) -> Run:
     w.finish(dict(streams={'thermal_left': dict(kind='thermal', instrument=True, directory='thermal_left',
                                                 encoding='png16_kelvin', unit='K', kelvin_per_lsb=0.01),
                            'lidar_left': dict(kind='lidar')},
-                  devices={'thermal_left': dict(kind='thermal', profile=dict(fps=30.0, preview=PREVIEW))},
+                  devices={'thermal_left': dict(kind='thermal', profile=dict(fps=30.0, preview=PREVIEW, palettes=dict(iron=STOPS)),
+                                            effective=dict(fps=30.0))},
                   calibration={'thermal_left': dict(instrument=True, frame_id='thermal_left')}))
     return Run(w.dir)
 
@@ -52,7 +54,7 @@ class LiveFrame(unittest.TestCase):
                      sim_t=1.0, raw_sim_t=1.0, reference_time={}, width=64, height=48, encoding='png16_kelvin',
                      kelvin_per_lsb=0.01, file='x.png')
         t_c = np.linspace(10, 90, 64 * 48).reshape(48, 64)
-        live, jpeg = th.live_frame(entry, t_c, dict(frame_id='thermal_left'), PREVIEW, 123.0)
+        live, jpeg = th.live_frame(entry, t_c, dict(frame_id='thermal_left'), PREVIEW, 123.0, STOPS)
         th.validate_frame_entry(live, live=True)
         self.assertEqual(jpeg[:2], b'\xff\xd8')
         self.assertEqual(th.decode_grid(live['radiometric']).shape, (12, 16))

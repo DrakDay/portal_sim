@@ -213,6 +213,7 @@ def build_client_config(app_cfg, *, source_kind: str, bg_pass: str | None, repla
         ),
         thermal=dict(
             palette=th_prev.palette,
+            palette_stops=[list(s) for s in app_cfg.sensors.thermal.palettes[th_prev.palette]],
             range_c=[float(th_prev.range_c[0]), float(th_prev.range_c[1])],
             preview_rate_hz=float(th_prev.rate_hz),
             preview_grid=[int(th_prev.grid[0]), int(th_prev.grid[1])],
@@ -302,7 +303,8 @@ def main(argv=None) -> int:
     else:
         run = Run(app_cfg.resources.run_input(a.replay))
         replay_manifest = run.manifest
-        source = ReplaySource(run, gateway.on_message, rate=a.rate, status_hz=viewer.status_hz, rtf_window_s=viewer.rtf_window_s)
+        source = ReplaySource(run, gateway.on_message, rate=a.rate, status_hz=viewer.status_hz, rtf_window_s=viewer.rtf_window_s,
+                              thermal_palettes=app_cfg.as_dict()['sensors']['thermal']['palettes'])
         gateway.on_connection(True, None)
     client_config = build_client_config(app_cfg, source_kind=source_kind,
                                         bg_pass=bg_pass if background else None, replay_pass=a.replay,

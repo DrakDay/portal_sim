@@ -16,7 +16,7 @@ from portal_core.live import LiveSource, acquisition
 from portal_core.live_control import (IDLE, PASS_COMPLETE, RUNNING, CommandRejected, ControlClient, Pacer,
                                       ack, next_state)
 from portal_core.live_metrics import RtfMeter
-from portal_core.thermal import live_frame
+from portal_core.thermal import live_frame, preview_every, preview_hz
 
 logger = logging.getLogger(__name__)
 
@@ -72,7 +72,9 @@ class ReplaySource:
     delivered after a reset or pause is acknowledged. Scans carry the acquisition identity they were read under.
     """
 
-    def __init__(self, run: Run, on_message, *, rate: float | None, status_hz: float, rtf_window_s: float):
+    def __init__(self, run: Run, on_message, *, rate: float | None, status_hz: float, rtf_window_s: float,
+                 thermal_palettes: dict | None = None):
+        """thermal_palettes: sensors.thermal.palettes, used when the recording's device profile predates them."""
         self.run, self.on_message = run, on_message
         self.status_period = 1.0 / status_hz
         self.pacer = Pacer(rate)
@@ -87,8 +89,11 @@ class ReplaySource:
         for s in run.thermal_streams:
             prof = run.manifest['devices'][s]['profile']
             pv = prof['preview']
-            every = max(1, round(float(prof['fps']) / float(pv['rate_hz'])))
-            self.thermal_preview[s] = pv
+            every = preview_every(prof['fps'], pv['rate_hz'])
+            stops = (prof.get('palettes') or thermal_palettes or {}).get(pv['palette'])
+            if stops is None:
+                raise ValueError(f"{s}: palette {pv['palette']!r} not in the recorded profile or sensors.thermal.palettes")
+            self.thermal_preview[s] = (pv, stops)
             self.items += [(e['sim_t'], s, e) for e in run.frames(s) if int(e['seq']) % every == 0]
         self.items.sort(key=lambda item: (item[0], item[1]))
         self.cursor = 0
@@ -105,6 +110,9 @@ class ReplaySource:
     def _emit_meta(self):
         meta = dict(self.run.manifest)
         streams = dict(meta.get('streams') or {})
+        for s in self.thermal_preview:                     # what this replay delivers (as live; review M3 r1)
+            prof = meta['devices'][s]['profile']
+            streams[s] = dict(streams[s], preview_hz=preview_hz(prof['fps'], prof['preview']['rate_hz']))
         meta['streams'] = streams
         self.on_message(dict(type='meta', meta=meta, epoch=self.epoch, generation=self.generation,
                              acq=acquisition(self.generation, self.epoch), received_wall=time.time()))
@@ -170,8 +178,9 @@ class ReplaySource:
                 is_thermal = stream in self.thermal_preview
                 now = time.time()
                 if is_thermal:
+                    pv, stops = self.thermal_preview[stream]
                     th_entry, data = live_frame(dict(entry, stream=stream), self.run.load_thermal_c(stream, entry),
-                                                self.run.manifest['calibration'][stream], self.thermal_preview[stream], now)
+                                                self.run.manifest['calibration'][stream], pv, now, stops)
                 else:
                     data = self.run.frame_jpeg(stream, entry) if is_rgb else self.run.load_scan(stream, entry)
                 with self.lock:                          # check and deliver atomically w.r.t. control()

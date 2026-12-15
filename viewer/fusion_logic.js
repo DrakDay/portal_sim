@@ -128,6 +128,10 @@ const FusionLogic = (() => {
       missing.push('display.thermal');
     } else {
       if (typeof th.palette !== 'string' || !th.palette) missing.push('display.thermal.palette');
+      if (!Array.isArray(th.palette_stops) || th.palette_stops.length < 2 ||
+          !th.palette_stops.every(st => Array.isArray(st) && st.length === 4 && st.every(Number.isFinite))) {
+        missing.push('display.thermal.palette_stops');
+      }
       if (!Array.isArray(th.range_c) || th.range_c.length !== 2 ||
           typeof th.range_c[0] !== 'number' || typeof th.range_c[1] !== 'number' ||
           !Number.isFinite(th.range_c[0]) || !Number.isFinite(th.range_c[1]) || th.range_c[1] <= th.range_c[0]) {

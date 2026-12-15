@@ -110,12 +110,16 @@ class RunWriter:
         validate_frame_entry(record)
         d = self.dir / stream
         d.mkdir(exist_ok=True)
-        index.append(record)
+        index.append(record)                  # now: keeps frame order and the increasing-time check for queued saves
 
         def save() -> int:
-            data = encode_png16(raw, compress_level)
-            with (d / name).open('xb') as output:
-                output.write(data)
+            try:
+                data = encode_png16(raw, compress_level)
+                with (d / name).open('xb') as output:
+                    output.write(data)
+            except BaseException:
+                index.remove(record)          # never index a frame whose PNG was not written (review M3 round 1)
+                raise
             return len(data)
         if executor is None:
             save()

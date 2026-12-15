@@ -282,12 +282,16 @@ class ThermalRecording:
     kelvin_per_lsb: Positive
 
 
+PaletteStop = tuple[Annotated[float, Bounds(0, 1)], Annotated[int, Bounds(0, 255)], Annotated[int, Bounds(0, 255)],
+                    Annotated[int, Bounds(0, 255)]]
+
+
 @dataclass(frozen=True)
 class ThermalPreview:
     """Live display stream (decision D6): colour-mapped JPEG + radiometric grid for cursor readout."""
 
     rate_hz: Positive
-    palette: Literal['iron']
+    palette: Annotated[str, 'identifier']   # key of sensors.thermal.palettes
     range_c: Interval
     jpeg_quality: Annotated[int, Bounds(1, 100)]
     grid: Resolution                       # radiometric grid (width, height) sent with each preview frame
@@ -316,6 +320,7 @@ class Thermal(SideSensor):
     synthesis: ThermalSynthesis
     render_mode: Literal['rtx_multitick', 'every_update']   # decision D7: multi-tick at fps, fallback every update
     render_fx_scale: Positive                               # RTX lens-schema focal factor so renders match the calibration
+    palettes: dict[str, tuple[PaletteStop, ...]]            # display colour scales (preview JPEG, viewer)
     bracket_offset_xyz: Vec3 = (0, 0, 0)  # direct mount
 
 
@@ -603,6 +608,16 @@ class ColourAccuracyConfig:
 
 
 @dataclass(frozen=True)
+class ThermalAccuracyConfig:
+    """evaluation/thermal_accuracy.py (M3 T6): fused thermal layer vs generation truth."""
+
+    surface_max_distance_m: Positive     # voxel matched to a reference prim within this distance
+    query_batch_size: PositiveInt
+    error_percentile: Annotated[float, Bounds(0, 100)]   # reported upper percentile of |error| per part
+    localisation_max_m: Positive         # detected hotspot farther than this from the faulted prims counts as mislocated
+
+
+@dataclass(frozen=True)
 class RenderLatencyCheck:
     """tools/check_render_latency.py: every stream's cart position must match truth at its stamped time."""
 
@@ -620,6 +635,7 @@ class EvaluationConfig:
     near_field: NearFieldConfig
     motion_margin_s: Nonnegative
     colour_accuracy: ColourAccuracyConfig
+    thermal_accuracy: ThermalAccuracyConfig
     render_latency_check: RenderLatencyCheck
 
 

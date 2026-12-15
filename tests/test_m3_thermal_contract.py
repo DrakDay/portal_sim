@@ -126,7 +126,7 @@ class ThermalContract(unittest.TestCase):
             with self.assertRaises(ValueError):
                 th.validate_frame_entry(bad)
         with self.assertRaises(ValueError):
-            th.validate_frame_entry(dict(live, palette='rainbow'), live=True)
+            th.validate_frame_entry(dict(live, palette=''), live=True)   # names: sensors.thermal.palettes (config)
 
     def hotspot(self, **kw):
         h = dict(id=0, side='left', centroid_cart_m=[0.1, 0.46, 0.11], bbox_cart_m=dict(min=[0, 0, 0], max=[1, 1, 1]),
@@ -268,20 +268,22 @@ class ThermalRecording(unittest.TestCase):
 
 
 class ThermalCaptureHelpers(unittest.TestCase):
-    def test_iron_palette_matches_the_viewer_stops(self):
-        rgb = th.colourise(np.array([[15.0, 80.0, 47.5, np.nan, 200.0]]), (15.0, 80.0))
+    def test_iron_palette_from_config(self):
+        from portal_core.config import load_config
+        stops = load_config(environ={}).as_dict()['sensors']['thermal']['palettes']['iron']
+        rgb = th.colourise(np.array([[15.0, 80.0, 47.5, np.nan, 200.0]]), (15.0, 80.0), stops)
         self.assertEqual(rgb[0, 0].tolist(), [0, 0, 10])                   # stop 0.00
         self.assertEqual(rgb[0, 1].tolist(), [255, 253, 232])              # stop 1.00
         self.assertEqual(rgb[0, 2].tolist(), [184, 36, 107])               # stop 0.50
         self.assertEqual(rgb[0, 3].tolist(), [0, 0, 10])                   # NaN -> cold end
         self.assertEqual(rgb[0, 4].tolist(), [255, 253, 232])              # clipped
         u = (0.41 * 65 + 15.0)                                             # between stops 0.32 and 0.50, JS Math.round
-        a, b = th.IRON_STOPS[2], th.IRON_STOPS[3]
+        a, b = stops[2], stops[3]
         f = (0.41 - a[0]) / (b[0] - a[0])
         want = [int(np.floor(a[i] + (b[i] - a[i]) * f + 0.5)) for i in (1, 2, 3)]
-        self.assertEqual(th.colourise(np.array([[u]]), (15.0, 80.0))[0, 0].tolist(), want)
+        self.assertEqual(th.colourise(np.array([[u]]), (15.0, 80.0), stops)[0, 0].tolist(), want)
         with self.assertRaises(ValueError):
-            th.colourise(np.zeros((1, 1)), (15, 80), 'rainbow')
+            th.colourise(np.zeros((1, 1)), (15, 80), [[0.0, 0, 0, 0]])
 
     def test_delivery_gate_for_segmentation_buffers(self):
         from portal_core.image_stream import DeliveryGate, FrameSchedule

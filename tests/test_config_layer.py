@@ -252,12 +252,8 @@ class SourceContractTests(unittest.TestCase):
             'presentation': {'jpeg_quality'},
             'presentation.presets.*': {'label'},
         }
-        # M3 thermal (T0 2026-12-14): operational keys whose consumer is a scheduled milestone. Remove each entry when its
-        # consumer lands: batch.healthy_passes -> T6 (evaluation batch). (synthesis -> T1, render_mode -> T2,
-        # fusion.thermal/hotspot -> T4: landed.)
-        metadata.update({
-            'temperatures.batch': {'healthy_passes'},
-        })
+        # M3 thermal (T0 2026-12-14): every operational key has landed (T1 synthesis, T2 render_mode, T4 fusion.thermal,
+        # T6 temperatures.batch).
         # Measured source data is retained as a group. The loader also checks the gauge used by the wheel.
         metadata_groups = {'lab_room.measured'}
         consumed = set()
@@ -455,8 +451,10 @@ class LiveDrainTests(unittest.TestCase):
         pub.publish_scan('lidar_left', {'seq': 1}, pts)
         began = time.monotonic()
         pub.close()
-        self.assertLess(time.monotonic() - began, 1.5)
-        client['thread'].join(1.5)
+        # Liveness, not performance: close() must not block on a stalled subscriber (drain_timeout_s 0.15 s). The bound
+        # only has to separate "returned" from "hung", so it is generous enough for a loaded machine.
+        self.assertLess(time.monotonic() - began, 10.0)
+        client['thread'].join(10.0)
         self.assertFalse(client['thread'].is_alive())
 
 

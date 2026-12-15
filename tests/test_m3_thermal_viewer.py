@@ -248,8 +248,11 @@ class ThermalViewerConfigAndGatewayTests(unittest.TestCase):
 
 class ThermalViewerJsTests(unittest.TestCase):
     def test_iron_palette_monotonic_luminance_clamping_and_nan_rejection(self):
+        stops = load_config(environ={}).as_dict()['sensors']['thermal']['palettes']['iron']
         script = r"""
 const P = require(process.argv[1]);
+const none = P.temperatureToRgb(40, 15, 80, 'iron');          // before the config palette is set: null
+P.setPalette('iron', JSON.parse(process.argv[2]));
 const temps = [0, 15, 25, 40, 55, 70, 80, 120];
 const rgbs = temps.map(t => P.temperatureToRgb(t, 15, 80, 'iron'));
 const lums = rgbs.map(([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b);
@@ -260,9 +263,13 @@ const badPal = P.temperatureToRgb(40, 15, 80, 'rainbow');
 const css = P.colorByTemperature(50, 15, 80, 'iron');
 const cssNan = P.colorByTemperature(NaN, 15, 80, 'iron');
 const grad = P.ironPaletteGradientCss();
-console.log(JSON.stringify({ rgbs, lums, nanRes, infRes, badRange, badPal, css, cssNan, grad }));
+console.log(JSON.stringify({ none, rgbs, lums, nanRes, infRes, badRange, badPal, css, cssNan, grad }));
 """
-        r = run_node(script, str(ROOT / 'viewer' / 'projection.js'))
+        r = run_node(script, str(ROOT / 'viewer' / 'projection.js'), json.dumps(stops))
+        self.assertIsNone(r['none'])
+        # Same table as the preview JPEG (Python colourise): one config source, compared value by value
+        temps = np.array([[0, 15, 25, 40, 55, 70, 80, 120]], float)
+        self.assertEqual(r['rgbs'], th.colourise(temps, (15.0, 80.0), stops)[0].tolist())
         # Clamping at edges
         self.assertEqual(r['rgbs'][0], r['rgbs'][1])   # 0 C == 15 C
         self.assertEqual(r['rgbs'][6], r['rgbs'][7])   # 80 C == 120 C

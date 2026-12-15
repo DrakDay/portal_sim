@@ -71,7 +71,8 @@ rgb_colour:
 # radiometric frames only; never config/temperatures.yaml.
 thermal:
   enabled: true
-  max_frame_offset_s: 0.017      # [CHOICE] half the 30 Hz frame interval
+  max_frame_offset_s: 0.017      # [CHOICE] half the 30 Hz frame interval at the full sensor rate; a channel delivering fewer
+                                 # frames (live / replay preview, meta streams.<s>.preview_hz) scales it by fps / preview_hz
   frame_buffer_s: 0.5            # [CHOICE] recent frames kept per camera
   sampling: nearest              # [CHOICE] nearest | bilinear on deg C values
   accumulation_samples: 32       # [CHOICE] per-voxel temperature observations kept (float32 ring)

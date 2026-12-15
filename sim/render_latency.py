@@ -181,19 +181,27 @@ class RenderLatencyProbe:
         multi = {}
         try:
             writer_updates = latency_from_events(*self._changes(sorted(self.frames[0.0], key=lambda x: x[0])), self.events, self.dt)
-            polled_updates = latency_from_events(*self._changes(self.polled), self.events, self.dt)
             for r in self.rates[1:]:
                 period = max(1, round(1.0 / (r * self.dt)))
                 u = latency_from_events(*self._changes(sorted(self.frames[r], key=lambda x: x[0])), self.events, self.dt,
                                         period)
                 multi[f'{r:g}'] = dict(tick_rate_hz=r, frame_period_updates=period, updates=u, s=u * self.dt)
         except ValueError as exc:
-            raise RuntimeError(f'render latency probe inconsistent: {exc}; events {[round(e, 4) for e in self.events]}; '
+            raise RuntimeError(f'render latency probe inconsistent (instrument path): {exc}; events {[round(e, 4) for e in self.events]}; '
                                f'writer {self._summary(self.frames[0.0])}; get_data {self._summary(self.polled)}; '
                                f'multi-tick {[(r, self._summary(self.frames[r])) for r in self.rates[1:]]}') from exc
+        # get_data (presentation display only, not an instrument): the annotator returns whichever frame finished
+        # last, so its age can vary with load (2026-12-14: 1 update usually, 2 and 3 in one batch pass). An
+        # inconsistent measurement is recorded and leaves presentation frames at their raw time; it never fails a run.
+        get_data_error = None
+        try:
+            polled_updates = latency_from_events(*self._changes(self.polled), self.events, self.dt)
+        except ValueError as exc:
+            polled_updates, get_data_error = None, str(exc)
         self.result = dict(
             writer_updates=writer_updates, writer_s=writer_updates * self.dt,
-            get_data_updates=polled_updates, get_data_s=polled_updates * self.dt, timeline_update_s=self.dt,
+            get_data_updates=polled_updates, get_data_s=None if polled_updates is None else polled_updates * self.dt,
+            get_data_error=get_data_error, timeline_update_s=self.dt,
             multi_tick=multi,
             method=('warm-up probe: cart offset by {:g} m at warm-up update {} for {} updates, seen by a temporary '
                     'instance-segmentation camera ({} optics over x_start); latency = stamp of the first frame showing '

@@ -540,6 +540,16 @@ class ThermalMapper:
                 default_step = d_eff.get('kelvin_per_lsb')
             self.stores[s] = ThermalFrameStore(s, calib.get(s), cfg['frame_buffer_s'],
                                                default_kelvin_per_lsb=default_step)
+        # Time-alignment tolerance per camera: max_frame_offset_s is set for the sensor's full frame rate (half its
+        # period); a channel that delivers fewer frames (live / gateway replay thermal preview, meta
+        # streams.<s>.preview_hz) scales it by sensor fps / delivered rate, so every scan still finds its nearest
+        # frame (review M3 round 1: 69/134 scans unmapped at 15 Hz with the 30 Hz tolerance).
+        self.max_offset_s = {}
+        for s in self.cameras:
+            fps = ((devices.get(s) or {}).get('effective') or {}).get('fps')
+            delivered = (streams.get(s) or {}).get('preview_hz')
+            scale = float(fps) / float(delivered) if fps and delivered and float(delivered) < float(fps) else 1.0
+            self.max_offset_s[s] = float(cfg['max_frame_offset_s']) * scale
         self._cam_index = {s: i for i, s in enumerate(self.cameras)}
         self._lidar_names: list[str] = []
         self._lidar_index: dict[str, int] = {}
@@ -579,7 +589,6 @@ class ThermalMapper:
             return self.last
 
         t_ref = float(times.mean())
-        max_offset = float(self.c['max_frame_offset_s'])
 
         views, values, used, used_cam_idx, used_seq, used_tf, offsets = [], [], [], [], [], [], {}
         had_frame = False
@@ -589,7 +598,7 @@ class ThermalMapper:
             if store.calibration is None:
                 offsets[cam] = None
                 continue
-            item = store.nearest(t_ref, max_offset)
+            item = store.nearest(t_ref, self.max_offset_s[cam])
             if item is None:
                 offsets[cam] = None
                 continue
@@ -702,6 +711,7 @@ class ThermalMapper:
                 accumulation_samples=self.voxels.k,
                 min_observations=self.voxels.min_observations,
                 max_frame_offset_s=float(self.c['max_frame_offset_s']),
+                max_frame_offset_s_per_camera=dict(self.max_offset_s),
                 frames_received=sum(st.received for st in self.stores.values()),
                 frames_decoded=sum(st.decoded for st in self.stores.values()),
                 decode_errors=sum(st.decode_errors for st in self.stores.values()),

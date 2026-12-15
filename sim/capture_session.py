@@ -24,6 +24,7 @@ from portal_core import LIDAR_DTYPE, LivePublisher, RunWriter
 from portal_core.config import Config, display_path
 from portal_core.truth import UNMAPPED_HIT
 from sim import runtime as sim_runtime
+from portal_core.thermal import preview_streams
 from sim.capture_plan import PassPlan, drive_pass, rgb_acquisition_enabled, thermal_acquisition_enabled
 from sim.lidar_returns import (BodyContext, RaycastContext, ReturnProcessor, body_occluder_ids, object_id_words, StableIdTable,
                                rtx_hidden_body_ids)
@@ -252,7 +253,7 @@ class CaptureSession:
     def _prepare_live(self, publisher: LivePublisher, writer: RunWriter, time_base: dict, calibration: dict, devices: dict) -> None:
         lv = self.config.runtime.live
         publisher.set_meta(dict(pass_id=writer.pass_id, time_base=time_base, calibration=calibration, devices=devices,
-                                streams={k: dict(kind=v['kind']) for k, v in devices.items()}),
+                                streams=preview_streams(devices)),
                            epoch=1, generation=self.generation)
         print(f"[capture] live channel {lv.host}:{lv.port} ({writer.pass_id}); waiting up to {lv.wait_subscriber_s} s", flush=True)
         print(f"[capture] subscriber connected: {publisher.wait_for_subscriber(lv.wait_subscriber_s)}", flush=True)
@@ -408,7 +409,8 @@ class CaptureSession:
             if self.thermal_capture is not None:
                 self.thermal_capture.set_render_latency(self.thermal_latency_s(self.probe.result))
             print(f"[capture] RTX render latency {self.probe.result['writer_updates']} updates "
-                  f"({1e3 * self.render_latency_s:.1f} ms) writer path, {self.probe.result['get_data_updates']} updates get_data path"
+                  f"({1e3 * self.render_latency_s:.1f} ms) writer path, {self.probe.result['get_data_updates'] if self.probe.result['get_data_updates'] is not None else 'inconsistent'}"
+                  f" {'updates ' if self.probe.result['get_data_updates'] is not None else ''}get_data path"
                   + ''.join(f", {v['updates']} updates multi-tick {k} Hz" for k, v in self.probe.result['multi_tick'].items()),
                   flush=True)
             self.probe = None

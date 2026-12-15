@@ -19,7 +19,6 @@ KIND = 'thermal'
 ENCODING = 'png16_kelvin'            # recorded frame: 16-bit grey PNG, raw = round(T_kelvin / kelvin_per_lsb)
 KELVIN_OFFSET_C = 273.15
 UNIT = 'C'
-PALETTES = ('iron',)
 GRID_DTYPE = '<f2'                   # radiometric preview grid: little-endian float16 deg C, row-major (height, width)
 FRAME_EVENT = 'frame'                # gateway SSE event (entry.kind == 'thermal'), same event as RGB frames
 FUSION_CLOUD_EVENT = 'fusion_cloud'  # carries the `thermal` layer (THERMAL_LAYER_KEYS)
@@ -87,19 +86,14 @@ def decode_grid(grid: dict) -> np.ndarray:
     return a.reshape(int(grid['height']), int(grid['width'])).astype(np.float32)
 
 
-# Ironbow palette stops (t, R, G, B), identical to viewer/projection.js IRON_STOPS (M3 T5) so the live preview JPEG and the
-# viewer colour bar agree.
-IRON_STOPS = ((0.00, 0, 0, 10), (0.15, 32, 8, 76), (0.32, 106, 13, 131), (0.50, 184, 36, 107), (0.68, 232, 93, 34),
-              (0.85, 252, 180, 34), (1.00, 255, 253, 232))
-
-
-def colourise(t_c: np.ndarray, range_c, palette: str = 'iron') -> np.ndarray:
-    """deg C image -> (H, W, 3) uint8 over the fixed range (display only; NaN -> the cold end)."""
-    if palette not in PALETTES:
-        raise ValueError(f'unknown thermal palette {palette!r}')
+def colourise(t_c: np.ndarray, range_c, stops) -> np.ndarray:
+    """deg C image -> (H, W, 3) uint8 over the fixed range (display only; NaN -> the cold end).
+    stops: sensors.thermal.palettes[<palette>] ([t, R, G, B]; the viewer interpolates the same table)."""
+    stops = np.asarray(stops, dtype=np.float64)
+    if stops.ndim != 2 or stops.shape[1] != 4 or len(stops) < 2:
+        raise ValueError('thermal palette needs [t, R, G, B] stops')
     lo, hi = float(range_c[0]), float(range_c[1])
     u = np.clip((np.nan_to_num(np.asarray(t_c, dtype=np.float64), nan=lo) - lo) / (hi - lo), 0.0, 1.0)
-    stops = np.asarray(IRON_STOPS, dtype=np.float64)
     out = np.stack([np.interp(u, stops[:, 0], stops[:, c]) for c in (1, 2, 3)], axis=-1)
     return np.floor(out + 0.5).astype(np.uint8)              # JavaScript Math.round, as the viewer
 
@@ -153,7 +147,7 @@ def validate_frame_entry(entry: dict, *, live: bool = False) -> None:
     if not math.isfinite(float(entry['sim_t'])) or entry['kelvin_per_lsb'] <= 0:
         raise ValueError('thermal frame entry: sim_t must be finite and kelvin_per_lsb positive')
     if live:
-        if entry['palette'] not in PALETTES or not entry['range_c'][0] < entry['range_c'][1]:
+        if not isinstance(entry['palette'], str) or not entry['palette'] or not entry['range_c'][0] < entry['range_c'][1]:
             raise ValueError('thermal live entry: unknown palette or non-increasing range_c')
         decode_grid(entry['radiometric'])
 
@@ -211,13 +205,36 @@ def associate_part(centroid_rel_m, nominal_parts, max_distance_m: float) -> tupl
     return best, best_d
 
 
-def live_frame(entry: dict, t_c: np.ndarray, calibration: dict, preview: dict, rendered_wall: float) -> tuple[dict, bytes]:
-    """Live channel thermal frame (contract "Live (D6)"): entry with LIVE_ENTRY_KEYS + the iron-palette preview JPEG.
-    preview: sensors.thermal.preview (palette, range_c, jpeg_quality, grid). Used by sim capture and gateway replay."""
+def live_frame(entry: dict, t_c: np.ndarray, calibration: dict, preview: dict, rendered_wall: float,
+               stops) -> tuple[dict, bytes]:
+    """Live channel thermal frame (contract "Live (D6)"): entry with LIVE_ENTRY_KEYS + the palette preview JPEG.
+    preview: sensors.thermal.preview (palette, range_c, jpeg_quality, grid); stops: palettes[preview.palette].
+    Used by sim capture and gateway replay."""
     from portal_core.image_stream import encode_jpeg
-    jpeg = encode_jpeg(colourise(t_c, preview['range_c'], preview['palette']), preview['jpeg_quality'])
+    jpeg = encode_jpeg(colourise(t_c, preview['range_c'], stops), preview['jpeg_quality'])
     h, w = np.asarray(t_c).shape
     out = dict(entry, camera=calibration, width=int(w), height=int(h), palette=preview['palette'],
                range_c=list(preview['range_c']), rendered_wall=rendered_wall,
                radiometric=radiometric_grid(t_c, preview['grid']), jpeg_bytes=len(jpeg))
     return out, jpeg
+
+
+def preview_every(fps: float, rate_hz: float) -> int:
+    """Live/replay thermal preview stride: every n-th recorded frame (seq % n == 0) is published (contract D6)."""
+    return max(1, round(float(fps) / float(rate_hz)))
+
+
+def preview_hz(fps: float, rate_hz: float) -> float:
+    """Rate actually delivered on the live channel / gateway replay (meta streams.<thermal>.preview_hz)."""
+    return float(fps) / preview_every(fps, rate_hz)
+
+
+def preview_streams(devices: dict) -> dict:
+    """Meta streams entries for a live channel: kind per device, plus preview_hz for thermal (from the device profile)."""
+    out = {}
+    for k, v in devices.items():
+        out[k] = dict(kind=v['kind'])
+        if v['kind'] == KIND:
+            prof = v['profile']
+            out[k]['preview_hz'] = preview_hz(prof['fps'], prof['preview']['rate_hz'])
+    return out

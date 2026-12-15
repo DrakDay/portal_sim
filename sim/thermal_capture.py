@@ -21,7 +21,7 @@ from isaacsim.core.simulation_manager import SimulationManager
 
 from portal_core.camera import instrument_camera_calibration
 from portal_core.image_stream import DeliveryGate, FrameSchedule
-from portal_core.thermal import ENCODING, KIND, live_frame, thermal_camera_parameters
+from portal_core.thermal import ENCODING, KIND, live_frame, preview_every, thermal_camera_parameters
 from synth.thermal import MODEL, MODEL_VERSION, ThermalSynthesizer
 
 LENS_API = 'OmniLensDistortionOpenCvPinholeAPI'
@@ -135,7 +135,7 @@ class ThermalCapture:
         self.identity = dict(generation=generation, epoch=epoch, pass_id=writer.pass_id)
         self.failure = None
         self.time_s = dict(callback=0.0, synth=0.0, wait=0.0)
-        preview_every = max(1, round(float(self.th['fps']) / float(self.th['preview']['rate_hz'])))
+        every = preview_every(self.th['fps'], self.th['preview']['rate_hz'])
         for stream, ch in self.channels.items():
             ch['schedule'] = FrameSchedule(*self.plan.window, float(self.th['fps']), step=self.plan.dt)
             ch['gate'] = DeliveryGate(ch['schedule'], ch['shape'], self.io['max_consecutive_bad_frames'],
@@ -147,7 +147,7 @@ class ThermalCapture:
             ch['pool'] = ThreadPoolExecutor(max_workers=1, thread_name_prefix=f'{stream}-synth')   # frame order
             ch['slots'] = threading.BoundedSemaphore(self.io['max_pending_frames'])
             ch['futures'] = []
-            ch['preview_every'] = preview_every
+            ch['preview_every'] = every
         self.stopped = False
         self.writer = writer
 
@@ -195,7 +195,9 @@ class ThermalCapture:
         self.writer_ref_or_live().write_thermal_frame(stream, f.raw, entry)
         self.writer_ref_or_live().write_thermal_mask(stream, entry['sim_t'], f.mask)
         if self.publisher is not None and entry['seq'] % ch['preview_every'] == 0:
-            live_entry, jpeg = live_frame(entry, f.observed_c, ch['calibration'], self.th['preview'], time.time())
+            pv = self.th['preview']
+            live_entry, jpeg = live_frame(entry, f.observed_c, ch['calibration'], pv, time.time(),
+                                          self.th['palettes'][pv['palette']])
             self.publisher.publish_frame(live_entry, jpeg)
             ch['counters']['previews'] += 1
 

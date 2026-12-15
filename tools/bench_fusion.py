@@ -14,6 +14,8 @@ OnlineLidarFusion instance (fusion code itself is not modified):
                  after every scan here, outside process(), on a copy so the fusion state is unchanged
   7 align        OnlineLidarFusion._update_window_displacement (LiDAR window; RGB nearest-frame is inside stage 8)
   8 colour       RgbColouriser.colour_scan
+  9 thermal      ThermalMapper.map_scan (M3; recorded thermal frames fed as deg C; --no-thermal to skip), plus the thermal
+                 layer build (thermal_cart_cloud) once at the end
   total          OnlineLidarFusion.process (stage 2 has no separate step online)
 Also reports per-scan-period totals (both LiDARs) against lidar_online.latency_budget_s, and add_frame() time.
 Numbers are machine-specific measurements (record the host); never copy them into config.
@@ -37,7 +39,8 @@ from fusion.accumulation import cloud_dimensions  # noqa: E402
 from fusion.background import Background  # noqa: E402
 from fusion.online import OnlineLidarFusion  # noqa: E402
 
-STAGES = ('1_preprocess', '3_background', '4_motion', '5_accumulate', '6_extent', '7_align', '8_colour', 'total')
+STAGES = ('1_preprocess', '3_background', '4_motion', '5_accumulate', '6_extent', '7_align', '8_colour', '9_thermal',
+          'total')
 
 
 def _timed(obj, name: str, sink: dict, key: str):
@@ -61,7 +64,7 @@ def stats_ms(values) -> dict:
 
 
 def bench(app_cfg, replay: str, background: str | None, *, rgb: bool, save: Path | None = None,
-          rate: float = 0.0) -> dict:
+          rate: float = 0.0, thermal: bool = True) -> dict:
     cfg, resources = app_cfg.as_dict(), app_cfg.resources
     lidar_cfg, fc = cfg['sensors']['lidar'], cfg['fusion']['lidar_online']
     cart, envelope = cfg['portal']['cart'], cfg['portal']['envelope']
@@ -82,9 +85,14 @@ def bench(app_cfg, replay: str, background: str | None, *, rgb: bool, save: Path
     _timed(fusion, '_update_window_displacement', cur, '7_align')
     if fusion._colour is not None:
         _timed(fusion._colour, 'colour_scan', cur, '8_colour')
+    thermal = thermal and bool(run.thermal_streams) and fusion._thermal is not None
+    if thermal:
+        _timed(fusion._thermal, 'map_scan', cur, '9_thermal')
     items = sorted([(e['t_end'], 1, s, e) for s in run.lidar_streams for e in run.scans(s)]
-                   + ([(e['sim_t'], 0, s, e) for s in run.rgb_streams for e in run.frames(s)] if rgb else []),
+                   + ([(e['sim_t'], 0, s, e) for s in run.rgb_streams for e in run.frames(s)] if rgb else [])
+                   + ([(e['sim_t'], 0, s, e) for s in run.thermal_streams for e in run.frames(s)] if thermal else []),
                    key=lambda i: i[:3])
+    thermal_frame_s = []
     per = {k: [] for k in STAGES}
     frame_s, periods = [], {}
     pct = tuple(fc['extent_percentiles'])
@@ -94,6 +102,12 @@ def bench(app_cfg, replay: str, background: str | None, *, rgb: bool, save: Path
             delay = wall0 + (t_item - t_first) / rate - time.perf_counter()
             if delay > 0:
                 time.sleep(delay)
+        if not is_scan and stream in run.thermal_streams:
+            t_c = run.load_thermal_c(stream, entry)
+            f0 = time.perf_counter()
+            fusion.add_frame(stream, dict(entry, camera=run.manifest['calibration'][stream]), temp_c=t_c)
+            thermal_frame_s.append(time.perf_counter() - f0)
+            continue
         if not is_scan:
             jpeg = run.frame_jpeg(stream, entry)
             f0 = time.perf_counter()
@@ -112,7 +126,7 @@ def bench(app_cfg, replay: str, background: str | None, *, rgb: bool, save: Path
         row = {'1_preprocess': cur.get('pre_total', 0.0) - cur.get('3_background', 0.0),
                '3_background': cur.get('3_background', 0.0), '4_motion': cur.get('4_motion', 0.0),
                '5_accumulate': cur.get('5_accumulate', 0.0), '6_extent': extent, '7_align': cur.get('7_align', 0.0),
-               '8_colour': cur.get('8_colour', 0.0), 'total': total}
+               '8_colour': cur.get('8_colour', 0.0), '9_thermal': cur.get('9_thermal', 0.0), 'total': total}
         for k in STAGES:
             per[k].append(row[k])
         periods[round(r['t_start'], 3)] = periods.get(round(r['t_start'], 3), 0.0) + total
@@ -121,6 +135,12 @@ def bench(app_cfg, replay: str, background: str | None, *, rgb: bool, save: Path
     flush_s = time.perf_counter() - f0
     rows, colour = fusion.coloured_cart_cloud()
     colour_summary = colour['summary'] if colour is not None else None
+    thermal_layer_s, thermal_summary = None, None
+    if thermal:
+        t0 = time.perf_counter()
+        _, th = fusion.thermal_cart_cloud()
+        thermal_layer_s = time.perf_counter() - t0
+        thermal_summary = None if th is None else dict(th['summary'], hotspots=len(th['layer']['hotspots']))
     if save is not None:
         save.mkdir(parents=True, exist_ok=True)
         np.save(save / 'cart_cloud.npy', fusion.cart_cloud())
@@ -135,6 +155,8 @@ def bench(app_cfg, replay: str, background: str | None, *, rgb: bool, save: Path
                 scans=len(per['total']), frames=len(frame_s), accumulated=len(fusion.acc_keys),
                 v_est_final=fusion.v_est, rgb_cameras=fusion.rgb_cameras,
                 stages_ms={k: stats_ms(v) for k, v in per.items()}, add_frame_ms=stats_ms(frame_s), colour=colour_summary,
+                thermal=thermal_summary, thermal_add_frame_ms=stats_ms(thermal_frame_s),
+                thermal_layer_ms=None if thermal_layer_s is None else round(thermal_layer_s * 1e3, 3),
                 colour_flush=dict(scans=flushed, ms=round(flush_s * 1e3, 3)),
                 per_period_ms=stats_ms(pp), budget_ms=budget * 1e3, periods_over_budget=int((pp > budget).sum()),
                 host=dict(machine=platform.machine(), processor=platform.processor(), python=platform.python_version(),
@@ -147,6 +169,7 @@ def main():
     ap.add_argument('--replay', required=True)
     ap.add_argument('--background')
     ap.add_argument('--no-rgb', action='store_true')
+    ap.add_argument('--no-thermal', action='store_true', help='do not feed recorded thermal frames (stage 9 off)')
     ap.add_argument('--rate', type=float, default=0.0, help='1.0 = simulation pace (live-like), 0 = as fast as possible')
     ap.add_argument('--output-root', help='override runtime.output_root (background cache)')
     ap.add_argument('--set', action='append', default=[], metavar='KEY=VALUE',
@@ -168,7 +191,8 @@ def main():
         except json.JSONDecodeError:
             node[leaf] = value                                   # bare string, e.g. compute.backend=gpu
     app_cfg = load_config(overrides=overrides or None)
-    res = bench(app_cfg, a.replay, a.background, rgb=not a.no_rgb, save=Path(a.save) if a.save else None, rate=a.rate)
+    res = bench(app_cfg, a.replay, a.background, rgb=not a.no_rgb, save=Path(a.save) if a.save else None, rate=a.rate,
+                thermal=not a.no_thermal)
     text = json.dumps(res, indent=1)
     if a.json:
         Path(a.json).write_text(text, encoding='utf-8')

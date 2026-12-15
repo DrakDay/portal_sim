@@ -334,23 +334,27 @@ const Projection = (() => {
     return `rgb(${v},${Math.min(255, v + 8)},${Math.min(255, v + 18)})`;
   }
 
-  // Standard FLIR ironbow palette (cold dark indigo -> purple -> magenta -> orange -> yellow -> white-hot).
-  // Display-only colour map for temperatures in deg C; never derive temperatures from palette colours.
-  const IRON_STOPS = [
-    [0.00, 0,   0,   10],
-    [0.15, 32,  8,   76],
-    [0.32, 106, 13,  131],
-    [0.50, 184, 36,  107],
-    [0.68, 232, 93,  34],
-    [0.85, 252, 180, 34],
-    [1.00, 255, 253, 232],
-  ];
+  // Display colour scales come from config (sensors.thermal.palettes via /api/config display.thermal.palette_stops):
+  // one source of truth shared with the preview JPEG in Python (portal_core.thermal.colourise). No palette set -> null.
+  // Display only; never derive temperatures from palette colours.
+  const PALETTES = {};
 
-  function ironPaletteRgb(tNorm) {
-    if (!Number.isFinite(tNorm)) return null;
+  function setPalette(name, stops) {
+    if (typeof name !== 'string' || !Array.isArray(stops) || stops.length < 2) throw new Error('palette: name and >= 2 stops');
+    for (let i = 0; i < stops.length; i++) {
+      const s = stops[i];
+      if (!Array.isArray(s) || s.length !== 4 || !s.every(Number.isFinite)) throw new Error('palette stop: [t, r, g, b]');
+      if (i > 0 && !(s[0] > stops[i - 1][0])) throw new Error('palette stops: t strictly increasing');
+    }
+    PALETTES[name] = stops.map(s => s.map(Number));
+  }
+
+  function paletteRgb(tNorm, palette = 'iron') {
+    const stops = PALETTES[palette];
+    if (!stops || !Number.isFinite(tNorm)) return null;
     const t = Math.max(0, Math.min(1, tNorm));
-    for (let i = 1; i < IRON_STOPS.length; i++) {
-      const a = IRON_STOPS[i - 1], b = IRON_STOPS[i];
+    for (let i = 1; i < stops.length; i++) {
+      const a = stops[i - 1], b = stops[i];
       if (t <= b[0]) {
         const u = (t - a[0]) / Math.max(1e-9, b[0] - a[0]);
         return [
@@ -360,14 +364,15 @@ const Projection = (() => {
         ];
       }
     }
-    const last = IRON_STOPS[IRON_STOPS.length - 1];
+    const last = stops[stops.length - 1];
     return [last[1], last[2], last[3]];
   }
 
+  function ironPaletteRgb(tNorm) { return paletteRgb(tNorm, 'iron'); }
+
   function temperatureToRgb(tempC, minC, maxC, palette = 'iron') {
     if (!Number.isFinite(tempC) || !Number.isFinite(minC) || !Number.isFinite(maxC) || maxC <= minC) return null;
-    if (palette !== 'iron') return null;
-    return ironPaletteRgb((tempC - minC) / (maxC - minC));
+    return paletteRgb((tempC - minC) / (maxC - minC), palette);
   }
 
   function colorByTemperature(tempC, minC, maxC, palette = 'iron') {
@@ -375,8 +380,10 @@ const Projection = (() => {
     return rgb ? `rgb(${rgb[0]},${rgb[1]},${rgb[2]})` : null;
   }
 
-  function ironPaletteGradientCss() {
-    const stops = IRON_STOPS.map(([t, r, g, b]) => `rgb(${r},${g},${b}) ${Math.round(t * 100)}%`);
+  function ironPaletteGradientCss(palette = 'iron') {
+    const table = PALETTES[palette];
+    if (!table) return null;
+    const stops = table.map(([t, r, g, b]) => `rgb(${r},${g},${b}) ${Math.round(t * 100)}%`);
     return `linear-gradient(90deg, ${stops.join(', ')})`;
   }
 
@@ -386,7 +393,7 @@ const Projection = (() => {
     fitAspectRect, projectToCanvas, orbitFromPose, makeOrbitCamera,
     rpyToRotationMatrix, sensorFrustumCorners, lidarBlindZoneGeometry, hexToRgb,
     colorByRange, colorByIntensity,
-    IRON_STOPS, ironPaletteRgb, temperatureToRgb, colorByTemperature, ironPaletteGradientCss,
+    setPalette, paletteRgb, ironPaletteRgb, temperatureToRgb, colorByTemperature, ironPaletteGradientCss,
   };
 })();
 

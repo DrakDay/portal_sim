@@ -399,8 +399,8 @@ function applyPaletteTokens() {
   setBg('swatch-thermal-live', c.thermal);
   setBg('sim-thermal-swatch', c.thermal);
   setBg('swatch-acoustic', c.acoustic);
-  const ironCss = Projection.ironPaletteGradientCss();
-  document.querySelectorAll('.ramp-bar.thermal-iron').forEach(el => { el.style.background = ironCss; });
+  const ironCss = Projection.ironPaletteGradientCss(disp.thermal ? disp.thermal.palette : 'iron');
+  if (ironCss) document.querySelectorAll('.ramp-bar.thermal-iron').forEach(el => { el.style.background = ironCss; });
   const pair = $('swatch-lidar-pair');
   if (pair) {
     pair.innerHTML = lidarStreamIds().map(id =>
@@ -3017,6 +3017,7 @@ async function init() {
     FusionLogic.applyDisplayOverlayDefaults(S.layers, disp.overlays);
   }
   if (disp && disp.thermal) {
+    Projection.setPalette(disp.thermal.palette, disp.thermal.palette_stops);   // config is the single palette source
     FusionLogic.applyDisplayThermalDefaults(S.layers, disp.thermal);
   }
   if (disp && disp.scan_point_budget && S.scanPointBudget === null) {

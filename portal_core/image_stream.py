@@ -22,6 +22,12 @@ class FrameSchedule:
         if step is not None and not (math.isfinite(step) and step > 0):
             raise ValueError('image schedule step must be a positive finite timeline period')
         self.start, self.end, self.fps = start, end, fps
+        # Slot / window tolerance. Frame times lie on the timeline grid (or the cadence grid without step) but arrive
+        # quantized to integer nanoseconds and, with render-state time (2026-12-14), shifted by a float latency such as
+        # 2/60 s: a frame exactly on a slot boundary can land a few ns early. A fixed 1 ns tolerance put such a 30 Hz
+        # thermal frame into the previous, already used slot (same_slot; 200/201 kept, review M3 round 1). The
+        # tolerance is 1e-3 of the grid period: far above timestamp quantization and float error, far below any period.
+        self.tolerance_s = (step if step is not None else 1.0 / fps) * 1e-3
         self.expected_nominal = math.ceil((end - start) * fps - 1e-8)
         self.last_slot = -1
         self.received = 0
@@ -31,7 +37,7 @@ class FrameSchedule:
             slots, k = set(), 0
             while True:
                 t = start + k * step
-                if t >= end - 1e-9:
+                if t >= end - self.tolerance_s:
                     break
                 slots.add(self._slot(t))
                 k += 1
@@ -40,12 +46,11 @@ class FrameSchedule:
     def _slot(self, sim_t: float) -> int:
         # ReferenceTime is quantized to integer nanoseconds. Apply its precision in seconds,
         # before converting to slots; a fixed slot epsilon loses valid 30 Hz frames at ...666 ns.
-        tolerance_s = 1e-9 + 4 * max(math.ulp(sim_t), math.ulp(self.start))
-        return math.floor((sim_t - self.start + tolerance_s) * self.fps)
+        return math.floor((sim_t - self.start + self.tolerance_s) * self.fps)
 
     def peek(self, sim_t: float) -> int | None:
         """Sequence number (slot + 1) if sim_t opens a new cadence slot, else None. Does not change the schedule."""
-        if not math.isfinite(sim_t) or sim_t < self.start - 1e-9 or sim_t >= self.end - 1e-9:
+        if not math.isfinite(sim_t) or sim_t < self.start - self.tolerance_s or sim_t >= self.end - self.tolerance_s:
             return None
         slot = self._slot(sim_t)
         return None if slot <= self.last_slot else slot + 1
@@ -271,7 +276,7 @@ class DeliveryGate:
         self.last_ref = ref
         sim_t = float(to_sim_t(ref))
         s = self.schedule
-        if not s.start - 1e-9 <= sim_t < s.end - 1e-9:
+        if not s.start - s.tolerance_s <= sim_t < s.end - s.tolerance_s:
             return self._skip('outside_window')
         seq = s.peek(sim_t)
         if seq is None:

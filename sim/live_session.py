@@ -39,6 +39,7 @@ from sim import presentation as pres
 from sim import runtime as sim_runtime
 from sim.scene import rig as scene_rig
 from sim.capture_plan import FLUSH_UPDATES, epoch_origin_ns, epoch_updates, rebase_scan
+from portal_core.thermal import preview_streams
 from sim.capture_session import CaptureSession, _hide, matrix_col
 from sim.lidar_returns import ReturnProcessor
 
@@ -201,7 +202,7 @@ class LiveSession:
 
     def _publish_meta(self) -> None:
         p = self.pass_
-        streams = {k: dict(kind=v['kind']) for k, v in self.devices.items()}
+        streams = preview_streams(self.devices)          # thermal: preview_hz actually delivered (review M3 r1)
         streams['presentation'] = dict(kind='presentation', instrument=False, resolution=list(self.pc['resolution']),
                                        frames_per_sim_s=self.plan.updates_hz / self.frame_every,
                                        jpeg_quality=self.pc['jpeg_quality'], presets=list(self.pc['presets']),
@@ -240,7 +241,8 @@ class LiveSession:
     def _presentation_t(self, playing: bool) -> float | None:
         t = self._sim_t()
         rl = self.cap.render_latency
-        if t is None or not playing or not rl or not rl.get('enabled') or self.cap.probe is not None:
+        if (t is None or not playing or not rl or not rl.get('enabled') or self.cap.probe is not None
+                or rl.get('get_data_s') is None):              # get_data latency not measurable this pass: raw time
             return t
         return t - rl['get_data_s']
 

@@ -121,6 +121,11 @@ thermal:                    # FLIR A70 Image Streaming, 95° lens
     range_c: [15.0, 80.0]   # [PLACEHOLDER, to be confirmed by user] fixed colour range, deg C
     jpeg_quality: 80
     grid: [160, 120]        # [CHOICE] radiometric float16 grid sent with each preview frame (cursor deg C readout)
+  # Display colour scales (single source: preview JPEG in sim/ and gateway replay, viewer colour bar and point colours
+  # via /api/config). Stops [t, R, G, B], t from 0 to 1 strictly increasing. Display only, never inverted to deg C.
+  palettes:
+    iron: [[0.00, 0, 0, 10], [0.15, 32, 8, 76], [0.32, 106, 13, 131], [0.50, 184, 36, 107], [0.68, 232, 93, 34],
+           [0.85, 252, 180, 34], [1.00, 255, 253, 232]]   # [CHOICE M3 T5] FLIR-style ironbow
   synthesis:
     psf_sigma_px: 0.5       # [CHOICE] Gaussian blur; spec IFOV 2.9 mrad vs 2.59 mrad per pixel (95 deg / 640 px)
     bolometer_tau_s: 0.0    # [USER 2026-12-14, D5] detector lag not modelled for now
