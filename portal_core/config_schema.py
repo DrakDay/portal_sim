@@ -1046,7 +1046,6 @@ class ViewerDisplayColors:
     thermal: HexColor
     acoustic: HexColor
     removed_bg: HexColor
-    uncoloured: HexColor
     alerts: HexColor
     presentation: HexColor
     coverage: HexColor
@@ -1095,6 +1094,15 @@ class ViewerDisplayOverlays:
 
 
 @dataclass(frozen=True)
+class ViewerUncolouredStyle:
+    """Display-only style for fused voxels with no camera colour observation (dark & semi-transparent)."""
+
+    color: HexColor
+    opacity: Fraction
+    point_size_px: Annotated[float, Bounds(0.5, 8.0)]
+
+
+@dataclass(frozen=True)
 class ViewerDisplay:
     """Tunable display thresholds and layer defaults for the unified Fusion View."""
 
@@ -1107,6 +1115,7 @@ class ViewerDisplay:
     coverage: ViewerCoverage
     rgb_frustum: ViewerRgbFrustum
     overlays: ViewerDisplayOverlays
+    uncoloured: ViewerUncolouredStyle
     colors: ViewerDisplayColors
 
 

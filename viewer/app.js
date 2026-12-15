@@ -590,12 +590,14 @@ function renderLayerPanel() {
   const ci = FusionLogic.fusedCloudColourInfo(S.cloud);
   const legEl = $('accum-colour-legend');
   if (legEl) {
-    const neutral = disp ? disp.colors.uncoloured : '';
-    const sw = `<span class="swatch circle" style="background:${neutral};"></span>`;
+    const unc = disp ? disp.uncoloured : null;
+    const sw = unc
+      ? `<span class="swatch circle" style="background:${unc.color};opacity:${Math.max(0.45, unc.opacity).toFixed(2)};border:1px solid rgba(148,163,184,0.55);"></span>`
+      : '<span class="swatch circle"></span>';
     let txt;
     if (acm !== 'rgb') txt = acm === 'device' ? '按首个观测 LiDAR 着色' : '按融合报告的观测距离着色（range_color_m 色带）';
-    else if (ci.state === 'ok') txt = `RGB 着色 ${(100 * ci.coverage).toFixed(1)}% · ${ci.coloured.toLocaleString()} / ${ci.voxels.toLocaleString()} 体素<br>${sw}未着色 ${ci.uncoloured.toLocaleString()}（无相机可见，不插值）· 规则 ${ci.selection}`;
-    else if (ci.state === 'no_rgb') txt = `${sw}本采集无 RGB 相机数据 · 全部未着色`;
+    else if (ci.state === 'ok') txt = `RGB 着色 ${(100 * ci.coverage).toFixed(1)}% · ${ci.coloured.toLocaleString()} / ${ci.voxels.toLocaleString()} 体素<br>${sw}未着色 uncoloured ${ci.uncoloured.toLocaleString()}（无相机可见 · 暗色半透明）· 规则 ${ci.selection}`;
+    else if (ci.state === 'no_rgb') txt = `${sw}本采集无 RGB 相机数据 · 全部未着色（无相机可见）`;
     else if (ci.state === 'no_colour') txt = `${sw}融合未输出颜色（RGB 着色关闭）· 全部未着色`;
     else txt = '等待融合点云';
     legEl.innerHTML = txt;
@@ -938,17 +940,22 @@ function renderStage() {
       const dec = getDecodedCloud(S.cloud);
       if (dec) {
         ctx.save();
-        ctx.globalAlpha = L.lidar_accum.opacity;
         const fills = fusedPointFills(dec, S.cloud, L.lidar_accum.colorMode, disp);
         const pts = dec.xyz;
-        // Uncoloured voxels first, coloured on top, so measured colour is never hidden by the neutral style.
+        // Uncoloured voxels first (dark, semi-transparent, smaller from viewer.display.uncoloured), coloured on top,
+        // so measured colour is never hidden and uncoloured geometry stays clearly distinct from the white cart frame.
         for (const pass of [0, 1]) {
+          const isColPass = pass === 1;
+          const st = FusionLogic.resolveFusedPointStyle(disp, L.lidar_accum.opacity, isColPass);
+          if (st.alpha <= 0) continue;
+          ctx.globalAlpha = st.alpha;
+          const sz = st.sizePx, half = sz * 0.5;
           for (let i = 0, n = pts.length / 3; i < n; i++) {
             if ((fills.isColoured(i) ? 1 : 0) !== pass) continue;
             const q = project(pts[3 * i] + dx, pts[3 * i + 1], pts[3 * i + 2]);
             if (!q) continue;
-            ctx.fillStyle = fills.fill(i);
-            ctx.fillRect(q[0] - 1.3, q[1] - 1.3, 2.6, 2.6);
+            ctx.fillStyle = isColPass ? fills.fill(i) : st.color;
+            ctx.fillRect(q[0] - half, q[1] - half, sz, sz);
           }
         }
         ctx.restore();
@@ -1509,7 +1516,7 @@ function drawFusionBBox(ctx, project, bbox, opacity, color, fillAlpha) {
 // ---------------------------------------------------------------- PiP 3D Cart-Frame Point Cloud
 // Fill style per fused voxel for the selected colour mode. Colours, the observed flag and ranges come from fusion/.
 function fusedPointFills(dec, cloud, mode, disp) {
-  const neutral = disp.colors.uncoloured;
+  const neutral = disp.uncoloured.color;
   if (mode === 'device') {
     const hex = (cloud.sources || []).map(s => hexForLidar(s));
     return { isColoured: () => true, fill: i => hex[dec.src[i]] || neutral };
@@ -1535,7 +1542,13 @@ function renderPiP() {
     const dec = getDecodedCloud(c);
     const cols = new Uint8Array(dec.src.length * 3);
     const useRgb = S.layers.lidar_accum.colorMode === 'rgb' && dec.rgb && dec.coloured;
-    const neutralRgb = Projection.hexToRgb(disp.colors.uncoloured);
+    const uncRgb = Projection.hexToRgb(disp.uncoloured.color);
+    const uncOp = disp.uncoloured.opacity;
+    const neutralRgb = [
+      Math.round(7 + uncOp * (uncRgb[0] - 7)),
+      Math.round(9 + uncOp * (uncRgb[1] - 9)),
+      Math.round(13 + uncOp * (uncRgb[2] - 13)),
+    ];
     for (let i = 0; i < dec.src.length; i++) {
       if (useRgb) cols.set(dec.coloured[i] === 1 ? dec.rgb.subarray(3 * i, 3 * i + 3) : neutralRgb, 3 * i);
       else cols.set(rgbForLidar(c.sources[dec.src[i]] || ''), 3 * i);

@@ -102,6 +102,10 @@ Copy this block for the next development session. Use actual evidence and leave 
 
 ## Session log
 
+- 2026-12-14 — **融合点云未着色体素深色半透明样式（仅显示，用户请求）**。分支 `feat/uncoloured-style`（自 `1c909db`），仅本地提交、未推送、未合并；未改动 `fusion/`、`sim/`。
+  - **新增 / 修改**：`config/viewer.yaml` `display.uncoloured`（替换原 `display.colors.uncoloured` 浅灰 `#9ca3af`，改为 `color: '#475569'`、`opacity: 0.32`、`point_size_px: 1.8`）+ `portal_core/config_schema.py::ViewerUncolouredStyle` + `gateway/__main__.py::build_client_config()` 强类型校验与透传；`viewer/fusion_logic.js`（校验 `display.uncoloured`、新增纯函数 `resolveFusedPointStyle()`）；`viewer/app.js` 在融合视图、画中画与图例中使用该深色半透明样式并明确标注“未着色 uncoloured（无相机可见 · 暗色半透明）”，使未着色几何与白色/银色车架清晰区分。
+  - **验证**：`tests/test_fusion_view.py` 增补配置默认值/强类型校验与 `resolveFusedPointStyle` 单测；全套 `& "$env:ISAAC_SIM_DIR\python.bat" -m unittest discover -s tests` → **215/215 OK**（33.7 s）；重启本会话网关（PID `36416`，`sim/live.py` PID `22260` 保持运行），在 `http://127.0.0.1:8780/` 暂停于入框时刻 `sim_t=1.733 s`（`pass_0004` Ep 6，`1,538 / 2,948` 着色）并实拍 `uncoloured_dark_t17.png`（已注册会话 artifact）。
+
 - 2026-12-14 — **Web Viewer 3D 投影线框与传感器标注可配置拆分（仅显示，用户请求）**。分支 `feat/rgb-colour-fusion-fix` 独立提交，未推送、未合并；未改动 `fusion/`、`sim/`。
   - **新增 / 修改**：`config/viewer.yaml` `display.overlays` + `portal_core/config_schema.py::ViewerDisplayOverlays` + `gateway/__main__.py::build_client_config()` 强类型配置与透传（默认 `lidar_fov: false`、`rgb_frustum_outlines: false`、`coverage: false`、`sensor_markers: true`）；`viewer/fusion_logic.js`（校验 `display.overlays`、拆分为独立图层状态、提供 `applyDisplayOverlayDefaults`/`setLayerDeviceEnabled`/`isLayerDeviceVisible`/`shouldDrawRgbFrustumOutline`）；`viewer/index.html` + `viewer/app.js` 将原合并的 `sensor_fov` 拆分为 **传感器标记与标签**、**LiDAR 视场视锥**、**RGB 相机视锥线框**（独立于 RGB 纹理层；Fusion 视图下若对应纹理层开启则由纹理层绘制其轮廓）及 **覆盖与盲区标注** 四个独立开关、透明度滑块与组内按设备开关，Sim view 与 Fusion view 共享同一套开关。
   - **验证**：`tests/test_fusion_view.py` 增补配置默认值/强类型校验、`validateDisplayConfig`、组内按设备开关及 Sim/Fusion 行为单测；全套 `& "$env:ISAAC_SIM_DIR\python.bat" -m unittest discover -s tests` → **214/214 OK**（31.5 s，含分层边界测试）；仅重启本会话网关进程（新 PID `6652`，`sim/live.py` PID `22260` 保持运行），在 `http://127.0.0.1:8780/` 实拍 `wireframes_off.png` 与 `wireframes_on.png`（0 控制台报错，已注册会话 artifacts）。

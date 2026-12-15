@@ -148,6 +148,7 @@ def build_client_config(app_cfg, *, source_kind: str, bg_pass: str | None, repla
     cov_cfg = disp.coverage
     rgb_f = disp.rgb_frustum
     ov_cfg = disp.overlays
+    unc_cfg = disp.uncoloured
     br = viewer.browser
     display_cfg = dict(
         alignment_warn_s=float(disp.alignment_warn_s),
@@ -186,6 +187,11 @@ def build_client_config(app_cfg, *, source_kind: str, bg_pass: str | None, repla
             coverage=bool(ov_cfg.coverage),
             sensor_markers=bool(ov_cfg.sensor_markers),
         ),
+        uncoloured=dict(
+            color=unc_cfg.color,
+            opacity=float(unc_cfg.opacity),
+            point_size_px=float(unc_cfg.point_size_px),
+        ),
         colors=dict(
             lidar_palette=list(col.lidar_palette),
             fusion_accum=col.fusion_accum,
@@ -194,7 +200,6 @@ def build_client_config(app_cfg, *, source_kind: str, bg_pass: str | None, repla
             thermal=col.thermal,
             acoustic=col.acoustic,
             removed_bg=col.removed_bg,
-            uncoloured=col.uncoloured,
             alerts=col.alerts,
             presentation=col.presentation,
             coverage=col.coverage,

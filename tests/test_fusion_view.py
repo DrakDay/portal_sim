@@ -190,6 +190,15 @@ class FusionOverlayDataTests(unittest.TestCase):
         self.assertEqual(cc['display']['rgb_frustum']['grid_subdivisions'], CFG.viewer.display.rgb_frustum.grid_subdivisions)
         self.assertEqual(cc['display']['overlays'], dict(
             lidar_fov=False, rgb_frustum_outlines=False, coverage=False, sensor_markers=True))
+        unc = cc['display']['uncoloured']
+        self.assertEqual(unc['color'], CFG.viewer.display.uncoloured.color)
+        self.assertEqual(unc['opacity'], CFG.viewer.display.uncoloured.opacity)
+        self.assertEqual(unc['point_size_px'], CFG.viewer.display.uncoloured.point_size_px)
+        # Default uncoloured style must be a dark neutral with low opacity (clearly distinct from the white cart frame).
+        rgb_u = [int(unc['color'][i:i + 2], 16) for i in (1, 3, 5)]
+        self.assertLess(max(rgb_u), 130)
+        self.assertLessEqual(unc['opacity'], 0.5)
+        self.assertLess(unc['point_size_px'], 2.6)
         rgb_insts = [i for i in cc['instruments'] if i['type'] == 'rgb']
         self.assertGreater(len(rgb_insts), 0)
         for ri in rgb_insts:
@@ -217,6 +226,14 @@ class FusionOverlayDataTests(unittest.TestCase):
             load_config(environ={}, overrides={'viewer': {'display': {'overlays': {'lidar_fov': 'yes'}}}})
         with self.assertRaisesRegex(ConfigError, 'unknown key'):
             load_config(environ={}, overrides={'viewer': {'display': {'overlays': {'unknown_toggle': True}}}})
+        with self.assertRaisesRegex(ConfigError, 'hex colour'):
+            load_config(environ={}, overrides={'viewer': {'display': {'uncoloured': {'color': 'slate'}}}})
+        with self.assertRaisesRegex(ConfigError, 'opacity'):
+            load_config(environ={}, overrides={'viewer': {'display': {'uncoloured': {'opacity': 1.5}}}})
+        with self.assertRaisesRegex(ConfigError, 'point_size_px'):
+            load_config(environ={}, overrides={'viewer': {'display': {'uncoloured': {'point_size_px': 0.0}}}})
+        with self.assertRaisesRegex(ConfigError, 'unknown key'):
+            load_config(environ={}, overrides={'viewer': {'display': {'uncoloured': {'glow': True}}}})
         ov_cfg = load_config(environ={}, overrides={'viewer': {'display': {'overlays': {
             'lidar_fov': True, 'rgb_frustum_outlines': True, 'coverage': True, 'sensor_markers': False,
         }}}})
@@ -958,9 +975,11 @@ delete partial.display.intensity_color_range;
 delete partial.display.sensor_fov;
 delete partial.display.rgb_frustum;
 delete partial.display.overlays;
+delete partial.display.uncoloured;
 const partialRes = L.validateDisplayConfig(partial);
 const badOv = JSON.parse(JSON.stringify(validCfg));
 badOv.display.overlays.lidar_fov = 'off';
+badOv.display.uncoloured.opacity = 1.5;
 const badOvRes = L.validateDisplayConfig(badOv);
 console.log(JSON.stringify({ okRes: okRes.ok, noDisp, partialRes, badOvRes }));
 """
@@ -974,8 +993,10 @@ console.log(JSON.stringify({ okRes: okRes.ok, noDisp, partialRes, badOvRes }));
         self.assertIn('display.sensor_fov', r['partialRes']['missing'])
         self.assertIn('display.rgb_frustum', r['partialRes']['missing'])
         self.assertIn('display.overlays', r['partialRes']['missing'])
+        self.assertIn('display.uncoloured', r['partialRes']['missing'])
         self.assertFalse(r['badOvRes']['ok'])
         self.assertIn('display.overlays.lidar_fov', r['badOvRes']['missing'])
+        self.assertIn('display.uncoloured.opacity', r['badOvRes']['missing'])
 
     def test_layer_state_and_planned_group_collapse(self):
         script = r"""
@@ -1080,6 +1101,30 @@ console.log(JSON.stringify({ defaults, flipped, perDevice, rgbOffBoth, rgbMixed,
         # When rgb_top texture layer is ON in Fusion view, standalone outline yields to texture layer; in Sim view it still follows rgb_frustum_outlines.
         self.assertEqual(r['rgbMixed'], dict(simTopOutlineWithTexOn=True, fusionTopOutlineWithTexOn=False, fusionLeftHidden=False, simLeftHidden=False))
         self.assertEqual(r['rgbLeftReenabled'], dict(fusionLeft=True, simLeft=True))
+
+    def test_uncoloured_point_style_uses_config_and_stays_distinct(self):
+        from gateway.__main__ import build_client_config
+        cc = build_client_config(CFG, source_kind='live', bg_pass=None, replay_pass=None)
+        script = r"""
+const L = require(process.argv[1]);
+const disp = JSON.parse(process.argv[2]);
+const colSt = L.resolveFusedPointStyle(disp, 0.90, true);
+const uncSt = L.resolveFusedPointStyle(disp, 0.90, false);
+const customDisp = Object.assign({}, disp, { uncoloured: { color: '#1e293b', opacity: 0.2, point_size_px: 1.5 } });
+const customUnc = L.resolveFusedPointStyle(customDisp, 0.80, false);
+console.log(JSON.stringify({ colSt, uncSt, customUnc }));
+"""
+        r = run_node(script, str(ROOT / 'viewer' / 'fusion_logic.js'), json.dumps(cc['display']))
+        self.assertAlmostEqual(r['colSt']['alpha'], 0.90, places=6)
+        self.assertIsNone(r['colSt']['color'])
+        self.assertEqual(r['uncSt']['color'], cc['display']['uncoloured']['color'])
+        self.assertAlmostEqual(r['uncSt']['alpha'], 0.90 * cc['display']['uncoloured']['opacity'], places=6)
+        self.assertEqual(r['uncSt']['sizePx'], cc['display']['uncoloured']['point_size_px'])
+        self.assertLess(r['uncSt']['alpha'], r['colSt']['alpha'])
+        self.assertLess(r['uncSt']['sizePx'], r['colSt']['sizePx'])
+        self.assertEqual(r['customUnc']['color'], '#1e293b')
+        self.assertAlmostEqual(r['customUnc']['alpha'], 0.16, places=6)
+        self.assertEqual(r['customUnc']['sizePx'], 1.5)
 
 
 if __name__ == '__main__':
