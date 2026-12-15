@@ -102,6 +102,18 @@ Copy this block for the next development session. Use actual evidence and leave 
 
 ## Session log
 
+- 2026-12-14 — **M3 评审第 1 轮修复 + T6 热像精度评估 + T7 成本**。分支 `feat/m3-eval`（自本地 `main` `d5a3da6`），仅本地提交，未推送、未合并。
+  - **评审修复（DeepSeek 第 1 轮，3 major + 4 minor，`109105a`，每项有确定性回归测试 `tests/test_m3_review_fixes.py` 等）**：
+    - (M1) 热像时间对齐容差按实际投递速率缩放（meta `streams.<s>.preview_hz`，live / capture --live / 网关回放发布）；pass_0010 预览节拍下无热像帧的扫描 64/129、覆盖 32.4 % → 0/129、42.3 %（离线 42.5 %）。
+    - (M2) `FrameSchedule` 槽 / 窗口容差 = 网格周期 × 1e-3；此前 1 ns 容差使每遍丢 1 帧 30 Hz 热像（same_slot，200/201，T2 曾误记为 multi-tick 抖动）；批量 22 遍全部 201/201，RGB 仍 154。
+    - (M3) 网关热像健康按预览速率与 seq 步长计数（收到 10 → 缺失 0）。
+    - 次要：PNG 写失败时回滚帧索引；`Run.load_rgb` / `frame_jpeg` 拒绝热像流；调色板单一配置来源 `sensors.thermal.palettes`，经 `/api/config` 下发查看器，JS 与 Python 逐值对比测试；墙钟预算测试改为 `PORTAL_SIM_PERF_TESTS=1` 才运行（默认套件保留确定性规模检查），`close()` 活性上限放宽；`tools/bench_fusion.py` 新增阶段 `9_thermal`。
+    - 另：get_data（展示）延迟测量不一致时只记录（`get_data_error`），不再使录制失败（批量中曾出现 2/3 次更新）。
+  - **T6**：`synth/thermal_batch.py` + `tools/thermal_batch.py`（D9 批量，种子记录，可续跑，输出在 `wip/m3eval/batch2`，不写共享 runs）、`evaluation/thermal_accuracy.py`（真值只在 evaluation/）。22 遍（热轴承 10、热车轮 10、无故障 2）：热轴承 **10/10** 检出、定位中位 3.6 / 最大 9.3 mm、0 虚警、故障体素融合 − 真值 −0.03 °C；热车轮 **9/10**（漏检 pass_0018：+16.1 °C × 发射率 0.85 ≈ 14 °C < 阈值 15 °C）、定位中位 31.8 / 最大 99.3 mm、**33 个虚警**（集中在车轮遍：3–10 体素的同温泄漏碎片，`min_voxels` 3 允许；轴承球位于轮毂内导致部件关联歧义）；无故障遍 0 虚警。表与图：产物 `m3_t6_t7_report.md`。阈值与部件关联为用户待定项（未改融合）。
+  - **T7**：仿真成本（RTX 5080，按次实测）：数据集 LiDAR+3 RGB → +2 热像 RTF 0.114 → 0.103（每更新 145.5 → 160.9 ms），LiDAR → +热像 0.642 → 0.428，live 0.198 → 0.178；板卡显存（峰值 − 空闲）6.4 → 6.7 GB（数据集）、4.1 → 4.7 GB（live）；合成每帧 38–44 ms（每相机一工作线程，不占循环）。融合（numpy CPU，pass_0010）：`9_thermal` p50 3.5 / p95 4.3 ms，每周期 p50 34.6 / p95 40.3 / 最大 49.1 ms（预算 100 ms，0 超；无热像 24.2 / 34.4 / 44.2）。
+  - **文档漂移修复**：删除对已移除 `tools/check_lidar_background.py` 的现行引用；`sim/capture.py`、`sim/scene.py`、`tools/audit_scene.py` 用法改为 `$env:ISAAC_SIM_DIR`；ENGINEERING_STANDARDS 测试数与确定性单测规则更新。
+  - **测试**：全套 362 OK（7 跳过：6 个既有 + 1 个按需性能测试）。
+  - **下一步**：用户决定热点阈值 / `min_voxels` / 部件关联后复跑 `evaluation/thermal_accuracy.py`（批量可复用）；协调者核验并合并。
 - 2026-12-14 — **M3 集成：合并新 main（渲染状态时间）+ T4 + T5，热像同机制打标，T3 接线，验证遍**。分支 `feat/m3-thermal`，仅本地提交，未推送、未合并到 main。
   - **合并**：`main` 08a5299（冲突：配置/schema/采集会话均为双方新增，全部保留；`PassMotion` 字段顺序修正）、T4 `feat/m3-thermal-fusion-agy` 8261ee5（冲突：文档与配置消费清单，保留双方；SENSOR_FUSION 第 8 行取 T4 新版）、T5 `feat/m3-thermal-viewer` c841d53（无冲突）。RGB 着色在 pass_0009 回放上逐位一致（rows/rgb/count/coloured/range_m 与 cart_cloud）。
   - **热像渲染状态时间（实测，不假设）**：探针为每个多 tick 渲染频率增加一台同频探针相机；开/关两次位姿变化落在不同更新相位（`hold_updates` 9，奇数；配置校验 k=2），区间相交唯一。实测 30 Hz 多 tick 路径 **2 次更新（33.3 ms）**；`ThermalCapture` 按渲染状态时间门控与打标（`delivered_sim_t`、`render_latency_s`）。阶跃趟 `check_render_latency`：热像左右 `[−33, 0] ms`（含 0，OK），RGB `[−16, 0]`、LiDAR 含 0。

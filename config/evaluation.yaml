@@ -26,6 +26,11 @@ colour_accuracy:
 # tools/check_render_latency.py (2026-12-14): on a step-motion pass, every RTX stream's cart position must match truth at its
 # stamped time. Images: the frame where the cart moves must lie within tolerance of a truth jump; LiDAR: the cart-frame
 # cloud is most compact at lag 0.
+thermal_accuracy:            # [CHOICE 2026-12-14, M3 T6] provisional evaluation choices, not acceptance limits
+  surface_max_distance_m: 0.03   # 3 accumulation voxels (as colour_accuracy)
+  query_batch_size: 256
+  error_percentile: 90.0     # per-part |fused - truth apparent| percentile reported next to median and max
+  localisation_max_m: 0.10   # a part-matched hotspot whose centroid is farther than this from the faulted prims is mislocated
 render_latency_check:
   tolerance_s: 0.008         # [CHOICE] half a 60 Hz timeline update
   lag_search_s: [-0.05, 0.15]  # [CHOICE] lags tried

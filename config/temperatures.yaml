@@ -41,4 +41,4 @@ batch:
   types: [hot_bearing, hot_wheel]
   sides: [left, right]
   axles: [1, 2]
-  healthy_passes: 0             # [CHOICE] extra passes without a fault (false-alarm baseline); 0 = none in the batch
+  healthy_passes: 2             # [USER 2026-12-14, T6] passes without a fault (false-alarm baseline)

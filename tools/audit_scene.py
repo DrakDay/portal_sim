@@ -1,6 +1,6 @@
 """Verify final stage composition, topology, source integrity and external textures.
 
-Run:  & E:\\App\\isaacsim\\python.bat tools\\audit_scene.py      -> reports/scene_audit.json (exit 1 on failure)
+Run:  & "$env:ISAAC_SIM_DIR\\python.bat" tools\\audit_scene.py      -> reports/scene_audit.json (exit 1 on failure)
 """
 from __future__ import annotations
 

@@ -5,7 +5,7 @@ translate is set (session layer) to the planned pose at the next timeline step: 
 constant speed to x_end. LiDAR scans arrive in a replicator writer callback; points are
 stored in the sensor frame with pass-relative float64 times. Nothing is saved back to the scene file.
 
-Run:  & E:\\App\\isaacsim\\python.bat sim\\capture.py [--empty]      (--empty: cart invisible, empty-track baseline)
+Run:  & "$env:ISAAC_SIM_DIR\\python.bat" sim\\capture.py [--empty]      (--empty: cart invisible, empty-track baseline)
 Truth (generation / evaluation only) goes to runs/<pass_id>/truth/: cart trajectory and per-point hit prims.
 
 Layout (P3, audits A4/A5): sim/capture_plan.py (pass timing, pure), sim/lidar_returns.py (return processing chain,

@@ -19,7 +19,7 @@ Prim roots come from config/scene.yaml `paths` (defaults shown):
   /World/Presentation/camera         audience camera for the live dashboard (config/presentation.yaml), not a sensor
   Fixed single-pass composition; cart-only GS is an offline reference.
 
-Run:  & E:\\App\\isaacsim\\python.bat sim\\scene.py [--rebuild-gs] [--rebuild-cart] [--no-preview]
+Run:  & "$env:ISAAC_SIM_DIR\\python.bat" sim\\scene.py [--rebuild-gs] [--rebuild-cart] [--no-preview]
 The preview renders the fixed scene from RGB, thermal and presentation cameras to preview/final_scene/.
 These are static RGB/semantic checks, not temperature synthesis or nine-stream acquisition.
 Importing this file has no side effects; the build code lives in the sim/scene/ package.
