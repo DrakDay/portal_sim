@@ -24,12 +24,14 @@ _STOP = object()
 
 class FusionWorker:
     def __init__(self, lidar_cfg: dict, fusion_cfg: dict, portal_cfg: dict, background, *, cloud_every_scans: int,
-                 cloud_max_points: int, max_background_points: int | None = None, want_removed_bg=None, on_result):
+                 cloud_max_points: int, max_background_points: int | None = None, want_removed_bg=None, on_result,
+                 compute_device: str | None = None):
         if background is not None and max_background_points is None:
             raise ValueError('FusionWorker: max_background_points (from viewer.display.max_background_points) is required when background is enabled')
         self.lidar_cfg, self.fusion_cfg, self.portal_cfg, self.background = lidar_cfg, fusion_cfg, portal_cfg, background
         self.cloud_every, self.cloud_max, self.on_result = cloud_every_scans, cloud_max_points, on_result
         self.max_bg_points = max_background_points
+        self.compute_device = compute_device
         self._want_removed_bg = want_removed_bg
         self.q: queue.Queue = queue.Queue()
         self.fusion: OnlineLidarFusion | None = None
@@ -64,7 +66,8 @@ class FusionWorker:
                     self.acq, self.processed = acq, 0
                     self._close_fusion()
                     if data.get('pass_id') and data.get('devices'):
-                        self.fusion = OnlineLidarFusion(data, self.lidar_cfg, self.fusion_cfg, self.portal_cfg, self.background)
+                        self.fusion = OnlineLidarFusion(data, self.lidar_cfg, self.fusion_cfg, self.portal_cfg, self.background,
+                                                        compute_device=self.compute_device)
                 elif kind == 'frame':
                     if self.fusion is not None and acq == self.acq and hasattr(self.fusion, 'add_frame'):
                         try:

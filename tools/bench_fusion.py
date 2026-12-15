@@ -70,7 +70,7 @@ def bench(app_cfg, replay: str, background: str | None, *, rgb: bool) -> dict:
     bg = (Background.from_empty_run(Run(resources.run_input(background)), lidar_cfg, fc['background_voxel_m'],
                                     fc['background_dilate_voxels'], resources=resources) if background else None)
     run = Run(resources.run_input(replay))
-    fusion = OnlineLidarFusion(run.manifest, lidar_cfg, fusion_cfg, portal, bg)
+    fusion = OnlineLidarFusion(run.manifest, lidar_cfg, fusion_cfg, portal, bg, compute_device=app_cfg.runtime.gpu_device)
     cur: dict[str, float] = {}
     _timed(fusion._preprocessor, 'process', cur, 'pre_total')
     if bg is not None:
@@ -119,7 +119,7 @@ def bench(app_cfg, replay: str, background: str | None, *, rgb: bool) -> dict:
                 per_period_ms=stats_ms(pp), budget_ms=budget * 1e3, periods_over_budget=int((pp > budget).sum()),
                 host=dict(machine=platform.machine(), processor=platform.processor(), python=platform.python_version(),
                           numpy=np.__version__),
-                compute=cfg['fusion'].get('compute'))
+                compute=fusion.compute.describe())
 
 
 def main():
@@ -129,7 +129,7 @@ def main():
     ap.add_argument('--no-rgb', action='store_true')
     ap.add_argument('--output-root', help='override runtime.output_root (background cache)')
     ap.add_argument('--set', action='append', default=[], metavar='KEY=VALUE',
-                    help='fusion section override, e.g. --set compute.backend="warp" (JSON value)')
+                    help='fusion section override, e.g. --set compute.backend=gpu (JSON value or bare string)')
     ap.add_argument('--json', help='write the result to this file')
     a = ap.parse_args()
     overrides = {}
@@ -141,7 +141,10 @@ def main():
         *parents, leaf = key.split('.')
         for part in parents:
             node = node.setdefault(part, {})
-        node[leaf] = json.loads(value)
+        try:
+            node[leaf] = json.loads(value)
+        except json.JSONDecodeError:
+            node[leaf] = value                                   # bare string, e.g. compute.backend=gpu
     app_cfg = load_config(overrides=overrides or None)
     res = bench(app_cfg, a.replay, a.background, rgb=not a.no_rgb)
     text = json.dumps(res, indent=1)

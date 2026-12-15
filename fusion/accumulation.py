@@ -4,6 +4,11 @@ from __future__ import annotations
 import numpy as np
 
 from .background import voxel_keys
+from .motion import key_indices, occupancy_grid
+
+# Free cells kept around the model's index box when the registration occupancy grid is (re)built, so a growing model
+# rarely forces a rebuild. Membership stays exact; only the array is larger.
+GRID_PAD_CELLS = 16
 
 
 class CartAccumulator:
@@ -25,6 +30,26 @@ class CartAccumulator:
         self._xyz_cache = np.zeros((0, 3))
         self._new_src: list[np.ndarray] = []
         self._src_cache = np.zeros(0)
+        self._grid: tuple[np.ndarray | None, np.ndarray] | None = None   # (grid, lo) for registration, lazily built
+
+    def occupancy(self) -> tuple[np.ndarray | None, np.ndarray]:
+        """Dense occupancy (grid, lo) of model_keys for fusion.motion.registration_scores, kept up to date by add()."""
+        if self._grid is None:
+            self._grid = occupancy_grid(self.model_keys, pad=GRID_PAD_CELLS)
+        return self._grid
+
+    def _mark_grid(self, new_keys: np.ndarray) -> None:
+        if self._grid is None:
+            return
+        grid, lo = self._grid
+        if grid is None:
+            self._grid = None
+            return
+        j = key_indices(new_keys) - lo
+        if (j < 0).any() or (j >= np.asarray(grid.shape)).any():
+            self._grid = None                          # outgrew the padded box: rebuild on next use
+            return
+        grid[j[:, 0], j[:, 1], j[:, 2]] = True
 
     @property
     def keys(self) -> np.ndarray:
@@ -55,6 +80,7 @@ class CartAccumulator:
             self._counts = np.concatenate([self._counts, np.ones(n_new, np.int64)])
             self._new_xyz.append(cart[first[new], :3])
             self._new_src.append(np.full(n_new, float(source)))
+            self._mark_grid(keys[new])
         return n_new
 
     def positions(self) -> np.ndarray:

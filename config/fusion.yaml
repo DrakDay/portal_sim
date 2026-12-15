@@ -1,4 +1,9 @@
 # 融合参数（fusion/ 读取；不依赖 Isaac Sim）。M1：双 LiDAR 在线处理。
+# 计算后端（fusion/compute.py）：同一份融合代码，numpy = 全部 CPU NumPy（参考实现）；gpu = 有 GPU 核的阶段走 NVIDIA Warp
+# （设备取 runtime.gpu_device），Warp 不可用时回退 numpy 并在结果 compute 字段说明。GPU 结果须与 numpy 逐位一致。
+compute:
+  backend: numpy                 # [CHOICE] numpy | gpu；部署目标 Jetson Orin/Thor 上的取舍待实机测量
+  gpu_min_points: 2000           # [CHOICE 台式机 RTX 5080 实测 2026-12-14，Orin/Thor 须重测] 单次调用输入点数低于此值时仍走 CPU（GPU 固定开销约 0.6 ms，交叉点约 1500–2000 点）
 lidar_online:
   # 静态背景：空轨过车（cart_present: false）所有回波按体素占据建模，在线扣除（墙、3DGS、代理钢轨/门架、外壳）
   # 2026-12-11：3DGS 回波替换为代理 mesh 求交后，静止场景逐圈抖动 |dr| 中位 0.3 mm、p90 1.1 mm，

@@ -14,6 +14,7 @@ from portal_core.lidar import resolve_lidar_devices
 
 from .accumulation import CartAccumulator, cart_bbox_portal, cloud_dimensions
 from .background import Background
+from .compute import ComputeBackend
 from .motion import MotionEstimator
 from .preprocessing import ScanPreprocessor
 from .rgb_colour import RgbColouriser
@@ -23,8 +24,9 @@ logger = logging.getLogger(__name__)
 
 class OnlineLidarFusion:
     def __init__(self, manifest: dict, lidar_cfg: dict, fusion_cfg: dict, portal_cfg: dict, background: Background | None,
-                 *, override_lidar: bool = False):
+                 *, override_lidar: bool = False, compute_device: str | None = None):
         self.c = c = fusion_cfg['lidar_online']
+        self.compute = ComputeBackend.from_config(fusion_cfg, compute_device)
         self.devices = resolve_lidar_devices(manifest, lidar_cfg, override=override_lidar)
         profiles = {s: d.profile(manifest['devices'][s]) for s, d in self.devices.items()}
         transforms = {s: np.asarray(manifest['calibration'][s]['sensor_to_portal'], float) for s in profiles}
@@ -32,7 +34,8 @@ class OnlineLidarFusion:
         self._preprocessor = ScanPreprocessor(profiles, transforms, c, portal_cfg, background)
         self._motion = MotionEstimator(c, self._preprocessor.x_edges,
                                        self._preprocessor.z_range,
-                                       {s: d.values['rotation_hz'] for s, d in self.devices.items()})
+                                       {s: d.values['rotation_hz'] for s, d in self.devices.items()},
+                                       backend=self.compute)
         self._accumulator = CartAccumulator(c['accumulate_voxel_m'], c['min_observations'])
         rc = fusion_cfg.get('rgb_colour') or {}
         self._colour = (RgbColouriser(manifest, rc, c['accumulate_voxel_m'], {s: T[:3, 3] for s, T in transforms.items()})
@@ -126,7 +129,8 @@ class OnlineLidarFusion:
         stream, points = scan['stream'], scan['points']
         t_end = scan['entry']['t_end']
         foreground, times, profile_points = self._preprocessor.process(stream, points)
-        v_scan, displacement = self._motion.estimate(stream, foreground, times, self._accumulator.model_keys)
+        v_scan, displacement = self._motion.estimate(stream, foreground, times, self._accumulator.model_keys,
+                                                     occupancy=self._accumulator.occupancy)
         new_points = 0
         colour = None
         if displacement is not None:

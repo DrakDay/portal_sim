@@ -444,7 +444,16 @@ class RgbColour:
 
 
 @dataclass(frozen=True)
+class Compute:
+    """Compute backend of fusion kernels (fusion/compute.py)."""
+
+    backend: Literal['numpy', 'gpu']
+    gpu_min_points: Unsigned
+
+
+@dataclass(frozen=True)
 class FusionConfig:
+    compute: Compute
     lidar_online: Online
     rgb_colour: RgbColour
 

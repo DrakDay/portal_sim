@@ -84,6 +84,7 @@ def main():
     ap.add_argument('--connect-timeout', type=float, help='live: seconds to wait for sim/capture.py --live')
     ap.add_argument('--output-root', help='override runtime.output_root')
     ap.add_argument('--use-current-lidar-config', action='store_true', help='override recorded LiDAR hardware with the resolved sensors config')
+    ap.add_argument('--compute-backend', choices=('numpy', 'gpu'), help='override fusion.compute.backend')
     a = ap.parse_args()
     if a.live and a.rgb_lossless:
         ap.error('--rgb-lossless is only supported with --replay (the live channel carries display JPEGs)')
@@ -96,7 +97,9 @@ def main():
     if runtime:
         overrides['runtime'] = runtime
     if a.no_rgb:
-        overrides['fusion'] = {'rgb_colour': {'enabled': False}}
+        overrides.setdefault('fusion', {})['rgb_colour'] = {'enabled': False}
+    if a.compute_backend:
+        overrides.setdefault('fusion', {})['compute'] = {'backend': a.compute_backend}
     app_cfg = load_config(overrides=overrides or None)
     cfg, resources = app_cfg.as_dict(), app_cfg.resources
     lidar_cfg, fc = cfg['sensors']['lidar'], cfg['fusion']['lidar_online']
@@ -121,7 +124,7 @@ def main():
     if a.live:
         log.info('Connected to %s:%s', live.host, live.port)
     fusion = OnlineLidarFusion(manifest, lidar_cfg, fusion_config['fusion'], fusion_config['portal'], bg,
-                               override_lidar=a.use_current_lidar_config)
+                               override_lidar=a.use_current_lidar_config, compute_device=app_cfg.runtime.gpu_device)
     wall0 = time.perf_counter()
     frame_s = []
     for scan in scans:
@@ -152,7 +155,8 @@ def main():
                    budget_ms=budget * 1e3, periods_over_budget=int((pp > budget).sum()),
                    latency_ms_p50=round(float(np.median(lat)) * 1e3, 1), latency_ms_p95=round(float(np.percentile(lat, 95)) * 1e3, 1),
                    v_est_final=fusion.v_est, accumulated_points=len(fusion.acc_keys),
-                   lidar_devices=lidar_provenance(fusion.devices), lidar_config_override=a.use_current_lidar_config)
+                   lidar_devices=lidar_provenance(fusion.devices), lidar_config_override=a.use_current_lidar_config,
+                   compute=fusion.compute.describe())
     rows, colour = fusion.coloured_cart_cloud()
     fusion.close()
     if colour is not None:

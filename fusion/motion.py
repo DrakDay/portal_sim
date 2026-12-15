@@ -7,12 +7,13 @@ from .background import _OFF, _S
 
 
 def registration_scores(fg: np.ndarray, s: np.ndarray, deltas: np.ndarray, voxel_m: float,
-                        model_keys: np.ndarray) -> np.ndarray:
+                        model_keys: np.ndarray, occupancy: tuple[np.ndarray | None, np.ndarray] | None = None) -> np.ndarray:
     """Number of foreground points that fall into model voxels for every X correction in deltas, (D,) int64.
 
     Point p maps to the cart-frame voxel of (x - s - delta, y, z). All candidates are evaluated in one array pass; the
     float arithmetic per element is the same as voxel_keys() on the shifted copy (x - s first, then - delta), so the
-    scores equal the former per-delta loop exactly.
+    scores equal the former per-delta loop exactly. occupancy: precomputed (grid, lo) of model_keys (the
+    accumulator keeps one up to date), otherwise built here.
     """
     if not len(model_keys) or not len(fg):
         return np.zeros(len(deltas), np.int64)
@@ -20,7 +21,7 @@ def registration_scores(fg: np.ndarray, s: np.ndarray, deltas: np.ndarray, voxel
     px = bx[None, :] - deltas[:, None]                                    # (D, N)
     ix = np.floor(px / voxel_m).astype(np.int64) + _OFF
     iyz = np.floor(fg[:, 1:] / voxel_m).astype(np.int64) + _OFF
-    grid, lo = _occupancy_grid(model_keys)
+    grid, lo = occupancy if occupancy is not None else occupancy_grid(model_keys)
     if grid is None:                                                      # model too spread out for a dense grid
         keys = (ix * _S + iyz[:, 0]) * _S + iyz[:, 1]
         pos = np.searchsorted(model_keys, keys)
@@ -45,10 +46,16 @@ def registration_scores(fg: np.ndarray, s: np.ndarray, deltas: np.ndarray, voxel
 _MAX_GRID_CELLS = 1 << 26
 
 
-def _occupancy_grid(model_keys: np.ndarray) -> tuple[np.ndarray | None, np.ndarray]:
-    """Dense boolean grid over the voxel-index bounding box of the model (exact membership), or None if too large."""
-    idx = np.stack([model_keys // (_S * _S), (model_keys // _S) % _S, model_keys % _S], axis=1)
-    lo, hi = idx.min(axis=0), idx.max(axis=0)
+def key_indices(keys: np.ndarray) -> np.ndarray:
+    """(N, 3) offset voxel indices of packed voxel keys (inverse of voxel_keys before the offset is removed)."""
+    return np.stack([keys // (_S * _S), (keys // _S) % _S, keys % _S], axis=1)
+
+
+def occupancy_grid(model_keys: np.ndarray, pad: int = 0) -> tuple[np.ndarray | None, np.ndarray]:
+    """Dense boolean grid over the voxel-index bounding box of the model, widened by pad cells per side (exact
+    membership), as (grid, lo); grid is None if it would exceed _MAX_GRID_CELLS."""
+    idx = key_indices(model_keys)
+    lo, hi = idx.min(axis=0) - pad, idx.max(axis=0) + pad
     shape = hi - lo + 1
     if int(np.prod(shape)) > _MAX_GRID_CELLS:
         return None, lo
@@ -60,8 +67,10 @@ def _occupancy_grid(model_keys: np.ndarray) -> tuple[np.ndarray | None, np.ndarr
 
 class MotionEstimator:
     def __init__(self, cfg: dict, x_edges: np.ndarray, z_range: tuple[float, float],
-                 rotation_hz: dict[str, float]):
+                 rotation_hz: dict[str, float], backend=None):
+        from .compute import NUMPY
         self.c = cfg
+        self.backend = backend if backend is not None else NUMPY
         self.x_edges = x_edges
         z0, z1 = z_range
         z_step = cfg['motion_bin_z_m']
@@ -123,11 +132,11 @@ class MotionEstimator:
             return float(lags[k] + (0.5 * (cc[k - 1] - cc[k + 1]) / d if d else 0.0))
         return float(lags[k])
 
-    def _register(self, fg: np.ndarray, s: np.ndarray, model_keys: np.ndarray) -> float | None:
+    def _register(self, fg: np.ndarray, s: np.ndarray, model_keys: np.ndarray, occupancy=None) -> float | None:
         """Correction to the predicted displacement maximising model-voxel hits (sub-step parabolic refinement)."""
         step, w, v = self.c['register_step_m'], self.c['register_search_m'], self.c['accumulate_voxel_m']
         deltas = np.arange(-w, w + step / 2, step)
-        scores = registration_scores(fg, s, deltas, v, model_keys).astype(float)
+        scores = self.backend.registration_scores(fg, s, deltas, v, model_keys, occupancy=occupancy).astype(float)
         i = int(np.argmax(scores))
         if scores[i] < self.c['register_min_hits']:
             return None
@@ -156,9 +165,12 @@ class MotionEstimator:
         lag = self._shift(previous_profile, profile, max_lag)
         return None if lag is None else self._update_velocity(lag * step / dt)
 
-    def estimate(self, stream: str, fg: np.ndarray, times: np.ndarray,
-                 model_keys: np.ndarray) -> tuple[float | None, np.ndarray | None]:
-        """Return this scan's velocity measurement and per-point displacement for accumulation (None if not safe to accumulate)."""
+    def estimate(self, stream: str, fg: np.ndarray, times: np.ndarray, model_keys: np.ndarray,
+                 occupancy=None) -> tuple[float | None, np.ndarray | None]:
+        """Return this scan's velocity measurement and per-point displacement for accumulation (None if not safe to accumulate).
+
+        occupancy: optional callable returning the model's (grid, lo) (CartAccumulator.occupancy); called only when
+        registration runs."""
         self.last_registered = False
         self.last_delta = None
         if len(fg) < self.c['min_foreground_points']:
@@ -177,7 +189,7 @@ class MotionEstimator:
             self.last_registered = True
             return v_scan, displacement
 
-        delta = self._register(fg, displacement, model_keys)
+        delta = self._register(fg, displacement, model_keys, occupancy() if occupancy is not None else None)
         if delta is None:
             # Registration failed (e.g. cart exited corridor or abrupt stop exceeded search window):
             # never accumulate unverified dead-reckoned points into the cart model.
