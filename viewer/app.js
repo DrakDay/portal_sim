@@ -5,7 +5,8 @@ const $ = id => document.getElementById(id);
 const fmt = (v, d = 2, unit = '') => (v === null || v === undefined || Number.isNaN(v)) ? '—' : `${(+v).toFixed(d)}${unit}`;
 
 const S = {
-  cfg: null, acqKey: null, epoch: null, generation: null, pass_id: null,
+  cfg: null, clientId: null, lastSubSig: null,
+  acqKey: null, epoch: null, generation: null, pass_id: null,
   status: null, meta: null, health: null, fusion: null, cloud: null,
   frame: null, instrumentFrames: {}, scans: {}, removedBg: {}, conn: false, pending: false,
   page: 'overview', selected: null,
@@ -27,6 +28,269 @@ const S = {
 
 const pipPc = new PointCloudView($('pip-canvas'), { yaw: -2.42, pitch: 0.48, dist: 1.55, target: [0, 0, 0.14], gridExtent: 1.0, gridStep: 0.25 });
 const devpc = new PointCloudView($('dev-pc'));
+
+// ---------------------------------------------------------------- coalesced rAF render scheduler
+// Coalesces bursts of SSE events, image loads, and mouse-orbit drags into at most one screen-frame redraw.
+const _dirty = { header: false, controls: false, chrome: false, health: false, inspector: false, stage: false, pip: false, sensors: false };
+let _rafPending = 0;
+
+function flushScheduledRender() {
+  _rafPending = 0;
+  const d = { ..._dirty };
+  for (const k of Object.keys(_dirty)) _dirty[k] = false;
+  if (d.header) renderHeader();
+  if (d.controls) renderControls();
+  if (d.chrome) renderFusionChrome();
+  if (d.health) renderHealthStrip();
+  if (d.inspector) renderInspector();
+  if (d.stage) renderStage();
+  if (d.pip) renderPiP();
+  if (d.sensors) renderSensors();
+}
+
+function scheduleRender(flags) {
+  for (const [k, v] of Object.entries(flags)) {
+    if (v && k in _dirty) _dirty[k] = true;
+  }
+  if (!_rafPending) {
+    _rafPending = requestAnimationFrame(flushScheduledRender);
+  }
+}
+
+// ---------------------------------------------------------------- persistent GPU point-cloud renderer (reused VBOs)
+// Draws the fused coloured cloud on an offscreen WebGL canvas with persistent GPU vertex buffers (rebuilt only when
+// point capacity grows; uploaded via bufferSubData only when cloud/mode/style changes). Falls back cleanly to 2D canvas
+// if WebGL is unavailable or camera distortion is non-zero.
+class GlPointCloudLayer {
+  constructor() {
+    this.canvas = document.createElement('canvas');
+    this.gl = null;
+    this.ready = false;
+    this.capacity = 0;
+    this.posData = new Float32Array(0);
+    this.colData = new Uint8Array(0);
+    this.posBuf = null;
+    this.colBuf = null;
+    this.uploadKey = null;
+    this.nUncol = 0;
+    this.nTotal = 0;
+    try {
+      const gl = this.canvas.getContext('webgl', { alpha: true, antialias: false, depth: false, premultipliedAlpha: true, preserveDrawingBuffer: false });
+      if (!gl) return;
+      const vsSrc = `
+        attribute vec3 aPos;
+        attribute vec3 aCol;
+        uniform vec3 uEye, uRight, uUp, uForward;
+        uniform vec4 uIntr;       // fx, fy, cx, cy
+        uniform vec4 uRect;       // x, y, w, h (CSS px)
+        uniform vec2 uImgSize;    // intr.width, intr.height
+        uniform vec2 uCanvasSize; // cssW, cssH
+        uniform float uDx;
+        uniform float uPointSize;
+        varying vec3 vCol;
+        void main() {
+          vec3 p = vec3(aPos.x + uDx, aPos.y, aPos.z) - uEye;
+          float depth = dot(p, uForward);
+          if (depth < 0.05) {
+            gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+            gl_PointSize = 0.0;
+          } else {
+            float xCam = dot(p, uRight);
+            float yCam = dot(p, uUp);
+            float u = uIntr.z + uIntr.x * (xCam / depth);
+            float v = uIntr.w - uIntr.y * (yCam / depth);
+            float sx = uRect.x + (u / uImgSize.x) * uRect.z;
+            float sy = uRect.y + (v / uImgSize.y) * uRect.w;
+            gl_Position = vec4((sx / uCanvasSize.x) * 2.0 - 1.0, 1.0 - (sy / uCanvasSize.y) * 2.0, 0.0, 1.0);
+            gl_PointSize = uPointSize;
+          }
+          vCol = aCol;
+        }`;
+      const fsSrc = `
+        precision mediump float;
+        uniform float uAlpha;
+        varying vec3 vCol;
+        void main() {
+          gl_FragColor = vec4(vCol * uAlpha, uAlpha);
+        }`;
+      const compile = (type, src) => {
+        const sh = gl.createShader(type);
+        gl.shaderSource(sh, src);
+        gl.compileShader(sh);
+        if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) return null;
+        return sh;
+      };
+      const vs = compile(gl.VERTEX_SHADER, vsSrc);
+      const fs = compile(gl.FRAGMENT_SHADER, fsSrc);
+      if (!vs || !fs) return;
+      const prog = gl.createProgram();
+      gl.attachShader(prog, vs);
+      gl.attachShader(prog, fs);
+      gl.linkProgram(prog);
+      if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return;
+      this.gl = gl;
+      this.prog = prog;
+      this.aPos = gl.getAttribLocation(prog, 'aPos');
+      this.aCol = gl.getAttribLocation(prog, 'aCol');
+      this.u = {};
+      for (const name of ['uEye', 'uRight', 'uUp', 'uForward', 'uIntr', 'uRect', 'uImgSize', 'uCanvasSize', 'uDx', 'uPointSize', 'uAlpha']) {
+        this.u[name] = gl.getUniformLocation(prog, name);
+      }
+      this.posBuf = gl.createBuffer();
+      this.colBuf = gl.createBuffer();
+      this.ready = true;
+    } catch (_) {
+      this.ready = false;
+    }
+  }
+
+  _ensureCapacity(n) {
+    if (n <= this.capacity) return;
+    let cap = Math.max(4096, this.capacity || 4096);
+    while (cap < n) cap *= 2;
+    this.capacity = cap;
+    this.posData = new Float32Array(cap * 3);
+    this.colData = new Uint8Array(cap * 3);
+    const gl = this.gl;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.posBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, this.posData.byteLength, gl.DYNAMIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.colBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, this.colData.byteLength, gl.DYNAMIC_DRAW);
+  }
+
+  uploadIfNeeded(dec, cloud, mode, disp) {
+    if (!this.ready) return;
+    const n = dec.xyz.length / 3;
+    const unc = disp.uncoloured;
+    const rng = disp.range_color_m;
+    const srcSig = mode === 'device' ? (cloud.sources || []).join(',') : '';
+    const key = `${dec.key}|${mode}|${unc.color}|${rng[0]}:${rng[1]}|${srcSig}`;
+    if (this.uploadKey === key) return;
+    this.uploadKey = key;
+    this.nTotal = n;
+    if (n === 0) { this.nUncol = 0; return; }
+    this._ensureCapacity(n);
+
+    const xyz = dec.xyz;
+    const uncRgb = Projection.hexToRgb(unc.color);
+    const pos = this.posData;
+    const col = this.colData;
+
+    // Pack uncoloured points first [0..nUncol), coloured points second [nUncol..n) in two linear passes.
+    let nUncol = 0;
+    if (mode === 'device') {
+      const srcPalette = (cloud.sources || []).map(s => rgbForLidar(s) || uncRgb);
+      for (let i = 0; i < n; i++) {
+        const c = srcPalette[dec.src[i]] || uncRgb;
+        pos[3 * i] = xyz[3 * i]; pos[3 * i + 1] = xyz[3 * i + 1]; pos[3 * i + 2] = xyz[3 * i + 2];
+        col[3 * i] = c[0]; col[3 * i + 1] = c[1]; col[3 * i + 2] = c[2];
+      }
+      nUncol = 0;
+    } else if (mode === 'range') {
+      const rArr = dec.range;
+      let wU = 0;
+      for (let i = 0; i < n; i++) {
+        if (!rArr || !Number.isFinite(rArr[i])) nUncol++;
+      }
+      let wC = nUncol;
+      for (let i = 0; i < n; i++) {
+        const ok = Boolean(rArr && Number.isFinite(rArr[i]));
+        const o = (ok ? wC++ : wU++) * 3;
+        pos[o] = xyz[3 * i]; pos[o + 1] = xyz[3 * i + 1]; pos[o + 2] = xyz[3 * i + 2];
+        if (ok) {
+          const css = Projection.colorByRange(rArr[i], rng[0], rng[1]);
+          const m = css.match(/\d+/g);
+          col[o] = +m[0]; col[o + 1] = +m[1]; col[o + 2] = +m[2];
+        } else {
+          col[o] = uncRgb[0]; col[o + 1] = uncRgb[1]; col[o + 2] = uncRgb[2];
+        }
+      }
+    } else {
+      const hasRgb = Boolean(dec.rgb && dec.coloured);
+      if (!hasRgb) {
+        for (let i = 0; i < n; i++) {
+          pos[3 * i] = xyz[3 * i]; pos[3 * i + 1] = xyz[3 * i + 1]; pos[3 * i + 2] = xyz[3 * i + 2];
+          col[3 * i] = uncRgb[0]; col[3 * i + 1] = uncRgb[1]; col[3 * i + 2] = uncRgb[2];
+        }
+        nUncol = n;
+      } else {
+        const cFlag = dec.coloured;
+        const rgb = dec.rgb;
+        for (let i = 0; i < n; i++) { if (cFlag[i] !== 1) nUncol++; }
+        let wU = 0, wC = nUncol;
+        for (let i = 0; i < n; i++) {
+          const isC = cFlag[i] === 1;
+          const o = (isC ? wC++ : wU++) * 3;
+          pos[o] = xyz[3 * i]; pos[o + 1] = xyz[3 * i + 1]; pos[o + 2] = xyz[3 * i + 2];
+          if (isC) {
+            col[o] = rgb[3 * i]; col[o + 1] = rgb[3 * i + 1]; col[o + 2] = rgb[3 * i + 2];
+          } else {
+            col[o] = uncRgb[0]; col[o + 1] = uncRgb[1]; col[o + 2] = uncRgb[2];
+          }
+        }
+      }
+    }
+    this.nUncol = nUncol;
+    const gl = this.gl;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.posBuf);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, pos.subarray(0, n * 3));
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.colBuf);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, col.subarray(0, n * 3));
+  }
+
+  draw(camera, rect, cssW, cssH, dpr, dx, colStyle, uncStyle) {
+    if (!this.ready || this.nTotal === 0) return false;
+    const intr = camera.intrinsics;
+    if (!Projection.distortionIsZero(intr.distortion)) return false;
+    const pw = Math.max(1, Math.round(cssW * dpr));
+    const ph = Math.max(1, Math.round(cssH * dpr));
+    if (this.canvas.width !== pw || this.canvas.height !== ph) {
+      this.canvas.width = pw;
+      this.canvas.height = ph;
+    }
+    const gl = this.gl;
+    gl.viewport(0, 0, pw, ph);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.useProgram(this.prog);
+
+    const pose = camera.pose;
+    gl.uniform3f(this.u.uEye, pose.eye[0], pose.eye[1], pose.eye[2]);
+    gl.uniform3f(this.u.uRight, pose.right[0], pose.right[1], pose.right[2]);
+    gl.uniform3f(this.u.uUp, pose.up[0], pose.up[1], pose.up[2]);
+    gl.uniform3f(this.u.uForward, pose.forward[0], pose.forward[1], pose.forward[2]);
+    gl.uniform4f(this.u.uIntr, intr.fx, intr.fy, intr.cx, intr.cy);
+    gl.uniform4f(this.u.uRect, rect.x, rect.y, rect.w, rect.h);
+    gl.uniform2f(this.u.uImgSize, intr.width, intr.height);
+    gl.uniform2f(this.u.uCanvasSize, cssW, cssH);
+    gl.uniform1f(this.u.uDx, dx);
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.posBuf);
+    gl.enableVertexAttribArray(this.aPos);
+    gl.vertexAttribPointer(this.aPos, 3, gl.FLOAT, false, 0, 0);
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.colBuf);
+    gl.enableVertexAttribArray(this.aCol);
+    gl.vertexAttribPointer(this.aCol, 3, gl.UNSIGNED_BYTE, true, 0, 0);
+
+    if (this.nUncol > 0 && uncStyle.alpha > 0) {
+      gl.uniform1f(this.u.uAlpha, uncStyle.alpha);
+      gl.uniform1f(this.u.uPointSize, uncStyle.sizePx * dpr);
+      gl.drawArrays(gl.POINTS, 0, this.nUncol);
+    }
+    const nCol = this.nTotal - this.nUncol;
+    if (nCol > 0 && colStyle.alpha > 0) {
+      gl.uniform1f(this.u.uAlpha, colStyle.alpha);
+      gl.uniform1f(this.u.uPointSize, colStyle.sizePx * dpr);
+      gl.drawArrays(gl.POINTS, this.nUncol, nCol);
+    }
+    return true;
+  }
+}
+
+const glCloudLayer = new GlPointCloudLayer();
 
 // ---------------------------------------------------------------- config-driven palette & discovery
 function displayConfigCheck() {
@@ -120,8 +384,10 @@ function syncViewModeResolution() {
     metaKnown,
     hasPresentationStream: hasPres,
   });
+  const prevMode = S.viewMode;
   S.viewMode = res.mode;
   S.autoReplayNotice = res.notice;
+  if (S.viewMode !== prevMode) syncStreamSubscriptions();
   document.querySelectorAll('#mode-switch .seg-btn').forEach(b => {
     b.classList.toggle('active', b.dataset.mode === S.viewMode);
   });
@@ -189,6 +455,48 @@ function syncFusionOrbitFromPreset() {
   }
 }
 
+// ---------------------------------------------------------------- per-client SSE stream subscriptions
+function selectedDeviceKind() {
+  if (!S.selected) return null;
+  const inst = ((S.cfg && S.cfg.instruments) || []).find(i => i.id === S.selected);
+  if (inst) return inst.type;
+  const d = S.health && S.health.devices && S.health.devices[S.selected];
+  return (d && d.kind) || (S.selected === 'presentation' ? 'presentation' : null);
+}
+
+function currentSubscriptions() {
+  return FusionLogic.computeStreamSubscriptions({
+    page: S.page,
+    viewMode: S.viewMode,
+    selectedDevice: S.selected,
+    selectedKind: selectedDeviceKind(),
+    layers: S.layers,
+  });
+}
+
+function syncStreamSubscriptions() {
+  if (!S.clientId) return;
+  const subs = currentSubscriptions();
+  const sig = JSON.stringify(subs);
+  if (sig === S.lastSubSig) return;
+  S.lastSubSig = sig;
+  postDisplayOptions({ client_id: S.clientId, subscriptions: subs });
+}
+
+function ensureRgbImageDecoded(stream) {
+  const f = (S.instrumentFrames || {})[stream];
+  if (!f || !Acq.isCurrent(S, f) || !f.jpeg_b64) return;
+  if (rgbImages[stream] && rgbImages[stream].frame === f) return;
+  const image = new Image();
+  image.addEventListener('load', () => {
+    if (S.instrumentFrames[stream] === f && Acq.isCurrent(S, f)) {
+      rgbImages[stream] = { image, frame: f };
+      if (S.page === 'overview' && S.viewMode === 'fusion') { scheduleRender({ stage: true }); }
+    }
+  });
+  image.src = 'data:image/jpeg;base64,' + f.jpeg_b64;
+}
+
 // ---------------------------------------------------------------- pages
 function showPage() {
   const hash = (location.hash || '#overview').slice(1);
@@ -196,9 +504,10 @@ function showPage() {
   $('page-overview').hidden = S.page !== 'overview';
   $('page-sensors').hidden = S.page !== 'sensors';
   document.querySelectorAll('nav a[data-page]').forEach(a => a.classList.toggle('active', a.dataset.page === S.page));
+  syncStreamSubscriptions();
   syncImages();
-  if (S.page === 'sensors') renderSensors();
-  else { renderStage(); renderPiP(); }
+  if (S.page === 'sensors') scheduleRender({ sensors: true });
+  else scheduleRender({ stage: true, pip: true });
 }
 window.addEventListener('hashchange', showPage);
 
@@ -224,13 +533,23 @@ async function send(cmd, args = {}) {
 
 document.querySelectorAll('[data-cmd]').forEach(b => b.addEventListener('click', () => send(b.dataset.cmd)));
 $('speed').addEventListener('change', e => send('speed', { rate: e.target.value === 'max' ? null : +e.target.value }));
-$('dev-select').addEventListener('change', e => { S.selected = e.target.value; renderSensors(); });
+$('dev-select').addEventListener('change', e => {
+  S.selected = e.target.value;
+  syncStreamSubscriptions();
+  syncImages();
+  scheduleRender({ sensors: true });
+});
 
 $('mode-switch').addEventListener('click', e => {
   const b = e.target.closest('[data-mode]');
   if (!b) return;
   S.viewMode = b.dataset.mode; S.userChoseMode = true;
-  renderControls(); renderFusionChrome(); renderStage(); renderPiP();
+  syncStreamSubscriptions();
+  syncImages();
+  if (S.viewMode === 'fusion') {
+    for (const cid of currentSubscriptions().rgb_streams) ensureRgbImageDecoded(cid);
+  }
+  scheduleRender({ controls: true, chrome: true, stage: true, pip: true });
 });
 
 function renderControls() {
@@ -308,17 +627,14 @@ function clearRgbImages() {
   for (const k of Object.keys(rgbImages)) delete rgbImages[k];
 }
 function onFrame(f) {
+  const subs = currentSubscriptions();
   if (f.instrument) {
     S.instrumentFrames[f.stream] = f;
-    const image = new Image();
-    image.addEventListener('load', () => {
-      if (S.instrumentFrames[f.stream] === f && Acq.isCurrent(S, f)) {
-        rgbImages[f.stream] = { image, frame: f };
-        if (S.page === 'overview' && S.viewMode === 'fusion') { renderStage(); }
-      }
-    });
-    image.src = 'data:image/jpeg;base64,' + f.jpeg_b64;
-    syncImages();
+    // Only decode JPEG when this camera's texture layer is enabled in Fusion view or selected on Sensors page.
+    if (subs.rgb_streams.includes(f.stream)) {
+      ensureRgbImageDecoded(f.stream);
+      if (S.page === 'sensors' && S.selected === f.stream) syncImages();
+    }
     return;
   }
   S.frame = f;
@@ -332,23 +648,27 @@ function onFrame(f) {
     S.browser.e2e.push(now - f.rendered_wall);
     if (S.browser.e2e.length > 100) S.browser.e2e.shift();
   }
-  syncImages();
+  if (subs.presentation) syncImages();
 }
 
 function syncImages() {
-  const src = Acq.syncImages(
-    S,
-    { frame: $('frame'), devFrame: $('dev-frame'), devWrap: $('dev-frame-wrap') },
-    S.page === 'sensors' && S.selected === 'presentation'
-  );
+  const subs = currentSubscriptions();
+  if (subs.presentation) {
+    Acq.syncImages(
+      S,
+      { frame: $('frame'), devFrame: $('dev-frame'), devWrap: $('dev-frame-wrap') },
+      S.page === 'sensors' && S.selected === 'presentation'
+    );
+  }
   const f = (S.instrumentFrames || {})[S.selected];
-  if (S.page === 'sensors' && f && Acq.isCurrent(S, f)) {
+  if (S.page === 'sensors' && f && Acq.isCurrent(S, f) && subs.rgb_streams.includes(S.selected)) {
     $('dev-frame').src = 'data:image/jpeg;base64,' + f.jpeg_b64;
     $('dev-frame-wrap').hidden = false;
   }
-  return src;
 }
-$('frame').addEventListener('load', () => { if (S.page === 'overview') renderStage(); });
+$('frame').addEventListener('load', () => {
+  if (S.page === 'overview' && S.viewMode === 'sim') scheduleRender({ stage: true });
+});
 
 // ---------------------------------------------------------------- decoded point cache
 function getDecodedScan(stream, s) {
@@ -444,8 +764,11 @@ function renderLayerPanel() {
       }).join('');
       rgbList.querySelectorAll('[data-rgb-toggle]').forEach(cb => {
         cb.addEventListener('change', e => {
-          FusionLogic.setRgbLayerEnabled(S.layers, e.target.dataset.rgbToggle, e.target.checked);
-          renderLayerPanel(); renderFusionChrome(); renderStage();
+          const cid = e.target.dataset.rgbToggle;
+          FusionLogic.setRgbLayerEnabled(S.layers, cid, e.target.checked);
+          syncStreamSubscriptions();
+          if (e.target.checked) ensureRgbImageDecoded(cid);
+          scheduleRender({ chrome: true, stage: true });
         });
       });
       rgbList.querySelectorAll('[data-rgb-opacity]').forEach(sl => {
@@ -454,7 +777,7 @@ function renderLayerPanel() {
           FusionLogic.setRgbLayerOpacity(S.layers, cid, (+e.target.value) / 100);
           const vEl = rgbList.querySelector(`[data-rgb-opacity-val="${cid}"]`);
           if (vEl) vEl.textContent = e.target.value + '%';
-          renderStage();
+          scheduleRender({ stage: true });
         });
       });
     }
@@ -552,7 +875,7 @@ function renderLayerPanel() {
     sideRow.querySelectorAll('[data-lidar-stream]').forEach(cb => {
       cb.addEventListener('change', e => {
         L.lidar_scan.hiddenStreams[e.target.dataset.lidarStream] = !e.target.checked;
-        renderStage();
+        scheduleRender({ stage: true });
       });
     });
   }
@@ -634,7 +957,7 @@ function renderLayerPanel() {
       row.querySelectorAll('[data-ov-dev]').forEach(cb => {
         cb.addEventListener('change', e => {
           FusionLogic.setLayerDeviceEnabled(S.layers, e.target.dataset.ovLayer, e.target.dataset.ovDev, e.target.checked);
-          renderLayerPanel(); renderStage();
+          scheduleRender({ chrome: true, stage: true });
         });
       });
     }
@@ -726,7 +1049,8 @@ function renderFusionChrome() {
       $('empty-card-actions').innerHTML = `<button class="btn primary" id="btn-empty-fusion">切换至融合视图 Fusion View</button>`;
       $('btn-empty-fusion').addEventListener('click', () => {
         S.viewMode = 'fusion'; S.userChoseMode = true;
-        renderControls(); renderFusionChrome(); renderStage(); renderPiP();
+        syncStreamSubscriptions();
+        scheduleRender({ controls: true, chrome: true, stage: true, pip: true });
       });
     } else {
       const f = S.frame;
@@ -939,26 +1263,38 @@ function renderStage() {
         ? S.fusion.displacement : (S.cloud.displacement ?? 0);
       const dec = getDecodedCloud(S.cloud);
       if (dec) {
-        ctx.save();
-        const fills = fusedPointFills(dec, S.cloud, L.lidar_accum.colorMode, disp);
-        const pts = dec.xyz;
-        // Uncoloured voxels first (dark, semi-transparent, smaller from viewer.display.uncoloured), coloured on top,
-        // so measured colour is never hidden and uncoloured geometry stays clearly distinct from the white cart frame.
-        for (const pass of [0, 1]) {
-          const isColPass = pass === 1;
-          const st = FusionLogic.resolveFusedPointStyle(disp, L.lidar_accum.opacity, isColPass);
-          if (st.alpha <= 0) continue;
-          ctx.globalAlpha = st.alpha;
-          const sz = st.sizePx, half = sz * 0.5;
-          for (let i = 0, n = pts.length / 3; i < n; i++) {
-            if ((fills.isColoured(i) ? 1 : 0) !== pass) continue;
-            const q = project(pts[3 * i] + dx, pts[3 * i + 1], pts[3 * i + 2]);
-            if (!q) continue;
-            ctx.fillStyle = isColPass ? fills.fill(i) : st.color;
-            ctx.fillRect(q[0] - half, q[1] - half, sz, sz);
+        const colSt = FusionLogic.resolveFusedPointStyle(disp, L.lidar_accum.opacity, true);
+        const uncSt = FusionLogic.resolveFusedPointStyle(disp, L.lidar_accum.opacity, false);
+        let drewGl = false;
+        if (glCloudLayer.ready) {
+          glCloudLayer.uploadIfNeeded(dec, S.cloud, L.lidar_accum.colorMode, disp);
+          if (glCloudLayer.draw(camera, rect, W, H, dpr, dx, colSt, uncSt)) {
+            ctx.drawImage(glCloudLayer.canvas, 0, 0, W, H);
+            drewGl = true;
           }
         }
-        ctx.restore();
+        if (!drewGl) {
+          ctx.save();
+          const fills = fusedPointFills(dec, S.cloud, L.lidar_accum.colorMode, disp);
+          const pts = dec.xyz;
+          // Uncoloured voxels first (dark, semi-transparent, smaller from viewer.display.uncoloured), coloured on top,
+          // so measured colour is never hidden and uncoloured geometry stays clearly distinct from the white cart frame.
+          for (const pass of [0, 1]) {
+            const isColPass = pass === 1;
+            const st = isColPass ? colSt : uncSt;
+            if (st.alpha <= 0) continue;
+            ctx.globalAlpha = st.alpha;
+            const sz = st.sizePx, half = sz * 0.5;
+            for (let i = 0, n = pts.length / 3; i < n; i++) {
+              if ((fills.isColoured(i) ? 1 : 0) !== pass) continue;
+              const q = project(pts[3 * i] + dx, pts[3 * i + 1], pts[3 * i + 2]);
+              if (!q) continue;
+              ctx.fillStyle = isColPass ? fills.fill(i) : st.color;
+              ctx.fillRect(q[0] - half, q[1] - half, sz, sz);
+            }
+          }
+          ctx.restore();
+        }
       }
     }
 
@@ -1631,9 +1967,7 @@ function renderHealthStrip() {
 function openInspector(id) {
   S.inspectedDevice = id;
   S.inspectorOpen = true;
-  renderHealthStrip();
-  renderInspector();
-  renderStage();
+  scheduleRender({ health: true, inspector: true, stage: true });
 }
 
 function shortTabName(id) {
@@ -1731,7 +2065,7 @@ function renderInspector() {
     `<button class="insp-tab ${d.stream === S.inspectedDevice ? 'active' : ''}" data-itab="${d.stream}" title="${d.stream}">${shortTabName(d.stream)}</button>`
   ).join('');
   $('insp-tabs').querySelectorAll('[data-itab]').forEach(b => b.addEventListener('click', () => {
-    S.inspectedDevice = b.dataset.itab; renderHealthStrip(); renderInspector(); renderStage();
+    S.inspectedDevice = b.dataset.itab; scheduleRender({ health: true, inspector: true, stage: true });
   }));
 
   const id = S.inspectedDevice;
@@ -1801,8 +2135,8 @@ function renderSensors() {
 }
 
 // ---------------------------------------------------------------- UI bindings
-$('btn-toggle-layers').addEventListener('click', () => { S.layerPanelCollapsed = !S.layerPanelCollapsed; renderLayerPanel(); renderStage(); });
-$('btn-close-inspector').addEventListener('click', () => { S.inspectorOpen = false; renderHealthStrip(); renderInspector(); renderStage(); });
+$('btn-toggle-layers').addEventListener('click', () => { S.layerPanelCollapsed = !S.layerPanelCollapsed; scheduleRender({ chrome: true, stage: true }); });
+$('btn-close-inspector').addEventListener('click', () => { S.inspectorOpen = false; scheduleRender({ health: true, inspector: true, stage: true }); });
 $('btn-pip-reset').addEventListener('click', () => pipPc.resetCamera());
 $('planned-group').addEventListener('toggle', e => { S.plannedUserExpanded = e.target.open; });
 
@@ -1832,14 +2166,16 @@ for (const k of ['lidar_scan', 'lidar_accum', 'fusion_bbox', 'alerts', 'sensor_m
     if (k === 'removed_bg') {
       if (!S.layers.removed_bg.on) { S.removedBg = {}; S.decodedBg = {}; }
       postDisplayOptions({ removed_bg: Boolean(S.layers.removed_bg.on) });
+    } else if (k === 'lidar_scan') {
+      syncStreamSubscriptions();
     }
-    renderLayerPanel(); renderStage();
+    scheduleRender({ chrome: true, stage: true });
   });
   const sl = document.querySelector(`[data-opacity="${k}"]`);
   if (sl) sl.addEventListener('input', e => {
     FusionLogic.setLayerOpacity(S.layers, k, (+e.target.value) / 100);
     document.querySelector(`[data-opacity-val="${k}"]`).textContent = e.target.value + '%';
-    renderStage();
+    scheduleRender({ stage: true });
   });
 }
 const scanBudgetEl = $('scan-budget');
@@ -1858,10 +2194,10 @@ if (scanBudgetEl) {
   });
 }
 document.querySelectorAll('#accum-color-mode button').forEach(b => {
-  b.addEventListener('click', () => { FusionLogic.setFusedColorMode(S.layers, b.dataset.amode); renderLayerPanel(); renderStage(); renderPiP(); });
+  b.addEventListener('click', () => { FusionLogic.setFusedColorMode(S.layers, b.dataset.amode); scheduleRender({ chrome: true, stage: true, pip: true }); });
 });
 document.querySelectorAll('#lidar-color-mode button').forEach(b => {
-  b.addEventListener('click', () => { FusionLogic.setLidarColorMode(S.layers, b.dataset.cmode); renderLayerPanel(); renderStage(); });
+  b.addEventListener('click', () => { FusionLogic.setLidarColorMode(S.layers, b.dataset.cmode); scheduleRender({ chrome: true, stage: true }); });
 });
 document.querySelectorAll('[data-inspect-kind]').forEach(b => {
   b.addEventListener('click', () => {
@@ -1892,7 +2228,7 @@ stageCanvas.addEventListener('mousemove', e => {
       S.fusionCam.yaw -= dx * 0.008;
       S.fusionCam.pitch = Math.max(-1.45, Math.min(1.45, S.fusionCam.pitch + dy * 0.008));
     }
-    renderStage();
+    scheduleRender({ stage: true });
     return;
   }
   const hit = S.hitTargets.find(t => Math.hypot(mx - t.x, my - t.y) <= t.r);
@@ -1917,17 +2253,19 @@ stageCanvas.addEventListener('wheel', e => {
   e.preventDefault();
   S.userOrbitedFusion = true;
   S.fusionCam.dist = Math.max(0.8, Math.min(12.0, S.fusionCam.dist * Math.exp(e.deltaY * 0.001)));
-  renderStage();
+  scheduleRender({ stage: true });
 }, { passive: false });
-window.addEventListener('resize', () => { renderStage(); renderPiP(); });
+window.addEventListener('resize', () => { scheduleRender({ stage: true, pip: true }); });
 
 // ---------------------------------------------------------------- SSE Event Stream
 function applySnapshot(s) {
   Acq.begin(S, s);
   clearRgbImages();
-  S.decodedScans = {}; S.decodedBg = {}; S.decodedCloud = null;
+  S.decodedScans = {}; S.decodedBg = {}; S.decodedCloud = null; glCloudLayer.uploadKey = null;
+  if (s.client_id) { S.clientId = s.client_id; S.lastSubSig = null; }
   S.status = s.status; S.meta = s.meta; S.health = s.health; S.conn = s.sim_connected;
   S.fusion = s.fusion; S.cloud = s.fusion_cloud; S.scans = s.scans || {}; S.removedBg = s.removed_bg || {};
+  syncViewModeResolution();
   if (s.display_options && typeof s.display_options.max_points_per_scan === 'number' && S.scanPointBudget === null) {
     S.scanPointBudget = s.display_options.max_points_per_scan;
   }
@@ -1937,6 +2275,12 @@ function applySnapshot(s) {
   if (S.layers.removed_bg.on) dispPatch.removed_bg = true;
   if (S.scanPointBudget !== null && (!s.display_options || s.display_options.max_points_per_scan !== S.scanPointBudget)) {
     dispPatch.max_points_per_scan = S.scanPointBudget;
+  }
+  if (S.clientId) {
+    const subs = currentSubscriptions();
+    S.lastSubSig = JSON.stringify(subs);
+    dispPatch.client_id = S.clientId;
+    dispPatch.subscriptions = subs;
   }
   if (Object.keys(dispPatch).length > 0) postDisplayOptions(dispPatch);
   renderAll();
@@ -1960,47 +2304,49 @@ function connect() {
   es.addEventListener('snapshot', e => applySnapshot(JSON.parse(e.data)));
   es.addEventListener('meta', e => {
     const m = JSON.parse(e.data);
-    Acq.begin(S, m); clearRgbImages(); S.decodedScans = {}; S.decodedBg = {}; S.decodedCloud = null;
+    Acq.begin(S, m); clearRgbImages(); S.decodedScans = {}; S.decodedBg = {}; S.decodedCloud = null; glCloudLayer.uploadKey = null;
     S.meta = m;
+    syncViewModeResolution();
     syncImages(); renderAll();
   });
   es.addEventListener('status', e => {
     S.status = JSON.parse(e.data); S.conn = S.status.sim_connected !== false;
     syncFusionOrbitFromPreset();
-    renderHeader(); renderControls(); renderFusionChrome();
+    scheduleRender({ header: true, controls: true, chrome: true });
   });
   es.addEventListener('health', e => {
     S.health = JSON.parse(e.data);
-    renderHealthStrip(); renderFusionChrome(); renderInspector(); renderSensors();
+    scheduleRender({ health: true, chrome: true, inspector: S.inspectorOpen, sensors: S.page === 'sensors' });
   });
   es.addEventListener('scan', e => {
     const s = JSON.parse(e.data); if (!Acq.isCurrent(S, s)) return;
     S.scans[s.stream] = s;
-    renderFusionChrome(); renderStage();
-    if (S.page === 'sensors' && S.selected === s.stream) renderSensors();
+    const needStage = S.page === 'overview' && S.layers.lidar_scan.on;
+    scheduleRender({ chrome: true, stage: needStage, sensors: S.page === 'sensors' && S.selected === s.stream });
   });
   es.addEventListener('frame', e => {
     const f = JSON.parse(e.data); if (!Acq.isCurrent(S, f)) return;
-    onFrame(f); renderFusionChrome();
+    onFrame(f);
+    scheduleRender({ chrome: true });
   });
   es.addEventListener('fusion', e => {
     const f = JSON.parse(e.data); if (!Acq.isCurrent(S, f)) return;
     S.fusion = f;
     if (f.removed_bg && f.removed_bg.stream) S.removedBg[f.removed_bg.stream] = f.removed_bg;
-    renderHeader(); renderFusionChrome(); renderStage();
+    scheduleRender({ header: true, chrome: true, stage: S.page === 'overview' });
   });
   es.addEventListener('fusion_cloud', e => {
     const c = JSON.parse(e.data); if (!Acq.isCurrent(S, c)) return;
     S.cloud = c;
-    renderFusionChrome(); renderStage(); renderPiP();
+    scheduleRender({ chrome: true, stage: S.page === 'overview', pip: S.page === 'overview' && FusionLogic.shouldShowPiP(S.viewMode) });
   });
   es.addEventListener('connection', e => {
-    const c = JSON.parse(e.data); S.conn = c.sim_connected; renderHeader(); renderControls();
+    const c = JSON.parse(e.data); S.conn = c.sim_connected; scheduleRender({ header: true, controls: true });
   });
   es.addEventListener('ack', e => {
-    const a = JSON.parse(e.data); if (a.state && S.status) S.status.state = a.state; renderControls();
+    const a = JSON.parse(e.data); if (a.state && S.status) S.status.state = a.state; scheduleRender({ controls: true });
   });
-  es.onerror = () => { S.conn = false; renderHeader(); renderControls(); };
+  es.onerror = () => { S.conn = false; scheduleRender({ header: true, controls: true }); };
 }
 
 async function init() {
@@ -2021,6 +2367,6 @@ async function init() {
     .map(([k, p]) => `<button class="seg-btn" data-preset="${k}">${p.label}</button>`).join('');
   document.querySelectorAll('#views button').forEach(b => b.addEventListener('click', () => send('view', { preset: b.dataset.preset })));
   showPage(); renderAll(); connect();
-  setInterval(() => { renderFusionChrome(); }, 500);
+  setInterval(() => { scheduleRender({ chrome: true }); }, 500);
 }
 init();

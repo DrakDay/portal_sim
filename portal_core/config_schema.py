@@ -1030,6 +1030,7 @@ class ViewerFusion:
     background_pass: str | None
     cloud_every_scans: PositiveInt
     cloud_max_points: PositiveInt
+    cloud_max_hz: Positive
 
 
 HexColor = Annotated[str, 'hex_color']

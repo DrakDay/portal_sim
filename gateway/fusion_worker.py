@@ -24,11 +24,15 @@ _STOP = object()
 
 class FusionWorker:
     def __init__(self, lidar_cfg: dict, fusion_cfg: dict, portal_cfg: dict, background, *, cloud_every_scans: int,
-                 cloud_max_points: int, max_background_points: int | None = None, want_removed_bg=None, on_result):
+                 cloud_max_points: int, cloud_max_hz: float | None = None, max_background_points: int | None = None,
+                 want_removed_bg=None, on_result, clock=time.monotonic):
         if background is not None and max_background_points is None:
             raise ValueError('FusionWorker: max_background_points (from viewer.display.max_background_points) is required when background is enabled')
         self.lidar_cfg, self.fusion_cfg, self.portal_cfg, self.background = lidar_cfg, fusion_cfg, portal_cfg, background
         self.cloud_every, self.cloud_max, self.on_result = cloud_every_scans, cloud_max_points, on_result
+        self._cloud_min_interval_s = (1.0 / float(cloud_max_hz)) if (cloud_max_hz is not None and cloud_max_hz > 0) else 0.0
+        self._last_cloud_wall: float | None = None
+        self._clock = clock
         self.max_bg_points = max_background_points
         self._want_removed_bg = want_removed_bg
         self.q: queue.Queue = queue.Queue()
@@ -61,7 +65,7 @@ class FusionWorker:
             kind, data, acq = item
             try:
                 if kind == 'meta':
-                    self.acq, self.processed = acq, 0
+                    self.acq, self.processed, self._last_cloud_wall = acq, 0, None
                     self._close_fusion()
                     if data.get('pass_id') and data.get('devices'):
                         self.fusion = OnlineLidarFusion(data, self.lidar_cfg, self.fusion_cfg, self.portal_cfg, self.background)
@@ -83,7 +87,14 @@ class FusionWorker:
         self.processed += 1
         cloud = None
         bbox = r.get('bbox_portal')
-        if self.processed % self.cloud_every == 0:
+        now_mono = self._clock()
+        due_cloud = (self.processed % self.cloud_every == 0) and (
+            self._cloud_min_interval_s <= 0.0
+            or self._last_cloud_wall is None
+            or (now_mono - self._last_cloud_wall) >= self._cloud_min_interval_s
+        )
+        if due_cloud:
+            self._last_cloud_wall = now_mono
             colour = None
             colour_unavailable_reason = None
             if hasattr(self.fusion, 'coloured_cart_cloud'):

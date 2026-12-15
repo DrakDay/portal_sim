@@ -102,6 +102,20 @@ Copy this block for the next development session. Use actual evidence and leave 
 
 ## Session log
 
+- 2026-12-14 — **实机融合视图过车卡顿定位与低风险修复（仅显示/传输层，用户反馈）**。分支 `feat/uncoloured-style` 独立提交，仅本地提交、未推送、未合并；未改动 `fusion/`、`sim/`，融合输出不变。
+  - **基线定位**（隔离无头 Chrome 1600×960，`wip/perf_bench/bench_live.py --label baseline`，实时过车 `pass_0006` 60.35 s，sim RTF `0.151×`）：与预期慢动作（LiDAR 融合位姿更新约 `2.2 Hz`）区分开，真实前端卡顿来自四处：(1) 98.1% SSE 流量浪费在已关闭/隐藏图层（`136.84 MB` / `2,321.9 KB/s`，含三路 RGB `88.8 MB`、演示帧 `17.9 MB`、原始扫描 `27.7 MB`）；(2) 浏览器解码了 `462` 张关闭图层的 1224×1024 RGB JPEG（累计 `5,597 ms`，p95 `30.4 ms`，max `60.7 ms`）；(3) 未合并重绘触发 `855` 次同步 `renderStage()`（`14.2/s`，累计 `8,405 ms`）与 `1,335` 次 `renderFusionChrome()`；(4) 2D Canvas 逐点 `fillRect` 单次 `renderStage()` p50/p95/max 达 `10.0 / 17.6 / 23.9 ms`。过车期间 `142.7 fps`（空闲 `158.7 fps`）、帧间隔 p95/max `12.4 / 118.8 ms`、`47` 帧 > 33.3 ms、`8` 帧 > 50 ms、`1` 帧 > 100 ms、`1` 次长任务（`52 ms`）。
+  - **修复**：
+    1. **按客户端 SSE 流订阅与延迟编码**（`gateway/hub.py`、`gateway/state.py`、`gateway/app.py`、`viewer/fusion_logic.js::computeStreamSubscriptions`、`viewer/app.js`）：为每个 SSE 客户端分配 `client_id` 并扩展 `POST /api/display` 校验 `subscriptions: {presentation, scans, rgb_streams}`；关闭图层的 RGB/演示/原始扫描既不经 SSE 下发也不在前端解码，开启时立即回填最新缓存帧；`Gateway.on_message` 显式按当前采集身份把全部扫描与仪器 RGB 帧继续送入 `FusionWorker` 与 `DeviceHealth`，绝不影响融合与健康统计。
+    2. **可配置融合点云下发速率**（`config/viewer.yaml` `viewer.fusion.cloud_max_hz: 1.0`、`portal_core/config_schema.py::ViewerFusion`、`gateway/__main__.py`、`gateway/fusion_worker.py`）：按 `cloud_max_hz` 节流显示点云推送（每圈 `v_est`/`bbox_portal` 结果仍照常全量下发）。
+    3. **单帧合并 `requestAnimationFrame` 调度**（`viewer/app.js::scheduleRender`）：SSE 突发事件、图片加载与鼠标拖拽合并为每屏幕帧最多一次重绘。
+    4. **持久化 WebGL VBO 点云图层**（`viewer/app.js::GlPointCloudLayer`、`viewer/projection.js` 导出 `distortionIsZero`）：仅容量增长时扩容 GPU 顶点缓冲，仅云/着色模式/样式变化时 `bufferSubData` 上传，自动保留 2D Canvas 兜底路径。
+  - **修复后对比**（同脚本 `wip/perf_bench/bench_live.py --label after`，实时过车 `pass_0007` 62.51 s，sim RTF `0.149×`，融合 `134` 圈 / `0` 积压 / `0` 错误，`17,994` 体素 / `85.6%` RGB 着色覆盖）：
+    - 过车实测帧率 **`142.7 → 159.6 fps`**（追平空闲 `158.7 fps`）；帧间隔 p95 **`12.4 → 6.4 ms`**、max **`118.8 → 37.5 ms`**；>33.3 ms 帧 **`47 → 1`**、>50 ms 帧 **`8 → 0`**、>100 ms 帧 **`1 → 0`**；主线程长任务 **`1 → 0`**。
+    - SSE 流量 **`136.84 MB (2,321.9 KB/s) → 5.74 MB (94.1 KB/s)`**（**-95.9%**）；关闭图层 RGB JPEG 解码 **`462 → 0`**（`5,597 → 0 ms`）。
+    - `renderStage()` **`855` 次 (`8,405 ms`, p50/p95 `10.0/17.6 ms`) → `146` 次 (`626 ms`, p50/p95 `4.1/6.9 ms`)**（CPU **-92.6%**）；`renderFusionChrome()` **`1,335 → 611`** 次（`973 → 453 ms`）。
+    - 实机视觉与交互核验（`wip/perf_bench/verify_after.py`）：`glCloudLayer.ready=true`（`17,994` 点 / `2,588` 未着色，WebGL 渲染与 3D 框完全对齐），勾选 `rgb_top` 图层后立即回填并解码该路纹理。
+  - **测试与运行态**：`tests/test_fusion_view.py` 新增 4 项单测（`cloud_max_hz` 配置校验、`FusionWorker` 仅节流点云不丢融合结果、按客户端订阅校验/隔离/延迟编码/回填/融合不变性、JS `computeStreamSubscriptions`）；全套 `& "$env:ISAAC_SIM_DIR\python.bat" -m unittest discover -s tests` → **219/219 OK**（32.7 s）；已仅重启本会话网关（PID `35804`，`http://127.0.0.1:8780/`，`sim/live.py` PID `22260` 保持运行）。
+
 - 2026-12-14 — **融合点云未着色体素深色半透明样式（仅显示，用户请求）**。分支 `feat/uncoloured-style`（自 `1c909db`），仅本地提交、未推送、未合并；未改动 `fusion/`、`sim/`。
   - **新增 / 修改**：`config/viewer.yaml` `display.uncoloured`（替换原 `display.colors.uncoloured` 浅灰 `#9ca3af`，按用户反馈调为 `color: '#64748b'`、`opacity: 0.65`、`point_size_px: 2.2`）+ `portal_core/config_schema.py::ViewerUncolouredStyle` + `gateway/__main__.py::build_client_config()` 强类型校验与透传；`viewer/fusion_logic.js`（校验 `display.uncoloured`、新增纯函数 `resolveFusedPointStyle()`）；`viewer/app.js` 在融合视图、画中画与图例中使用该深色半透明样式并明确标注“未着色 uncoloured（无相机可见 · 暗色半透明）”，使未着色几何清晰可见且与白色/银色车架区分。
   - **验证**：`tests/test_fusion_view.py` 增补配置默认值/强类型校验与 `resolveFusedPointStyle` 单测；全套 `& "$env:ISAAC_SIM_DIR\python.bat" -m unittest discover -s tests` → **215/215 OK**（33.7 s）；重启本会话网关（PID `36416`，`sim/live.py` PID `22260` 保持运行），在 `http://127.0.0.1:8780/` 暂停于入框时刻 `sim_t=1.733 s`（`pass_0004` Ep 6，`1,538 / 2,948` 着色）并实拍 `uncoloured_dark_t17.png`（已注册会话 artifact）。

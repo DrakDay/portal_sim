@@ -30,6 +30,7 @@ fusion:
   background_pass: null      # 空轨对照 pass（runs_root 下的目录名），用于静态背景去除；null = 不去背景。命令行 --background 覆盖
   cloud_every_scans: 10      # 每处理多少圈重新计算一次车体累积点云的尺寸与浏览器预览
   cloud_max_points: 20000    # 发给浏览器的累积点云点数上限（显示用）
+  cloud_max_hz: 1.0          # [CHOICE] 浏览器融合彩色点云刷新速率上限（Hz，仅显示节流；融合计算每圈照常全量执行）
 
 display:
   # 融合视图显示层参数（[CHOICE]，仅影响前端渲染与时间对齐告警，不改变融合计算）

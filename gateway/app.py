@@ -51,15 +51,19 @@ class Gateway:
                     self.fusion.new_epoch(msg['meta'], acq)
             elif kind == 'scan':
                 self.counts['scans'] += 1
-                events = self.state.on_scan(msg)
-                if events and self.fusion is not None:      # only scans of the current acquisition are fused
+                is_cur = self.state.is_current(msg.get('acq')) and msg.get('stream') in self.state.devices
+                events = self.state.on_scan(msg, include_preview=self.hub.any_wants_scans())
+                if is_cur and self.fusion is not None:      # fusion always receives every current scan regardless of browser subs
                     self.fusion.submit(msg, msg['acq'])
             elif kind == 'frame':
                 self.counts['frames'] += 1
-                events = self.state.on_frame(msg)
                 entry = msg.get('entry') or {}
-                if events and self.fusion is not None and entry.get('instrument') and msg.get('jpeg') is not None:
-                    self.fusion.submit_frame(msg, msg.get('acq'))   # current instrument frames only, in arrival order
+                stream = entry.get('stream', 'presentation')
+                inst_flag = bool(entry.get('instrument'))
+                is_cur = self.state.is_current(msg.get('acq')) and stream in self.state.devices
+                events = self.state.on_frame(msg, include_jpeg=self.hub.any_wants_frame(stream, inst_flag))
+                if is_cur and self.fusion is not None and inst_flag and msg.get('jpeg') is not None:
+                    self.fusion.submit_frame(msg, msg.get('acq'))   # current instrument frames always feed fusion
             elif kind == 'status':
                 self.counts['status'] += 1
                 events = self.state.on_status(msg['status'])
@@ -81,16 +85,19 @@ class Gateway:
     def subscribe(self):
         """(snapshot, client) taken atomically: the client's queue holds exactly the events after the snapshot."""
         with self.lock:
+            client = self.hub.connect()
             snap = self.state.snapshot()
+            snap['client_id'] = client.client_id
             snap['gateway'] = self.stats()
-            return snap, self.hub.connect()
+            return snap, client
 
-    ALLOWED_DISPLAY_KEYS = frozenset({'removed_bg', 'max_points_per_scan'})
+    ALLOWED_DISPLAY_KEYS = frozenset({'removed_bg', 'max_points_per_scan', 'client_id', 'subscriptions'})
+    ALLOWED_SUBSCRIPTION_KEYS = frozenset({'presentation', 'scans', 'rgb_streams'})
 
     def set_display_options(self, body: dict) -> tuple[int, dict]:
-        """Update display-only gateway preferences (never alters fusion computation)."""
+        """Update display-only gateway preferences & per-client SSE stream subscriptions (never alters fusion)."""
         if not isinstance(body, dict) or not body:
-            return 400, dict(ok=False, error='expected non-empty JSON object with removed_bg and/or max_points_per_scan')
+            return 400, dict(ok=False, error='expected non-empty JSON object with display options')
         unknown = sorted(set(body) - self.ALLOWED_DISPLAY_KEYS)
         if unknown:
             return 400, dict(ok=False, error=f'unknown display option(s): {", ".join(unknown)}')
@@ -102,7 +109,35 @@ class Gateway:
             hi = int(self.cfg.browser.max_points_per_scan_cap)
             if type(val) is not int or not (lo <= val <= hi):
                 return 400, dict(ok=False, error=f'max_points_per_scan must be an integer in [{lo}, {hi}]')
+        sub_spec = None
+        client_id = None
+        if 'client_id' in body and 'subscriptions' not in body:
+            return 400, dict(ok=False, error='client_id requires subscriptions')
+        if 'subscriptions' in body:
+            cid = body.get('client_id')
+            if not isinstance(cid, str) or not cid:
+                return 400, dict(ok=False, error='subscriptions requires a non-empty string client_id')
+            sub = body['subscriptions']
+            if not isinstance(sub, dict) or not sub:
+                return 400, dict(ok=False, error='subscriptions must be a non-empty JSON object')
+            bad_sub = sorted(set(sub) - self.ALLOWED_SUBSCRIPTION_KEYS)
+            if bad_sub:
+                return 400, dict(ok=False, error=f'unknown subscription key(s): {", ".join(bad_sub)}')
+            if 'presentation' in sub and not isinstance(sub['presentation'], bool):
+                return 400, dict(ok=False, error='subscriptions.presentation must be a boolean')
+            if 'scans' in sub and not isinstance(sub['scans'], bool):
+                return 400, dict(ok=False, error='subscriptions.scans must be a boolean')
+            if 'rgb_streams' in sub:
+                rs = sub['rgb_streams']
+                if rs is not None and (not isinstance(rs, list) or not all(isinstance(s, str) and s for s in rs)):
+                    return 400, dict(ok=False, error='subscriptions.rgb_streams must be a list of non-empty strings or null')
+            client_id, sub_spec = cid, sub
         with self.lock:
+            client = None
+            if client_id is not None:
+                client = self.hub.get_client(client_id)
+                if client is None:
+                    return 400, dict(ok=False, error=f'unknown client_id: {client_id}')
             if 'removed_bg' in body:
                 self.removed_bg_requested = body['removed_bg']
                 if not self.removed_bg_requested:
@@ -110,8 +145,41 @@ class Gateway:
             if 'max_points_per_scan' in body:
                 events = self.state.set_max_points_per_scan(body['max_points_per_scan'])
                 self._publish(events)
+            subs_out = None
+            if client is not None and sub_spec is not None:
+                prev = client.set_subscription(
+                    presentation=sub_spec.get('presentation'),
+                    scans=sub_spec.get('scans'),
+                    rgb_streams=(sub_spec['rgb_streams'] if 'rgb_streams' in sub_spec else ...),
+                )
+                subs_out = client.subscriptions()
+                # Immediately backfill cached latest frames/scans for streams this client just enabled.
+                if subs_out['presentation'] and not prev['presentation']:
+                    p = self.state.latest_frame_payload('presentation')
+                    if p is not None:
+                        client.push('frame', p)
+                if subs_out['scans'] and not prev['scans']:
+                    for s in sorted(set(self.state.last_scans) | set(self.state._last_raw_scans)):
+                        p = self.state.latest_scan_payload(s)
+                        if p is not None:
+                            client.push('scan', p)
+                new_rs = subs_out['rgb_streams']
+                prev_rs = prev['rgb_streams']
+                if new_rs is None:
+                    candidates = (sorted(s for s in set(self.state.last_frames) | set(self.state._last_raw_frames)
+                                         if s != 'presentation' and s not in prev_rs)
+                                  if prev_rs is not None else [])
+                else:
+                    candidates = [s for s in new_rs if prev_rs is not None and s not in prev_rs]
+                for s in candidates:
+                    p = self.state.latest_frame_payload(s)
+                    if p is not None:
+                        client.push('frame', p)
             cur_budget = self.state.max_points_per_scan
-        return 200, dict(ok=True, removed_bg=self.removed_bg_requested, max_points_per_scan=cur_budget)
+        resp = dict(ok=True, removed_bg=self.removed_bg_requested, max_points_per_scan=cur_budget)
+        if subs_out is not None:
+            resp['subscriptions'] = subs_out
+        return 200, resp
 
     def control(self, body: dict) -> tuple[int, dict]:
         """Validate a browser command, forward it, return (HTTP status, ack). Replies only after the source confirms."""

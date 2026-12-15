@@ -31,8 +31,8 @@ def build_fusion_factory(app_cfg, background_pass: str | None, *, want_removed_b
 
     def factory(on_result):
         return FusionWorker(lidar_cfg, cfg['fusion'], portal_cfg, background, cloud_every_scans=vf.cloud_every_scans,
-                            cloud_max_points=vf.cloud_max_points, max_background_points=max_bg,
-                            want_removed_bg=want_removed_bg, on_result=on_result)
+                            cloud_max_points=vf.cloud_max_points, cloud_max_hz=vf.cloud_max_hz,
+                            max_background_points=max_bg, want_removed_bg=want_removed_bg, on_result=on_result)
     return factory, background
 
 

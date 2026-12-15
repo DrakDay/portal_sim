@@ -442,6 +442,29 @@ const FusionLogic = (() => {
     };
   }
 
+  // Minimal display stream subscriptions needed by this browser tab (display-only; never affects fusion/recording).
+  function computeStreamSubscriptions(opts) {
+    const page = (opts && opts.page) || 'overview';
+    const viewMode = (opts && opts.viewMode) || 'sim';
+    const sel = (opts && opts.selectedDevice) || null;
+    const selKind = (opts && opts.selectedKind) || null;
+    const L = (opts && opts.layers) || {};
+    const presentation = (page === 'overview' && viewMode === 'sim')
+      || (page === 'sensors' && sel === 'presentation');
+    const scans = (page === 'overview' && Boolean(L.lidar_scan && L.lidar_scan.on))
+      || (page === 'sensors' && selKind === 'lidar');
+    const rgbSet = new Set();
+    if (page === 'overview' && viewMode === 'fusion' && L.rgb_cameras) {
+      for (const [id, layer] of Object.entries(L.rgb_cameras)) {
+        if (layer && layer.on) rgbSet.add(id);
+      }
+    }
+    if (page === 'sensors' && sel && selKind === 'rgb') {
+      rgbSet.add(sel);
+    }
+    return { presentation, scans, rgb_streams: Array.from(rgbSet).sort() };
+  }
+
   return {
     VIEW_MODES, LIDAR_COLOR_MODES, FUSED_COLOR_MODES, OVERLAY_KEYS, OVERLAY_DEFAULTS,
     resolveViewMode, validateDisplayConfig, shouldShowPiP,
@@ -449,6 +472,7 @@ const FusionLogic = (() => {
     createLayerState, applyDisplayOverlayDefaults, setLayerEnabled, setLayerOpacity,
     setLayerDeviceEnabled, isLayerDeviceVisible, shouldDrawRgbFrustumOutline,
     setLidarColorMode, setFusedColorMode, resolveFusedPointStyle, fusedCloudColourInfo,
+    computeStreamSubscriptions,
     syncRgbLayers, setRgbLayerEnabled, setRgbLayerOpacity, evaluateRgbLayerStatus,
   };
 })();
