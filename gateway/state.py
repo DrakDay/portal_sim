@@ -119,6 +119,7 @@ class GatewayState:
         self.fusion_cloud: dict | None = None
         self.last_frame: dict | None = None
         self.last_frames: dict[str, dict] = {}
+        self._last_raw_frames: dict[str, dict] = {}
         self.last_scans: dict[str, dict] = {}
         self._last_raw_scans: dict[str, dict] = {}
         self.last_removed_bg: dict[str, dict] = {}
@@ -138,7 +139,7 @@ class GatewayState:
         self.generation, self.epoch = acq.get('generation'), acq.get('epoch')
         self.devices, self.last_scans, self._last_raw_scans, self.last_removed_bg = {}, {}, {}, {}
         self.fusion_last = self.fusion_cloud = self.last_frame = None
-        self.last_frames = {}
+        self.last_frames, self._last_raw_frames = {}, {}
         w = self.cfg.rate_window_s
         for stream, dev in sorted((meta.get('devices') or {}).items()):
             period = dev.get('scan_period_ns')
@@ -186,7 +187,41 @@ class GatewayState:
         return out
 
     # ---- samples ---------------------------------------------------------------------------------------------------
-    def on_scan(self, scan: dict) -> list:
+    def _build_scan_payload(self, stream: str, raw: dict) -> dict:
+        entry = raw['entry']
+        preview = scan_preview(raw['points'], raw['calib'], self.max_points_per_scan)
+        return dict(self.envelope(), stream=stream, t_start=entry['t_start'], t_end=entry['t_end'],
+                    published_wall=raw['published_wall'], received_wall=raw['received_wall'], **preview)
+
+    def _build_frame_payload(self, raw: dict) -> dict:
+        return dict(self.envelope(), **raw['entry'], received_wall=raw['received_wall'],
+                    jpeg_b64=base64.b64encode(raw['jpeg']).decode())
+
+    def latest_scan_payload(self, stream: str) -> dict | None:
+        cached = self.last_scans.get(stream)
+        if cached is not None:
+            return cached
+        raw = self._last_raw_scans.get(stream)
+        if raw is None:
+            return None
+        payload = self._build_scan_payload(stream, raw)
+        self.last_scans[stream] = payload
+        return payload
+
+    def latest_frame_payload(self, stream: str) -> dict | None:
+        cached = self.last_frames.get(stream)
+        if cached is not None:
+            return cached
+        raw = self._last_raw_frames.get(stream)
+        if raw is None:
+            return None
+        payload = self._build_frame_payload(raw)
+        self.last_frames[stream] = payload
+        if stream == 'presentation':
+            self.last_frame = payload
+        return payload
+
+    def on_scan(self, scan: dict, *, include_preview: bool = True) -> list:
         if not self.is_current(scan.get('acq')):
             self.rejected['scan'] += 1
             return []
@@ -198,12 +233,14 @@ class GatewayState:
         dev.sample(sim_t=entry['t_start'], wall=scan['received_wall'], latency_s=latency)
         dev.extra['points'] = int(len(pts))
         calib = (self.meta.get('calibration') or {}).get(stream, {}).get('sensor_to_portal')
-        self._last_raw_scans[stream] = dict(entry=entry, points=pts, calib=calib,
-                                            published_wall=scan.get('published_wall'),
-                                            received_wall=scan['received_wall'])
-        preview = scan_preview(pts, calib, self.max_points_per_scan)
-        payload = dict(self.envelope(), stream=stream, t_start=entry['t_start'], t_end=entry['t_end'],
-                       published_wall=scan.get('published_wall'), received_wall=scan['received_wall'], **preview)
+        raw = dict(entry=entry, points=pts, calib=calib,
+                   published_wall=scan.get('published_wall'),
+                   received_wall=scan['received_wall'])
+        self._last_raw_scans[stream] = raw
+        self.last_scans.pop(stream, None)
+        if not include_preview:
+            return []
+        payload = self._build_scan_payload(stream, raw)
         self.last_scans[stream] = payload
         return [('scan', payload)]
 
@@ -212,15 +249,12 @@ class GatewayState:
         self.max_points_per_scan = int(max_points)
         events = []
         for stream, raw in sorted(self._last_raw_scans.items()):
-            entry = raw['entry']
-            preview = scan_preview(raw['points'], raw['calib'], self.max_points_per_scan)
-            payload = dict(self.envelope(), stream=stream, t_start=entry['t_start'], t_end=entry['t_end'],
-                           published_wall=raw['published_wall'], received_wall=raw['received_wall'], **preview)
+            payload = self._build_scan_payload(stream, raw)
             self.last_scans[stream] = payload
             events.append(('scan', payload))
         return events
 
-    def on_frame(self, frame: dict) -> list:
+    def on_frame(self, frame: dict, *, include_jpeg: bool = True) -> list:
         entry = frame['entry']
         if not self.is_current(frame.get('acq')):        # a late frame of an earlier acquisition is not current
             self.rejected['frame'] += 1
@@ -229,11 +263,16 @@ class GatewayState:
         dev = self.devices.get(stream)
         if dev is None:
             return []
-        if dev is not None:
-            dev.sample(sim_t=entry.get('sim_t'), wall=frame['received_wall'],
-                       latency_s=frame['received_wall'] - entry['rendered_wall'], seq=entry.get('seq'))
-        payload = dict(self.envelope(), **entry, received_wall=frame['received_wall'],
-                       jpeg_b64=base64.b64encode(frame['jpeg']).decode())
+        dev.sample(sim_t=entry.get('sim_t'), wall=frame['received_wall'],
+                   latency_s=frame['received_wall'] - entry['rendered_wall'], seq=entry.get('seq'))
+        raw = dict(entry=entry, jpeg=frame['jpeg'], received_wall=frame['received_wall'])
+        self._last_raw_frames[stream] = raw
+        self.last_frames.pop(stream, None)
+        if stream == 'presentation':
+            self.last_frame = None
+        if not include_jpeg:
+            return []
+        payload = self._build_frame_payload(raw)
         self.last_frames[stream] = payload
         if stream == 'presentation':
             self.last_frame = payload
@@ -284,9 +323,14 @@ class GatewayState:
 
     def snapshot(self) -> dict:
         """Everything a (re)connecting browser needs to show the current state at once."""
+        frames = {s: p for s in sorted(set(self.last_frames) | set(self._last_raw_frames))
+                  if (p := self.latest_frame_payload(s)) is not None}
+        scans = {s: p for s in sorted(set(self.last_scans) | set(self._last_raw_scans))
+                 if (p := self.latest_scan_payload(s)) is not None}
         return dict(self.envelope(), sim_connected=self.sim_connected, status=self.status,
                     meta=None if self.meta is None else dict(streams=self.meta.get('streams'), devices=self._device_meta(),
                                                              time_base=self.meta.get('time_base')),
                     health=self.health(), fusion=self.fusion_last, fusion_cloud=self.fusion_cloud,
-                    frame=self.last_frame, frames=self.last_frames, scans=self.last_scans, removed_bg=self.last_removed_bg,
+                    frame=frames.get('presentation', self.last_frame), frames=frames, scans=scans,
+                    removed_bg=self.last_removed_bg,
                     display_options=dict(max_points_per_scan=self.max_points_per_scan))

@@ -110,12 +110,24 @@ const FusionLogic = (() => {
         if (typeof ov[k] !== 'boolean') missing.push(`display.overlays.${k}`);
       }
     }
+    const unc = disp.uncoloured;
+    if (!unc || typeof unc !== 'object') {
+      missing.push('display.uncoloured');
+    } else {
+      if (typeof unc.color !== 'string' || !unc.color) missing.push('display.uncoloured.color');
+      if (typeof unc.opacity !== 'number' || !Number.isFinite(unc.opacity) || unc.opacity < 0 || unc.opacity > 1) {
+        missing.push('display.uncoloured.opacity');
+      }
+      if (typeof unc.point_size_px !== 'number' || !Number.isFinite(unc.point_size_px) || unc.point_size_px <= 0) {
+        missing.push('display.uncoloured.point_size_px');
+      }
+    }
     const col = disp.colors;
     if (!col || typeof col !== 'object') {
       missing.push('display.colors');
     } else {
       if (!Array.isArray(col.lidar_palette) || col.lidar_palette.length === 0) missing.push('display.colors.lidar_palette');
-      for (const k of ['fusion_accum', 'fusion_bbox', 'rgb', 'thermal', 'acoustic', 'removed_bg', 'uncoloured', 'alerts', 'presentation', 'coverage', 'ref_grid']) {
+      for (const k of ['fusion_accum', 'fusion_bbox', 'rgb', 'thermal', 'acoustic', 'removed_bg', 'alerts', 'presentation', 'coverage', 'ref_grid']) {
         if (typeof col[k] !== 'string' || !col[k]) missing.push(`display.colors.${k}`);
       }
     }
@@ -333,6 +345,24 @@ const FusionLogic = (() => {
     return layers;
   }
 
+  const COLOURED_POINT_SIZE_PX = 2.6;
+
+  // Resolve canvas draw style (alpha, point size, fill colour) for coloured vs uncoloured fused voxels (display-only).
+  // Uncoloured points use viewer.display.uncoloured (dark + semi-transparent + smaller) so they stay distinct from
+  // the white/silver cart frame while coloured voxels draw on top at full layer opacity.
+  function resolveFusedPointStyle(disp, layerOpacity, isColoured) {
+    const baseAlpha = Number.isFinite(Number(layerOpacity)) ? Math.max(0, Math.min(1, Number(layerOpacity))) : 1.0;
+    if (isColoured) {
+      return { alpha: baseAlpha, sizePx: COLOURED_POINT_SIZE_PX, color: null };
+    }
+    const unc = disp && disp.uncoloured;
+    return {
+      alpha: baseAlpha * unc.opacity,
+      sizePx: unc.point_size_px,
+      color: unc.color,
+    };
+  }
+
   // Display summary of a fused-cloud payload: colour availability and the fusion-reported coverage (no computation).
   function fusedCloudColourInfo(cloud) {
     const c = cloud && cloud.colour;
@@ -412,13 +442,37 @@ const FusionLogic = (() => {
     };
   }
 
+  // Minimal display stream subscriptions needed by this browser tab (display-only; never affects fusion/recording).
+  function computeStreamSubscriptions(opts) {
+    const page = (opts && opts.page) || 'overview';
+    const viewMode = (opts && opts.viewMode) || 'sim';
+    const sel = (opts && opts.selectedDevice) || null;
+    const selKind = (opts && opts.selectedKind) || null;
+    const L = (opts && opts.layers) || {};
+    const presentation = (page === 'overview' && viewMode === 'sim')
+      || (page === 'sensors' && sel === 'presentation');
+    const scans = (page === 'overview' && Boolean(L.lidar_scan && L.lidar_scan.on))
+      || (page === 'sensors' && selKind === 'lidar');
+    const rgbSet = new Set();
+    if (page === 'overview' && viewMode === 'fusion' && L.rgb_cameras) {
+      for (const [id, layer] of Object.entries(L.rgb_cameras)) {
+        if (layer && layer.on) rgbSet.add(id);
+      }
+    }
+    if (page === 'sensors' && sel && selKind === 'rgb') {
+      rgbSet.add(sel);
+    }
+    return { presentation, scans, rgb_streams: Array.from(rgbSet).sort() };
+  }
+
   return {
     VIEW_MODES, LIDAR_COLOR_MODES, FUSED_COLOR_MODES, OVERLAY_KEYS, OVERLAY_DEFAULTS,
     resolveViewMode, validateDisplayConfig, shouldShowPiP,
     hasPlannedData, isPlannedGroupCollapsed, nearestScanAlignment, computeTimeAlignment,
     createLayerState, applyDisplayOverlayDefaults, setLayerEnabled, setLayerOpacity,
     setLayerDeviceEnabled, isLayerDeviceVisible, shouldDrawRgbFrustumOutline,
-    setLidarColorMode, setFusedColorMode, fusedCloudColourInfo,
+    setLidarColorMode, setFusedColorMode, resolveFusedPointStyle, fusedCloudColourInfo,
+    computeStreamSubscriptions,
     syncRgbLayers, setRgbLayerEnabled, setRgbLayerOpacity, evaluateRgbLayerStatus,
   };
 })();

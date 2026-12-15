@@ -5,6 +5,7 @@ import base64
 import json
 import shutil
 import subprocess
+import threading
 import unittest
 from pathlib import Path
 
@@ -190,6 +191,16 @@ class FusionOverlayDataTests(unittest.TestCase):
         self.assertEqual(cc['display']['rgb_frustum']['grid_subdivisions'], CFG.viewer.display.rgb_frustum.grid_subdivisions)
         self.assertEqual(cc['display']['overlays'], dict(
             lidar_fov=False, rgb_frustum_outlines=False, coverage=False, sensor_markers=True))
+        unc = cc['display']['uncoloured']
+        self.assertEqual(unc['color'], CFG.viewer.display.uncoloured.color)
+        self.assertEqual(unc['opacity'], CFG.viewer.display.uncoloured.opacity)
+        self.assertEqual(unc['point_size_px'], CFG.viewer.display.uncoloured.point_size_px)
+        # Default uncoloured style must be a muted dark/slate neutral, semi-transparent, and smaller than coloured points.
+        rgb_u = [int(unc['color'][i:i + 2], 16) for i in (1, 3, 5)]
+        self.assertLess(max(rgb_u), 160)
+        self.assertLess(unc['opacity'], 0.85)
+        self.assertGreater(unc['opacity'], 0.0)
+        self.assertLess(unc['point_size_px'], 2.6)
         rgb_insts = [i for i in cc['instruments'] if i['type'] == 'rgb']
         self.assertGreater(len(rgb_insts), 0)
         for ri in rgb_insts:
@@ -217,6 +228,14 @@ class FusionOverlayDataTests(unittest.TestCase):
             load_config(environ={}, overrides={'viewer': {'display': {'overlays': {'lidar_fov': 'yes'}}}})
         with self.assertRaisesRegex(ConfigError, 'unknown key'):
             load_config(environ={}, overrides={'viewer': {'display': {'overlays': {'unknown_toggle': True}}}})
+        with self.assertRaisesRegex(ConfigError, 'hex colour'):
+            load_config(environ={}, overrides={'viewer': {'display': {'uncoloured': {'color': 'slate'}}}})
+        with self.assertRaisesRegex(ConfigError, 'opacity'):
+            load_config(environ={}, overrides={'viewer': {'display': {'uncoloured': {'opacity': 1.5}}}})
+        with self.assertRaisesRegex(ConfigError, 'point_size_px'):
+            load_config(environ={}, overrides={'viewer': {'display': {'uncoloured': {'point_size_px': 0.0}}}})
+        with self.assertRaisesRegex(ConfigError, 'unknown key'):
+            load_config(environ={}, overrides={'viewer': {'display': {'uncoloured': {'glow': True}}}})
         ov_cfg = load_config(environ={}, overrides={'viewer': {'display': {'overlays': {
             'lidar_fov': True, 'rgb_frustum_outlines': True, 'coverage': True, 'sensor_markers': False,
         }}}})
@@ -958,9 +977,11 @@ delete partial.display.intensity_color_range;
 delete partial.display.sensor_fov;
 delete partial.display.rgb_frustum;
 delete partial.display.overlays;
+delete partial.display.uncoloured;
 const partialRes = L.validateDisplayConfig(partial);
 const badOv = JSON.parse(JSON.stringify(validCfg));
 badOv.display.overlays.lidar_fov = 'off';
+badOv.display.uncoloured.opacity = 1.5;
 const badOvRes = L.validateDisplayConfig(badOv);
 console.log(JSON.stringify({ okRes: okRes.ok, noDisp, partialRes, badOvRes }));
 """
@@ -974,8 +995,10 @@ console.log(JSON.stringify({ okRes: okRes.ok, noDisp, partialRes, badOvRes }));
         self.assertIn('display.sensor_fov', r['partialRes']['missing'])
         self.assertIn('display.rgb_frustum', r['partialRes']['missing'])
         self.assertIn('display.overlays', r['partialRes']['missing'])
+        self.assertIn('display.uncoloured', r['partialRes']['missing'])
         self.assertFalse(r['badOvRes']['ok'])
         self.assertIn('display.overlays.lidar_fov', r['badOvRes']['missing'])
+        self.assertIn('display.uncoloured.opacity', r['badOvRes']['missing'])
 
     def test_layer_state_and_planned_group_collapse(self):
         script = r"""
@@ -1080,6 +1103,225 @@ console.log(JSON.stringify({ defaults, flipped, perDevice, rgbOffBoth, rgbMixed,
         # When rgb_top texture layer is ON in Fusion view, standalone outline yields to texture layer; in Sim view it still follows rgb_frustum_outlines.
         self.assertEqual(r['rgbMixed'], dict(simTopOutlineWithTexOn=True, fusionTopOutlineWithTexOn=False, fusionLeftHidden=False, simLeftHidden=False))
         self.assertEqual(r['rgbLeftReenabled'], dict(fusionLeft=True, simLeft=True))
+
+    def test_uncoloured_point_style_uses_config_and_stays_distinct(self):
+        from gateway.__main__ import build_client_config
+        cc = build_client_config(CFG, source_kind='live', bg_pass=None, replay_pass=None)
+        script = r"""
+const L = require(process.argv[1]);
+const disp = JSON.parse(process.argv[2]);
+const colSt = L.resolveFusedPointStyle(disp, 0.90, true);
+const uncSt = L.resolveFusedPointStyle(disp, 0.90, false);
+const customDisp = Object.assign({}, disp, { uncoloured: { color: '#1e293b', opacity: 0.2, point_size_px: 1.5 } });
+const customUnc = L.resolveFusedPointStyle(customDisp, 0.80, false);
+console.log(JSON.stringify({ colSt, uncSt, customUnc }));
+"""
+        r = run_node(script, str(ROOT / 'viewer' / 'fusion_logic.js'), json.dumps(cc['display']))
+        self.assertAlmostEqual(r['colSt']['alpha'], 0.90, places=6)
+        self.assertIsNone(r['colSt']['color'])
+        self.assertEqual(r['uncSt']['color'], cc['display']['uncoloured']['color'])
+        self.assertAlmostEqual(r['uncSt']['alpha'], 0.90 * cc['display']['uncoloured']['opacity'], places=6)
+        self.assertEqual(r['uncSt']['sizePx'], cc['display']['uncoloured']['point_size_px'])
+        self.assertLess(r['uncSt']['alpha'], r['colSt']['alpha'])
+        self.assertLess(r['uncSt']['sizePx'], r['colSt']['sizePx'])
+        self.assertEqual(r['customUnc']['color'], '#1e293b')
+        self.assertAlmostEqual(r['customUnc']['alpha'], 0.16, places=6)
+        self.assertEqual(r['customUnc']['sizePx'], 1.5)
+
+    def test_cloud_max_hz_config_default_and_validation(self):
+        self.assertEqual(CFG.viewer.fusion.cloud_max_hz, 1.0)
+        with self.assertRaises(ConfigError):
+            load_config(environ={}, overrides={'viewer': {'fusion': {'cloud_max_hz': 0}}})
+        with self.assertRaises(ConfigError):
+            load_config(environ={}, overrides={'viewer': {'fusion': {'cloud_max_hz': -2.0}}})
+
+    def test_fusion_worker_cloud_max_hz_throttles_cloud_only_not_results(self):
+        from gateway.fusion_worker import FusionWorker
+
+        class FakeFusion:
+            def __init__(self):
+                self._source_index = ['lidar_left']
+                self.n = 0
+
+            def process(self, scan):
+                self.n += 1
+                t = float(scan['entry']['t_end'])
+                return dict(stream=scan['stream'], t_start=t - 0.1, t_end=t, points=10, foreground=5,
+                            v_scan=0.25, v_est=0.25, displacement=0.25 * t, track_displacement=0.25 * t,
+                            track_t=t, bbox_portal=dict(min=[0.0, -0.4, 0.0], max=[1.0, 0.4, 0.3]),
+                            accumulated=self.n * 10, proc_s=0.001, latency_s=0.002)
+
+            def cart_cloud(self):
+                return np.array([[0.1, 0.0, 0.2, 0.0]], dtype=np.float32)
+
+        now = [100.0]
+        emitted = []
+        done = threading.Event()
+        worker = FusionWorker(
+            CFG.as_dict()['sensors']['lidar'], CFG.as_dict()['fusion'], CFG.as_dict()['portal'], None,
+            cloud_every_scans=1, cloud_max_points=1000, cloud_max_hz=1.0,
+            on_result=lambda res, cloud, acq: (emitted.append((res, cloud, acq)), done.set()),
+            clock=lambda: now[0],
+        )
+        try:
+            acq = dict(generation='g1', epoch=1)
+            worker.acq = acq
+            worker.fusion = FakeFusion()
+            # 1st scan at t=100.0 -> first cloud emitted
+            worker._process(dict(stream='lidar_left', entry=dict(t_start=0.0, t_end=0.1)), acq)
+            # 2nd scan at t=100.4 (within 1.0 s window) -> result emitted, cloud throttled
+            now[0] = 100.4
+            worker._process(dict(stream='lidar_left', entry=dict(t_start=0.1, t_end=0.2)), acq)
+            # 3rd scan at t=101.05 (>= 1.0 s elapsed) -> result + cloud emitted
+            now[0] = 101.05
+            worker._process(dict(stream='lidar_left', entry=dict(t_start=0.2, t_end=0.3)), acq)
+        finally:
+            worker.close()
+
+        self.assertEqual(len(emitted), 3)
+        self.assertIsNotNone(emitted[0][1])
+        self.assertIsNone(emitted[1][1])
+        self.assertIsNotNone(emitted[2][1])
+        # Every scan's fusion pose/result is emitted unchanged regardless of cloud throttling
+        self.assertEqual([r['processed'] for r, _, _ in emitted], [1, 2, 3])
+        self.assertTrue(all(r['v_est'] == 0.25 and r['bbox_portal'] is not None for r, _, _ in emitted))
+
+    def test_gateway_per_client_subscriptions_validation_isolation_and_fusion_invariance(self):
+        from gateway.app import Gateway
+
+        class RecordingFusion:
+            def __init__(self):
+                self.scans = []
+                self.frames = []
+                self.epochs = []
+                self.processed = 0
+                self.errors = 0
+                self.background = None
+
+            def new_epoch(self, meta, acq):
+                self.epochs.append((meta['pass_id'], acq))
+
+            def submit(self, scan, acq):
+                self.scans.append((scan['stream'], acq))
+
+            def submit_frame(self, frame, acq):
+                self.frames.append((frame['entry']['stream'], acq))
+
+            def backlog(self):
+                return 0
+
+            def close(self):
+                pass
+
+        fusion_stub = RecordingFusion()
+        gw = Gateway('live', viewer_cfg=CFG.viewer, presets={}, instruments=[],
+                     fusion_factory=lambda _on: fusion_stub)
+        acq = dict(generation='g1', epoch=1)
+        meta = dict(
+            pass_id='p1',
+            devices=dict(lidar_left=dict(kind='lidar'), rgb_top=dict(kind='rgb', profile=dict(fps=10.0)),
+                         rgb_left=dict(kind='rgb', profile=dict(fps=10.0))),
+            streams=dict(presentation=dict(frames_per_sim_s=10.0)),
+            calibration={},
+        )
+        gw.on_message(dict(type='meta', meta=meta, epoch=1, generation='g1', acq=acq))
+
+        snap_a, client_a = gw.subscribe()
+        snap_b, client_b = gw.subscribe()
+        self.assertIn('client_id', snap_a)
+        self.assertNotEqual(snap_a['client_id'], snap_b['client_id'])
+
+        # Validation failures -> HTTP 400
+        self.assertEqual(gw.set_display_options({'subscriptions': {'scans': False}})[0], 400)
+        self.assertEqual(gw.set_display_options({'client_id': snap_a['client_id']})[0], 400)
+        self.assertEqual(gw.set_display_options({'client_id': 'c-unknown', 'subscriptions': {'scans': False}})[0], 400)
+        self.assertEqual(gw.set_display_options({'client_id': snap_a['client_id'], 'subscriptions': {}})[0], 400)
+        self.assertEqual(gw.set_display_options({'client_id': snap_a['client_id'], 'subscriptions': {'bogus': True}})[0], 400)
+        self.assertEqual(gw.set_display_options({'client_id': snap_a['client_id'], 'subscriptions': {'presentation': 'no'}})[0], 400)
+        self.assertEqual(gw.set_display_options({'client_id': snap_a['client_id'], 'subscriptions': {'scans': 1}})[0], 400)
+        self.assertEqual(gw.set_display_options({'client_id': snap_a['client_id'], 'subscriptions': {'rgb_streams': [123]}})[0], 400)
+
+        # Client A mimics Fusion view with all RGB layers & raw scans OFF; Client B keeps defaults (all ON).
+        code, body = gw.set_display_options({
+            'client_id': snap_a['client_id'],
+            'subscriptions': {'presentation': False, 'scans': False, 'rgb_streams': []},
+        })
+        self.assertEqual(code, 200)
+        self.assertEqual(body['subscriptions'], dict(presentation=False, scans=False, rgb_streams=[]))
+
+        pts = np.zeros(8, LIDAR_DTYPE)
+        pts['x'] = 1.0
+        gw.on_message(dict(type='scan', acq=acq, stream='lidar_left',
+                           entry=dict(t_start=1.0, t_end=1.1), points=pts, received_wall=10.0, published_wall=10.0))
+        gw.on_message(dict(type='frame', acq=acq, jpeg=b'\xff\xd8top\xff\xd9', received_wall=10.0,
+                           entry=dict(stream='rgb_top', instrument=True, seq=1, sim_t=1.0, rendered_wall=10.0, width=8, height=8)))
+        gw.on_message(dict(type='frame', acq=acq, jpeg=b'\xff\xd8pres\xff\xd9', received_wall=10.0,
+                           entry=dict(stream='presentation', instrument=False, seq=1, sim_t=1.0, rendered_wall=10.0, width=8, height=8)))
+
+        def drain(c):
+            out = []
+            while True:
+                item = c.get(0.0)
+                if item is None:
+                    break
+                out.append(item)
+            return out
+
+        ev_a = drain(client_a)
+        ev_b = drain(client_b)
+        self.assertEqual(ev_a, [])
+        self.assertEqual([(e, p.get('stream')) for e, p in ev_b],
+                         [('scan', 'lidar_left'), ('frame', 'rgb_top'), ('frame', 'presentation')])
+
+        # Disconnect B so NO connected client subscribes to scans/RGB/presentation -> lazy encoding skips base64/preview,
+        # yet DeviceHealth AND FusionWorker STILL receive every scan and RGB frame!
+        gw.hub.disconnect(client_b)
+        gw.on_message(dict(type='scan', acq=acq, stream='lidar_left',
+                           entry=dict(t_start=1.1, t_end=1.2), points=pts, received_wall=10.1, published_wall=10.1))
+        gw.on_message(dict(type='frame', acq=acq, jpeg=b'\xff\xd8top2\xff\xd9', received_wall=10.1,
+                           entry=dict(stream='rgb_top', instrument=True, seq=2, sim_t=1.1, rendered_wall=10.1, width=8, height=8)))
+        self.assertEqual(drain(client_a), [])
+        self.assertNotIn('lidar_left', gw.state.last_scans)
+        self.assertNotIn('rgb_top', gw.state.last_frames)
+        self.assertEqual(gw.state.devices['lidar_left'].received, 2)
+        self.assertEqual(gw.state.devices['rgb_top'].received, 2)
+        self.assertEqual(len(fusion_stub.scans), 2)
+        self.assertEqual(len(fusion_stub.frames), 2)
+
+        # When Client A turns rgb_top and scans ON, gateway backfills latest cached payloads immediately.
+        code, _ = gw.set_display_options({
+            'client_id': snap_a['client_id'],
+            'subscriptions': {'scans': True, 'rgb_streams': ['rgb_top']},
+        })
+        self.assertEqual(code, 200)
+        backfill = drain(client_a)
+        self.assertEqual([(e, p.get('stream')) for e, p in backfill], [('scan', 'lidar_left'), ('frame', 'rgb_top')])
+        self.assertEqual(backfill[1][1]['seq'], 2)
+
+    def test_js_compute_stream_subscriptions(self):
+        script = r"""
+const L = require(process.argv[1]);
+const layers = L.createLayerState();
+L.syncRgbLayers(layers, ['rgb_top', 'rgb_left', 'rgb_right'], 0.85);
+const simDef = L.computeStreamSubscriptions({ page: 'overview', viewMode: 'sim', selectedDevice: null, selectedKind: null, layers });
+const fusDef = L.computeStreamSubscriptions({ page: 'overview', viewMode: 'fusion', selectedDevice: null, selectedKind: null, layers });
+L.setLayerEnabled(layers, 'lidar_scan', true);
+L.setRgbLayerEnabled(layers, 'rgb_top', true);
+const fusOneRgb = L.computeStreamSubscriptions({ page: 'overview', viewMode: 'fusion', selectedDevice: null, selectedKind: null, layers });
+const simWithRgbOn = L.computeStreamSubscriptions({ page: 'overview', viewMode: 'sim', selectedDevice: null, selectedKind: null, layers });
+const sensPres = L.computeStreamSubscriptions({ page: 'sensors', viewMode: 'fusion', selectedDevice: 'presentation', selectedKind: 'presentation', layers });
+const sensLidar = L.computeStreamSubscriptions({ page: 'sensors', viewMode: 'fusion', selectedDevice: 'lidar_left', selectedKind: 'lidar', layers });
+const sensRgb = L.computeStreamSubscriptions({ page: 'sensors', viewMode: 'fusion', selectedDevice: 'rgb_left', selectedKind: 'rgb', layers });
+console.log(JSON.stringify({ simDef, fusDef, fusOneRgb, simWithRgbOn, sensPres, sensLidar, sensRgb }));
+"""
+        r = run_node(script, str(ROOT / 'viewer' / 'fusion_logic.js'))
+        self.assertEqual(r['simDef'], dict(presentation=True, scans=False, rgb_streams=[]))
+        self.assertEqual(r['fusDef'], dict(presentation=False, scans=False, rgb_streams=[]))
+        self.assertEqual(r['fusOneRgb'], dict(presentation=False, scans=True, rgb_streams=['rgb_top']))
+        self.assertEqual(r['simWithRgbOn'], dict(presentation=True, scans=True, rgb_streams=[]))
+        self.assertEqual(r['sensPres'], dict(presentation=True, scans=False, rgb_streams=[]))
+        self.assertEqual(r['sensLidar'], dict(presentation=False, scans=True, rgb_streams=[]))
+        self.assertEqual(r['sensRgb'], dict(presentation=False, scans=False, rgb_streams=['rgb_left']))
 
 
 if __name__ == '__main__':

@@ -1,7 +1,7 @@
 """Run the local viewer gateway (no Isaac Sim needed).
 
-  live:    python -m gateway --live [--background pass_0002]     (sim/live.py running or started later)
-  replay:  python -m gateway --replay pass_0003 [--rate 1.0] [--background pass_0002]
+  live:    python -m gateway --live [--background pass_0004]     (sim/live.py running or started later)
+  replay:  python -m gateway --replay pass_0005 [--rate 1.0] [--background pass_0004]
 Then open http://<runtime.gateway.host>:<runtime.gateway.port>/ in a browser on this machine.
 """
 from __future__ import annotations
@@ -31,8 +31,8 @@ def build_fusion_factory(app_cfg, background_pass: str | None, *, want_removed_b
 
     def factory(on_result):
         return FusionWorker(lidar_cfg, cfg['fusion'], portal_cfg, background, cloud_every_scans=vf.cloud_every_scans,
-                            cloud_max_points=vf.cloud_max_points, max_background_points=max_bg,
-                            want_removed_bg=want_removed_bg, on_result=on_result,
+                            cloud_max_points=vf.cloud_max_points, cloud_max_hz=vf.cloud_max_hz,
+                            max_background_points=max_bg, want_removed_bg=want_removed_bg, on_result=on_result,
                             compute_device=app_cfg.runtime.gpu_device)
     return factory, background
 
@@ -149,6 +149,7 @@ def build_client_config(app_cfg, *, source_kind: str, bg_pass: str | None, repla
     cov_cfg = disp.coverage
     rgb_f = disp.rgb_frustum
     ov_cfg = disp.overlays
+    unc_cfg = disp.uncoloured
     br = viewer.browser
     display_cfg = dict(
         alignment_warn_s=float(disp.alignment_warn_s),
@@ -187,6 +188,11 @@ def build_client_config(app_cfg, *, source_kind: str, bg_pass: str | None, repla
             coverage=bool(ov_cfg.coverage),
             sensor_markers=bool(ov_cfg.sensor_markers),
         ),
+        uncoloured=dict(
+            color=unc_cfg.color,
+            opacity=float(unc_cfg.opacity),
+            point_size_px=float(unc_cfg.point_size_px),
+        ),
         colors=dict(
             lidar_palette=list(col.lidar_palette),
             fusion_accum=col.fusion_accum,
@@ -195,7 +201,6 @@ def build_client_config(app_cfg, *, source_kind: str, bg_pass: str | None, repla
             thermal=col.thermal,
             acoustic=col.acoustic,
             removed_bg=col.removed_bg,
-            uncoloured=col.uncoloured,
             alerts=col.alerts,
             presentation=col.presentation,
             coverage=col.coverage,

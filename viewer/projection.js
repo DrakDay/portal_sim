@@ -335,7 +335,7 @@ const Projection = (() => {
   }
 
   return {
-    lookAtPose, projectPoint, distortNormalized, undistortNormalized, pixelRay,
+    lookAtPose, projectPoint, distortionIsZero, distortNormalized, undistortNormalized, pixelRay,
     cameraFromOriginRpy, cameraImagePlaneGrid, solveAffineTriangle,
     fitAspectRect, projectToCanvas, orbitFromPose, makeOrbitCamera,
     rpyToRotationMatrix, sensorFrustumCorners, lidarBlindZoneGeometry, hexToRgb, colorByRange, colorByIntensity,

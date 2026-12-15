@@ -30,6 +30,7 @@ fusion:
   background_pass: null      # 空轨对照 pass（runs_root 下的目录名），用于静态背景去除；null = 不去背景。命令行 --background 覆盖
   cloud_every_scans: 10      # 每处理多少圈重新计算一次车体累积点云的尺寸与浏览器预览
   cloud_max_points: 20000    # 发给浏览器的累积点云点数上限（显示用）
+  cloud_max_hz: 1.0          # [CHOICE] 浏览器融合彩色点云刷新速率上限（Hz，仅显示节流；融合计算每圈照常全量执行）
 
 display:
   # 融合视图显示层参数（[CHOICE]，仅影响前端渲染与时间对齐告警，不改变融合计算）
@@ -59,6 +60,10 @@ display:
     rgb_frustum_outlines: false  # [CHOICE] RGB 相机视锥线框（独立于 RGB 纹理像平面层；默认关闭）
     coverage: false          # [CHOICE] 覆盖与垂直盲区线（默认关闭）
     sensor_markers: true     # [CHOICE] 传感器安装位标记与文字标签（默认开启）
+  uncoloured:                # [CHOICE] 融合点云中无相机观测（未着色）体素的显示样式（深冷灰半透明，既清晰可见又与白色/银色车架区分）
+    color: '#64748b'         # [CHOICE] 中暗冷灰蓝（避免与白色车架混淆，同时在深色画布上清晰可读）
+    opacity: 0.65            # [CHOICE] 相对融合点云不透明度的倍率（半透明，低于已着色体素）
+    point_size_px: 2.2       # [CHOICE] 未着色点像素尺寸（略小于已着色点 2.6 px）
   colors:                    # [CHOICE] 色盲友好传感器调色板（Okabe-Ito 适配深色监控主题）
     lidar_palette: ['#38bdf8', '#fb923c', '#2dd4bf', '#c084fc']
     fusion_accum: '#2dd4bf'
@@ -67,7 +72,6 @@ display:
     thermal: '#e879f9'
     acoustic: '#a78bfa'
     removed_bg: '#64748b'
-    uncoloured: '#9ca3af'     # [CHOICE] 融合点云中无相机观测（未着色）体素的中性灰
     alerts: '#f43f5e'
     presentation: '#f59e0b'
     coverage: '#f472b6'

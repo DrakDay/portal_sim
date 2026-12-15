@@ -478,11 +478,21 @@ class NearFieldConfig:
 
 
 @dataclass(frozen=True)
+class ColourAccuracyConfig:
+    surface_max_distance_m: Positive
+    gross_rgb_rmse: Annotated[float, Bounds(0, 255)]
+    gross_chroma_angle_deg: Annotated[float, Bounds(0, 90)]
+    dark_linear_norm: Positive
+    query_batch_size: PositiveInt
+
+
+@dataclass(frozen=True)
 class EvaluationConfig:
     static_jitter: StaticJitterConfig
     cart_height_bins_m: Annotated[tuple[Interval, ...], 'nonempty', 'disjoint_intervals']
     near_field: NearFieldConfig
     motion_margin_s: Nonnegative
+    colour_accuracy: ColourAccuracyConfig
 
 
 Rgb8 = tuple[Annotated[int, Bounds(0, 255)], Annotated[int, Bounds(0, 255)], Annotated[int, Bounds(0, 255)]]
@@ -1045,6 +1055,7 @@ class ViewerFusion:
     background_pass: str | None
     cloud_every_scans: PositiveInt
     cloud_max_points: PositiveInt
+    cloud_max_hz: Positive
 
 
 HexColor = Annotated[str, 'hex_color']
@@ -1061,7 +1072,6 @@ class ViewerDisplayColors:
     thermal: HexColor
     acoustic: HexColor
     removed_bg: HexColor
-    uncoloured: HexColor
     alerts: HexColor
     presentation: HexColor
     coverage: HexColor
@@ -1110,6 +1120,15 @@ class ViewerDisplayOverlays:
 
 
 @dataclass(frozen=True)
+class ViewerUncolouredStyle:
+    """Display-only style for fused voxels with no camera colour observation (dark & semi-transparent)."""
+
+    color: HexColor
+    opacity: Fraction
+    point_size_px: Annotated[float, Bounds(0.5, 8.0)]
+
+
+@dataclass(frozen=True)
 class ViewerDisplay:
     """Tunable display thresholds and layer defaults for the unified Fusion View."""
 
@@ -1122,6 +1141,7 @@ class ViewerDisplay:
     coverage: ViewerCoverage
     rgb_frustum: ViewerRgbFrustum
     overlays: ViewerDisplayOverlays
+    uncoloured: ViewerUncolouredStyle
     colors: ViewerDisplayColors
 
 
