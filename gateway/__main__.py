@@ -1,7 +1,7 @@
 """Run the local viewer gateway (no Isaac Sim needed).
 
-  live:    python -m gateway --live [--background pass_0002]     (sim/live.py running or started later)
-  replay:  python -m gateway --replay pass_0003 [--rate 1.0] [--background pass_0002]
+  live:    python -m gateway --live [--background pass_0004]     (sim/live.py running or started later)
+  replay:  python -m gateway --replay pass_0005 [--rate 1.0] [--background pass_0004]
 Then open http://<runtime.gateway.host>:<runtime.gateway.port>/ in a browser on this machine.
 """
 from __future__ import annotations

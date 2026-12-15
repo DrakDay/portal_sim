@@ -1,7 +1,7 @@
 """Run online dual-LiDAR fusion on a live capture or a recorded pass (no Isaac Sim needed).
 
-  live:    python tools/run_fusion.py --live --background runs/pass_0002      (start before sim/capture.py --live)
-  replay:  python tools/run_fusion.py --replay runs/pass_0003 --rate 1.0 --background runs/pass_0002
+  live:    python tools/run_fusion.py --live --background runs/pass_0004      (start before sim/capture.py --live)
+  replay:  python tools/run_fusion.py --replay runs/pass_0005 --rate 1.0 --background runs/pass_0004
            --rate: 1.0 = deliver scans at simulation pace (real-time test), 0 = as fast as possible
            RGB frames of the replayed pass are fed in acquisition order for RGB colouring (--no-rgb disables;
            --rgb-lossless samples the recorded PNG instead of the display JPEG the gateway uses).

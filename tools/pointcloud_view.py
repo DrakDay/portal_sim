@@ -1,7 +1,7 @@
 """Point-cloud viewer for a recorded pass: self-contained interactive HTML (WebGL, no network) + top/side PNGs.
 
 usage (any Python with numpy + Pillow, e.g. Isaac's python.bat):
-  python tools/pointcloud_view.py runs/pass_0003 [--native] [--stride 4] [--max-points 0] [--out <dir>]
+  python tools/pointcloud_view.py runs/pass_0005 [--native] [--stride 4] [--max-points 0] [--out <dir>]
 Every point inside the crop box is kept by default (coordinates stored as int16 millimetres).
 
 Each frame merges corresponding LiDAR scans in the portal frame.
