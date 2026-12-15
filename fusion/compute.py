@@ -31,7 +31,10 @@ class ComputeBackend:
         if backend == 'gpu':
             try:
                 import warp as wp
-                wp.config.quiet = True
+                if hasattr(wp, 'LOG_WARNING'):                # Warp >= 1.17; older releases use config.quiet
+                    wp.config.log_level = wp.LOG_WARNING
+                else:
+                    wp.config.quiet = True
                 wp.init()
                 if not wp.is_cuda_available():
                     raise RuntimeError('Warp reports no CUDA device')
