@@ -26,13 +26,16 @@ class PassPlan:
     warmup_s: float
     tail_s: float
     updates_hz: float
+    motion: str = 'constant'           # constant | steps (render-latency regression pass)
+    step_m: float = 0.1
 
     @classmethod
     def from_config(cls, capture: Mapping) -> PassPlan:
         """capture: resolved capture section (Config.as_dict()['capture'])."""
         p = capture['pass']
         return cls(cart_present=p['cart_present'], speed_mps=p['speed_mps'], x_start=p['x_start'], x_end=p['x_end'],
-                   warmup_s=p['warmup_s'], tail_s=p['tail_s'], updates_hz=capture['timeline']['updates_hz'])
+                   warmup_s=p['warmup_s'], tail_s=p['tail_s'], updates_hz=capture['timeline']['updates_hz'],
+                   motion=p['motion']['profile'], step_m=p['motion']['step_m'])
 
     @property
     def duration_move(self) -> float:
@@ -63,12 +66,16 @@ class PassPlan:
         return self.t_move0, self.t_total
 
     def cart_x(self, t: float) -> float:
-        """Planned cart centre: hold at x_start, constant speed to x_end, then hold."""
-        return self.x_start + self.speed_mps * min(max(t - self.t_move0, 0.0), self.duration_move)
+        """Planned cart centre: hold at x_start, move to x_end (constant speed, or steps of step_m every
+        step_m / speed_mps with the same mean speed), then hold."""
+        return float(self.cart_x_array(np.asarray([t], dtype=np.float64))[0])
 
     def cart_x_array(self, t) -> np.ndarray:
         """cart_x for an array of times (per-ray times of the 3DGS re-cast)."""
-        return self.x_start + self.speed_mps * np.clip(np.asarray(t) - self.t_move0, 0.0, self.duration_move)
+        moved = self.speed_mps * np.clip(np.asarray(t, dtype=np.float64) - self.t_move0, 0.0, self.duration_move)
+        if self.motion == 'steps':
+            moved = np.minimum(np.floor(moved / self.step_m + 1e-9) * self.step_m, self.x_end - self.x_start)
+        return self.x_start + moved
 
     def in_window(self, ts_ns: int, period_ns: int) -> bool:
         t0, t1 = ts_ns * 1e-9, (ts_ns + period_ns) * 1e-9
@@ -78,7 +85,7 @@ class PassPlan:
 
 @dataclass(frozen=True)
 class PassRun:
-    traj: list[tuple[float, float]]        # (timeline time after the update, planned cart x set before it)
+    traj: list[tuple[float, float]]        # (timeline time after the update, cart x actually set before it)
     wall_s: float
     updates: int
     live_dropped: int | None
@@ -119,9 +126,9 @@ def drive_pass(plan: PassPlan, timeline, update: Callable[[], None], set_cart_x:
         for _ in range(plan.n_updates):
             t_next = float(timeline.get_current_time()) + plan.dt      # the update renders the next timeline step
             x = plan.cart_x(t_next)
-            set_cart_x(x)
+            actual = set_cart_x(x)              # may return the pose actually set (e.g. a warm-up latency probe offset)
             update()
-            traj.append((float(timeline.get_current_time()), x))
+            traj.append((float(timeline.get_current_time()), x if actual is None else float(actual)))
         for _ in range(FLUSH_UPDATES):          # flush writers without advancing past the plan by much
             update()
     finally:

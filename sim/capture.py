@@ -29,6 +29,11 @@ def parse_args(argv=None) -> argparse.Namespace:
     ap.add_argument('--output-root', help='override runtime.output_root')
     ap.add_argument('--lidar-bodies', choices=['only_self', 'all_lidar_bodies'],
                     help='override capture.lidar.lidar_bodies (A9; all_lidar_bodies = pre-A9 behaviour)')
+    ap.add_argument('--rgb', choices=['on', 'off'], help='override capture.rgb_enabled (off = LiDAR-only pass)')
+    ap.add_argument('--render-latency', choices=['on', 'off'],
+                    help='override capture.render_latency.enabled (off = raw RTX stamps, A/B comparison only)')
+    ap.add_argument('--motion', choices=['constant', 'steps'],
+                    help='override capture.pass.motion.profile (steps: render-state time check, tools/check_render_latency.py)')
     args, _ = ap.parse_known_args(argv)
     return args
 
@@ -39,6 +44,12 @@ def config_overrides(args: argparse.Namespace) -> dict:
     capture = {}
     if args.empty:
         capture['pass'] = {'cart_present': False}
+    if getattr(args, 'rgb', None) is not None:
+        capture['rgb_enabled'] = args.rgb == 'on'
+    if getattr(args, 'render_latency', None) is not None:
+        capture['render_latency'] = {'enabled': args.render_latency == 'on'}
+    if getattr(args, 'motion', None) is not None:
+        capture.setdefault('pass', {})['motion'] = {'profile': args.motion}
     if args.lidar_bodies is not None:
         capture['lidar'] = {'lidar_bodies': args.lidar_bodies}
     if capture:

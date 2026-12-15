@@ -113,6 +113,7 @@ class RgbCapture:
         self.loop_timing: dict | None = None
         self.stopped = True
         self.closed = False
+        self.render_latency_s = 0.0               # set_render_latency(): measured RTX writer-path latency
 
     def metadata(self, devices: dict, calibration: dict) -> None:
         for stream, channel in self.channels.items():
@@ -136,6 +137,10 @@ class RgbCapture:
             channel['counters'] = dict(outside_pass=0, write_failed=0)
         self.stopped = False
         self.writer = writer                      # last: frames are accepted from here on
+
+    def set_render_latency(self, latency_s: float) -> None:
+        """Measured RTX latency (sim/render_latency.py): frames are gated and stamped with their render-state time."""
+        self.render_latency_s = float(latency_s)
 
     def set_publisher(self, publisher) -> None:
         """Live channel opened after start() (sim/capture.py --live): this pass publishes from now on."""
@@ -165,7 +170,8 @@ class RgbCapture:
         gate = channel['gate']
         anomalies = gate.anomalies
         to_sim_t = SimulationManager._simulation_manager_interface.get_simulation_time_at_time
-        kept = gate.accept(ref, data, lambda r: float(to_sim_t(r)) - self.origin_s)
+        lat = self.render_latency_s           # render-state time = delivered reference time - render latency
+        kept = gate.accept(ref, data, lambda r: float(to_sim_t(r)) - self.origin_s - lat)
         if gate.anomalies != anomalies and (gate.anomalies == 1 or gate.anomalies % 100 == 0):
             _log().warning('RGB %s: delivery skipped (%s); %d anomalous skips this pass', stream, gate.last_skip, gate.anomalies)
         if kept is None:
@@ -177,6 +183,7 @@ class RgbCapture:
         t2 = time.perf_counter()
         self.time_s['copy'] += t2 - t1
         entry = dict(self.identity, stream=stream, instrument=True, seq=seq, sim_t=sim_t, raw_sim_t=float(to_sim_t(ref)),
+                     delivered_sim_t=sim_t + lat, render_latency_s=lat,
                      reference_time=dict(referenceTimeNumerator=ref[0], referenceTimeDenominator=ref[1]),
                      exposure_s=channel['profile']['exposure_s'], rendered_wall=time.time())
         self.png.submit(self.writer, stream, rgb, entry, channel['profile']['png_compress_level'])

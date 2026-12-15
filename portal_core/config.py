@@ -416,6 +416,21 @@ def _validate(cfg: Config) -> None:
              and set(c.lidar.sides) <= lidar_sides, 'capture.lidar.sides', 'expected unique configured LiDAR sides')
     _validate_scene_paths(cfg)
     _validate_thermal(cfg)
+    rl = c.render_latency
+    warmup_updates = int(math.floor(c.pass_.warmup_s * c.timeline.updates_hz + 1e-9))
+    need = rl.step_update + rl.hold_updates + rl.max_latency_updates
+    _require(not rl.enabled or need < warmup_updates, 'capture.render_latency',
+             f'step_update + hold_updates + max_latency_updates = {need} must stay below the {warmup_updates} warm-up updates')
+    cams = {i.id for i in s.instances if i.type in ('rgb', 'thermal')}
+    _require(not rl.enabled or not cams or bool(set(rl.probe_cameras) & cams), 'capture.render_latency.probe_cameras',
+             'none is a configured camera instrument (the probe copies the optics and pose of the first configured one)')
+    _require(c.pass_.motion.step_m <= abs(c.pass_.x_end - c.pass_.x_start), 'capture.pass.motion.step_m', 'larger than the travel')
+    th = s.thermal
+    if rl.enabled and th.render_mode == 'rtx_multitick' and any(i.type == 'thermal' for i in s.instances):
+        period = round(c.timeline.updates_hz / th.fps)
+        _require(period <= 2 and (period == 1 or rl.hold_updates % period), 'capture.render_latency.hold_updates',
+                 f'thermal frames every {period} updates: the two probe changes must fall on different update phases '
+                 '(odd hold_updates; periods above 2 need more probe changes)')
     _require(c.pass_.x_start < c.pass_.x_end, 'capture.pass.x_end', 'must exceed x_start')
     array = s.acoustic.array_geometry
     _require(s.acoustic.channels == array.rows * array.cols, 'sensors.acoustic.channels', 'must equal rows × cols')

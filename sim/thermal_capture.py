@@ -97,10 +97,21 @@ class ThermalCapture:
             self.channels[stream] = dict(camera=camera, sensor=sensor, writer=writer, calibration=cal, params=prm,
                                          shape=(intr['height'], intr['width']), tick_rate=tick)
         self.writer = None
+        self.render_latency_s = 0.0               # set_render_latency(): measured multi-tick writer-path latency
         self.failure: BaseException | None = None
         self.stopped = True
         self.closed = False
         self.loop_timing: dict | None = None
+
+    @property
+    def tick_rates(self) -> list[float]:
+        """Render tick rates of the thermal cameras (0 = every update); the latency probe measures each."""
+        return sorted({float(ch['tick_rate']) for ch in self.channels.values()})
+
+    def set_render_latency(self, latency_s: float) -> None:
+        """Measured latency of this delivery path (sim/render_latency.py): frames are gated and stamped with their
+        render-state time (SENSOR_FUSION "Time base: render-state time")."""
+        self.render_latency_s = float(latency_s)
 
     def metadata(self, devices: dict, calibration: dict) -> None:
         th = self.th
@@ -153,13 +164,14 @@ class ThermalCapture:
         try:
             data = ids.numpy() if hasattr(ids, 'numpy') else (None if ids is None else np.asarray(ids))
             to_sim_t = SimulationManager._simulation_manager_interface.get_simulation_time_at_time
-            kept = ch['gate'].accept(ref, data, lambda r: float(to_sim_t(r)) - self.origin_s)
+            lat = self.render_latency_s           # render-state time = delivered reference time - render latency
+            kept = ch['gate'].accept(ref, data, lambda r: float(to_sim_t(r)) - self.origin_s - lat)
             if kept is None:
                 return
             seq, sim_t = kept
             ref = (int(ref[0]), int(ref[1]))
             entry = dict(self.identity, stream=stream, instrument=True, kind=KIND, seq=seq, sim_t=sim_t,
-                         raw_sim_t=float(to_sim_t(ref)),
+                         raw_sim_t=float(to_sim_t(ref)), delivered_sim_t=sim_t + lat, render_latency_s=lat,
                          reference_time=dict(referenceTimeNumerator=ref[0], referenceTimeDenominator=ref[1]),
                          encoding=ENCODING, kelvin_per_lsb=float(self.th['recording']['kelvin_per_lsb']))
             frame = np.array(data, copy=True)

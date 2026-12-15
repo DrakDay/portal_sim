@@ -13,6 +13,9 @@ pass:
   # [USER 2026-12-14, D9] injected faults of this pass (generation side; manifest plan.defects; temperatures.yaml faults).
   # Example: [{type: hot_bearing, axle: 1, side: left, delta_c: 40.0}]. delta_c must lie in faults.<type>.delta_c.
   defects: []
+  motion:                    # [CHOICE 2026-12-14] constant = constant speed; steps = render-latency regression pass
+    profile: constant
+    step_m: 0.1              # steps: jump size; hold = step_m / speed_mps (same mean speed and window)
 
 timeline:
   updates_hz: 60             # 每次 app.update() 推进 1/60 s。更新前在会话层显式设置下一步的小车位姿
@@ -22,6 +25,17 @@ thermal_enabled: true        # [M3] thermal_left / thermal_right synthesised in 
 thermal_io:                  # [CHOICE 2026-12-14, M3] synthesis + PNG16 + truth mask per camera on one worker thread (frame order)
   max_pending_frames: 8      # frames waiting per camera; when full the loop waits (back-pressure), a frame is never dropped
   max_consecutive_bad_frames: 3   # wrong-shape segmentation buffers in a row -> the pass fails loudly
+render_latency:              # [USER 2026-12-14, option B] RTX samples are stamped with the time of the scene state they show
+  enabled: true              # measured every run during warm-up (probe camera + known cart step); never a hard-coded constant
+  step_m: 0.05               # [CHOICE] temporary cart offset during warm-up (cart otherwise holds at x_start)
+  step_update: 6             # [CHOICE] warm-up update at which the offset is applied
+  hold_updates: 9            # [CHOICE] updates the offset is held; on and off must agree. Odd: the two changes fall on
+                             # different update phases, which pins down multi-tick sensors (thermal: a frame every 2 updates)
+  max_latency_updates: 20    # [CHOICE] no change seen within this many updates -> the run fails
+  probe_resolution: [320, 256]   # [CHOICE] temporary probe render product (instance segmentation), removed after warm-up
+  min_changed_fraction: 0.02 # [CHOICE] a probe frame 'changed' when > 2 % of the cart mask differs (segmentation edge noise
+                             # is a few pixels of ~18k; the 5 cm step changes ~12 rows, 2026-12-14)
+  probe_cameras: [rgb_top, thermal_left]   # [CHOICE] optics of the first configured one are copied, recentred over x_start
 rgb_io:                      # [CHOICE 2026-12-14, M2 RTF] RGB encoding off the simulation loop; frame content and timing unchanged
   png_threads: 4             # PNG encode + write workers (Pillow releases the GIL while compressing); 0 = on the loop (A/B baseline)
   max_pending_png: 24        # frames queued for PNG; when full the loop waits (back-pressure), a frame is never dropped

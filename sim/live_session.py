@@ -39,7 +39,7 @@ from sim import presentation as pres
 from sim import runtime as sim_runtime
 from sim.scene import rig as scene_rig
 from sim.capture_plan import FLUSH_UPDATES, epoch_origin_ns, epoch_updates, rebase_scan
-from sim.capture_session import CaptureSession, matrix_col
+from sim.capture_session import CaptureSession, _hide, matrix_col
 from sim.lidar_returns import ReturnProcessor
 
 GENERATOR = 'sim/live.py'
@@ -139,6 +139,7 @@ class LiveSession:
         cap.tcps = stage.GetTimeCodesPerSecond()
         with Usd.EditContext(stage, sl):
             cart = stage.GetPrimAtPath(cap.paths.cart)
+            self.cart_prim = cart
             self.cart_tr = cart.GetAttribute('xformOp:translate')
             self.cart_tr.Set(Gf.Vec3d(self.plan.cart_x(0.0), 0, 0))
             if not self.plan.cart_present:
@@ -184,7 +185,16 @@ class LiveSession:
         return dict(unit='s', dtype='float64', origin='acquisition epoch start (first LiDAR scan boundary after the start command)',
                     lidar_clock='GMO timestampNs + timeOffsetNs minus lidar_clock_origin_ns', lidar_clock_origin_ns=origin_ns,
                     timeline_origin_s=origin_ns * 1e-9, timeline_update_s=self.plan.dt,
-                    timecodes_per_second=self.cap.tcps)
+                    timecodes_per_second=self.cap.tcps, render_latency=self._render_latency_meta())
+
+    def _render_latency_meta(self) -> dict | None:
+        """Meta goes out before the warm-up probe ran (a second meta would start a new fusion epoch), so it states where
+        the value is; the pass manifest and the status messages carry the value measured for this pass."""
+        cap = self.cap
+        if cap.render_latency is not None and cap.probe is None:
+            return cap.render_latency                    # measured for this pass (manifest)
+        return dict(status='measured during warm-up of this pass; value in status.render_latency and the pass manifest',
+                    previous=getattr(self, 'last_render_latency', None))
 
     def _presentation_camera(self) -> dict:
         return presentation_camera_calibration(self.pc, self.preset, offset_x=getattr(self, 'cart_x', 0.0))
@@ -213,17 +223,26 @@ class LiveSession:
             return None
         return float(self.timeline.get_current_time()) - self.pass_['origin_ns'] * 1e-9
 
-    def _grab_frame(self) -> None:
+    def _grab_frame(self, playing: bool = False) -> None:
+        """playing: the frame follows a timeline update, so it shows the state of render_latency get_data updates
+        earlier (render-state time); still renders (timeline not advancing) show the current state."""
         data = np.asarray(self.rgb.get_data())
         if data.ndim != 3 or not data.size:
             return                                         # renderer not ready yet: missing, never substituted
         self.frame_seq += 1
         self.frames_rendered += 1
         self.encoder.submit(data.copy(), dict(epoch=self.epoch, generation=self.generation, pass_id=self.pass_id, seq=self.frame_seq,
-                                              sim_t=self._sim_t(), preset=self.preset, state=self.state,
+                                              sim_t=self._presentation_t(playing), preset=self.preset, state=self.state,
                                               width=int(data.shape[1]), height=int(data.shape[0]),
                                               camera=self._presentation_camera(),
                                               rendered_wall=time.time()))
+
+    def _presentation_t(self, playing: bool) -> float | None:
+        t = self._sim_t()
+        rl = self.cap.render_latency
+        if t is None or not playing or not rl or not rl.get('enabled') or self.cap.probe is not None:
+            return t
+        return t - rl['get_data_s']
 
     def _render_still(self) -> None:
         """Timeline not advancing (idle, paused, completed): render the presentation view without moving time."""
@@ -236,7 +255,7 @@ class LiveSession:
         p = self.pass_
         return dict(state=self.state, epoch=self.epoch, generation=self.generation, pass_id=self.pass_id, sim_t=self._sim_t(),
                     rtf_measured=self.rtf.value(), rtf_window_s=self.rtf.span_s(), requested_rate=self.pacer.rate,
-                    preset=self.preset, camera=self._presentation_camera(),
+                    preset=self.preset, camera=self._presentation_camera(), render_latency=self.cap.render_latency,
                     progress=None if p is None else min(1.0, p['updates'] / p['n_updates']),
                     pass_sim_s=self.plan.t_total, frames_rendered=self.frames_rendered, frames_encoded=self.encoder.encoded,
                     frames_dropped_encode=self.encoder.dropped,
@@ -270,6 +289,19 @@ class LiveSession:
                           live_dropped0=dict(self.publisher.dropped_by_kind))
         cap.origin_ns, cap.published = origin, {}
         cap.reset_step_time()
+        if cap.render_latency is not None and cap.render_latency.get('enabled'):
+            self.last_render_latency = cap.render_latency
+        cap.render_latency, cap.render_latency_s = None, 0.0      # re-measured in this pass's warm-up
+        if cap.rgb_capture is not None:
+            cap.rgb_capture.set_render_latency(0.0)
+        if cap.thermal_capture is not None:
+            cap.thermal_capture.set_render_latency(0.0)
+        cap.start_render_latency_probe(self.stage, cap.paths, self.plan)
+        if cap.probe is not None and not self.plan.cart_present:
+            # empty passes: the warm-up probe needs the cart; hidden again as soon as the latency is measured
+            with Usd.EditContext(self.stage, self.session_layer):
+                UsdGeom.Imageable(self.cart_prim).MakeVisible()
+            cap._hide_cart = lambda: _hide(self.stage, self.session_layer, self.cart_prim)
         if cap.rgb_capture is not None:
             cap.rgb_capture.start(writer, origin_s=origin * 1e-9, generation=self.generation, epoch=self.epoch,
                                   publisher=self.publisher)
@@ -290,6 +322,9 @@ class LiveSession:
         if p['updates'] < p['n_updates']:
             t_next = self._sim_t() + plan.dt
             x = plan.cart_x(t_next)
+            if self.cap.probe is not None:
+                x += self.cap.probe.offset(p['updates'])
+                self.cap._probe_step = (p['updates'], float(self.timeline.get_current_time()) + plan.dt)
             self._set_pose(x)
         t0 = time.perf_counter()
         self.cap.timed_update(self.app.update)
@@ -303,7 +338,7 @@ class LiveSession:
         self.rtf.add(sim_t, time.perf_counter())
         if (p['updates'] + p['flush']) % self.frame_every == 0:
             t1 = time.perf_counter()
-            self._grab_frame()
+            self._grab_frame(playing=True)
             self.cap.step_time['presentation_s'] += time.perf_counter() - t1
 
     def _finish_pass(self, end_reason: str) -> tuple[Path, str | None]:
@@ -328,6 +363,12 @@ class LiveSession:
         if self.timeline.is_playing():
             self.timeline.pause()
         cap.capturing = False
+        if cap.probe is not None:                  # pass ended inside warm-up: latency not measured
+            cap.probe.close()
+            cap.probe = None
+        if cap._hide_cart is not None:
+            cap._hide_cart()
+            cap._hide_cart = None
         writer = p['writer']
         rgb_errors = []
         if cap.scan_worker is not None:

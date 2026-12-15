@@ -1,0 +1,247 @@
+"""RTX render-pipeline latency, measured at run time (SENSOR_FUSION "Time base: render-state time").
+
+Isaac Sim 6.2 RTX renders the scene state of an earlier timeline update than the time it stamps on the result (measured
+2026-12-14: 2 updates at 60 Hz for cameras and RTX LiDAR, same for every sensor). Recorded samples must describe what
+was rendered, so every RTX sample is stamped with its render-state time = stamped time - latency.
+
+The latency is measured on every run during warm-up, never assumed: a temporary probe camera (instance segmentation,
+optics copied from a configured instrument and recentred over the cart's start pose) watches the cart while it is
+offset by a known step for a few updates. For each probe frame the cart mask is compared with the previous one; the
+first frame showing the pose change gives the latency between the update that changed the pose and the stamp of the
+frame that shows it. Two paths are measured: the Replicator writer path (stamp = payload reference_time, used by RGB and,
+via the same clock, RTX LiDAR) and the annotator get_data path read after an update (stamp = timeline time, used by the
+presentation camera). The on and off events must agree; otherwise the run fails.
+
+Module import is side-effect free and needs no Isaac Sim (the probe imports it inside its methods).
+"""
+from __future__ import annotations
+
+import math
+
+_active = None          # the probe receiving writer frames (one at a time); the writer class is registered once
+_registered = False
+
+
+def latency_from_events(stamps, changed, event_times, dt: float, period: int = 1) -> int:
+    """Latency in timeline updates from probe frames: stamps (sorted), changed[i] = the cart mask differs from the previous
+    frame, event_times = state times of the pose changes. Each change frame must follow exactly one event.
+
+    period = timeline updates between frames (1: a frame every update; k: a multi-tick sensor). The first frame showing a
+    change at lag m bounds the latency to [m - k + 1, m]; the bounds of all events (at different update phases) must
+    intersect in exactly one integer. Raises ValueError otherwise."""
+    lags = []
+    for t, ch in zip(stamps, changed):
+        if not ch:
+            continue
+        prior = [e for e in event_times if e <= t + 1e-9]
+        if not prior:
+            raise ValueError(f'probe frame at {t:.6f} changed before any pose change')
+        lags.append((t - prior[-1]) / dt)
+    if len(lags) != len(event_times):
+        raise ValueError(f'{len(lags)} probe changes for {len(event_times)} pose changes')
+    updates = [round(x) for x in lags]
+    if any(abs(x - u) > 1e-3 for x, u in zip(lags, updates)):
+        raise ValueError(f'probe lags {lags} not on the update grid')
+    lo, hi = max(u - period + 1 for u in updates), min(updates)
+    lo = max(lo, 0)
+    if lo != hi:
+        raise ValueError(f'inconsistent render latency: lags {updates} updates with frames every {period} update(s) '
+                         f'give {"no" if lo > hi else "no unique"} latency ([{lo}, {hi}]); place the pose changes at '
+                         f'different update phases (capture.render_latency.hold_updates)')
+    return int(lo)
+
+
+def render_state_time(stamp_s: float, latency_s: float) -> float:
+    return float(stamp_s) - float(latency_s)
+
+
+class RenderLatencyProbe:
+    """Warm-up probe of one pass. Drive it from the loop: offset(update) before the update (added to the planned cart
+    x), after_update(update, state_time, timeline_after) after it. result is None until both events were seen."""
+
+    WRITER = 'LatencyProbeWriter'
+
+    def __init__(self, stage, cfg: dict, paths, plan, matrix_col, tick_rates=()):
+        """tick_rates: render tick rates (Hz) of multi-tick sensors of this run (e.g. thermal rtx_multitick); one extra
+        probe camera per rate measures that delivery path. 0 / every update is always measured."""
+        import numpy as np
+        import omni.replicator.core as rep
+        from pxr import Gf, Usd, UsdGeom
+        from isaacsim.sensors.experimental.rtx import CameraSensor, RtxCamera
+        self.np, self.cfg, self.plan, self.dt = np, cfg['capture']['render_latency'], plan, plan.dt
+        rl = self.cfg
+        configured = {i['id'] for i in cfg['sensors']['instances'] if i['type'] in ('rgb', 'thermal')}
+        self.camera_id = next((c for c in rl['probe_cameras'] if c in configured), None)
+        if self.camera_id is None:
+            raise RuntimeError(f"render latency probe: none of {rl['probe_cameras']} is a configured camera instrument")
+        src_cam = UsdGeom.Camera(stage.GetPrimAtPath(paths.sensor_camera(self.camera_id)))
+        if not src_cam.GetPrim().IsValid():
+            raise RuntimeError(f"render latency probe: camera of {self.camera_id} missing from the scene")
+        world = UsdGeom.Xformable(src_cam.GetPrim()).ComputeLocalToWorldTransform(Usd.TimeCode.Default())
+        m = Gf.Matrix4d(world)
+        t = m.ExtractTranslation()
+        m.SetTranslateOnly(Gf.Vec3d(plan.cart_x(0.0), t[1], t[2]))      # recentred over the cart's start pose
+        self.rates = [0.0] + sorted({float(r) for r in tick_rates if r and float(r) > 0})
+        self.paths = {r: f'{paths.world}/RenderLatencyProbe' + ('' if r == 0 else f'_tick{r:g}'.replace('.', 'p'))
+                      for r in self.rates}
+        self.path = self.paths[0.0]
+        w, h = rl['probe_resolution']
+        with Usd.EditContext(stage, stage.GetSessionLayer()):
+            for path in self.paths.values():
+                cam = UsdGeom.Camera.Define(stage, path)
+                cam.AddTransformOp().Set(m)
+                cam.CreateFocalLengthAttr(src_cam.GetFocalLengthAttr().Get())
+                ha = src_cam.GetHorizontalApertureAttr().Get()
+                cam.CreateHorizontalApertureAttr(ha)
+                cam.CreateVerticalApertureAttr(ha * h / w)
+                cam.CreateClippingRangeAttr(src_cam.GetClippingRangeAttr().Get())
+        self.stage = stage
+        self.cart_prefix = str(paths.cart).rstrip('/') + '/'
+        self.frames: dict[float, list] = {r: [] for r in self.rates}   # writer path per tick rate: (reference time, mask)
+        self.polled: list[tuple[float, object]] = []      # get_data path: (timeline time after the update, cart mask)
+        self.events: list[float] = []                     # state times of the pose changes
+        self.result: dict | None = None
+        global _active, _registered
+        if not _registered:
+
+            class LatencyProbeWriter(rep.Writer):
+                def __init__(self, tag=0.0):
+                    self.tag = float(tag)
+                    self.data_structure = 'renderProduct'
+                    self.annotators = [rep.annotators.get('instance_id_segmentation_fast')]
+
+                def write(self, data):
+                    probe, ref = _active, data.get('reference_time')
+                    if probe is None or not ref or not ref[1]:
+                        return
+                    for payload in data.get('renderProducts', {}).values():
+                        probe.frames.setdefault(self.tag, []).append(
+                            (ref[0] / ref[1], probe._mask(payload.get('instance_id_segmentation_fast'))))
+            rep.WriterRegistry.register(LatencyProbeWriter)
+            _registered = True
+        _active = self
+        self.sensors, self.writers = {}, []
+        for r, path in self.paths.items():
+            camera = RtxCamera(path, tick_rate=r)
+            self.sensors[r] = CameraSensor(camera, resolution=(h, w), annotators=['instance_id_segmentation'])
+            writer = rep.WriterRegistry.get(self.WRITER, init_params=dict(tag=r))
+            writer.attach([str(self.sensors[r].render_product.GetPath())])
+            self.writers.append(writer)
+        self.annotator = rep.AnnotatorRegistry.get_annotator('instance_id_segmentation_fast')
+        self.annotator.attach(str(self.sensors[0.0].render_product.GetPath()))
+
+    def _mask(self, seg):
+        np = self.np
+        if not isinstance(seg, dict):
+            return None
+        data = seg.get('data')
+        data = data.numpy() if hasattr(data, 'numpy') else np.asarray(data)
+        labels = seg.get('idToLabels') or (seg.get('info') or {}).get('idToLabels') or {}
+        cart = [int(k) for k, v in labels.items() if str(v).startswith(self.cart_prefix)]
+        return np.isin(data, cart) if data.ndim == 2 else None
+
+    def offset(self, update: int) -> float:
+        rl = self.cfg
+        on = rl['step_update'] <= update < rl['step_update'] + rl['hold_updates']
+        return float(rl['step_m']) if on else 0.0
+
+    def after_update(self, update: int, state_time: float, timeline_after: float) -> None:
+        """update: index of the update just run; state_time: the timeline time whose state it set (t_next)."""
+        if self.result is not None:
+            return
+        rl = self.cfg
+        if update in (rl['step_update'], rl['step_update'] + rl['hold_updates']):
+            self.events.append(state_time)
+        seg = self.annotator.get_data()
+        self.polled.append((timeline_after, self._mask(seg)))
+        if update >= rl['step_update'] + rl['hold_updates'] + rl['max_latency_updates']:
+            self._finish()
+
+    def _changes(self, samples):
+        """Frames stamped earlier than one update before the first pose change cannot show it; they are skipped so
+        renderer warm-up (mask appearing) is not mistaken for a change. The last of them is the baseline."""
+        np = self.np
+        t_min = self.events[0] - self.dt - 1e-9
+        stamps, changed, prev = [], [], None
+        for t, m in samples:
+            if m is None:
+                continue
+            if t < t_min:
+                prev = m
+                continue
+            stamps.append(t)
+            limit = self.cfg['min_changed_fraction'] * max(int(m.sum()), 1)
+            changed.append(prev is not None and m.shape == prev.shape and np.count_nonzero(m != prev) > limit)
+            prev = m
+        return stamps, changed
+
+    def _finish(self) -> None:
+        if len(self.events) != 2:
+            raise RuntimeError(f'render latency probe saw {len(self.events)} pose changes, expected 2')
+        multi = {}
+        try:
+            writer_updates = latency_from_events(*self._changes(sorted(self.frames[0.0], key=lambda x: x[0])), self.events, self.dt)
+            polled_updates = latency_from_events(*self._changes(self.polled), self.events, self.dt)
+            for r in self.rates[1:]:
+                period = max(1, round(1.0 / (r * self.dt)))
+                u = latency_from_events(*self._changes(sorted(self.frames[r], key=lambda x: x[0])), self.events, self.dt,
+                                        period)
+                multi[f'{r:g}'] = dict(tick_rate_hz=r, frame_period_updates=period, updates=u, s=u * self.dt)
+        except ValueError as exc:
+            raise RuntimeError(f'render latency probe inconsistent: {exc}; events {[round(e, 4) for e in self.events]}; '
+                               f'writer {self._summary(self.frames[0.0])}; get_data {self._summary(self.polled)}; '
+                               f'multi-tick {[(r, self._summary(self.frames[r])) for r in self.rates[1:]]}') from exc
+        self.result = dict(
+            writer_updates=writer_updates, writer_s=writer_updates * self.dt,
+            get_data_updates=polled_updates, get_data_s=polled_updates * self.dt, timeline_update_s=self.dt,
+            multi_tick=multi,
+            method=('warm-up probe: cart offset by {:g} m at warm-up update {} for {} updates, seen by a temporary '
+                    'instance-segmentation camera ({} optics over x_start); latency = stamp of the first frame showing '
+                    'each change minus the state time of that change (on and off agree)').format(
+                        self.cfg['step_m'], self.cfg['step_update'], self.cfg['hold_updates'], self.camera_id),
+            applies_to='RTX samples: writer path (RGB frames, RTX LiDAR scans and per-point times), get_data path '
+                       '(presentation frames), multi_tick[rate] (multi-tick writer sensors, e.g. thermal rtx_multitick)')
+        self.close()
+
+    def _summary(self, samples) -> list:
+        """(stamp, cart pixels, centroid row, centroid col) per sample, for a failure message."""
+        out = []
+        for t, m in samples:
+            if m is None:
+                out.append((round(t, 4), None))
+                continue
+            v, u = self.np.nonzero(m)
+            out.append((round(t, 4), int(m.sum()), round(float(v.mean()), 1) if len(v) else None,
+                        round(float(u.mean()), 1) if len(u) else None))
+        return out
+
+    def ready(self) -> bool:
+        return self.result is not None
+
+    def close(self) -> None:
+        global _active
+        if getattr(self, '_closed', False):
+            return
+        self._closed = True
+        if _active is self:
+            _active = None
+        try:
+            for writer in self.writers:
+                writer.detach()
+            self.annotator.detach()
+        finally:
+            from pxr import Usd
+            with Usd.EditContext(self.stage, self.stage.GetSessionLayer()):
+                for path in self.paths.values():
+                    self.stage.RemovePrim(path)
+
+
+def latency_window_check(rl: dict, warmup_updates: int) -> None:
+    """The probe must finish inside warm-up (before any sample is acquired)."""
+    need = rl['step_update'] + rl['hold_updates'] + rl['max_latency_updates']
+    if need >= warmup_updates:
+        raise ValueError(f'render latency probe needs {need} warm-up updates, warm-up has {warmup_updates}')
+
+
+def updates_in(seconds: float, dt: float) -> int:
+    return int(math.floor(seconds / dt + 1e-9))

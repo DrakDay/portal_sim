@@ -23,3 +23,12 @@ colour_accuracy:
   dark_linear_norm: 0.01
   # CPU memory/work partition only; does not change nearest-surface results.
   query_batch_size: 256
+# tools/check_render_latency.py (2026-12-14): on a step-motion pass, every RTX stream's cart position must match truth at its
+# stamped time. Images: the frame where the cart moves must lie within tolerance of a truth jump; LiDAR: the cart-frame
+# cloud is most compact at lag 0.
+render_latency_check:
+  tolerance_s: 0.008         # [CHOICE] half a 60 Hz timeline update
+  lag_search_s: [-0.05, 0.15]  # [CHOICE] lags tried
+  lidar_voxel_m: 0.004       # [CHOICE] compactness voxel for the LiDAR cart-frame cloud
+  image_change_factor: 5.0   # [CHOICE] frame-to-frame change > factor x median change = the cart moved
+  mask_change_fraction: 0.02 # [CHOICE] thermal truth cart mask changed when > 2 % of its pixels differ (edge noise is a few px)

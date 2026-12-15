@@ -68,6 +68,7 @@ class ScanWriter(rep.Writer):
                 continue
             self.scans.append(dict(
                 delivered_timeline_s=float(tl.get_current_time()), ts_ns=int(g.timestampNs),
+                render_latency_s=self.session.render_latency_s if self.session is not None else 0.0,
                 frame_start_ns=int(g.frameStart.timestampNs), frame_end_ns=int(g.frameEnd.timestampNs),
                 coords=str(g.elementsCoordsType),
                 az=np.array(g.x[:n], np.float64), el=np.array(g.y[:n], np.float64), r=np.array(g.z[:n], np.float64),
@@ -80,6 +81,11 @@ class ScanWriter(rep.Writer):
 
 def sha16(p: Path) -> str:
     return hashlib.sha256(p.read_bytes().replace(b'\r\n', b'\n')).hexdigest()[:16]
+
+
+def _hide(stage, layer, prim) -> None:
+    with Usd.EditContext(stage, layer):
+        UsdGeom.Imageable(prim).MakeInvisible()
 
 
 def matrix_col(prim) -> list:
@@ -107,6 +113,12 @@ class CaptureSession:
         self.generation = uuid.uuid4().hex[:12]
         self.rgb_capture = None
         self.thermal_capture = None
+        self.render_latency: dict | None = None         # measured per run (sim/render_latency.py)
+        self.render_latency_s = 0.0                     # writer-path latency applied to RTX samples (0 until measured)
+        self.probe = None
+        self._probe_step = None                         # (update index, absolute state time) of the last pose set
+        self._hide_cart = None
+        self.origin_ns = 0                              # live: epoch origin of the running pass (sim/live_session.py)
         from sim.lidar_returns import ScanWorker
         self.scan_worker = ScanWorker(self.cap['lidar']['processing_queue']) if self.cap['lidar']['processing_queue'] else None
         self.reset_step_time()
@@ -126,7 +138,7 @@ class CaptureSession:
                 self.step_time['lidar_scans'] += 1
             if publisher is not None and 'final' in sc:
                 pts = sc['final'][0]
-                t_start = sc['ts_ns'] * 1e-9
+                t_start = sc['ts_ns'] * 1e-9 - sc.get('render_latency_s', 0.0)   # render-state time
                 publisher.publish_scan(f'lidar_{side}', dict(t_start=t_start, t_end=t_start + period_ns * 1e-9,
                                                              ts_ns=sc['ts_ns'], points=int(len(pts))), pts)
         if self.scan_worker is None:
@@ -265,7 +277,12 @@ class CaptureSession:
             # after stage load are not picked up by the renderer (2026-12-11: LiDAR saw the cart frozen at x_start).
             tr.Set(Gf.Vec3d(plan.cart_x(0.0), 0, 0))
             if not plan.cart_present:
-                UsdGeom.Imageable(cart).MakeInvisible()
+                if cap['render_latency']['enabled']:
+                    # empty pass: the warm-up latency probe needs the cart; hidden as soon as it is measured (before
+                    # the acquisition window, render latency included)
+                    self._hide_cart = lambda: _hide(stage, session_layer, cart)
+                else:
+                    UsdGeom.Imageable(cart).MakeInvisible()
         hidden = self._hide_sensor_bodies(stage, session_layer)
         sensors = self._create_sensors(stage, session_layer, hidden)
 
@@ -292,11 +309,18 @@ class CaptureSession:
                                                        raycast=self._raycast_context(stage, sensors, calibration),
                                                        bodies=self._body_context(stage, sensors, calibration))
 
-            def set_cart_x(x: float) -> None:
+            self.start_render_latency_probe(stage, paths, plan)
+            updates = iter(range(10 ** 9))
+
+            def set_cart_x(x: float) -> float:
                 t0 = time.perf_counter()
+                k = next(updates)
+                x_set = x + (self.probe.offset(k) if self.probe is not None else 0.0)
+                self._probe_step = (k, float(omni.timeline.get_timeline_interface().get_current_time()) + plan.dt)
                 with Usd.EditContext(stage, session_layer):
-                    tr.Set(Gf.Vec3d(x, 0, 0))
+                    tr.Set(Gf.Vec3d(x_set, 0, 0))
                 self.step_time['pose_s'] += time.perf_counter() - t0
+                return x_set
 
             live = dict(open_live=self._open_live,
                         prepare_live=lambda pub: self._prepare_live(pub, writer, time_base, calibration, devices)) if self.live else {}
@@ -319,6 +343,9 @@ class CaptureSession:
             result = drive_pass(plan, omni.timeline.get_timeline_interface(), update, set_cart_x,
                                 before_close=before_close, **live)
             wall = result.wall_s
+            if self.probe is not None:
+                raise RuntimeError('render latency probe did not finish')
+            time_base['render_latency'] = self.render_latency
             streams, diagnostics = self._write_scans(writer, sensors, devices)
             rgb_errors = rgb.finish(streams, diagnostics) if rgb is not None else []
             rgb_errors += thermal.finish(streams, diagnostics) if thermal is not None else []
@@ -349,6 +376,48 @@ class CaptureSession:
     def thermal_wanted(self) -> bool:
         return thermal_acquisition_enabled(self.cap, self.cfg['sensors'])
 
+    def start_render_latency_probe(self, stage, paths, plan) -> None:
+        """Warm-up measurement of the RTX render latency (capture.render_latency); applied when measured."""
+        from sim.render_latency import RenderLatencyProbe, latency_window_check
+        rl = self.cap['render_latency']
+        if not rl['enabled']:
+            self.render_latency = dict(enabled=False, note='not measured; RTX samples stamped with their raw times')
+            return
+        latency_window_check(rl, int(plan.warmup_s * plan.updates_hz + 1e-9))
+        rates = self.thermal_capture.tick_rates if self.thermal_capture is not None else []
+        self.probe = RenderLatencyProbe(stage, self.cfg, paths, plan, matrix_col, tick_rates=rates)
+
+    def thermal_latency_s(self, result: dict) -> float:
+        """Latency of the thermal delivery path: the multi-tick measurement at its tick rate, else the writer path."""
+        rates = [r for r in self.thermal_capture.tick_rates if r > 0]
+        if not rates:
+            return result['writer_s']
+        return result['multi_tick'][f'{rates[0]:g}']['s']
+
+    def probe_after_update(self, t_after: float, window_start: float) -> None:
+        if self.probe is None or self._probe_step is None:
+            return
+        k, t_state = self._probe_step
+        self._probe_step = None
+        self.probe.after_update(k, t_state, t_after)
+        if self.probe.ready():
+            self.render_latency = dict(enabled=True, **self.probe.result)
+            self.render_latency_s = self.probe.result['writer_s']
+            if self.rgb_capture is not None:
+                self.rgb_capture.set_render_latency(self.render_latency_s)
+            if self.thermal_capture is not None:
+                self.thermal_capture.set_render_latency(self.thermal_latency_s(self.probe.result))
+            print(f"[capture] RTX render latency {self.probe.result['writer_updates']} updates "
+                  f"({1e3 * self.render_latency_s:.1f} ms) writer path, {self.probe.result['get_data_updates']} updates get_data path"
+                  + ''.join(f", {v['updates']} updates multi-tick {k} Hz" for k, v in self.probe.result['multi_tick'].items()),
+                  flush=True)
+            self.probe = None
+            if self._hide_cart is not None:
+                self._hide_cart()
+                self._hide_cart = None
+        elif t_after >= window_start - 1e-9:
+            raise RuntimeError('render latency not measured before the acquisition window (capture.render_latency)')
+
     def rgb_wanted(self) -> bool:
         """RGB acquisition runs only when enabled and at least one rgb instrument is configured."""
         return rgb_acquisition_enabled(self.cap, self.cfg['sensors'])
@@ -363,6 +432,8 @@ class CaptureSession:
             self.rgb_capture.check()             # frames were handled by the writer callbacks inside app.update()
         if self.thermal_capture is not None:
             self.thermal_capture.check()
+        self.probe_after_update(float(omni.timeline.get_timeline_interface().get_current_time()),
+                                self.origin_ns * 1e-9 + self.plan.window[0])
         st['updates'] += 1
         st['app_update_s'] += t1 - t0
         st['max_update_s'] = max(st['max_update_s'], t1 - t0)
@@ -409,7 +480,8 @@ class CaptureSession:
             kept, dropped, last_t, monotonic = 0, 0, -1.0, True
             ring_el = {}
             for sc in s['writer'].scans:
-                t0, t1 = sc['ts_ns'] * 1e-9, (sc['ts_ns'] + period_ns) * 1e-9
+                lat = sc.get('render_latency_s', 0.0)        # window membership stays on the raw device clock
+                t0, t1 = sc['ts_ns'] * 1e-9 - lat, (sc['ts_ns'] + period_ns) * 1e-9 - lat
                 if not self.plan.in_window(sc['ts_ns'], self.period_ns):    # warm-up, boundary-spanning or post-plan scans
                     dropped += 1
                     continue
@@ -421,6 +493,7 @@ class CaptureSession:
                     ring_el.setdefault(int(ring), []).append(float(np.median(el[pts['ring'] == ring])))
                 writer.write_lidar_scan(stream, pts, t0, t1, dict(
                     ts_ns=sc['ts_ns'], frame_start_ns=sc['frame_start_ns'], frame_end_ns=sc['frame_end_ns'],
+                    render_latency_s=lat,
                     delivered_timeline_s=round(sc['delivered_timeline_s'], 6)))
                 idx = np.array([hit_paths.setdefault(q, len(hit_paths)) for q in paths], np.uint16)   # truth, same order
                 writer.write_lidar_hits(stream, t0, idx)
