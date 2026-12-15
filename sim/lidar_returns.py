@@ -99,7 +99,8 @@ def decode(scan: Mapping, side: str, stable_ids: Mapping) -> ReturnBatch:
     valid = np.isfinite(scan['r']) & (scan['r'] > 0)
     az, el, r = np.radians(scan['az'][valid]), np.radians(scan['el'][valid]), scan['r'][valid].copy()
     inten = scan['intensity'][valid].astype(np.float32).copy()
-    t = (scan['ts_ns'] + scan['off_ns'][valid]) * 1e-9
+    # render-state time: device clock minus the measured RTX render latency (SENSOR_FUSION time base; 0 when unknown)
+    t = (scan['ts_ns'] + scan['off_ns'][valid]) * 1e-9 - float(scan.get('render_latency_s', 0.0))
     d = np.c_[np.cos(el) * np.cos(az), np.cos(el) * np.sin(az), np.sin(el)]
     words = scan.get('obj_words')
     if words is not None:                       # (n, 2) uint64 per return: vectorised lookup of registered IDs

@@ -352,6 +352,15 @@ class SensorsConfig:
 
 
 @dataclass(frozen=True)
+class PassMotion:
+    """constant: constant speed from x_start to x_end. steps (render-latency regression pass): the cart holds, then jumps
+    step_m every step_m / speed_mps (same mean speed and acquisition window)."""
+
+    profile: Literal['constant', 'steps']
+    step_m: Positive
+
+
+@dataclass(frozen=True)
 class PassPlan:
     cart_present: bool
     speed_mps: Positive
@@ -359,6 +368,7 @@ class PassPlan:
     x_end: float
     warmup_s: Nonnegative
     tail_s: Nonnegative
+    motion: PassMotion
 
 
 @dataclass(frozen=True)
@@ -395,11 +405,27 @@ class RgbIo:
 
 
 @dataclass(frozen=True)
+class RenderLatency:
+    """Run-time measurement of the RTX render pipeline latency during warm-up (SENSOR_FUSION time base): a temporary probe
+    camera watches a known cart step; RTX samples are stamped with the time of the scene state they rendered."""
+
+    enabled: bool
+    step_m: Positive                  # temporary cart offset during warm-up
+    step_update: PositiveInt          # warm-up update at which the offset is applied
+    hold_updates: PositiveInt         # updates the offset is held before it is removed (two measured events)
+    max_latency_updates: PositiveInt  # no change seen within this many updates -> the run fails (never guessed)
+    probe_resolution: Resolution
+    min_changed_fraction: Annotated[float, Bounds(0, 1)]   # mask change counted above this share of cart pixels
+    probe_cameras: tuple[str, ...]    # preference order: the first configured camera instrument's optics are copied
+
+
+@dataclass(frozen=True)
 class CaptureConfig:
     pass_: PassPlan
     timeline: Timeline
     lidar: LidarCapture
     rgb_io: RgbIo
+    render_latency: RenderLatency
     rgb_enabled: bool = True
 
 
@@ -494,12 +520,23 @@ class ColourAccuracyConfig:
 
 
 @dataclass(frozen=True)
+class RenderLatencyCheck:
+    """tools/check_render_latency.py: every stream's cart position must match truth at its stamped time."""
+
+    tolerance_s: Positive
+    lag_search_s: Interval
+    lidar_voxel_m: Positive
+    image_change_factor: Positive
+
+
+@dataclass(frozen=True)
 class EvaluationConfig:
     static_jitter: StaticJitterConfig
     cart_height_bins_m: Annotated[tuple[Interval, ...], 'nonempty', 'disjoint_intervals']
     near_field: NearFieldConfig
     motion_margin_s: Nonnegative
     colour_accuracy: ColourAccuracyConfig
+    render_latency_check: RenderLatencyCheck
 
 
 Rgb8 = tuple[Annotated[int, Bounds(0, 255)], Annotated[int, Bounds(0, 255)], Annotated[int, Bounds(0, 255)]]
