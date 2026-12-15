@@ -597,3 +597,8 @@ def load_config(root: Path = ROOT, *, environ: Mapping[str, str] | None = None, 
     cfg = Config(**sections, resources=ResourceRoots.from_runtime(root, sections['runtime']), files=MappingProxyType(paths))
     _validate(cfg)
     return cfg
+
+
+def load_experiment_yaml(path: Path) -> dict:
+    """Load an experiment plan YAML under experiments/ through the single YAML loader."""
+    return _yaml(Path(path))

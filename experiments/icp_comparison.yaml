@@ -1,0 +1,187 @@
+# Versioned KISS-ICP & small_gicp comparison experiment plan (2026-12-14).
+# Executed offline against read-only recorded passes (evaluation/icp_benchmark.py).
+# Truth (truth/cart_trajectory.csv, clearance.cart_bbox) is consumed strictly in evaluation/.
+
+seed: 42
+velocity_window_scans: 5              # [CHOICE] matches config/fusion.yaml lidar_online.velocity_window_scans
+entry_window_s: 0.8                   # [CHOICE] first 0.8 s of motion_window_s for entry partial-view metric
+exit_window_s: 0.8                    # [CHOICE] last 0.8 s of motion_window_s for exit partial-view metric
+stop_tail_margin_s: 0.05              # [CHOICE] stop-tail evaluation window starts at t1 + margin
+stall_step_threshold_m: 0.005         # [CHOICE] freeze ICP cart accumulation when |ds| < 5 mm (0.05 m/s * 0.1 s)
+max_accum_step_deviation_m: 0.03      # [CHOICE] skip ICP cart accumulation when step jumps > 3 cm from prediction
+min_inliers_ratio: 0.25               # [CHOICE] minimum inlier ratio for small_gicp map update
+nominal_period_s: 0.1                 # [CHOICE] 10 Hz OS0 nominal scan period
+
+# Shared KISS-ICP small-cart base parameters (overriding automotive defaults: min_range 5m, max_range 100m, voxel 1m)
+kiss_icp_defaults:
+  min_range: 0.0                      # portal origin passes through cart center
+  max_range: 3.0                      # exceeds corridor max radius (~2.57 m)
+  voxel_size: 0.02                    # 2 cm grid for 0.77 x 0.94 x 0.28 m cart
+  max_points_per_voxel: 20
+  initial_threshold: 0.08             # >3x 2.5 cm step at 0.25 m/s, supports up to 0.8 m/s
+  min_motion_th: 0.005                # well below 2.5 cm/scan motion, above ~2 mm static jitter
+  max_num_iterations: 200
+  convergence_criterion: 0.0001
+  max_num_threads: 1                  # deterministic single-thread default (swept below)
+
+# Shared small_gicp base parameters
+small_gicp_defaults:
+  voxel_size: 0.02
+  max_correspondence_distance: 0.08
+  num_neighbors: 15
+  num_threads: 4
+  max_iterations: 30
+  rotation_epsilon: 0.0017453292519943296   # 0.1 deg in rad (small_gicp default)
+  translation_epsilon: 0.0005               # 0.5 mm convergence
+  map_max_points: 25000
+
+# Primary comparison matrix (run on both pass_0005 and pass_0007)
+methods:
+  - name: ours_numpy
+    kind: ours
+    mode: dual_sequential
+
+  - name: kiss_merged_v002_extdeskew
+    kind: kiss_icp
+    mode: merged
+    deskew: external
+    params:
+      voxel_size: 0.02
+
+  - name: kiss_merged_v002_nodeskew
+    kind: kiss_icp
+    mode: merged
+    deskew: none
+    params:
+      voxel_size: 0.02
+
+  - name: kiss_merged_v002_nativedeskew
+    kind: kiss_icp
+    mode: merged
+    deskew: native
+    params:
+      voxel_size: 0.02
+
+  - name: kiss_merged_v001_extdeskew
+    kind: kiss_icp
+    mode: merged
+    deskew: external
+    params:
+      voxel_size: 0.01
+
+  - name: kiss_merged_v003_extdeskew
+    kind: kiss_icp
+    mode: merged
+    deskew: external
+    params:
+      voxel_size: 0.03
+
+  - name: kiss_left_v002
+    kind: kiss_icp
+    mode: lidar_left
+    deskew: external
+    params:
+      voxel_size: 0.02
+
+  - name: kiss_right_v002
+    kind: kiss_icp
+    mode: lidar_right
+    deskew: external
+    params:
+      voxel_size: 0.02
+
+  - name: small_gicp_map_4t
+    kind: small_gicp
+    variant: gicp_map
+    mode: merged
+    deskew: external
+    params:
+      voxel_size: 0.02
+      num_threads: 4
+
+  - name: small_gicp_map_1t
+    kind: small_gicp
+    variant: gicp_map
+    mode: merged
+    deskew: external
+    params:
+      voxel_size: 0.02
+      num_threads: 1
+
+  - name: small_vgicp_map_4t
+    kind: small_gicp
+    variant: vgicp_map
+    mode: merged
+    deskew: external
+    params:
+      voxel_size: 0.02
+      num_threads: 4
+
+  - name: small_plane_icp_map_4t
+    kind: small_gicp
+    variant: plane_icp_map
+    mode: merged
+    deskew: external
+    params:
+      voxel_size: 0.02
+      num_threads: 4
+
+  - name: small_gicp_s2s_4t
+    kind: small_gicp
+    variant: gicp_s2s
+    mode: merged
+    deskew: external
+    params:
+      voxel_size: 0.02
+      num_threads: 4
+
+  - name: small_gicp_left_4t
+    kind: small_gicp
+    variant: gicp_map
+    mode: lidar_left
+    deskew: external
+    params:
+      voxel_size: 0.02
+      num_threads: 4
+
+  - name: small_gicp_right_4t
+    kind: small_gicp
+    variant: gicp_map
+    mode: lidar_right
+    deskew: external
+    params:
+      voxel_size: 0.02
+      num_threads: 4
+
+# Stress-test suite (run on pass_0005 across the core 4 methods)
+stress_methods:
+  - ours_numpy
+  - kiss_merged_v002_extdeskew
+  - small_gicp_map_4t
+  - small_plane_icp_map_4t
+
+stress_cases:
+  - name: sparse_32ch
+    description: "Every 4th raw ring (32-ch after OS0-64 profile)"
+    ring_stride: 4
+
+  - name: sparse_16ch
+    description: "Every 8th raw ring (16-ch after OS0-64 profile)"
+    ring_stride: 8
+
+  - name: dropout_50pct
+    description: "Seeded random 50% point dropout"
+    dropout_keep_share: 0.50
+
+  - name: dropout_75pct
+    description: "Seeded random 75% point dropout (25% kept)"
+    dropout_keep_share: 0.25
+
+  - name: blackout_left_1s
+    description: "lidar_left dropped during [3.5, 4.5] s mid-pass"
+    drop_stream: lidar_left
+    drop_window_s: [3.5, 4.5]
+
+  - name: speed_2x_stride
+    description: "Every 2nd scan kept (5 Hz / 0.50 m/s effective step)"
+    scan_stride: 2

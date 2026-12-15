@@ -14,8 +14,12 @@ Per LiDAR scan (all parameters from config/fusion.yaml rgb_colour):
   5. Camera choice per return (selection rule): 'nearest' = smallest depth (finest pixel footprint), 'centre' = smallest
      normalized radius from the principal point (least distortion), 'weighted' = mean over all visible cameras with
      weights 1 / depth^2.
-  6. Returns seen by no camera stay uncoloured; nothing is invented. Colour is accumulated per cart-frame voxel (same
-     keys as the geometry accumulator) as a running mean with an observation count.
+  6. Sampling ('sampling'): nearest pixel or bilinear interpolation of the reduced frame (JPEG at sample_width_px,
+     lossless PNG arrays at lossless_sample_width_px).
+  7. Returns seen by no camera stay uncoloured; nothing is invented. Colour is accumulated per cart-frame voxel (same
+     keys as the geometry accumulator) with an exact observation count, as a running mean ('accumulation: mean') or a
+     robust per-channel median / trimmed mean over a bounded ring of the most recent accumulation_samples
+     observations per voxel.
 """
 from __future__ import annotations
 
@@ -113,19 +117,21 @@ def _validate_calibration(calib: dict | None, stream: str) -> dict | None:
 class FrameStore:
     """Recent frames of one RGB camera (current acquisition only).
 
-    Images are decoded once at reduced size: the smallest JPEG DCT scale (1, 1/2, 1/4, 1/8) or integer box reduction
-    whose width is still >= sample_width_px. With an executor, decoding starts when the frame arrives (off the per-scan
-    path) and image()/nearest_ready() never block on unfinished futures; without an executor, decoding happens on first
-    use. Failed decodes are marked permanently and never retried.
+    Images are decoded once at reduced size: JPEG frames at the smallest DCT scale (1, 1/2, 1/4, 1/8) whose width is
+    still >= sample_width_px; raw (lossless PNG) arrays by integer box reduction k = max(1, w // lossless_width_px)
+    (lossless_width_px defaults to sample_width_px). With an executor, decoding starts when the frame arrives (off the
+    per-scan path) and image()/nearest_ready() never block on unfinished futures; without an executor, decoding
+    happens on first use. Failed decodes are marked permanently and never retried.
     """
 
     def __init__(self, stream: str, calibration: dict | None, keep_s: float, sample_width_px: int, executor=None,
-                 *, decode_on_arrival: bool = True, jpeg_decoder: str = 'pil'):
+                 *, decode_on_arrival: bool = True, jpeg_decoder: str = 'pil', lossless_width_px: int | None = None):
         self.stream = stream
         self.decode_on_arrival = decode_on_arrival
         self.jpeg_decoder = jpeg_decoder
         self.calibration = _validate_calibration(calibration, stream)
         self.keep_s, self.sample_width_px = keep_s, sample_width_px
+        self.lossless_width_px = int(lossless_width_px or sample_width_px)
         self.executor = executor
         self.frames: deque = deque()            # (sim_t, entry, jpeg | None, rgb | None)
         self._decoded: dict = {}                # sim_t -> ndarray, Future, or _FAILED
@@ -192,7 +198,7 @@ class FrameStore:
             img = decode_jpeg_reduced(jpeg, self.sample_width_px, self.jpeg_decoder)
         else:
             arr = np.asarray(rgb, np.uint8)
-            k = max(1, arr.shape[1] // self.sample_width_px)
+            k = max(1, arr.shape[1] // self.lossless_width_px)
             img = np.asarray(Image.fromarray(arr).reduce(k)) if k > 1 else arr
         elapsed = time.perf_counter() - t0
         with self._lock:
@@ -377,12 +383,34 @@ def visible_in_camera(points: np.ndarray, occluders: np.ndarray, calib: dict, cf
     return dict(u=u, v=v, depth=depth, radius=radius, visible=visible)
 
 
-def sample_colours(image: np.ndarray, u: np.ndarray, v: np.ndarray, width: int, height: int) -> np.ndarray:
-    """Nearest-pixel colour at full-resolution pixel coordinates (u, v) from an image possibly reduced in size."""
+SAMPLING_METHODS = ('nearest', 'bilinear')
+
+
+def sample_colours(image: np.ndarray, u: np.ndarray, v: np.ndarray, width: int, height: int,
+                   method: str = 'nearest') -> np.ndarray:
+    """Colour at full-resolution pixel coordinates (u, v) from an image possibly reduced in size.
+
+    Pixel (i, j) covers [i, i+1) x [j, j+1) in its own image, so its centre is (i + 0.5, j + 0.5).
+    'nearest' takes the pixel containing (u, v); 'bilinear' interpolates the four surrounding pixel centres
+    (clamp to edge), in the image's sRGB values.
+    """
+    if method not in SAMPLING_METHODS:
+        raise ValueError(f'rgb_colour.sampling: expected one of {SAMPLING_METHODS}, got {method!r}')
     ih, iw = image.shape[:2]
-    x = np.clip(np.floor(u * (iw / float(width))).astype(np.int64), 0, iw - 1)
-    y = np.clip(np.floor(v * (ih / float(height))).astype(np.int64), 0, ih - 1)
-    return image[y, x, :3].astype(np.float64)
+    sx, sy = iw / float(width), ih / float(height)
+    if method == 'nearest':
+        x = np.clip(np.floor(u * sx).astype(np.int64), 0, iw - 1)
+        y = np.clip(np.floor(v * sy).astype(np.int64), 0, ih - 1)
+        return image[y, x, :3].astype(np.float64)
+    x = np.clip(np.asarray(u, np.float64) * sx - 0.5, 0.0, iw - 1.0)
+    y = np.clip(np.asarray(v, np.float64) * sy - 0.5, 0.0, ih - 1.0)
+    x0, y0 = np.floor(x).astype(np.int64), np.floor(y).astype(np.int64)
+    x1, y1 = np.minimum(x0 + 1, iw - 1), np.minimum(y0 + 1, ih - 1)
+    wx, wy = (x - x0)[:, None], (y - y0)[:, None]
+    img = image[..., :3]
+    top = (1.0 - wx) * img[y0, x0] + wx * img[y0, x1]
+    bottom = (1.0 - wx) * img[y1, x0] + wx * img[y1, x1]
+    return (1.0 - wy) * top + wy * bottom
 
 
 def select_colours(views: list[dict], colours: list[np.ndarray], rule: str, n: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -414,17 +442,62 @@ def select_colours(views: list[dict], colours: list[np.ndarray], rule: str, n: i
     return rgb, coloured, chosen
 
 
-class VoxelColours:
-    """Per cart-frame voxel: running-mean colour, colour observation count, and the smallest LiDAR range observed.
+ACCUMULATORS = ('mean', 'median', 'trimmed_mean')
 
+
+def robust_colour(samples: np.ndarray, n: np.ndarray, estimator: str, trim_fraction: float = 0.0) -> np.ndarray:
+    """Per-channel robust colour of bounded per-voxel samples.
+
+    samples (M, K, 3) uint8, of which the first n[i] slots (1 <= n[i] <= K) of row i hold observations.
+    'median': per-channel median (mean of the two middle values for even n). 'trimmed_mean': per-channel mean after
+    dropping floor(trim_fraction * n) lowest and highest values. 'mean': plain mean of the samples.
+    Returns float (M, 3).
+    """
+    if estimator not in ACCUMULATORS:
+        raise ValueError(f'rgb_colour.accumulation: expected one of {ACCUMULATORS}, got {estimator!r}')
+    m, k = samples.shape[:2]
+    n = np.asarray(n, np.int64)
+    if m == 0:
+        return np.zeros((0, 3))
+    slot = np.arange(k)[None, :]
+    valid = slot < n[:, None]                                          # (M, K)
+    s = np.where(valid[..., None], samples.astype(np.float64), np.inf)
+    s.sort(axis=1)                                                     # observations first, ascending per channel
+    rows = np.arange(m)
+    if estimator == 'median':
+        lo, hi = (n - 1) // 2, n // 2
+        return 0.5 * (s[rows, lo] + s[rows, hi])
+    t = np.floor(float(trim_fraction) * n).astype(np.int64) if estimator == 'trimmed_mean' else np.zeros(m, np.int64)
+    keep = (slot >= t[:, None]) & (slot < (n - t)[:, None])            # rank window [t, n - t) per channel
+    total = np.where(keep[..., None], s, 0.0).sum(axis=1)
+    return total / keep.sum(axis=1)[:, None]
+
+
+class VoxelColours:
+    """Per cart-frame voxel: colour estimate, colour observation count, and the smallest LiDAR range observed.
+
+    accumulation 'mean' keeps an exact running sum (no per-observation memory). 'median' / 'trimmed_mean' keep a
+    bounded ring of the last `samples` colour observations per voxel (uint8, 3 * samples bytes per voxel) and evaluate
+    the robust estimator only for voxels changed since the last lookup. The observation count stays exact.
     Rows are in first-observation order; voxel keys are found by binary search in a sorted copy (no per-key Python).
     """
 
-    def __init__(self):
+    def __init__(self, accumulation: str = 'mean', samples: int = 32, trim_fraction: float = 0.25):
+        if accumulation not in ACCUMULATORS:
+            raise ValueError(f'rgb_colour.accumulation: expected one of {ACCUMULATORS}, got {accumulation!r}')
+        if not 0.0 <= float(trim_fraction) < 0.5:
+            raise ValueError(f'rgb_colour.trim_fraction must be in [0, 0.5), got {trim_fraction!r}')
+        if int(samples) < 1:
+            raise ValueError(f'rgb_colour.accumulation_samples must be >= 1, got {samples!r}')
+        self.accumulation, self.k, self.trim_fraction = accumulation, int(samples), float(trim_fraction)
+        self.robust = accumulation != 'mean'
         self.keys = np.zeros(0, np.int64)
         self.sum = np.zeros((0, 3))
         self.count = np.zeros(0, np.int64)
         self.range_m = np.zeros(0)
+        self._samples = np.zeros((0, self.k, 3), np.uint8) if self.robust else None   # capacity rows >= len(keys)
+        self._estimate = np.zeros((0, 3))
+        self._dirty = np.zeros(0, bool)
         self._sorted: tuple[np.ndarray, np.ndarray] | None = None
 
     def _find(self, keys: np.ndarray) -> np.ndarray:
@@ -449,15 +522,51 @@ class VoxelColours:
             self.sum = np.vstack([self.sum, np.zeros((grow, 3))])
             self.count = np.concatenate([self.count, np.zeros(grow, np.int64)])
             self.range_m = np.concatenate([self.range_m, np.full(grow, np.inf)])
+            if self.robust:
+                need = len(self.keys)
+                if need > len(self._samples):                    # amortised growth of the sample ring store
+                    cap = max(need, 2 * len(self._samples), 1024)
+                    grown = np.zeros((cap, self.k, 3), np.uint8)
+                    grown[:len(self._samples)] = self._samples
+                    self._samples = grown
+                self._estimate = np.vstack([self._estimate, np.zeros((grow, 3))])
+                self._dirty = np.concatenate([self._dirty, np.zeros(grow, bool)])
             self._sorted = None
         return rows
+
+    def _store_samples(self, rows: np.ndarray, rgb: np.ndarray) -> None:
+        """Write this scan's colour observations into each voxel's ring of K slots (before count is updated).
+
+        Observation j (0-based, in scan order) of a voxel that already holds c observations goes to slot (c + j) % K,
+        so the ring always holds the most recent K observations. When one scan brings more than K observations of a
+        voxel, only its last K are written (unique slots, deterministic)."""
+        order = np.argsort(rows, kind='stable')
+        r = rows[order]
+        _, start, size = np.unique(r, return_index=True, return_counts=True)
+        rank = np.arange(len(r)) - np.repeat(start, size)
+        keep = rank >= np.repeat(size, size) - self.k
+        slot = (self.count[r] + rank) % self.k
+        vals = np.clip(np.rint(rgb[order]), 0, 255).astype(np.uint8)
+        self._samples[r[keep], slot[keep]] = vals[keep]
+        self._dirty[r] = True
 
     def add(self, keys: np.ndarray, ranges: np.ndarray, rgb: np.ndarray, coloured: np.ndarray) -> None:
         rows = self._rows(np.asarray(keys, np.int64))
         np.minimum.at(self.range_m, rows, ranges)
         if coloured.any():
+            if self.robust:
+                self._store_samples(rows[coloured], rgb[coloured])
             np.add.at(self.sum, rows[coloured], rgb[coloured])
             np.add.at(self.count, rows[coloured], 1)
+
+    def _robust_estimates(self) -> np.ndarray:
+        """Robust colour per row, re-evaluated only for rows changed since the last call."""
+        dirty = np.flatnonzero(self._dirty)
+        if len(dirty):
+            n = np.minimum(self.count[dirty], self.k)
+            self._estimate[dirty] = robust_colour(self._samples[dirty], n, self.accumulation, self.trim_fraction)
+            self._dirty[dirty] = False
+        return self._estimate
 
     def lookup(self, keys: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """(rgb uint8 (N, 3), observation count (N,), range m (N,)) for voxel keys; unknown voxels are uncoloured."""
@@ -468,10 +577,18 @@ class VoxelColours:
         rgb = np.zeros((len(keys), 3), np.uint8)
         c = count > 0
         if c.any():
-            rgb[c] = np.clip(np.rint(self.sum[rows[c]] / count[c, None]), 0, 255).astype(np.uint8)
+            est = (self._robust_estimates()[rows[c]] if self.robust else self.sum[rows[c]] / count[c, None])
+            rgb[c] = np.clip(np.rint(est), 0, 255).astype(np.uint8)
         rng = np.full(len(keys), np.nan)
         rng[known] = self.range_m[rows[known]]
         return rgb, count, rng
+
+    def counts(self, keys: np.ndarray) -> np.ndarray:
+        """Colour observation count per voxel key (0 when unknown), without evaluating colours."""
+        rows = self._find(np.asarray(keys, np.int64))
+        out = np.zeros(len(keys), np.int64)
+        out[rows >= 0] = self.count[rows[rows >= 0]]
+        return out
 
 
 DECODE_POLICIES = ('on_demand', 'on_arrival')
@@ -529,10 +646,16 @@ class RgbColouriser:
             logger.warning('rgb_colour.jpeg_decoder opencv requested but cv2 is not installed; using PIL')
             decoder = 'pil'
         self.jpeg_decoder = decoder
+        self.sampling = cfg.get('sampling', 'nearest')
+        if self.sampling not in SAMPLING_METHODS:
+            raise ValueError(f'rgb_colour.sampling: expected one of {SAMPLING_METHODS}, got {self.sampling!r}')
+        self.lossless_width_px = int(cfg.get('lossless_sample_width_px') or cfg['sample_width_px'])
         self.stores = {s: FrameStore(s, calib.get(s), cfg['frame_buffer_s'], cfg['sample_width_px'], self._executor,
-                                     decode_on_arrival=self.policy == 'on_arrival', jpeg_decoder=decoder)
+                                     decode_on_arrival=self.policy == 'on_arrival', jpeg_decoder=decoder,
+                                     lossless_width_px=self.lossless_width_px)
                        for s in self.cameras}
-        self.voxels = VoxelColours()
+        self.voxels = VoxelColours(cfg.get('accumulation', 'mean'), int(cfg.get('accumulation_samples', 32)),
+                                   float(cfg.get('trim_fraction', 0.25)))
         self._jobs: deque[_ColourJob] = deque()
         self._t_ref: dict[str, tuple[float, float | None]] = {}   # LiDAR stream -> (last t_ref, last period)
         self.last: dict | None = None
@@ -697,7 +820,7 @@ class RgbColouriser:
         """Returns whose voxel colour is already stable (>= stable_count colour observations); none when disabled."""
         if self.stable_count <= 0:
             return np.zeros(len(keys), bool)
-        return self.voxels.lookup(keys)[1] >= self.stable_count
+        return self.voxels.counts(keys) >= self.stable_count
 
     def _run_job(self, job: _ColourJob) -> dict:
         """Project, occlusion-test, sample and select colour for one scan, then accumulate it per voxel."""
@@ -725,7 +848,8 @@ class RgbColouriser:
             col = np.zeros((len(active), 3))
             if view['visible'].any():
                 idx = np.flatnonzero(view['visible'])
-                col[idx] = sample_colours(img, view['u'][idx], view['v'][idx], int(intr['width']), int(intr['height']))
+                col[idx] = sample_colours(img, view['u'][idx], view['v'][idx], int(intr['width']), int(intr['height']),
+                                          self.sampling)
             views.append(view)
             colours.append(col)
             used.append(cam)
@@ -757,6 +881,12 @@ class RgbColouriser:
                     summary=dict(available=True, voxels=n, coloured=int(coloured.sum()),
                                  coverage=float(coloured.mean()) if n else None,
                                  selection=self.c['selection'], cameras=list(self.cameras),
+                                 sampling=self.sampling, accumulation=self.voxels.accumulation,
+                                 accumulation_samples=self.voxels.k if self.voxels.robust else None,
+                                 trim_fraction=(self.voxels.trim_fraction
+                                                if self.voxels.accumulation == 'trimmed_mean' else None),
+                                 sample_width_px=self.c['sample_width_px'],
+                                 lossless_sample_width_px=self.lossless_width_px,
                                  frames_decoded=sum(st.decoded for st in self.stores.values()),
                                  decode_s_total=sum(st.decode_s for st in self.stores.values()),
                                  decode_pending_skips=self.totals['pending_skips'],
