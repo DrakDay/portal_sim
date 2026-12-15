@@ -102,6 +102,15 @@ Copy this block for the next development session. Use actual evidence and leave 
 
 ## Session log
 
+- 2026-12-14 — **M3 集成：合并新 main（渲染状态时间）+ T4 + T5，热像同机制打标，T3 接线，验证遍**。分支 `feat/m3-thermal`，仅本地提交，未推送、未合并到 main。
+  - **合并**：`main` 08a5299（冲突：配置/schema/采集会话均为双方新增，全部保留；`PassMotion` 字段顺序修正）、T4 `feat/m3-thermal-fusion-agy` 8261ee5（冲突：文档与配置消费清单，保留双方；SENSOR_FUSION 第 8 行取 T4 新版）、T5 `feat/m3-thermal-viewer` c841d53（无冲突）。RGB 着色在 pass_0009 回放上逐位一致（rows/rgb/count/coloured/range_m 与 cart_cloud）。
+  - **热像渲染状态时间（实测，不假设）**：探针为每个多 tick 渲染频率增加一台同频探针相机；开/关两次位姿变化落在不同更新相位（`hold_updates` 9，奇数；配置校验 k=2），区间相交唯一。实测 30 Hz 多 tick 路径 **2 次更新（33.3 ms）**；`ThermalCapture` 按渲染状态时间门控与打标（`delivered_sim_t`、`render_latency_s`）。阶跃趟 `check_render_latency`：热像左右 `[−33, 0] ms`（含 0，OK），RGB `[−16, 0]`、LiDAR 含 0。
+  - **T3 接线**：`portal_core.thermal.live_frame`（仿真与网关回放共用的 live 热像帧）；网关回放按录制预览档与预览频率发送热像帧；`tools/run_fusion.py` 回放以 30 Hz 全分辨率 °C 喂融合并输出热像图层/热点；网关融合工作线程按点云相同抽稀转发融合热像图层（仅转发）；`sim/capture.py`、`sim/live.py` 新增 `--defect TYPE:AXLE:SIDE:DELTA_C`。
+  - **验证遍（共享 runs，新增，旧趟保留）**：`runs/pass_0010`（Basler 3 RGB + 2 热像 + LiDAR，`hot_bearing` 1 left +40 °C）：manifest 记录延迟（writer 2 / get_data 1 / multi-tick 30 Hz 2），LiDAR 67/67、RGB 154×3、热像 200/200（期望 201，multi-tick 一次 tick 抖动，如实记缺失，同 T2），无 INCOMPLETE；LiDAR 偏移 0 ms；RTF 0.103（75.3 s 墙钟，录制档 PNG）。离线回放热点：**1 个，bearing_1_left**（部件距离 0），峰值 70.7 °C，Δ +43.8 °C（参考 26.8 °C），83 体素；热像覆盖 42 %；0 周期超预算（p95 43.9 ms）。
+  - **Live 浏览器检查**（`sim/live.py --defect` + `gateway --live --background pass_0004` + 查看器，仅本人进程，结束后全部停止）：融合视图温度着色、热点 #0 bearing_1_left 70.6 °C / Δ +43.7 °C / 60 体素、色标 20–71 °C；热像流 100 帧预览（15 Hz）；live 遍 LiDAR 偏移 0 ms，RTF 0.178。截图产物 `m3_live_fusion_thermal.png`。
+  - **测试**：全套 350 OK（6 跳过）；新增 `tests/test_m3_integration.py`（live 帧契约、网关回放热像、回放喂热像、热像图层抽稀转发）与 multi-tick / 掩码 / `--defect` 用例。
+  - **局限**：live 融合只得到 15 Hz 160×120 辐射网格（T0 契约 D6），覆盖率与体素数低于离线；温度全部为占位值（PLACEHOLDER）。
+  - **下一步**：协调者核验并合并；之后 T6（评估）与 T7。
 - 2026-12-14 — **RTX 渲染延迟：所有 RTX 样本改记“渲染状态时间”（用户决定 2026-12-14，方案 B）**。分支 `fix/rtx-render-latency`（自本地 `main` `a294fa1`），仅本地提交，未推送、未合并；`fusion/` 零改动。设计见 SENSOR_FUSION “Time base: render-state time”。
   - **机制（通用，热成像合并后直接复用）**：`sim/render_latency.py` 在每次运行（live 为每趟）预热期用临时探针相机（实例分割，复制 `capture.render_latency.probe_cameras` 首个已配置相机的光学参数，置于 `x_start` 上方）观察已知小车阶跃（`step_m` 0.05 m，第 6 次更新起保持 8 次），开/关两次事件须给出相同整数更新数，否则运行失败；窗口开始前未测得亦失败。测得值写入 `manifest.time_base.render_latency`（writer 路径与 get_data 路径的更新数/秒、方法、适用范围），live 的 `status.render_latency` 携带当趟值（meta 在预热前发出，二次 meta 会重置融合 epoch，故只注明来源与上一趟值）。
   - **打标**：RGB `sim_t` = 渲染状态时间（新增 `delivered_sim_t`、`render_latency_s`，`raw_sim_t`/`reference_time` 保留原值；节拍槽与窗口按渲染状态时间判定）；LiDAR `t_start/t_end` 与逐点 `t` = 设备时间 − writer 延迟（`ts_ns` 原值保留，窗口归属仍按原始设备时钟，扫描数不变）；Warp 3DGS 重投射按逐点渲染状态时间取小车位姿；展示帧（时间推进时）= 时间线时间 − get_data 延迟。真值仍为仿真时间（实际设置的位姿，含预热探针偏移）。空轨趟：探针测完后立即隐藏小车（窗口前）。

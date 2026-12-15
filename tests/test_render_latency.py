@@ -110,6 +110,8 @@ class CaptureOverrides(unittest.TestCase):
         o = config_overrides(parse_args(['--motion', 'steps', '--render-latency', 'off', '--rgb', 'off']))
         self.assertEqual(o['capture'], {'rgb_enabled': False, 'render_latency': {'enabled': False},
                                         'pass': {'motion': {'profile': 'steps'}}})
+        d = config_overrides(parse_args(['--defect', 'hot_bearing:1:left:40']))
+        self.assertEqual(d['capture']['pass']['defects'], [dict(type='hot_bearing', axle=1, side='left', delta_c=40.0)])
         live = argparse.Namespace(empty=True, gpu_device=None, output_root=None, lidar_bodies=None)   # sim/live.py
         self.assertEqual(config_overrides(live), {'capture': {'pass': {'cart_present': False}}})
 

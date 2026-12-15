@@ -32,10 +32,20 @@ def parse_args(argv=None) -> argparse.Namespace:
     ap.add_argument('--rgb', choices=['on', 'off'], help='override capture.rgb_enabled (off = LiDAR-only pass)')
     ap.add_argument('--render-latency', choices=['on', 'off'],
                     help='override capture.render_latency.enabled (off = raw RTX stamps, A/B comparison only)')
+    ap.add_argument('--defect', action='append', metavar='TYPE:AXLE:SIDE:DELTA_C',
+                    help='inject a thermal fault (capture.pass.defects), e.g. hot_bearing:1:left:40; repeatable')
     ap.add_argument('--motion', choices=['constant', 'steps'],
                     help='override capture.pass.motion.profile (steps: render-state time check, tools/check_render_latency.py)')
     args, _ = ap.parse_known_args(argv)
     return args
+
+
+def parse_defect(text: str) -> dict:
+    """TYPE:AXLE:SIDE:DELTA_C -> capture.pass.defects item (validated by the config loader)."""
+    parts = text.split(':')
+    if len(parts) != 4:
+        raise SystemExit(f'--defect {text!r}: expected TYPE:AXLE:SIDE:DELTA_C')
+    return dict(type=parts[0], axle=int(parts[1]), side=parts[2], delta_c=float(parts[3]))
 
 
 def config_overrides(args: argparse.Namespace) -> dict:
@@ -48,6 +58,8 @@ def config_overrides(args: argparse.Namespace) -> dict:
         capture['rgb_enabled'] = args.rgb == 'on'
     if getattr(args, 'render_latency', None) is not None:
         capture['render_latency'] = {'enabled': args.render_latency == 'on'}
+    if getattr(args, 'defect', None):
+        capture.setdefault('pass', {})['defects'] = [parse_defect(d) for d in args.defect]
     if getattr(args, 'motion', None) is not None:
         capture.setdefault('pass', {})['motion'] = {'profile': args.motion}
     if args.lidar_bodies is not None:
