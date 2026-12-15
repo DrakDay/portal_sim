@@ -16,7 +16,7 @@ from pathlib import Path
 import numpy as np
 import omni.replicator.core as rep
 import omni.timeline
-from isaacsim.sensors.experimental.rtx import (Lidar, LidarSensor, parse_generic_model_output_data, parse_object_ids,
+from isaacsim.sensors.experimental.rtx import (Lidar, LidarSensor, parse_generic_model_output_data,
                                                parse_stable_id_map_data)
 from pxr import Gf, Usd, UsdGeom
 
@@ -25,7 +25,8 @@ from portal_core.config import Config, display_path
 from portal_core.truth import UNMAPPED_HIT
 from sim import runtime as sim_runtime
 from sim.capture_plan import PassPlan, drive_pass, rgb_acquisition_enabled
-from sim.lidar_returns import BodyContext, RaycastContext, ReturnProcessor, body_occluder_ids, rtx_hidden_body_ids
+from sim.lidar_returns import (BodyContext, RaycastContext, ReturnProcessor, body_occluder_ids, object_id_codes,
+                               rtx_hidden_body_ids)
 from sim.lidar_settings import rtx_range_attributes
 from sim.usd_paths import ScenePaths
 
@@ -41,6 +42,14 @@ class ScanWriter(rep.Writer):
         self.session, self.side, self.scans, self.stable_ids, self.empty = session, side, [], {}, 0
 
     def write(self, data):
+        t0 = time.perf_counter()
+        try:
+            self._handle(data)
+        finally:
+            if self.session is not None:
+                self.session.step_time['lidar_callback_s'] += time.perf_counter() - t0
+
+    def _handle(self, data):                         # not _write: that name is Replicator's internal Writer method
         tl = omni.timeline.get_timeline_interface()
         for d in data.get('renderProducts', {}).values():
             sid = d.get('StableIdMap')
@@ -63,7 +72,7 @@ class ScanWriter(rep.Writer):
                 az=np.array(g.x[:n], np.float64), el=np.array(g.y[:n], np.float64), r=np.array(g.z[:n], np.float64),
                 intensity=np.array(g.scalar[:n], np.float32), ring=np.array(g.channelId[:n], np.uint16),
                 off_ns=np.array(g.timeOffsetNs[:n], np.int64),
-                obj=np.array(parse_object_ids(g.objId)[:n], dtype=object) if g.objId is not None else None))
+                obj=None, obj_codes=object_id_codes(g.objId, n) if g.objId is not None else None))
             self.session.on_scan(self.side, self.scans[-1], self.stable_ids)
 
 
@@ -95,18 +104,32 @@ class CaptureSession:
         self.publisher: LivePublisher | None = None
         self.generation = uuid.uuid4().hex[:12]
         self.rgb_capture = None
-        self.step_time = dict(updates=0, app_update_s=0.0, rgb_capture_s=0.0)
+        from sim.lidar_returns import ScanWorker
+        self.scan_worker = ScanWorker(self.cap['lidar']['processing_queue']) if self.cap['lidar']['processing_queue'] else None
+        self.reset_step_time()
 
     # ---- writer callback -------------------------------------------------------------------------------------------
     def on_scan(self, side: str, sc: dict, stable_ids: dict) -> None:
-        """Called by ScanWriter for each delivered scan: process returns once and publish to the live channel."""
-        if self.plan.in_window(sc['ts_ns'], self.period_ns):
-            sc['final'] = self.returns(sc, side, stable_ids)          # once; reused when writing files
-        if self.publisher is not None and 'final' in sc:
-            pts = sc['final'][0]
-            t0 = sc['ts_ns'] * 1e-9
-            self.publisher.publish_scan(f'lidar_{side}', dict(t_start=t0, t_end=t0 + self.period_ns * 1e-9,
-                                                               ts_ns=sc['ts_ns'], points=int(len(pts))), pts)
+        """Called by ScanWriter for each delivered scan: process returns once and publish to the live channel, inline or
+        on the scan worker (capture.lidar.processing_queue; same order, so the same points and random numbers)."""
+        in_window = self.plan.in_window(sc['ts_ns'], self.period_ns)
+        returns, publisher, period_ns, ids = self.returns, self.publisher, self.period_ns, dict(stable_ids)
+
+        def task():
+            if in_window:
+                t0 = time.perf_counter()
+                sc['final'] = returns(sc, side, ids)                  # once; reused when writing files
+                self.step_time['lidar_returns_s'] += time.perf_counter() - t0
+                self.step_time['lidar_scans'] += 1
+            if publisher is not None and 'final' in sc:
+                pts = sc['final'][0]
+                t_start = sc['ts_ns'] * 1e-9
+                publisher.publish_scan(f'lidar_{side}', dict(t_start=t_start, t_end=t_start + period_ns * 1e-9,
+                                                             ts_ns=sc['ts_ns'], points=int(len(pts))), pts)
+        if self.scan_worker is None:
+            task()
+        else:
+            self.scan_worker.submit(task)
 
     # ---- stage setup -----------------------------------------------------------------------------------------------
     def _hide_sensor_bodies(self, stage, session_layer) -> list[str]:
@@ -259,8 +282,10 @@ class CaptureSession:
                                                        bodies=self._body_context(stage, sensors, calibration))
 
             def set_cart_x(x: float) -> None:
+                t0 = time.perf_counter()
                 with Usd.EditContext(stage, session_layer):
                     tr.Set(Gf.Vec3d(x, 0, 0))
+                self.step_time['pose_s'] += time.perf_counter() - t0
 
             live = dict(open_live=self._open_live,
                         prepare_live=lambda pub: self._prepare_live(pub, writer, time_base, calibration, devices)) if self.live else {}
@@ -269,8 +294,15 @@ class CaptureSession:
 
             rgb = self.rgb_capture
             # RGB stops (PNG drained, live JPEG flushed) after the timeline stops and before the live channel closes.
+            def before_close():               # scans and RGB flushed while the live channel is still open
+                try:
+                    if self.scan_worker is not None:
+                        self.scan_worker.drain()
+                finally:
+                    if rgb is not None:
+                        rgb.stop()
             result = drive_pass(plan, omni.timeline.get_timeline_interface(), update, set_cart_x,
-                                before_close=rgb.stop if rgb is not None else None, **live)
+                                before_close=before_close, **live)
             wall = result.wall_s
             streams, diagnostics = self._write_scans(writer, sensors, devices)
             rgb_errors = rgb.finish(streams, diagnostics) if rgb is not None else []
@@ -286,6 +318,8 @@ class CaptureSession:
                 writer.mark_incomplete(f'{type(exc).__name__}: {exc}', end_reason='error')
             raise
         finally:
+            if self.scan_worker is not None:
+                self.scan_worker.close()
             if self.rgb_capture is not None:
                 self.rgb_capture.close()         # after finish(); on a failed pass it drains and logs pending errors
         self._print_summary(writer, path, diagnostics, devices, traj, wall)
@@ -301,6 +335,8 @@ class CaptureSession:
     def timed_update(self, app_update) -> None:
         """One timeline update plus the RGB acquisition it produced; wall time split for the RTF analysis."""
         st, clock = self.step_time, time.perf_counter
+        if self.rgb_capture is not None:            # per-camera render tick (capture.render_schedule)
+            self.rgb_capture.before_update(float(omni.timeline.get_timeline_interface().get_current_time()) + self.plan.dt)
         t0 = clock()
         app_update()
         t1 = clock()
@@ -308,15 +344,38 @@ class CaptureSession:
             self.rgb_capture.check()             # frames were handled by the writer callbacks inside app.update()
         st['updates'] += 1
         st['app_update_s'] += t1 - t0
+        st['max_update_s'] = max(st['max_update_s'], t1 - t0)
         st['rgb_capture_s'] += clock() - t1
 
-    def loop_timing(self) -> dict:
+    def reset_step_time(self) -> None:
+        self.step_time = dict(updates=0, app_update_s=0.0, rgb_capture_s=0.0, lidar_callback_s=0.0, lidar_returns_s=0.0,
+                              lidar_scans=0, pose_s=0.0, presentation_s=0.0, max_update_s=0.0)
+
+    def loop_timing(self, wall_s: float | None = None) -> dict:
+        """Wall time per timeline update, split by component (ms per update). app_update contains the RTX render of all
+        render products, the LiDAR writer callbacks (decode + return processing incl. the Warp re-cast) and the RGB writer
+        callbacks; render_and_engine = app_update minus those callbacks. other = loop wall minus everything measured."""
         st, n = self.step_time, max(self.step_time['updates'], 1)
-        return dict(updates=st['updates'], app_update_ms_per_update=round(st['app_update_s'] * 1e3 / n, 3),
-                    rgb_capture_ms_per_update=round(st['rgb_capture_s'] * 1e3 / n, 3),
-                    note='app_update = render (all RTX products) + writer callbacks (LiDAR return processing and RGB '
-                         'copy/queue, the latter also in rgb.callback_ms_per_delivery); rgb_capture = RGB check after update',
-                    rgb=self.rgb_capture.loop_timing if self.rgb_capture is not None else None)
+        ms = lambda v: round(v * 1e3 / n, 3)  # noqa: E731
+        rgb = self.rgb_capture.loop_timing if self.rgb_capture is not None else None
+        rgb_cb = (rgb or {}).get('callback_ms_per_delivery', 0.0) * (rgb or {}).get('deliveries', 0) / 1e3
+        out = dict(updates=st['updates'], app_update_ms_per_update=ms(st['app_update_s']),
+                   lidar_callback_ms_per_update=ms(st['lidar_callback_s']),
+                   lidar_returns_ms_per_update=ms(st['lidar_returns_s']),
+                   lidar_returns_ms_per_scan=round(st['lidar_returns_s'] * 1e3 / max(st['lidar_scans'], 1), 3),
+                   rgb_callback_ms_per_update=ms(rgb_cb),
+                   render_and_engine_ms_per_update=ms(st['app_update_s'] - st['lidar_callback_s'] - rgb_cb),
+                   rgb_capture_ms_per_update=ms(st['rgb_capture_s']), pose_ms_per_update=ms(st['pose_s']),
+                   presentation_ms_per_update=ms(st['presentation_s']), max_update_ms=round(st['max_update_s'] * 1e3, 1),
+                   lidar_processing=('worker' if self.scan_worker is not None else 'inline'),
+                   lidar_queue_wait_s=round(self.scan_worker.wait_s, 3) if self.scan_worker is not None else 0.0,
+                   note='app_update = render (all RTX products) + writer callbacks (LiDAR decode/return processing incl. '
+                        'Warp re-cast, RGB copy/queue); render_and_engine = app_update minus callbacks; '
+                        'rgb_capture = RGB check after update', rgb=rgb)
+        if wall_s:
+            out['wall_ms_per_update'] = ms(wall_s)
+            out['other_ms_per_update'] = ms(wall_s - st['app_update_s'] - st['rgb_capture_s'] - st['pose_s'] - st['presentation_s'])
+        return out
 
     def _write_scans(self, writer: RunWriter, sensors: dict, devices: dict) -> tuple[dict, dict]:
         stable_ids, diagnostics, streams = {}, {}, {}
@@ -380,7 +439,7 @@ class CaptureSession:
                                      lidar_bodies=self.returns.step('lidar_bodies').diagnostics(),
                                      wall_time_s=round(wall, 2), sim_time_s=round(traj[-1, 0], 4),
                                      realtime_factor=round(traj[-1, 0] / wall, 3), updates=n_updates,
-                                     loop_timing=self.loop_timing()),
+                                     loop_timing=self.loop_timing(wall)),
             # Generation-only (outside OBSERVATION_MANIFEST_KEYS): never read by fusion.
             plan=dict(seed=self.config.runtime.seed, cart_present=plan.cart_present, speed_mps=plan.speed_mps,
                       x_start=plan.x_start, x_end=plan.x_end, warmup_s=plan.warmup_s, tail_s=plan.tail_s,

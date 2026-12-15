@@ -293,3 +293,26 @@ class DeliveryGate:
         """Skips that indicate a fault rather than normal cadence (logged by the caller)."""
         c = self.counters
         return c['no_reference_time'] + c['empty_buffer'] + c['shape_mismatch']
+
+
+class RenderTick:
+    """Which timeline updates a camera must render so that FrameSchedule keeps exactly the frames it keeps when the
+    camera renders every update: the first update whose render time falls in each cadence slot of [start, end), plus
+    prewarm updates right before start (the renderer settles before the first kept frame). Pure; times are pass-relative
+    float64 seconds of the render produced by the update (the next timeline step)."""
+
+    def __init__(self, start: float, end: float, fps: float, step: float, prewarm_updates: int):
+        if not (math.isfinite(step) and step > 0) or prewarm_updates < 0:
+            raise ValueError('render tick needs a positive timeline step and prewarm_updates >= 0')
+        self.schedule = FrameSchedule(start, end, fps, step=step)
+        self.step, self.prewarm = step, prewarm_updates
+
+    def due(self, t_render: float) -> bool:
+        s = self.schedule
+        if not math.isfinite(t_render) or t_render >= s.end - 1e-9:
+            return False
+        if t_render < s.start - 1e-9:
+            return t_render >= s.start - self.prewarm * self.step - 1e-9
+        if t_render - self.step < s.start - 1e-9:
+            return True                                    # first update in the window
+        return s._slot(t_render) != s._slot(t_render - self.step)

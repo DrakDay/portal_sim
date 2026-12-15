@@ -63,7 +63,7 @@ class _LiveCapture(CaptureSession):
             self.outside_pass += 1
             return
         super().on_scan(side, sc, stable_ids)
-        if 'final' in sc:
+        if self.plan.in_window(sc['ts_ns'], self.period_ns):       # processed (inline or queued) and published
             self.published[side] = self.published.get(side, 0) + 1
 
 
@@ -260,12 +260,12 @@ class LiveSession:
         writer = RunWriter(self.config.resources.output, reserved_root=self.config.resources.runs)
         self.epoch += 1
         self.pass_id = writer.pass_id
-        self.pass_ = dict(origin_ns=origin, writer=writer, traj=[], updates=0, flush=0, wall_active=0.0,
+        self.pass_ = dict(origin_ns=origin, writer=writer, traj=[], updates=0, flush=0, wall_active=0.0, wall_step=0.0,
                           n_updates=epoch_updates(self.plan, timeline_s, origin),
                           started_wall=time.time(), frames0=self.frames_rendered, encode_dropped0=self.encoder.dropped,
                           live_dropped0=dict(self.publisher.dropped_by_kind))
         cap.origin_ns, cap.published = origin, {}
-        cap.step_time = dict(updates=0, app_update_s=0.0, rgb_capture_s=0.0)
+        cap.reset_step_time()
         if cap.rgb_capture is not None:
             cap.rgb_capture.start(writer, origin_s=origin * 1e-9, generation=self.generation, epoch=self.epoch,
                                   publisher=self.publisher)
@@ -295,7 +295,9 @@ class LiveSession:
             p['flush'] += 1
         self.rtf.add(sim_t, time.perf_counter())
         if (p['updates'] + p['flush']) % self.frame_every == 0:
+            t1 = time.perf_counter()
             self._grab_frame()
+            self.cap.step_time['presentation_s'] += time.perf_counter() - t1
 
     def _finish_pass(self, end_reason: str) -> tuple[Path, str | None]:
         """Write runs/<pass_id>/ (complete or partial) and leave the timeline paused. Never raises: on a failure the
@@ -320,6 +322,8 @@ class LiveSession:
         cap.capturing = False
         writer = p['writer']
         rgb_errors = []
+        if cap.scan_worker is not None:
+            cap.scan_worker.drain()                # every queued scan processed (and published) before writing
         if cap.rgb_capture is not None:
             cap.rgb_capture.stop()                 # drain PNG and flush live JPEG before the index is written
         streams, diagnostics = cap._write_scans(writer, self.sensors, self.devices)
@@ -340,6 +344,12 @@ class LiveSession:
             presentation_note='live only, not recorded (V1); rendered frames include still frames while paused')
         if rgb_errors:
             manifest['capture_diagnostics'].update(completed=False, rgb_errors=rgb_errors)
+        step_wall = max(p['wall_step'], 1e-9)
+        manifest['capture_diagnostics'].update(
+            loop_timing=cap.loop_timing(step_wall), step_wall_time_s=round(step_wall, 2),
+            realtime_factor_step_wall=round(traj[-1, 0] / step_wall, 3),
+            step_wall_note='wall time of whole loop steps (pose, update, RGB check, presentation grab); excludes pacing, '
+                           'control and status between steps')
         path = writer.finish(manifest)
         kept = {s: d['scans_kept'] for s, d in diagnostics.items() if 'scans_kept' in d}
         print(f'[live] epoch {self.epoch}: {self.pass_id} {end_reason}; wrote {display_path(path, self.root)}; scans kept {kept}; '
@@ -419,7 +429,9 @@ class LiveSession:
                     if self.state != RUNNING:
                         continue
                     try:
+                        t_step = time.perf_counter()
                         self._step()
+                        self.pass_['wall_step'] += time.perf_counter() - t_step
                     except Exception as exc:  # noqa: BLE001 - e.g. RGB capture failure: end this pass, keep serving
                         _log().exception('[live] %s: acquisition failed', self.pass_id)
                         _, error = self._finish_pass('error')
@@ -449,6 +461,8 @@ class LiveSession:
     def close(self) -> None:
         if self.timeline.is_playing():
             self.timeline.pause()
+        if self.cap.scan_worker is not None:
+            self.cap.scan_worker.close()
         if self.cap.rgb_capture is not None:
             self.cap.rgb_capture.close()
         self.encoder.close()

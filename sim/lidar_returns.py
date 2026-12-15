@@ -29,6 +29,32 @@ from portal_core.truth import RAYCAST_SUFFIX, UNMAPPED_HIT
 MIN_NOISY_RANGE_M = 1e-3            # numerical floor after adding range noise
 
 
+def object_id_codes(obj_ids: np.ndarray, n: int) -> tuple[list[int], np.ndarray]:
+    """GenericModelOutput objId buffer (16 bytes per return) -> (unique 128-bit IDs as Python ints, index per return).
+
+    Same IDs as isaacsim.sensors.experimental.rtx.parse_object_ids (little-endian int of each 16-byte group) for the
+    first n returns, but the Python-int conversion runs once per distinct ID instead of once per buffer entry."""
+    a = np.ascontiguousarray(obj_ids)
+    width = {np.dtype(np.uint8): 16, np.dtype(np.uint32): 4, np.dtype(np.uint64): 2}.get(a.dtype)
+    if width is None:
+        raise ValueError(f'unsupported object ID dtype {a.dtype}; expected uint8, uint32 or uint64')
+    rows = np.ascontiguousarray(a.reshape(-1, width)[:n])
+    if len(rows) < n:
+        raise ValueError(f'object ID buffer holds {len(rows)} IDs, {n} returns')
+    words = rows.view('<u8').reshape(-1, 2)                     # (lo, hi) 64-bit halves, little-endian
+    lo, hi = words[:, 0], words[:, 1]
+    ulo, first, inverse = np.unique(lo, return_index=True, return_inverse=True)   # 1-D: fast
+    if np.array_equal(hi, hi[first][inverse]):                  # every low word has one high word
+        return [int(a) | (int(b) << 64) for a, b in zip(ulo.tolist(), hi[first].tolist())], inverse.astype(np.int64)
+    uniq, inverse = np.unique(words, axis=0, return_inverse=True)   # rare: low-word collision, exact row unique
+    return [int(a) | (int(b) << 64) for a, b in uniq.tolist()], inverse.reshape(-1).astype(np.int64)
+
+
+def raycast_paths(hit: np.ndarray) -> np.ndarray:
+    """Per-return truth path of a re-cast hit (prim path + RAYCAST_SUFFIX)."""
+    return np.array([h + RAYCAST_SUFFIX for h in hit], dtype=object)
+
+
 @dataclass
 class ReturnBatch:
     """Valid returns of one scan, before conversion to LIDAR_DTYPE."""
@@ -49,8 +75,15 @@ def decode(scan: Mapping, side: str, stable_ids: Mapping) -> ReturnBatch:
     inten = scan['intensity'][valid].astype(np.float32).copy()
     t = (scan['ts_ns'] + scan['off_ns'][valid]) * 1e-9
     d = np.c_[np.cos(el) * np.cos(az), np.cos(el) * np.sin(az), np.sin(el)]
-    paths = np.array([stable_ids.get(o, UNMAPPED_HIT) for o in scan['obj'][valid]], dtype=object) \
-        if scan['obj'] is not None else np.full(int(valid.sum()), UNMAPPED_HIT, dtype=object)
+    codes = scan.get('obj_codes')
+    if codes is not None:                       # (unique IDs, index per return): one dict lookup per distinct ID
+        ids, inverse = codes
+        table = np.array([stable_ids.get(o, UNMAPPED_HIT) for o in ids] + [UNMAPPED_HIT], dtype=object)
+        paths = table[inverse[valid]]
+    elif scan.get('obj') is not None:
+        paths = np.array([stable_ids.get(o, UNMAPPED_HIT) for o in scan['obj'][valid]], dtype=object)
+    else:
+        paths = np.full(int(valid.sum()), UNMAPPED_HIT, dtype=object)
     return ReturnBatch(side=side, directions=d, range_m=r, intensity=inten, ring=scan['ring'][valid], t=t, paths=paths,
                        keep=np.ones(len(r), bool))
 
@@ -122,7 +155,7 @@ class LidarBodies:
         closer = np.flatnonzero((t > 0) & ((t < b.range_m) | ~b.keep))
         b.range_m[closer] = t[closer]
         b.intensity[closer] = self.replaced_intensity * np.abs(np.einsum('ij,ij->i', nrm[closer], dw[closer]))
-        b.paths[closer] = np.array([h + RAYCAST_SUFFIX for h in hit[closer]], dtype=object)
+        b.paths[closer] = raycast_paths(hit[closer])
         b.keep[closer] = True
         self.returns[b.side] = self.returns.get(b.side, 0) + len(closer)
 
@@ -160,7 +193,7 @@ class GaussianReturns:
         gi = np.flatnonzero(gs)
         b.range_m[gi[ok]] = rng[ok]
         b.intensity[gi[ok]] = self.replaced_intensity * np.abs(np.einsum('ij,ij->i', nrm[ok], dw[gs][ok]))
-        paths[gi[ok]] = np.array([h + RAYCAST_SUFFIX for h in hit[ok]], dtype=object)
+        paths[gi[ok]] = raycast_paths(hit[ok])
         b.keep[gi[~ok]] = False
         self.replaced += int(ok.sum()); self.missed += int((~ok).sum())
         if len(self.validation) < self.validation_scans:        # RTX mesh hits re-cast: should agree
@@ -249,3 +282,57 @@ class ReturnProcessor:
         for step in self.steps:
             step(batch)
         return to_points(batch)
+
+
+class ScanWorker:
+    """Runs scan-processing tasks off the simulation loop, one thread, strictly in submission order (so the result and
+    random-number consumption equal inline processing). Bounded queue: submit() blocks when full, never drops.
+    capacity 0 = run each task inline in submit()."""
+
+    def __init__(self, capacity: int):
+        import queue
+        import threading
+        self.capacity = capacity
+        self.wait_s = 0.0
+        self.error: BaseException | None = None
+        self.thread = None
+        if capacity:
+            self.q = queue.Queue(maxsize=capacity)
+            self.thread = threading.Thread(target=self._run, name='lidar-returns', daemon=True)
+            self.thread.start()
+
+    def _run(self) -> None:
+        while True:
+            task = self.q.get()
+            try:
+                if task is None:
+                    return
+                if self.error is None:
+                    task()
+            except BaseException as exc:  # noqa: BLE001 - re-raised on the simulation loop by drain()/submit()
+                self.error = exc
+            finally:
+                self.q.task_done()
+
+    def submit(self, task: Callable[[], None]) -> None:
+        if self.error is not None:
+            raise RuntimeError(f'LiDAR return processing failed: {self.error}') from self.error
+        if self.thread is None:
+            task()
+            return
+        import time
+        t0 = time.perf_counter()
+        self.q.put(task)
+        self.wait_s += time.perf_counter() - t0
+
+    def drain(self) -> None:
+        """Wait until every submitted task ran; re-raise the first failure."""
+        if self.thread is not None:
+            self.q.join()
+        if self.error is not None:
+            raise RuntimeError(f'LiDAR return processing failed: {self.error}') from self.error
+
+    def close(self) -> None:
+        if self.thread is not None and self.thread.is_alive():
+            self.q.put(None)
+            self.thread.join()

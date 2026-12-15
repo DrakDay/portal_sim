@@ -18,7 +18,7 @@ from pxr import Gf, Sdf, Usd, UsdGeom
 
 from portal_core.camera import (distortion_is_zero, instrument_camera_calibration, rgb_acquisition_parameters,
                                 rgb_device_record)
-from portal_core.image_stream import DeliveryGate, FrameSchedule, JpegPublisher, PngSink
+from portal_core.image_stream import DeliveryGate, FrameSchedule, JpegPublisher, PngSink, RenderTick
 
 
 def _log() -> logging.Logger:
@@ -77,6 +77,7 @@ class RgbCapture:
             raise ValueError('RgbCapture needs at least one rgb instrument (construct it only when one is configured)')
         self.profile_name = profile_name
         self.io = config['capture']['rgb_io']
+        self.render = config['capture']['render_schedule']
         self.jpeg_quality = sensors['rgb']['jpeg_quality']
         self.plan, self.channels = plan, {}
         defaults = sensors['camera_defaults']
@@ -113,6 +114,23 @@ class RgbCapture:
         self.loop_timing: dict | None = None
         self.stopped = True
         self.closed = False
+        self.renders = 0                          # RGB render-product updates during passes (all cameras)
+        self._set_rendering(self.render['rgb'] == 'every_update')   # due_updates: off until a pass needs frames
+
+    def _set_rendering(self, on: bool, channel: dict | None = None) -> None:
+        for ch in (channel,) if channel is not None else self.channels.values():
+            if ch.get('rendering') != on:
+                ch['product'].hydra_texture.set_updates_enabled(on)
+                ch['rendering'] = on
+
+    def before_update(self, t_render: float) -> None:
+        """Before each timeline update (render time t_render, timeline seconds): with render_schedule.rgb =
+        due_updates, a camera renders only on updates whose frame its FrameSchedule keeps (plus prewarm updates)."""
+        due_mode = self.render['rgb'] == 'due_updates'
+        for ch in self.channels.values():
+            on = (not due_mode) or (not self.stopped and ch['tick'].due(t_render - self.origin_s))
+            self._set_rendering(on, ch)
+            self.renders += int(on and not self.stopped)
 
     def metadata(self, devices: dict, calibration: dict) -> None:
         for stream, channel in self.channels.items():
@@ -132,8 +150,11 @@ class RgbCapture:
         self.failure = None
         for channel in self.channels.values():
             channel['schedule'] = FrameSchedule(*self.plan.window, channel['profile']['fps'], step=self.plan.dt)
+            channel['tick'] = RenderTick(*self.plan.window, channel['profile']['fps'], self.plan.dt,
+                                         self.render['prewarm_updates'])
             channel['gate'] = DeliveryGate(channel['schedule'], channel['shape'], self.io['max_consecutive_bad_frames'])
             channel['counters'] = dict(outside_pass=0, write_failed=0)
+        self.renders = 0
         self.stopped = False
         self.writer = writer                      # last: frames are accepted from here on
 
@@ -197,6 +218,8 @@ class RgbCapture:
             return
         self.writer_ref, self.writer = self.writer, None
         self.stopped = True
+        if self.render['rgb'] == 'due_updates':
+            self._set_rendering(False)              # no consumer until the next pass
         try:
             self.png.close()
         finally:
@@ -231,7 +254,8 @@ class RgbCapture:
         self.loop_timing = dict(delivery='replicator writer callback (pixels and reference time from one payload)',
                                 deliveries=n, **{f'{k}_ms_per_delivery': round(v * 1e3 / n, 3) for k, v in self.time_s.items()},
                                 png_backpressure_wait_s=round(self.png.wait_s, 3), png_bytes=self.png.bytes,
-                                live_jpeg=self.jpeg.counters() if self.jpeg is not None else None)
+                                live_jpeg=self.jpeg.counters() if self.jpeg is not None else None,
+                                render_schedule=self.render['rgb'], render_product_updates=self.renders)
         return errors
 
     def close(self) -> None:

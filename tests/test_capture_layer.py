@@ -182,6 +182,82 @@ class ReturnProcessingEquivalence(unittest.TestCase):
         self.assertGreater(gs['dropped_no_mesh_hit'], 0)
         self.assertEqual(len(gs['raycast_vs_rtx_on_mesh_hits']), 3)
 
+    def test_object_id_codes_match_per_entry_parsing(self):
+        """Sim speed: vectorised objId parsing == isaacsim parse_object_ids (int.from_bytes per 16-byte group)."""
+        from sim.lidar_returns import object_id_codes
+        g = np.random.default_rng(7)
+        distinct = [0, 1, 2**64 + 5, 2**127 + 3, 0xDEADBEEF << 70, 12345678901234567890, 2**64 + 1]   # 1 / 2**64+1: same low word
+        ids = [distinct[i] for i in g.integers(0, len(distinct), 5000)]
+        raw = np.frombuffer(b''.join(v.to_bytes(16, 'little') for v in ids + [99] * 37), dtype=np.uint8)
+        for buf in (raw, raw.view(np.uint32), raw.view(np.uint64)):
+            want = [int.from_bytes(group.tobytes(), byteorder='little') for group in np.ascontiguousarray(buf).reshape(len(ids) + 37, -1)][:len(ids)]
+            uniq, inverse = object_id_codes(buf, len(ids))
+            self.assertEqual([uniq[i] for i in inverse], want, buf.dtype)
+            self.assertEqual(sorted(uniq), sorted(set(want)))
+        no_collision = np.frombuffer(b''.join(v.to_bytes(16, 'little') for v in [5, 2**64 + 6, 5] ), dtype=np.uint8)
+        uniq, inverse = object_id_codes(no_collision, 3)                     # fast path
+        self.assertEqual([uniq[i] for i in inverse], [5, 2**64 + 6, 5])
+        with self.assertRaises(ValueError):
+            object_id_codes(raw, len(ids) + 38)
+        with self.assertRaises(ValueError):
+            object_id_codes(raw.view(np.int16), 10)
+
+    def test_decode_from_object_id_codes_equals_per_return_ids(self):
+        from sim.lidar_returns import decode, object_id_codes
+        for k in range(3):
+            sc = make_scan(300 + k, ts_ns=2_000_000_000)
+            raw = np.frombuffer(b''.join(int(v).to_bytes(16, 'little') for v in sc['obj']), dtype=np.uint8)
+            coded = dict(sc, obj=None, obj_codes=object_id_codes(raw, len(sc['obj'])))
+            a, b = decode(sc, 'left', STABLE_IDS), decode(coded, 'left', STABLE_IDS)
+            self.assertEqual(a.paths.tolist(), b.paths.tolist())
+            np.testing.assert_array_equal(a.range_m, b.range_m)
+
+    def test_scan_worker_equals_inline_processing(self):
+        """Sim speed: queued processing (one worker, arrival order) gives the same points, paths and RNG use as inline."""
+        import threading
+        from sim.lidar_returns import ScanWorker
+        cap = dict(self.cap, lidar=dict(self.cap['lidar'], lidar_bodies='all_lidar_bodies', validation_scans=3))
+        results = {}
+        for capacity in (0, 2):
+            ctx = RaycastContext(raycaster=FakeRaycaster(), sensor_pose=self.pose, cart_x=self.cart_x, far_m=50.0)
+            proc = ReturnProcessor.from_config(cap['lidar']['return_processing'], cap['lidar'], self.lidar, seed=42, raycast=ctx)
+            worker, out, order = ScanWorker(capacity), {}, []
+            for k in range(12):
+                side = self.sides[k % len(self.sides)]
+                sc = make_scan(500 + k, ts_ns=1_000_000_000 + 100_000_000 * (k // 2))
+
+                def task(k=k, sc=sc, side=side):
+                    order.append(k)
+                    out[k] = proc(sc, side, dict(STABLE_IDS))
+                worker.submit(task)
+            worker.drain()
+            worker.close()
+            self.assertEqual(order, list(range(12)))
+            results[capacity] = (out, proc.step('gs_returns').diagnostics())
+        for k in range(12):
+            self.assertEqual(results[2][0][k][0].tobytes(), results[0][0][k][0].tobytes())
+            self.assertEqual(results[2][0][k][1].tolist(), results[0][0][k][1].tolist())
+        self.assertEqual(results[2][1], results[0][1])
+        # bounded: a full queue blocks the producer, nothing is dropped; a failure is re-raised on the loop
+        gate, done = threading.Event(), []
+        worker = ScanWorker(1)
+        worker.submit(lambda: gate.wait(5))
+        worker.submit(lambda: done.append(1))
+        t = threading.Thread(target=lambda: worker.submit(lambda: done.append(2)))
+        t.start()
+        t.join(0.2)
+        self.assertTrue(t.is_alive())                      # waiting for space
+        gate.set()
+        t.join(5)
+        worker.drain()
+        self.assertEqual(done, [1, 2])
+        worker.submit(lambda: 1 / 0)
+        with self.assertRaisesRegex(RuntimeError, 'LiDAR return processing failed'):
+            worker.drain()
+        with self.assertRaises(RuntimeError):
+            worker.submit(lambda: None)
+        worker.close()
+
     def test_replace_without_cart_keep_mode_and_no_noise(self):
         self.run_both(replace=True, cart=False, noise=True)
         self.assertGreater(self.run_both(replace=False, cart=False, noise=True)['kept_unreplaced'], 0)
