@@ -11,10 +11,11 @@ Per LiDAR scan (parameters from config/fusion.yaml thermal + projection/occlusio
      observations: median, p90, max, exact observation count, and observed flag (count >= min_observations), plus
      per-voxel evidence tracking (thermal/LiDAR streams, frame seqs, first/last frame times).
   5. Hotspot detection: observed voxels whose configured statistic (p90 or median) exceeds abs_threshold_c OR
-     t_reference_c + delta_vs_median_c (t_reference_c = median of all observed cart voxels) are grouped into 3D
-     connected components in the cart voxel grid (Chebyshev distance <= cluster_gap_voxels; 1 = 26-neighbourhood),
-     filtered by min_voxels, and associated with nominal_parts via portal_core.thermal.associate_part using
-     X relative to the stage-6 robust cart X centre.
+     t_reference_c + apparent_rise_c (t_reference_c = median of all observed cart voxels; all values are apparent
+     temperatures as the camera sees them, emissivity included) are grouped into 3D connected components in the cart
+     voxel grid (Chebyshev distance <= cluster_gap_voxels; 1 = 26-neighbourhood), filtered by min_voxels, and
+     associated with nominal_parts via portal_core.thermal.associate_part_candidates (overlapping part volumes: nearest
+     centre, other containing parts reported as part_candidates) using X relative to the stage-6 robust cart X centre.
 
 Pure NumPy (no Isaac Sim, no truth access, never reads generation-side temperature tables or imports synth).
 """
@@ -27,7 +28,7 @@ from collections import deque
 
 import numpy as np
 
-from portal_core.thermal import (KIND, associate_part, decode_grid, decode_png16, encode_thermal_layer,
+from portal_core.thermal import (KIND, associate_part_candidates, decode_grid, decode_png16, encode_thermal_layer,
                                  raw_to_celsius)
 
 from .background import _OFF, _S, voxel_keys
@@ -447,7 +448,7 @@ def detect_hotspots(rows_xyz: np.ndarray, keys: np.ndarray, median: np.ndarray, 
     stat_vals = p90 if stat_name == 'p90' else median
     t_ref = float(np.median(median[observed]))
     abs_thr = float(hotspot_cfg['abs_threshold_c'])
-    rel_thr = t_ref + float(hotspot_cfg['delta_vs_median_c'])
+    rel_thr = t_ref + float(hotspot_cfg['apparent_rise_c'])
     hot_mask = observed & ((stat_vals > abs_thr) | (stat_vals > rel_thr))
     hot_idx = np.flatnonzero(hot_mask)
     min_vox = int(hotspot_cfg['min_voxels'])
@@ -472,7 +473,7 @@ def detect_hotspots(rows_xyz: np.ndarray, keys: np.ndarray, median: np.ndarray, 
         t_peak = float(np.max(c_stat))
         t_stat = float(np.median(c_stat))
         delta_c = float(t_stat - t_ref)
-        part, part_dist = associate_part(centroid_rel, nominal_parts, max_dist)
+        part, part_dist, candidates = associate_part_candidates(centroid_rel, nominal_parts, max_dist)
         hotspots.append(dict(
             id=0,
             side=side,
@@ -486,6 +487,7 @@ def detect_hotspots(rows_xyz: np.ndarray, keys: np.ndarray, median: np.ndarray, 
             delta_c=delta_c,
             part=part,
             part_distance_m=part_dist,
+            part_candidates=candidates,
             evidence=evidence_fn(cloud_idx),
             state='candidate',
         ))

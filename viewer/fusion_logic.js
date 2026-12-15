@@ -482,13 +482,20 @@ const FusionLogic = (() => {
     const deltaStr = Number.isFinite(Number(h.delta_c)) ? `Δ+${Number(h.delta_c).toFixed(1)}°C` : '';
     const refStr = Number.isFinite(Number(h.t_reference_c)) ? `ref ${Number(h.t_reference_c).toFixed(1)}°C` : '';
     const stateLabel = String(h.state || 'candidate').toUpperCase();
+    // Additive contract field (2026-12-14): other nominal parts whose volume also contains the centroid (fusion decides
+    // the primary part; the viewer only lists the alternatives).
+    const candidates = Array.isArray(h.part_candidates)
+      ? h.part_candidates.map(c => (c && typeof c.name === 'string') ? c.name : null).filter(Boolean) : [];
+    const candidatesLabel = candidates.length ? `alt: ${candidates.join(', ')}` : '';
     return {
       partLabel,
       isPartAssigned,
       stateLabel,
+      candidates,
+      candidatesLabel,
       title: `${partLabel} · ${stateLabel}`,
       statsLine: `max ${peakStr} · ${statLabel} ${statStr}${deltaStr ? ' · ' + deltaStr : ''}`,
-      detailLine: `${h.n_voxels ?? '—'} vox${refStr ? ' · ' + refStr : ''}`,
+      detailLine: `${h.n_voxels ?? '—'} vox${refStr ? ' · ' + refStr : ''}${candidatesLabel ? ' · ' + candidatesLabel : ''}`,
     };
   }
 

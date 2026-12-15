@@ -1891,7 +1891,7 @@ function drawThermalHotspots(ctx, project, hotspots, dx, opacity, disp) {
     ctx.stroke();
 
     // Callout card with part label and max/stat(mean) temperature
-    const line1 = `HOTSPOT #${h.id ?? idx} · ${lbl.partLabel} [${lbl.stateLabel}]`;
+    const line1 = `HOTSPOT #${h.id ?? idx} · ${lbl.partLabel}${lbl.candidatesLabel ? ' (' + lbl.candidatesLabel + ')' : ''} [${lbl.stateLabel}]`;
     const line2 = lbl.statsLine;
     ctx.font = '700 10.5px "JetBrains Mono", Consolas, monospace';
     const w1 = ctx.measureText(line1).width;

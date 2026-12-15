@@ -78,10 +78,19 @@ thermal:
   accumulation_samples: 32       # [CHOICE] per-voxel temperature observations kept (float32 ring)
   min_observations: 2            # [CHOICE] fewer observations -> voxel not reported as observed
   hotspot:
-    abs_threshold_c: 50.0        # [PLACEHOLDER, to be confirmed by user]
-    delta_vs_median_c: 15.0      # [PLACEHOLDER, to be confirmed by user]
+    # All hotspot temperatures are apparent (as the camera sees them: emissivity and reflected ambient included);
+    # fusion never knows true temperatures or emissivities. [USER 2026-12-14] decide on the apparent rise.
+    abs_threshold_c: 50.0        # [PLACEHOLDER, to be confirmed by user] apparent deg C
+    # [DERIVED 2026-12-14 from the PLACEHOLDER fault spec, D2] apparent rise over the median of observed cart voxels.
+    # The smallest configured fault must be detectable: min over faults of emissivity(part) x min delta_c (true) =
+    # hot_wheel 0.85 x 15.0 = 12.75 deg C (hot_bearing 0.90 x 20.0 = 18.0); 12.0 leaves 0.75 deg C for NETD and blur.
+    # tests/test_m3_hotspot_rules.py checks this relation against config/temperatures.yaml; recheck when D2 values change.
+    apparent_rise_c: 12.0
     statistic: p90               # [CHOICE] per-voxel statistic compared with the thresholds
-    min_voxels: 3                # [CHOICE]
+    # [CHOICE 2026-12-14, batch2 evidence] leak fragments (wrong-surface observations of a hot part) were 1-10 voxels
+    # in 22 passes at apparent_rise_c 12 (largest 10); real fault clusters were >= 68 voxels. 12 removes every observed
+    # fragment with one voxel margin and stays 5.7x below the smallest real cluster.
+    min_voxels: 12
     cluster_gap_voxels: 1        # [CHOICE] 26-neighbourhood clustering
     max_part_distance_m: 0.08    # [CHOICE]
   # [USER 2026-12-14, D8] nominal part positions, cart frame (x along track from the cart centre, y left, z rail top).

@@ -33,6 +33,9 @@ THERMAL_LAYER_KEYS = ('unit', 'stat', 'temperature_b64', 'p90_b64', 'observed_b6
                       'hotspots', 'streams')
 HOTSPOT_KEYS = ('id', 'side', 'centroid_cart_m', 'bbox_cart_m', 'centroid_rel_m', 'n_voxels', 't_peak_c', 't_stat_c',
                 't_reference_c', 'delta_c', 'part', 'part_distance_m', 'evidence', 'state')
+# Additive keys (readers must accept their absence in older recordings): part_candidates = other nominal parts whose
+# volume also contains the centroid (or within max_part_distance_m), [{name, distance_m, centre_distance_m}].
+HOTSPOT_OPTIONAL_KEYS = ('part_candidates',)
 
 
 # ---- radiometric encoding ------------------------------------------------------------------------------------------
@@ -160,6 +163,8 @@ def validate_hotspot(h: dict) -> None:
         raise ValueError('thermal hotspot: part and part_distance_m are both set or both null')
     _require_keys(h['evidence'], ('streams', 'frame_seqs', 't_first', 't_last'), 'thermal hotspot evidence')
     _require_keys(h['bbox_cart_m'], ('min', 'max'), 'thermal hotspot bbox_cart_m')
+    for c in h.get(HOTSPOT_OPTIONAL_KEYS[0]) or []:                 # additive (2026-12-14): alternative parts
+        _require_keys(c, ('name', 'distance_m', 'centre_distance_m'), 'thermal hotspot part candidate')
 
 
 def validate_thermal_layer(layer: dict, n_points: int) -> None:
@@ -191,18 +196,39 @@ def encode_thermal_layer(temperature, p90, observed, observations, *, range_c, h
                 range_c=[float(range_c[0]), float(range_c[1])], hotspots=list(hotspots), streams=list(streams))
 
 
-def associate_part(centroid_rel_m, nominal_parts, max_distance_m: float) -> tuple[str | None, float | None]:
-    """Nearest nominal part (decision D8) by distance from the hotspot centroid to the part sphere surface (0 inside).
-    centroid_rel_m: cart frame with X relative to the cart centre (contract)."""
+def associate_part_candidates(centroid_rel_m, nominal_parts, max_distance_m: float):
+    """Part association of a hotspot centroid (decision D8, user rule 2026-12-14).
+
+    centroid_rel_m: cart frame with X relative to the cart centre (contract). Nominal part volumes are spheres and can
+    overlap (a bearing sphere lies inside the wheel hub). If the centroid lies inside one or more spheres, the part
+    with the nearest centre is chosen (ties: smaller sphere first), so a centroid inside the bearing volume is the
+    bearing; the other containing parts are alternative candidates. Otherwise the part with the nearest sphere surface
+    within max_distance_m is chosen and other parts within max_distance_m are candidates.
+    Returns (part, distance_to_surface_m, candidates); candidates = [{name, distance_m, centre_distance_m}], best first."""
     c = np.asarray(centroid_rel_m, dtype=np.float64)
-    best, best_d = None, None
+    rows = []
     for p in nominal_parts:
-        d = max(0.0, float(np.linalg.norm(c - np.asarray(p['xyz_m'], dtype=np.float64))) - float(p['radius_m']))
-        if best_d is None or d < best_d:
-            best, best_d = p['name'], d
-    if best_d is None or best_d > max_distance_m:
-        return None, None
-    return best, best_d
+        centre = float(np.linalg.norm(c - np.asarray(p['xyz_m'], dtype=np.float64)))
+        radius = float(p['radius_m'])
+        rows.append(dict(name=p['name'], distance_m=max(0.0, centre - radius), centre_distance_m=centre,
+                         inside=centre <= radius, radius=radius))
+    inside = sorted((r for r in rows if r['inside']), key=lambda r: (r['centre_distance_m'], r['radius'], r['name']))
+    if inside:
+        ranked = inside
+    else:
+        ranked = sorted((r for r in rows if r['distance_m'] <= max_distance_m),
+                        key=lambda r: (r['distance_m'], r['centre_distance_m'], r['name']))
+    if not ranked:
+        return None, None, []
+    best = ranked[0]
+    cands = [dict(name=r['name'], distance_m=r['distance_m'], centre_distance_m=r['centre_distance_m']) for r in ranked[1:]]
+    return best['name'], best['distance_m'], cands
+
+
+def associate_part(centroid_rel_m, nominal_parts, max_distance_m: float) -> tuple[str | None, float | None]:
+    """(part, distance_to_surface_m) of associate_part_candidates."""
+    part, dist, _ = associate_part_candidates(centroid_rel_m, nominal_parts, max_distance_m)
+    return part, dist
 
 
 def live_frame(entry: dict, t_c: np.ndarray, calibration: dict, preview: dict, rendered_wall: float,

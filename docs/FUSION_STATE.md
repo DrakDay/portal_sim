@@ -102,6 +102,14 @@ Copy this block for the next development session. Use actual evidence and leave 
 
 ## Session log
 
+- 2026-12-14 — **M3 热点规则（用户决定 2026-12-14；D2 仍为占位；不启动 M4）**。分支 `fix/m3-hotspot-rules`（自本地 `main` `8f78484`），仅本地提交，未推送、未合并。
+  - **规则**（`fusion/thermal_map.py`、`portal_core/thermal.py`、`config/fusion.yaml`、契约文档、查看器仅显示）：
+    - (1) `min_voxels` 3 → **12**：batch2 在 apparent_rise 12 下的泄漏碎片为 1–10 体素（最大 10），真实故障簇 ≥ 68；12 去除全部碎片并留 1 体素余量（8 余 2 个虚警、10 余 1 个）。
+    - (2) 按表观温升判定：`delta_vs_median_c` 15 → `apparent_rise_c` **12.0 °C**（融合只知道表观温度）；由占位故障规格推出：min（部件发射率 × 最小真实温升）= 热车轮 0.85 × 15 = 12.75 °C，留 0.75 °C 给 NETD / 模糊；`tests/test_m3_hotspot_rules.py` 对照 `temperatures.yaml` 校验该关系。
+    - (3) 部件关联：质心落在重叠的部件球内时取中心最近者（并列取小球，故轴承优先），其余包含部件作为 `part_candidates`（契约增量字段 `HOTSPOT_OPTIONAL_KEYS`，旧录制可缺）；查看器显示 “alt: …”。
+  - **复评 batch2（CPU 回放，未重录）**：热轴承 10/10 → 10/10、定位 3.6/9.3 → 3.9/9.3 mm、虚警 0 → 0；热车轮 **9/10 → 10/10**、定位 31.8/**99.3 → 30.7/34.1** mm、虚警 **33 → 0**；无故障 0 → 0。热车轮每遍热点 0–14 → 1–5，均关联到故障车轮（环被 26 邻域间隙分割成多簇；同部件合并为可选后续，未做）。产物 `m3_t6_t7_report.md` 新增一节。
+  - **测试**：全套 370 OK（7 跳过）；新增 `tests/test_m3_hotspot_rules.py`（温升关系、16.1 °C × 0.85 用例、min_voxels 边界、关联与候选、查看器标签）。
+  - **下一步**：协调者核验合并；D2 温度确认后按测试中的关系重算 `apparent_rise_c`。
 - 2026-12-14 — **M3 评审第 1 轮修复 + T6 热像精度评估 + T7 成本**。分支 `feat/m3-eval`（自本地 `main` `d5a3da6`），仅本地提交，未推送、未合并。
   - **评审修复（DeepSeek 第 1 轮，3 major + 4 minor，`109105a`，每项有确定性回归测试 `tests/test_m3_review_fixes.py` 等）**：
     - (M1) 热像时间对齐容差按实际投递速率缩放（meta `streams.<s>.preview_hz`，live / capture --live / 网关回放发布）；pass_0010 预览节拍下无热像帧的扫描 64/129、覆盖 32.4 % → 0/129、42.3 %（离线 42.5 %）。

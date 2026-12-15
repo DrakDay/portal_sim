@@ -524,7 +524,7 @@ class HotspotAndSchemaTests(unittest.TestCase):
         self.assertEqual(len(out['hotspots']), 1)
         h = out['hotspots'][0]
         th.validate_hotspot(h)
-        self.assertEqual(set(h.keys()), set(th.HOTSPOT_KEYS))
+        self.assertEqual(set(h.keys()), set(th.HOTSPOT_KEYS) | set(th.HOTSPOT_OPTIONAL_KEYS))   # additive 2026-12-14
         self.assertEqual((h['id'], h['side'], h['part'], h['state']), (0, 'left', 'bearing_1_left', 'candidate'))
         self.assertAlmostEqual(h['part_distance_m'], 0.0, places=3)
         self.assertGreaterEqual(h['n_voxels'], 10)
@@ -565,7 +565,7 @@ class HotspotAndSchemaTests(unittest.TestCase):
 
         # gap=1 -> 2 distinct clusters, both far from nominal_parts -> part=None, part_distance_m=None.
         h_gap1 = detect_hotspots(rows, keys, med, med, obs,
-                                 hotspot_cfg=dict(abs_threshold_c=50.0, delta_vs_median_c=15.0, statistic='p90',
+                                 hotspot_cfg=dict(abs_threshold_c=50.0, apparent_rise_c=15.0, statistic='p90',
                                                   min_voxels=3, cluster_gap_voxels=1, max_part_distance_m=0.08),
                                  nominal_parts=parts, cart_center_x=0.0, evidence_fn=ev)
         self.assertEqual(len(h_gap1), 2)
@@ -574,14 +574,14 @@ class HotspotAndSchemaTests(unittest.TestCase):
 
         # gap=2 -> bridges the 2-voxel gap into 1 cluster of 8 voxels.
         h_gap2 = detect_hotspots(rows, keys, med, med, obs,
-                                 hotspot_cfg=dict(abs_threshold_c=50.0, delta_vs_median_c=15.0, statistic='p90',
+                                 hotspot_cfg=dict(abs_threshold_c=50.0, apparent_rise_c=15.0, statistic='p90',
                                                   min_voxels=3, cluster_gap_voxels=2, max_part_distance_m=0.08),
                                  nominal_parts=parts, cart_center_x=0.0, evidence_fn=ev)
         self.assertEqual((len(h_gap2), h_gap2[0]['n_voxels']), (1, 8))
 
         # min_voxels=5 rejects the 4-voxel clusters when gap=1.
         h_min5 = detect_hotspots(rows, keys, med, med, obs,
-                                 hotspot_cfg=dict(abs_threshold_c=50.0, delta_vs_median_c=15.0, statistic='p90',
+                                 hotspot_cfg=dict(abs_threshold_c=50.0, apparent_rise_c=15.0, statistic='p90',
                                                   min_voxels=5, cluster_gap_voxels=1, max_part_distance_m=0.08),
                                  nominal_parts=parts, cart_center_x=0.0, evidence_fn=ev)
         self.assertEqual(h_min5, [])
@@ -589,15 +589,15 @@ class HotspotAndSchemaTests(unittest.TestCase):
         # Warm ambient (median 44 C) + cluster at 52 C -> delta = 8 < 15, still caught by abs_threshold_c=50.
         med_warm = np.array([52.0] * 4 + [44.0] * (len(pts) - 4), np.float32)
         h_abs = detect_hotspots(rows, keys, med_warm, med_warm, obs,
-                                hotspot_cfg=dict(abs_threshold_c=50.0, delta_vs_median_c=15.0, statistic='median',
+                                hotspot_cfg=dict(abs_threshold_c=50.0, apparent_rise_c=15.0, statistic='median',
                                                  min_voxels=3, cluster_gap_voxels=1, max_part_distance_m=0.08),
                                 nominal_parts=parts, cart_center_x=0.0, evidence_fn=ev)
         self.assertEqual(len(h_abs), 1)
 
-        # Cool ambient (median 18 C) + cluster at 42 C -> below abs 50, caught by delta_vs_median_c=15 (18+15=33).
+        # Cool ambient (median 18 C) + cluster at 42 C -> below abs 50, caught by apparent_rise_c=15 (18+15=33).
         med_rel = np.array([42.0] * 4 + [18.0] * (len(pts) - 4), np.float32)
         h_rel = detect_hotspots(rows, keys, med_rel, med_rel, obs,
-                                hotspot_cfg=dict(abs_threshold_c=50.0, delta_vs_median_c=15.0, statistic='p90',
+                                hotspot_cfg=dict(abs_threshold_c=50.0, apparent_rise_c=15.0, statistic='p90',
                                                  min_voxels=3, cluster_gap_voxels=1, max_part_distance_m=0.08),
                                 nominal_parts=parts, cart_center_x=0.0, evidence_fn=ev)
         self.assertEqual(len(h_rel), 1)

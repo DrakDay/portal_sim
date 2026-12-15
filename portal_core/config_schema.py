@@ -558,7 +558,7 @@ class NominalPart:
 @dataclass(frozen=True)
 class ThermalHotspot:
     abs_threshold_c: float          # voxel temperature above this is hot
-    delta_vs_median_c: Positive     # ... or this much above the median of all observed cart voxels
+    apparent_rise_c: Positive       # ... or this much above the median of all observed cart voxels (apparent deg C)
     statistic: Literal['median', 'p90']
     min_voxels: PositiveInt
     cluster_gap_voxels: PositiveInt  # voxels within this many voxel steps join one cluster
