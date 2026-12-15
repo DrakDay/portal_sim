@@ -463,11 +463,21 @@ class NearFieldConfig:
 
 
 @dataclass(frozen=True)
+class ColourAccuracyConfig:
+    surface_max_distance_m: Positive
+    gross_rgb_rmse: Annotated[float, Bounds(0, 255)]
+    gross_chroma_angle_deg: Annotated[float, Bounds(0, 90)]
+    dark_linear_norm: Positive
+    query_batch_size: PositiveInt
+
+
+@dataclass(frozen=True)
 class EvaluationConfig:
     static_jitter: StaticJitterConfig
     cart_height_bins_m: Annotated[tuple[Interval, ...], 'nonempty', 'disjoint_intervals']
     near_field: NearFieldConfig
     motion_margin_s: Nonnegative
+    colour_accuracy: ColourAccuracyConfig
 
 
 Rgb8 = tuple[Annotated[int, Bounds(0, 255)], Annotated[int, Bounds(0, 255)], Annotated[int, Bounds(0, 255)]]
