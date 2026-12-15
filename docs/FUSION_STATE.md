@@ -103,7 +103,7 @@ Copy this block for the next development session. Use actual evidence and leave 
 ## Session log
 
 - 2026-12-14 — **融合点云未着色体素深色半透明样式（仅显示，用户请求）**。分支 `feat/uncoloured-style`（自 `1c909db`），仅本地提交、未推送、未合并；未改动 `fusion/`、`sim/`。
-  - **新增 / 修改**：`config/viewer.yaml` `display.uncoloured`（替换原 `display.colors.uncoloured` 浅灰 `#9ca3af`，改为 `color: '#475569'`、`opacity: 0.32`、`point_size_px: 1.8`）+ `portal_core/config_schema.py::ViewerUncolouredStyle` + `gateway/__main__.py::build_client_config()` 强类型校验与透传；`viewer/fusion_logic.js`（校验 `display.uncoloured`、新增纯函数 `resolveFusedPointStyle()`）；`viewer/app.js` 在融合视图、画中画与图例中使用该深色半透明样式并明确标注“未着色 uncoloured（无相机可见 · 暗色半透明）”，使未着色几何与白色/银色车架清晰区分。
+  - **新增 / 修改**：`config/viewer.yaml` `display.uncoloured`（替换原 `display.colors.uncoloured` 浅灰 `#9ca3af`，按用户反馈调为 `color: '#64748b'`、`opacity: 0.65`、`point_size_px: 2.2`）+ `portal_core/config_schema.py::ViewerUncolouredStyle` + `gateway/__main__.py::build_client_config()` 强类型校验与透传；`viewer/fusion_logic.js`（校验 `display.uncoloured`、新增纯函数 `resolveFusedPointStyle()`）；`viewer/app.js` 在融合视图、画中画与图例中使用该深色半透明样式并明确标注“未着色 uncoloured（无相机可见 · 暗色半透明）”，使未着色几何清晰可见且与白色/银色车架区分。
   - **验证**：`tests/test_fusion_view.py` 增补配置默认值/强类型校验与 `resolveFusedPointStyle` 单测；全套 `& "$env:ISAAC_SIM_DIR\python.bat" -m unittest discover -s tests` → **215/215 OK**（33.7 s）；重启本会话网关（PID `36416`，`sim/live.py` PID `22260` 保持运行），在 `http://127.0.0.1:8780/` 暂停于入框时刻 `sim_t=1.733 s`（`pass_0004` Ep 6，`1,538 / 2,948` 着色）并实拍 `uncoloured_dark_t17.png`（已注册会话 artifact）。
 
 - 2026-12-14 — **Web Viewer 3D 投影线框与传感器标注可配置拆分（仅显示，用户请求）**。分支 `feat/rgb-colour-fusion-fix` 独立提交，未推送、未合并；未改动 `fusion/`、`sim/`。

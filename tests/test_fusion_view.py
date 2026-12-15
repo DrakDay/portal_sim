@@ -194,10 +194,11 @@ class FusionOverlayDataTests(unittest.TestCase):
         self.assertEqual(unc['color'], CFG.viewer.display.uncoloured.color)
         self.assertEqual(unc['opacity'], CFG.viewer.display.uncoloured.opacity)
         self.assertEqual(unc['point_size_px'], CFG.viewer.display.uncoloured.point_size_px)
-        # Default uncoloured style must be a dark neutral with low opacity (clearly distinct from the white cart frame).
+        # Default uncoloured style must be a muted dark/slate neutral, semi-transparent, and smaller than coloured points.
         rgb_u = [int(unc['color'][i:i + 2], 16) for i in (1, 3, 5)]
-        self.assertLess(max(rgb_u), 130)
-        self.assertLessEqual(unc['opacity'], 0.5)
+        self.assertLess(max(rgb_u), 160)
+        self.assertLess(unc['opacity'], 0.85)
+        self.assertGreater(unc['opacity'], 0.0)
         self.assertLess(unc['point_size_px'], 2.6)
         rgb_insts = [i for i in cc['instruments'] if i['type'] == 'rgb']
         self.assertGreater(len(rgb_insts), 0)
