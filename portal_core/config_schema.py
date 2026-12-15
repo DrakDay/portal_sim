@@ -440,6 +440,12 @@ class RgbColour:
     zbuffer_max_dilate_cells: Annotated[int, Bounds(0, 64)]
     occlusion_tolerance_m: Nonnegative
     sample_width_px: Annotated[int, Bounds(16, 8192)]
+    offline_source: Literal['png', 'jpeg']
+    lossless_sample_width_px: Annotated[int, Bounds(16, 8192)]
+    sampling: Literal['nearest', 'bilinear']
+    accumulation: Literal['mean', 'median', 'trimmed_mean']
+    accumulation_samples: Annotated[int, Bounds(1, 256)]
+    trim_fraction: Annotated[float, Bounds(0.0, 0.45)]
     decode_threads: Annotated[int, Bounds(0, 16)]
     decode_policy: Literal['on_demand', 'on_arrival']
     jpeg_decoder: Literal['pil', 'opencv']
