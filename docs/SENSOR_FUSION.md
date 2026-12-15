@@ -254,7 +254,7 @@ Unverified: this audit did not re-measure accuracy or latency. The figures above
 
 ### Comparison with mature registration methods (2026-12-14)
 
-**Purpose and setup.** To validate our custom 1-DoF along-track registration (`ours_numpy`, CPU NumPy) against mature 6-DoF LiDAR odometry/registration libraries, `evaluation/icp_benchmark.py` (`experiments/icp_comparison.yaml`) benchmarks KISS-ICP (v1.3.0) and `small_gicp` (`GICP`, `VGICP`, `PLANE_ICP`, scan-to-scan `GICP`, v1.0.1) on the same background-removed foreground streams using fixed-LiDAR ↔ moving-virtual-sensor `SE(3)` duality (`T_cart = T_icp⁻¹`, SVD polar projection onto `SO(3)`, period-anchored `SE(3)` deskewing) and the shared `CartAccumulator` (`0.01 m`, `min_observations=2`, `p0.5..p99.5`). Data: read-only `pass_0005` (M1 pass, background `pass_0004`, 99.92 % cart foreground purity) and `pass_0007` (Basler RGB reference, background `pass_0004`, 99.79 % purity). Ground truth (`truth/cart_trajectory.csv`, `clearance.cart_bbox`, truth hit classes) is read strictly in `evaluation/`; `fusion/` is unchanged. **Desktop AMD64 CPU-only numbers** (no Isaac Sim, no GPU; not Jetson Orin/Thor measurements).
+**Purpose and setup.** To validate our custom 1-DoF along-track registration (`ours_numpy`, CPU NumPy) against mature 6-DoF LiDAR odometry/registration libraries, `evaluation/icp_benchmark.py` (`experiments/icp_comparison.yaml`) benchmarks KISS-ICP (v1.3.0) and `small_gicp` (`GICP`, `VGICP`, `PLANE_ICP`, scan-to-scan `GICP`, v1.0.1) on the same background-removed foreground streams using fixed-LiDAR ↔ moving-virtual-sensor `SE(3)` duality (`T_cart = T_icp⁻¹`, SVD polar projection onto `SO(3)`, period-anchored `SE(3)` deskewing) and the shared `CartAccumulator` (`0.01 m`, `min_observations=2`, `p0.5..p99.5`). Data: read-only `pass_0005` (M1 pass, background `pass_0004`, 99.92 % cart foreground purity) and `pass_0007` (Basler RGB reference, background `pass_0004`, 99.79 % purity). These passes predate the render-state time fix (RTX stamps 33 ms late); re-evaluated numbers on the current reference passes `pass_0008` / `pass_0009` are under "Time base: render-state time". Ground truth (`truth/cart_trajectory.csv`, `clearance.cart_bbox`, truth hit classes) is read strictly in `evaluation/`; `fusion/` is unchanged. **Desktop AMD64 CPU-only numbers** (no Isaac Sim, no GPU; not Jetson Orin/Thor measurements).
 
 | Pass | Method | Disp RMSE / End Drift (mm) | Vel RMSE [1.5, 6.9] s (m/s) | Max \|Y\| (mm) / Yaw (°) | Reg p50 / p95 (ms) | Period p95 (ms) |
 |---|---|---|---|---|---|---|
@@ -473,6 +473,22 @@ Isaac Sim 6.2 RTX renders the scene state of an earlier timeline update than the
   - Truth (`truth/cart_trajectory.csv`) stays at simulation times: the pose actually set for each update, including the warm-up probe offset. Fusion code is unchanged.
 - **Empty passes.** The cart stays visible to the warm-up probe and is hidden as soon as the latency is measured, before the acquisition window.
 - **Regression check.** `python sim/capture.py --motion steps` records a pass with the cart moving in discrete `pass.motion.step_m` jumps along the constant-speed path. `tools/check_render_latency.py <pass>...` (`evaluation/render_latency.py`, `evaluation.render_latency_check`) then finds the time offsets consistent with truth for each stream: frame-to-frame image changes against the truth jumps, and the LiDAR cart cloud compactness in the cart frame. A stream passes when that set reaches 0 within `tolerance_s`. A static pass must show no change. `--render-latency off` gives the raw-stamp A/B comparison.
+
+**Reference passes since the render-state fix (2026-12-14).** The current reference passes are `runs/pass_0008` (LiDAR-only, the equivalent of `pass_0005`) and `runs/pass_0009` (Basler, three RGB cameras, the equivalent of `pass_0007`). Both were recorded from `fix/rtx-render-latency` feff671 with the same plan and seed (42). Background: `pass_0004`. `pass_0005` and `pass_0007` are kept for comparison, with raw RTX stamps 33 ms late. Baselines: CPU only, `--rate 0`, numpy backend; old passes re-evaluated with the same code.
+
+| Metric (ours_numpy / M1 / colour) | pass_0005 → pass_0008 | pass_0007 → pass_0009 | Same-code A/B (stamps off → on) |
+|---|---|---|---|
+| LiDAR offset vs truth (`check_render_latency`) | 34 → 0 ms | 34 → 0 ms | 34 → 0 ms |
+| End drift (ICP benchmark) | +3.29 → −3.71 mm | +3.02 → −5.17 mm | +2.92 → −3.94 mm |
+| Displacement RMSE (motion) | 2.64 → 2.62 mm | 2.58 → 3.19 mm | 2.71 → 2.56 mm |
+| Offset-invariant displacement RMSE | 2.61 → 2.62 mm | 2.57 → 3.18 mm | 2.70 → 2.52 mm |
+| Interior velocity RMSE | 0.0021 → 0.0019 m/s | 0.0021 → 0.0030 m/s | 0.0030 → 0.0021 m/s |
+| Cart voxels / foreground cart share | 18,084 → 17,861 / 99.84 → 99.83 % | 17,772 → 17,823 / 99.79 → 99.81 % | — |
+| Colour: RGB RMSE / chroma angle / coverage | — | 47.03 → 56.74 / 4.50° → 4.05° / 85.92 → 85.95 % | 58.24 → 57.22 / 4.46° → 4.11° / 85.76 → 86.05 % |
+
+- **End drift.** Displacement is anchored inside the motion, so a constant time shift at constant speed cancels everywhere except where the cart stops. There the old stamps added v·L = 0.25 m/s × 33 ms ≈ +8.3 mm, and the end drift moved by −7 to −8 mm in all three pairs. The remaining −4 to −5 mm is fusion's own end bias, previously hidden by the lag.
+- **Unchanged metrics.** Displacement, velocity and colour changes are within run-to-run variation: two identical recordings, `pass_0009` and the A/B "on" pass, differ by 0.6 mm and 0.0009 m/s. Fusion-internal metrics are unchanged.
+- **pass_0007 colour.** Its RGB RMSE is not comparable. Its frames are much brighter (mean ≈ 200 vs ≈ 130–165) than every recording made with this code line, including the 2026-12-14 Basler validation run. The same-code A/B shows the fix does not change colour.
 
 ### Live viewer (V1, implemented 2026-12-12)
 
