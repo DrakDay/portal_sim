@@ -395,20 +395,11 @@ class RgbIo:
 
 
 @dataclass(frozen=True)
-class RenderSchedule:
-    """Which timeline updates render each product (simulation speed; recorded frames unchanged)."""
-
-    rgb: Literal['every_update', 'due_updates']   # due_updates: only updates whose render opens a new cadence slot
-    prewarm_updates: Unsigned                     # RGB renders on this many updates before the acquisition window
-
-
-@dataclass(frozen=True)
 class CaptureConfig:
     pass_: PassPlan
     timeline: Timeline
     lidar: LidarCapture
     rgb_io: RgbIo
-    render_schedule: RenderSchedule
     rgb_enabled: bool = True
 
 

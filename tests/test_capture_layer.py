@@ -182,32 +182,38 @@ class ReturnProcessingEquivalence(unittest.TestCase):
         self.assertGreater(gs['dropped_no_mesh_hit'], 0)
         self.assertEqual(len(gs['raycast_vs_rtx_on_mesh_hits']), 3)
 
-    def test_object_id_codes_match_per_entry_parsing(self):
-        """Sim speed: vectorised objId parsing == isaacsim parse_object_ids (int.from_bytes per 16-byte group)."""
-        from sim.lidar_returns import object_id_codes
+    def test_object_ids_resolve_like_per_entry_parsing_and_dict_lookup(self):
+        """Sim speed: objId words + StableIdTable == isaacsim parse_object_ids (int.from_bytes) + stable_ids.get."""
+        from sim.lidar_returns import StableIdTable, object_id_words
+        from portal_core.truth import UNMAPPED_HIT
         g = np.random.default_rng(7)
-        distinct = [0, 1, 2**64 + 5, 2**127 + 3, 0xDEADBEEF << 70, 12345678901234567890, 2**64 + 1]   # 1 / 2**64+1: same low word
-        ids = [distinct[i] for i in g.integers(0, len(distinct), 5000)]
+        stable = {1: '/World/a', 2**64 + 1: '/World/b_same_low_word', 2**127 + 3: '/World/c', 0xDEADBEEF << 70: '/World/d'}
+        others = [int(v) for v in g.integers(5, 2**62, 300)] + [2**65 + 1, 3 << 64]          # unregistered (3DGS)
+        pool = list(stable) + others
+        ids = [pool[i] for i in g.integers(0, len(pool), 6000)]
         raw = np.frombuffer(b''.join(v.to_bytes(16, 'little') for v in ids + [99] * 37), dtype=np.uint8)
+        table = StableIdTable()
         for buf in (raw, raw.view(np.uint32), raw.view(np.uint64)):
-            want = [int.from_bytes(group.tobytes(), byteorder='little') for group in np.ascontiguousarray(buf).reshape(len(ids) + 37, -1)][:len(ids)]
-            uniq, inverse = object_id_codes(buf, len(ids))
-            self.assertEqual([uniq[i] for i in inverse], want, buf.dtype)
-            self.assertEqual(sorted(uniq), sorted(set(want)))
-        no_collision = np.frombuffer(b''.join(v.to_bytes(16, 'little') for v in [5, 2**64 + 6, 5] ), dtype=np.uint8)
-        uniq, inverse = object_id_codes(no_collision, 3)                     # fast path
-        self.assertEqual([uniq[i] for i in inverse], [5, 2**64 + 6, 5])
+            groups = np.ascontiguousarray(buf).reshape(len(ids) + 37, -1)
+            want = [stable.get(int.from_bytes(gr.tobytes(), byteorder='little'), UNMAPPED_HIT) for gr in groups][:len(ids)]
+            words = object_id_words(buf, len(ids))
+            self.assertEqual(words.shape, (len(ids), 2))
+            self.assertEqual(table.paths(words, stable).tolist(), want, buf.dtype)
+        grown = {**stable, others[0]: '/World/new'}                    # map grows: table rebuilt
+        self.assertEqual(table.paths(object_id_words(raw, len(ids)), grown).tolist(),
+                         [grown.get(v, UNMAPPED_HIT) for v in ids])
+        self.assertEqual(StableIdTable().paths(object_id_words(raw, 5), {}).tolist(), [UNMAPPED_HIT] * 5)
         with self.assertRaises(ValueError):
-            object_id_codes(raw, len(ids) + 38)
+            object_id_words(raw, len(ids) + 38)
         with self.assertRaises(ValueError):
-            object_id_codes(raw.view(np.int16), 10)
+            object_id_words(raw.view(np.int16), 10)
 
-    def test_decode_from_object_id_codes_equals_per_return_ids(self):
-        from sim.lidar_returns import decode, object_id_codes
+    def test_decode_from_object_id_words_equals_per_return_ids(self):
+        from sim.lidar_returns import StableIdTable, decode, object_id_words
         for k in range(3):
             sc = make_scan(300 + k, ts_ns=2_000_000_000)
             raw = np.frombuffer(b''.join(int(v).to_bytes(16, 'little') for v in sc['obj']), dtype=np.uint8)
-            coded = dict(sc, obj=None, obj_codes=object_id_codes(raw, len(sc['obj'])))
+            coded = dict(sc, obj=None, obj_words=object_id_words(raw, len(sc['obj'])), id_table=StableIdTable())
             a, b = decode(sc, 'left', STABLE_IDS), decode(coded, 'left', STABLE_IDS)
             self.assertEqual(a.paths.tolist(), b.paths.tolist())
             np.testing.assert_array_equal(a.range_m, b.range_m)

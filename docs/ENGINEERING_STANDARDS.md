@@ -121,7 +121,7 @@ These checks define the enforceable quality gate (combining active baseline chec
 | **Bidirectional schema keys** | Every key in `config/*.yaml` (and `config/env/*.yaml`) is declared in the typed schema (no unknown/dead keys), and every declared schema key is consumed by production code **or** explicitly registered in a schema `reserved_keys` list (for planned/provisional keys); mere mention in documentation does **not** satisfy key usage | Config schema test in `tests/` | Planned (after P1) |
 | **Side-effect-free imports** | Importing non-entrypoint modules does not launch `SimulationApp`, open sockets, or write files | Subprocess import check in `tests/` | Planned (after P2; `sim/scene.py` violates today — audit A1) |
 | **Acyclic module graph** | Internal import graph across packages/modules has zero cycles and obeys the canonical §1 layer DAG | `tests/test_boundaries.py` (AST graph check) | Planned |
-| **Regression suite** | The tracked unit suite passes in full (181 tests after the Basler RGB model, 2026-12-14; 118 with the V1 live viewer after review, 2026-12-12); no recorded-run golden or scene snapshot exists since the P0 safety net was deleted | `& "$env:ISAAC_SIM_DIR\python.bat" -m unittest discover -s tests` | Active |
+| **Regression suite** | The tracked unit suite passes in full (267 tests after the sim-speed change, 2026-12-14; 118 with the V1 live viewer after review, 2026-12-12); no recorded-run golden or scene snapshot exists since the P0 safety net was deleted | `& "$env:ISAAC_SIM_DIR\python.bat" -m unittest discover -s tests` | Active |
 
 ---
 

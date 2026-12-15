@@ -15,9 +15,6 @@ timeline:
   updates_hz: 60             # 每次 app.update() 推进 1/60 s。更新前在会话层显式设置下一步的小车位姿
 
 rgb_enabled: true            # [M2] Disable only for the matched no-RGB performance baseline; never backfill a pass.
-render_schedule:             # [CHOICE 2026-12-14, sim speed] Which timeline updates render which product; recorded data unchanged
-  rgb: every_update          # due_updates = render an RGB camera only on updates that open a new cadence slot (the frames it keeps)
-  prewarm_updates: 2         # with due_updates: also render this many updates before the acquisition window
 rgb_io:                      # [CHOICE 2026-12-14, M2 RTF] RGB encoding off the simulation loop; frame content and timing unchanged
   png_threads: 4             # PNG encode + write workers (Pillow releases the GIL while compressing); 0 = on the loop (A/B baseline)
   max_pending_png: 24        # frames queued for PNG; when full the loop waits (back-pressure), a frame is never dropped
@@ -53,4 +50,4 @@ lidar:
   return_processing: [gs_returns, lidar_bodies, range_noise]
   # [CHOICE 2026-12-14, sim speed] 0 = process each scan inside its writer callback (on the simulation loop);
   # N = one worker thread in arrival order (same points, paths and random numbers), at most N scans waiting (then the loop waits).
-  processing_queue: 0
+  processing_queue: 4        # measured 2026-12-14: live RTF 0.185 -> 0.198, dataset unchanged (GPU-bound); results identical

@@ -293,6 +293,44 @@ What changed and what it costs:
 
 **Re-verify on Orin / Thor.** Every number above; the `gpu_min_points` crossover (unified memory removes the PCIe copy, so GPU projection/z-buffer may start to help); Warp availability and version under each JetPack (assumed from Warp's aarch64 Linux packages, unverified); `decode_threads` against the ARM core count; a hardware JPEG decode path (NVJPG through nvJPEG, not implemented, unverified); thermal and acoustic budgets once implemented; and GPU contention: on the desktop the simulator shares the GPU; the deployed portal runs no simulator.
 
+### Simulation speed (sim side, 2026-12-14, desktop estimates)
+
+**Desktop estimates only** (RTX 5080, Isaac Sim 6.2, 7.75 sim s pass, 60 Hz timeline, 2 LiDARs at 10 Hz, 3 Basler RGB at 23 Hz; Jetson Orin/Thor not measured). RTF = sim time / wall time (dataset: whole pass loop; live: update + RGB check, the definition `main` records, with the whole-step value in brackets). Every manifest now carries `capture_diagnostics.loop_timing` (ms per update: `app_update`, LiDAR writer callbacks, return processing per scan, RGB callbacks, pose, presentation grab, other); live passes add `realtime_factor_step_wall` (whole loop steps; the older `realtime_factor` counts only update + RGB check).
+
+| ms per update | dataset 2448 × 2048, `main` | dataset, this change | live 1224 × 1024 + gateway, `main` | live, this change |
+|---|---|---|---|---|
+| Wall per update | 171 | 156 | 105 (update + RGB check) | 82 (same basis; 83 whole step) |
+| RTX render + engine (all products) | ~82 | 141¹ | ~49 | 78¹ |
+| LiDAR writer callbacks on the loop | ~79 (objId parse ~40 ms/scan, return processing incl. Warp re-cast) | 0.6 | ~52 | 0.8 |
+| RGB writer callbacks | 4–7 | 13 | 2.5 | 2.6 |
+| Presentation grab / pose / other | < 1 | < 1 | 1.5 | 1.6 |
+| **RTF** | **0.097** | **0.106** | **0.158** | **0.202** (0.198 whole-step) |
+
+¹ Return processing now runs on the scan worker during rendering; the Warp re-cast and RTX compete for the GPU, so render time absorbs part of it (dataset: GPU-bound). Frames 154/154 per camera and scans 67/67 per LiDAR in every run; CPU load 28–44 % (other workers' CPU jobs ran during some runs).
+
+Implemented (recorded data unchanged; deterministic tests):
+
+- **Object-ID decode.** The writer callback parsed every 16-byte object ID with a Python loop (~40 ms per scan). `sim/lidar_returns.object_id_words` keeps the raw 64-bit words, and `StableIdTable` resolves all returns with one `searchsorted` against the few hundred registered stable IDs. 3DGS hits carry per-primitive IDs, about 10⁴ distinct per scan, so per-ID Python lookups or sorting per-point IDs are slower. Parsing drops to 0.3 ms per scan. Equal to `parse_object_ids` + `dict.get` on synthetic buffers, including low-word collisions.
+- **Scan worker** (`capture.lidar.processing_queue`, default 4): return processing and live publishing run on one FIFO thread; same points, paths and random-number use as inline (test); bounded queue blocks, never drops; drained before the live channel closes and before scans are written.
+- **Loop timing** in the manifest (above).
+
+Tried and rejected: **per-camera render tick by toggling `HydraTexture.set_updates_enabled`** (render a camera only on updates whose frame it keeps). With it every camera delivered 0 of 154 frames (the writer did not fire) and toggling cost ~127 ms per update. Removed. The scheduling logic was correct in tests; the mechanism is not usable.
+
+Re-run determinism: two Isaac runs of the same code differ byte-for-byte in LiDAR points (RTX output), so equality of the processing is proven by the unit tests; across runs the statistics agree (67 scans, ~127.1 k points per scan, median range 2.462–2.463 m).
+
+**Cost model** (dataset runs with the scan worker): 2 LiDARs + engine ≈ 25 ms per update (RTF 0.62 without cameras); each camera rendered on every update ≈ 5.3 ms + 7.5 ms per megapixel (3 × 612 × 512: +22.7 ms; 3 × 2448 × 2048: +129 ms); the presentation camera (1280 × 720) ≈ 12 ms; this predicts the live run within 3 %. Projected for 2 thermal (640 × 480, RGB + semantic, rendered every update) ≈ +15 ms per update (+ semantic annotator, unmeasured) → dataset ≈ 0.098, live ≈ 0.17. Acoustic adds no render product: source poses are read per update (< 0.1 ms) and signals are synthesised outside the loop. Real time is not reachable on one GPU with this fidelity; the floor is the RTX LiDAR at every 60 Hz update.
+
+For a user decision (not implemented; they change data semantics, hardware or the viewer):
+
+| Option | Estimated gain (desktop) | Trade-off |
+|---|---|---|
+| Camera tick rate via RTX multi-tick (`RtxCamera(tick_rate=23)` / `OmniSensorAPI`, requires moving RGB capture to `isaacsim.sensors.experimental.rtx`) | cameras render 23 / 60 of updates: dataset ≈ 155 → 75 ms (RTF ≈ 0.21), live ≈ 83 → 55 ms (≈ 0.30) | Frame instants chosen by the RTX scheduler, may differ from today's first-render-in-slot instants; needs validation |
+| Presentation camera only while the viewer shows the Sim view (viewer → gateway → sim control) | live ≈ −12 ms (RTF ≈ 0.23) | Viewer/gateway change; presentation stream pauses in other views |
+| Lower timeline rate (e.g. 30 Hz) | ~half the renders | LiDAR per-step rotation and point timing granularity change |
+| Live render quality profile (DLSS, reflections, indirect light) | unmeasured | Live RGB pixels change (recorded live passes too) |
+| Warp re-cast on a second GPU / precomputed 3DGS replacement | dataset render contention (up to ~60 ms) | Hardware, or an offline step |
+| Lower LiDAR resolution or rate | proportional | Changes the instrument model |
+
 ## 6. Verification roadmap
 
 These are candidate milestones. The current scope preserves the scene-only repository. Begin implementation only when requested. Directory placement, import boundaries and the interleaved M/V order are in [PROJECT_STRUCTURE.md](PROJECT_STRUCTURE.md).

@@ -29,25 +29,51 @@ from portal_core.truth import RAYCAST_SUFFIX, UNMAPPED_HIT
 MIN_NOISY_RANGE_M = 1e-3            # numerical floor after adding range noise
 
 
-def object_id_codes(obj_ids: np.ndarray, n: int) -> tuple[list[int], np.ndarray]:
-    """GenericModelOutput objId buffer (16 bytes per return) -> (unique 128-bit IDs as Python ints, index per return).
+def object_id_words(obj_ids: np.ndarray, n: int) -> np.ndarray:
+    """GenericModelOutput objId buffer (16 bytes per return) -> (n, 2) uint64 (low, high word) of the first n returns.
 
-    Same IDs as isaacsim.sensors.experimental.rtx.parse_object_ids (little-endian int of each 16-byte group) for the
-    first n returns, but the Python-int conversion runs once per distinct ID instead of once per buffer entry."""
+    The 128-bit ID of a return is low | high << 64, as isaacsim.sensors.experimental.rtx.parse_object_ids builds it with
+    int.from_bytes (little-endian) for every buffer entry; here nothing is converted per return."""
     a = np.ascontiguousarray(obj_ids)
     width = {np.dtype(np.uint8): 16, np.dtype(np.uint32): 4, np.dtype(np.uint64): 2}.get(a.dtype)
     if width is None:
         raise ValueError(f'unsupported object ID dtype {a.dtype}; expected uint8, uint32 or uint64')
-    rows = np.ascontiguousarray(a.reshape(-1, width)[:n])
+    rows = a.reshape(-1, width)[:n]
     if len(rows) < n:
         raise ValueError(f'object ID buffer holds {len(rows)} IDs, {n} returns')
-    words = rows.view('<u8').reshape(-1, 2)                     # (lo, hi) 64-bit halves, little-endian
-    lo, hi = words[:, 0], words[:, 1]
-    ulo, first, inverse = np.unique(lo, return_index=True, return_inverse=True)   # 1-D: fast
-    if np.array_equal(hi, hi[first][inverse]):                  # every low word has one high word
-        return [int(a) | (int(b) << 64) for a, b in zip(ulo.tolist(), hi[first].tolist())], inverse.astype(np.int64)
-    uniq, inverse = np.unique(words, axis=0, return_inverse=True)   # rare: low-word collision, exact row unique
-    return [int(a) | (int(b) << 64) for a, b in uniq.tolist()], inverse.reshape(-1).astype(np.int64)
+    return np.ascontiguousarray(rows).view('<u8').reshape(-1, 2).copy()
+
+
+class StableIdTable:
+    """Registered stable IDs (StableIdMap: a few hundred prims) as sorted 64-bit word arrays, rebuilt when the map grows.
+    paths(words) resolves every return with one searchsorted instead of a dict lookup per distinct return ID (3DGS hits
+    carry per-primitive IDs: ~10^4 distinct IDs per scan, none of them registered)."""
+
+    def __init__(self):
+        self.size = -1
+
+    def _build(self, stable_ids: Mapping) -> None:
+        keys = sorted(stable_ids)
+        lo = np.array([k & 0xFFFFFFFFFFFFFFFF for k in keys], dtype=np.uint64)
+        hi = np.array([k >> 64 for k in keys], dtype=np.uint64)
+        order = np.lexsort((hi, lo))                       # by low word, then high word
+        self.lo, self.hi = lo[order], hi[order]
+        self.table = np.array([stable_ids[keys[i]] for i in order] + [UNMAPPED_HIT], dtype=object)
+        self.size = len(stable_ids)
+
+    def paths(self, words: np.ndarray, stable_ids: Mapping) -> np.ndarray:
+        if len(stable_ids) != self.size:
+            self._build(stable_ids)
+        lo, hi = words[:, 0], words[:, 1]
+        idx = np.full(len(lo), len(self.lo), dtype=np.int64)          # default: UNMAPPED_HIT (last table entry)
+        if len(self.lo):
+            left = np.searchsorted(self.lo, lo, side='left')
+            right = np.searchsorted(self.lo, lo, side='right')
+            for k in range(int((right - left).max(initial=0))):        # low-word collisions: tiny, usually 0..1
+                cand = left + k
+                ok = (cand < right) & (self.hi[np.minimum(cand, len(self.hi) - 1)] == hi)
+                idx[ok & (idx == len(self.lo))] = cand[ok & (idx == len(self.lo))]
+        return self.table[idx]
 
 
 def raycast_paths(hit: np.ndarray) -> np.ndarray:
@@ -75,11 +101,10 @@ def decode(scan: Mapping, side: str, stable_ids: Mapping) -> ReturnBatch:
     inten = scan['intensity'][valid].astype(np.float32).copy()
     t = (scan['ts_ns'] + scan['off_ns'][valid]) * 1e-9
     d = np.c_[np.cos(el) * np.cos(az), np.cos(el) * np.sin(az), np.sin(el)]
-    codes = scan.get('obj_codes')
-    if codes is not None:                       # (unique IDs, index per return): one dict lookup per distinct ID
-        ids, inverse = codes
-        table = np.array([stable_ids.get(o, UNMAPPED_HIT) for o in ids] + [UNMAPPED_HIT], dtype=object)
-        paths = table[inverse[valid]]
+    words = scan.get('obj_words')
+    if words is not None:                       # (n, 2) uint64 per return: vectorised lookup of registered IDs
+        table = scan.get('id_table') or StableIdTable()
+        paths = table.paths(words[valid], stable_ids)
     elif scan.get('obj') is not None:
         paths = np.array([stable_ids.get(o, UNMAPPED_HIT) for o in scan['obj'][valid]], dtype=object)
     else:

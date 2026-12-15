@@ -606,34 +606,6 @@ class OffLoopEncoding(unittest.TestCase):
         with self.assertRaises(ValueError):
             FrameSchedule(0, 1, 23, step=0)
 
-    def test_render_tick_keeps_exactly_the_same_frames_with_fewer_renders(self):
-        """Per-camera render tick: rendering only on due updates keeps the same frame instants (ns-quantized times)."""
-        import math
-        from portal_core.image_stream import RenderTick
-        dt, start, end = 1 / 60, 1.0, 7.7
-        updates = [math.floor((k + 1) / 60 * 1e9) / 1e9 for k in range(0, 470)]       # render time of update k
-        for fps in (23, 30, 10):
-            every = FrameSchedule(start, end, fps, step=dt)
-            kept_every = [t for t in updates if every.select(t) is not None]
-            tick = RenderTick(start, end, fps, dt, prewarm_updates=2)
-            ticked = FrameSchedule(start, end, fps, step=dt)
-            rendered = [t for t in updates if tick.due(t)]
-            kept_tick = [t for t in rendered if ticked.select(t) is not None]
-            with self.subTest(fps=fps):
-                self.assertEqual(kept_tick, kept_every)
-                self.assertEqual(ticked.missing, 0)
-                in_window = [t for t in rendered if t >= start - 1e-9]
-                self.assertEqual(len(in_window), every.expected)                  # one render per kept frame
-                self.assertEqual(len(rendered) - len(in_window), 2)               # prewarm
-                self.assertLessEqual(len(rendered), 0.55 * len([t for t in updates if start - 3 * dt <= t < end]))
-        tick = RenderTick(start, end, 23, dt, prewarm_updates=0)
-        self.assertFalse(tick.due(start - dt))
-        self.assertTrue(tick.due(start))
-        self.assertFalse(tick.due(end))
-        self.assertFalse(tick.due(float('nan')))
-        with self.assertRaises(ValueError):
-            RenderTick(start, end, 23, 0.0, 2)
-
     def test_schedule_peek_does_not_consume(self):
         s = FrameSchedule(0, 1, 30)
         self.assertEqual(s.peek(0.0), 1)

@@ -25,7 +25,7 @@ from portal_core.config import Config, display_path
 from portal_core.truth import UNMAPPED_HIT
 from sim import runtime as sim_runtime
 from sim.capture_plan import PassPlan, drive_pass, rgb_acquisition_enabled
-from sim.lidar_returns import (BodyContext, RaycastContext, ReturnProcessor, body_occluder_ids, object_id_codes,
+from sim.lidar_returns import (BodyContext, RaycastContext, ReturnProcessor, body_occluder_ids, object_id_words, StableIdTable,
                                rtx_hidden_body_ids)
 from sim.lidar_settings import rtx_range_attributes
 from sim.usd_paths import ScenePaths
@@ -40,6 +40,7 @@ class ScanWriter(rep.Writer):
         self.data_structure = 'renderProduct'
         self.annotators = [rep.annotators.get('GenericModelOutput'), rep.annotators.get('StableIdMap')]
         self.session, self.side, self.scans, self.stable_ids, self.empty = session, side, [], {}, 0
+        self.id_table = StableIdTable()                  # rebuilt only when the stable-ID map grows
 
     def write(self, data):
         t0 = time.perf_counter()
@@ -72,7 +73,8 @@ class ScanWriter(rep.Writer):
                 az=np.array(g.x[:n], np.float64), el=np.array(g.y[:n], np.float64), r=np.array(g.z[:n], np.float64),
                 intensity=np.array(g.scalar[:n], np.float32), ring=np.array(g.channelId[:n], np.uint16),
                 off_ns=np.array(g.timeOffsetNs[:n], np.int64),
-                obj=None, obj_codes=object_id_codes(g.objId, n) if g.objId is not None else None))
+                obj=None, obj_words=object_id_words(g.objId, n) if g.objId is not None else None,
+                id_table=self.id_table))
             self.session.on_scan(self.side, self.scans[-1], self.stable_ids)
 
 
@@ -335,8 +337,6 @@ class CaptureSession:
     def timed_update(self, app_update) -> None:
         """One timeline update plus the RGB acquisition it produced; wall time split for the RTF analysis."""
         st, clock = self.step_time, time.perf_counter
-        if self.rgb_capture is not None:            # per-camera render tick (capture.render_schedule)
-            self.rgb_capture.before_update(float(omni.timeline.get_timeline_interface().get_current_time()) + self.plan.dt)
         t0 = clock()
         app_update()
         t1 = clock()
