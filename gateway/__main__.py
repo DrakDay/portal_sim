@@ -44,6 +44,7 @@ def build_client_config(app_cfg, *, source_kind: str, bg_pass: str | None, repla
     from portal_core.camera import (all_presentation_presets_calibration, camera_intrinsics, rgb_acquisition_parameters,
                                     rotmat_to_rpy_deg, sensor_parameters)
     from portal_core.config import load_scene_calibration
+    from portal_core.thermal import thermal_intrinsics
 
     cfg = app_cfg.as_dict()
     viewer = app_cfg.viewer
@@ -84,22 +85,33 @@ def build_client_config(app_cfg, *, source_kind: str, bg_pass: str | None, repla
                     fov_deg = [360.0, round(max(elev) - min(elev), 1)]
             nominal_hz = hw.get('rotation_hz')
             rgb_profile = mdev.get('profile') if inst.type == 'rgb' else None
+            th_eff = mdev.get('effective') if inst.type == 'thermal' else None
             if rgb_profile:
                 nominal_hz = rgb_profile['fps']
                 intr = mcal['intrinsics']
                 fov_deg = [intr['hfov_deg'], math.degrees(2 * math.atan(intr['height'] / (2 * intr['fy'])))]
+            elif th_eff:
+                nominal_hz = th_eff.get('fps')
+                if th_eff.get('hfov_deg') is not None and th_eff.get('vfov_deg') is not None:
+                    fov_deg = [float(th_eff['hfov_deg']), float(th_eff['vfov_deg'])]
+                elif mcal and mcal.get('intrinsics'):
+                    intr = mcal['intrinsics']
+                    if intr.get('hfov_deg') is not None and intr.get('vfov_deg') is not None:
+                        fov_deg = [float(intr['hfov_deg']), float(intr['vfov_deg'])]
             if nominal_hz is None and mdev.get('scan_period_ns'):
                 nominal_hz = 1e9 / float(mdev['scan_period_ns'])
             instruments.append(dict(
                 id=inst.id, type=inst.type, frame=frame_id, mount=inst.mount, side=inst.side,
-                model=tcfg.get('model'), purpose=tcfg.get('purpose'),
+                model=mdev.get('model') or tcfg.get('model'), purpose=tcfg.get('purpose'),
                 origin=origin, rpy_deg=rpy_deg,
                 intrinsics=(mcal or {}).get('intrinsics'), pose=(mcal or {}).get('pose'),
                 calibration_source='manifest' if mcal is not None else 'not_recorded',
-                fov_deg=fov_deg, vfov_bounds_deg=vfov_bounds_deg, resolution=rgb_profile['resolution'] if rgb_profile else None,
+                fov_deg=fov_deg, vfov_bounds_deg=vfov_bounds_deg,
+                resolution=rgb_profile['resolution'] if rgb_profile else (th_eff.get('resolution') if th_eff else None),
                 nominal_hz=nominal_hz, min_range_m=hw.get('min_range_m'),
                 channels=hw.get('channels'), sample_rate_hz=None,
                 bracket_offset_xyz=None,
+                synthesis=mdev.get('synthesis') if inst.type == 'thermal' else None,
             ))
         else:
             cal = calib_base.get(inst.id, {})
@@ -116,6 +128,10 @@ def build_client_config(app_cfg, *, source_kind: str, bg_pass: str | None, repla
                     intr_cfg['distortion'] = dict(tcfg['distortion'])
             elif inst.type == 'thermal':
                 fov_deg = list(tcfg['fov_deg'])
+                intr_cfg = thermal_intrinsics(
+                    tcfg['resolution'], tcfg['fov_deg'], tcfg['distortion'],
+                    float(sensors_cfg['camera_defaults']['horizontal_aperture_mm']),
+                )
             elif inst.type == 'lidar':
                 vfov = float(tcfg['vertical_fov_deg'])
                 fov_deg = [360.0, vfov]
@@ -150,6 +166,8 @@ def build_client_config(app_cfg, *, source_kind: str, bg_pass: str | None, repla
     rgb_f = disp.rgb_frustum
     ov_cfg = disp.overlays
     unc_cfg = disp.uncoloured
+    th_cfg = disp.thermal
+    th_prev = app_cfg.sensors.thermal.preview
     br = viewer.browser
     display_cfg = dict(
         alignment_warn_s=float(disp.alignment_warn_s),
@@ -192,6 +210,22 @@ def build_client_config(app_cfg, *, source_kind: str, bg_pass: str | None, repla
             color=unc_cfg.color,
             opacity=float(unc_cfg.opacity),
             point_size_px=float(unc_cfg.point_size_px),
+        ),
+        thermal=dict(
+            palette=th_prev.palette,
+            range_c=[float(th_prev.range_c[0]), float(th_prev.range_c[1])],
+            preview_rate_hz=float(th_prev.rate_hz),
+            preview_grid=[int(th_prev.grid[0]), int(th_prev.grid[1])],
+            cloud_layer_default=bool(th_cfg.cloud_layer_default),
+            hotspots_default=bool(th_cfg.hotspots_default),
+            preview_in_sim_default=bool(th_cfg.preview_in_sim_default),
+            frustum_outlines_default=bool(th_cfg.frustum_outlines_default),
+            default_opacity=float(th_cfg.default_opacity),
+            unobserved_color=th_cfg.unobserved_color,
+            unobserved_opacity=float(th_cfg.unobserved_opacity),
+            unobserved_point_size_px=float(th_cfg.unobserved_point_size_px),
+            hotspot_color=th_cfg.hotspot_color,
+            placeholder_temperatures=bool(th_cfg.placeholder_temperatures),
         ),
         colors=dict(
             lidar_palette=list(col.lidar_palette),

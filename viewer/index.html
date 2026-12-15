@@ -201,12 +201,44 @@
             <span class="opacity-val mono" data-opacity-val="lidar_accum">90%</span>
           </div>
           <div class="layer-subcontrols">
-            <div class="mini-seg" id="accum-color-mode" title="融合点云着色方式（仅显示；颜色由 fusion/ 计算）">
-              <button class="active" data-amode="rgb">RGB 颜色</button>
-              <button data-amode="device">按设备</button>
-              <button data-amode="range">按距离</button>
+            <div class="mini-seg cols-4" id="accum-color-mode" title="融合点云着色方式（仅显示；颜色与温度由 fusion/ 计算）">
+              <button class="active" data-amode="rgb">RGB</button>
+              <button data-amode="thermal" id="btn-amode-thermal" disabled title="热像温度着色（有热像数据时可用）">温度 °C</button>
+              <button data-amode="device">设备</button>
+              <button data-amode="range">距离</button>
             </div>
             <div class="budget-meta" id="accum-colour-legend">等待融合点云</div>
+          </div>
+        </div>
+
+        <!-- Layer 2b: Live Thermal Layer (promoted from Planned M3 once thermal streams/data exist) -->
+        <div class="layer-card" id="live-thermal-card" data-layer-card="thermal" hidden>
+          <div class="layer-top">
+            <input type="checkbox" class="layer-toggle" id="chk-thermal">
+            <span class="swatch" id="swatch-thermal-live"></span>
+            <div class="layer-name-wrap">
+              <span class="layer-name">热像温度 Thermal °C <span class="placeholder-badge" id="badge-thermal-placeholder" title="config/temperatures.yaml 当前为占位数值，待用户确认" hidden>PLACEHOLDER</span></span>
+              <span class="layer-sub" id="sub-thermal-live">M3 · FLIR A70 · iron</span>
+            </div>
+            <span class="status-chip empty" id="chip-thermal">—</span>
+          </div>
+          <div class="layer-opacity-row">
+            <span class="opacity-lbl">透明度</span>
+            <input type="range" class="opacity-slider" data-opacity="thermal" min="0" max="100" value="90">
+            <span class="opacity-val mono" data-opacity-val="thermal">90%</span>
+          </div>
+          <div class="layer-subcontrols">
+            <div class="color-ramp" id="thermal-layer-ramp">
+              <div class="ramp-bar thermal-iron" id="thermal-layer-ramp-bar"></div>
+              <div class="ramp-labels mono"><span id="thermal-ramp-min">15.0 °C</span><span id="thermal-ramp-mid">iron · °C</span><span id="thermal-ramp-max">80.0 °C</span></div>
+            </div>
+            <div class="budget-meta" id="thermal-layer-legend">等待热像融合图层</div>
+            <div class="thermal-sub-toggles">
+              <label><input type="checkbox" id="chk-thermal_hotspots" checked> 热点标注 Hotspots <span class="status-chip empty" id="chip-thermal_hotspots">0</span></label>
+              <label><input type="checkbox" id="chk-thermal_preview" checked> Sim 热像预览</label>
+              <label><input type="checkbox" id="chk-thermal_frustum_outlines"> 热像视锥线框</label>
+            </div>
+            <div class="thermal-hotspot-list" id="thermal-hotspot-list" hidden></div>
           </div>
         </div>
 
@@ -356,13 +388,13 @@
         <!-- Planned M3 / M4 Group (Collapsed by default until M3/M4 data exists) -->
         <details id="planned-group" class="planned-group">
           <summary class="planned-summary">
-            <span>规划模态 · Planned (M3/M4)</span>
+            <span id="planned-summary-title">规划模态 · Planned (M3/M4)</span>
             <span class="status-chip notcap" id="planned-badge">未采集</span>
           </summary>
           <div class="planned-body">
-            <div class="layer-card not-captured" data-layer-card="thermal">
+            <div class="layer-card not-captured" id="planned-thermal-card" data-planned-card="thermal">
               <div class="layer-top">
-                <input type="checkbox" class="layer-toggle" id="chk-thermal" disabled>
+                <input type="checkbox" class="layer-toggle" id="chk-thermal-planned" disabled>
                 <span class="swatch" id="swatch-thermal" style="opacity:0.45;"></span>
                 <div class="layer-name-wrap">
                   <span class="layer-name muted-name">热像温度 Thermal °C</span>
@@ -371,7 +403,7 @@
                 <span class="status-chip notcap">未采集</span>
               </div>
               <div class="notcap-explain">
-                无采集数据（not captured）· M3 阶段接入，不叠加假热图。
+                无采集数据（not captured）· 接入热像流后自动升级为实时图层，不叠加假热图。
                 <br><button class="notcap-action" data-inspect-kind="thermal">查看热像标定与规格 →</button>
               </div>
             </div>
@@ -459,6 +491,49 @@
         </div>
       </div>
 
+      <!-- Sim View: Live Thermal Preview HUD with Radiometric Cursor Readout (shown when thermal streams exist) -->
+      <div id="hud-thermal-preview" class="hud hud-thermal-preview" hidden>
+        <div class="pip-head">
+          <div class="pip-title">
+            <span class="swatch" id="sim-thermal-swatch"></span>
+            <span>热像预览 Thermal</span>
+            <span class="placeholder-badge" id="sim-thermal-placeholder" title="config/temperatures.yaml 当前为占位数值，待用户确认" hidden>PLACEHOLDER</span>
+          </div>
+          <div class="thermal-tab-strip" id="sim-thermal-tabs"></div>
+        </div>
+        <div class="thermal-preview-wrap" id="sim-thermal-img-wrap">
+          <img id="sim-thermal-img" alt="Thermal preview">
+          <div id="sim-thermal-crosshair" class="thermal-crosshair" hidden></div>
+          <div id="sim-thermal-readout" class="thermal-cursor-badge mono">移动鼠标读温 · °C</div>
+          <div id="sim-thermal-empty" class="pip-empty">
+            <span>等待热像预览帧 · No Thermal Frame</span>
+          </div>
+        </div>
+        <div class="thermal-preview-foot">
+          <div class="ramp-bar thermal-iron" id="sim-thermal-ramp-bar"></div>
+          <div class="ramp-labels mono">
+            <span id="sim-thermal-min">15.0 °C</span>
+            <span id="sim-thermal-meta">iron · 15 Hz</span>
+            <span id="sim-thermal-max">80.0 °C</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Fusion View: Floating Thermal Colour Bar & Hotspots HUD (occupies bottom-right when PiP hides) -->
+      <div id="hud-thermal-bar" class="hud hud-thermal-bar" hidden>
+        <div class="th-hud-head">
+          <span class="th-hud-title">热像温度 Thermal (°C)</span>
+          <div class="th-hud-badges">
+            <span class="status-chip empty mono" id="hud-thermal-palette-chip">iron</span>
+            <span class="placeholder-badge" id="hud-thermal-placeholder" title="config/temperatures.yaml 当前为占位数值，待用户确认" hidden>PLACEHOLDER</span>
+          </div>
+        </div>
+        <div class="ramp-bar thermal-iron tall" id="hud-thermal-ramp-bar"></div>
+        <div class="th-hud-ticks mono" id="hud-thermal-ticks"></div>
+        <div class="th-hud-unobs" id="hud-thermal-unobs-legend"></div>
+        <div class="th-hud-hotspots" id="hud-thermal-hotspots" hidden></div>
+      </div>
+
       <!-- Bottom-right: PiP 3D Point Cloud in Cart Frame (auto-hides in Fusion view) -->
       <div id="hud-pip" class="hud hud-pip">
         <div class="pip-head">
@@ -512,7 +587,24 @@
     <div class="sensors-grid">
       <div class="panel sensors-view-panel">
         <canvas id="dev-pc" width="760" height="440"></canvas>
-        <div class="frame-wrap" id="dev-frame-wrap" hidden><img id="dev-frame" alt=""></div>
+        <div class="frame-wrap" id="dev-frame-wrap" hidden>
+          <img id="dev-frame" alt="">
+          <div id="dev-thermal-crosshair" class="thermal-crosshair" hidden></div>
+          <div id="dev-thermal-readout" class="thermal-cursor-badge mono" hidden>移动鼠标读温 · °C</div>
+        </div>
+        <div id="dev-thermal-bar" class="dev-thermal-bar" hidden>
+          <div class="dev-thermal-head">
+            <span class="dev-thermal-title">热像辐射预览 · Radiometric Thermal</span>
+            <span class="placeholder-badge" id="dev-thermal-placeholder" title="config/temperatures.yaml 当前为占位数值，待用户确认" hidden>PLACEHOLDER</span>
+            <span class="dev-thermal-cursor mono" id="dev-thermal-cursor-val">悬停读温 · Hover for °C</span>
+          </div>
+          <div class="ramp-bar thermal-iron tall" id="dev-thermal-ramp-bar"></div>
+          <div class="ramp-labels mono">
+            <span id="dev-thermal-min">15.0 °C</span>
+            <span id="dev-thermal-mid">iron · fixed range</span>
+            <span id="dev-thermal-max">80.0 °C</span>
+          </div>
+        </div>
         <div id="dev-missing" class="missing-block" hidden></div>
       </div>
       <div class="panel sensors-data-panel">

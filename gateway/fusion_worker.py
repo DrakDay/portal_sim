@@ -186,6 +186,8 @@ class FusionWorker:
                       accumulated=r['accumulated'], colour=r.get('colour'),
                       proc_ms=(r['proc_s'] + extra_s) * 1e3, latency_ms=latency_ms, budget_ms=self.budget_s * 1e3,
                       processed=self.processed, backlog=self.backlog(), background=self.background is not None)
+        if 'thermal_hotspots' in r:
+            result['thermal_hotspots'] = r['thermal_hotspots']
         self.on_result(result, cloud, acq)
 
     def close(self):
