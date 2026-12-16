@@ -43,10 +43,14 @@ def define_camera(stage, cfg: dict) -> UsdGeom.Camera:
 
 
 def set_pose(cam: UsdGeom.Camera, cfg: dict, preset: str, cart_x: float):
-    eye, target, focal = preset_pose(cfg, preset, cart_x)
+    set_look_at(cam, *preset_pose(cfg, preset, cart_x))
+
+
+def set_look_at(cam: UsdGeom.Camera, eye, target, focal_mm: float):
+    """Any look-at pose (presets and the free view of command 'camera')."""
     ops = UsdGeom.Xformable(cam.GetPrim()).GetOrderedXformOps()
     ops[0].Set(look_at_matrix(eye, target))
-    cam.GetFocalLengthAttr().Set(focal)
+    cam.GetFocalLengthAttr().Set(float(focal_mm))
 
 
 def hfov_deg(cfg: dict, focal_mm: float) -> float:

@@ -112,6 +112,37 @@ Copy this block for the next development session. Use actual evidence and leave 
 
 ## Session log
 
+- 2026-12-15（续）— **修复：实时仿真 reset 后第二遍起无法运行**。分支 `feat/m4-thermal-alerts`，未提交。
+  - **现象**（用户从新界面启动 `sim/live.py --speed 0.25 --rgb on --defect hot_bearing:1:left:43`，日志 `runs/sim_live_logs/live_20261215_103230.log`）：pass_0011 完成，探针实测渲染延迟 writer 路径 2 次更新、get_data 路径 1 次、热像 multi-tick 30 Hz 2 次；reset 之后 pass_0012、0013、0014 都在预热阶段报错 `render latency probe inconsistent (instrument path): 0 probe changes for 2 pose changes`，探针每帧的小车像素数都是 0。三遍都写了 completed=false 的清单，扫描数为 0。
+  - **根因**：`RtxCamera(...)` 会调用 XformPrim 的 `reset_xform_op_properties`，把 translate/orient/scale 和 xformOpOrder 写到当前 edit target（根层）。探针的 `close()` 只从 session layer 删除 prim，根层留下了一个 over。下一遍 `Define` + `AddTransformOp` 时，matrix 被追加到残留的 op 后面，相机位姿被叠加了两次，因此看不到小车。离线 `sim/capture.py` 每个进程只跑一遍，所以以前没有暴露。纯 USD 复现脚本 `wip/explore/probe_stale_ops.py`：第 1 遍 (3, −2, 1.5)，close 后 prim 仍在，第 2 遍 (6, −4, 3)，op 顺序为 [translate, orient, scale, transform]。
+  - **修复**：`sim/render_latency.py` 新增 `place_probe_cameras` / `remove_probe_cameras`。RtxCamera、CameraSensor、writer 和 annotator 的挂接都放在 session layer 的 EditContext 里完成；开始前如果探针 prim 已在舞台上就报错；挂接后校验本地变换是否等于放置位姿，偏差 > 1e-6 报错，失败时清理已建的相机；`close()` 释放 sensor 引用。SENSOR_FUSION “Time base” 一节补了多遍说明。
+  - **测试**：`tests/test_render_latency.py` 新增 `ProbeCamerasAcrossPasses`，用 `_load_pxr` 纯 USD，覆盖 3 遍放置/删除后无残留且位姿正确、根层残留时报错、偏离位姿时报错并清理。全套 408 OK（7 跳过）。
+  - **未验证**：修复后在 Isaac 中连续多遍运行（需要重启仿真进程让新代码生效；正在运行的进程仍是旧代码，根层残留也还在）。
+  - **查看器**（用户反馈“哪来的停止”）：「■ 停止仿真」原来只在仿真面板里，仿真连上后面板默认收起，找不到。现在只要由查看器启动的进程处于启动中或运行中，顶栏就显示 `btn-sim-stop`；点击前先确认，停止后面板自动打开，可以重新启动。另外修了一处：页面以回放打开、再切到实时时，`/api/sim` 原来不轮询，现在只要数据源是实时就轮询。无头 Chrome 截图确认顶栏按钮显示；`tests.test_live_viewer`、`tests.test_sim_launcher` 共 45 OK。
+  - **下一步**：在界面上停止并重新「启动」仿真，跑一遍 → 重置 → 再跑一遍，确认第二遍日志出现 `[capture] RTX render latency 2 updates`。
+  - **用户随后重启仿真**（日志 `runs/sim_live_logs/live_20261215_155603.log`，已含探针修复）：pass_0015 完成，探针 2 / 1 / 2 次更新，每台 LiDAR 67 圈。截至本条，reset 后的第二遍还没跑。
+  - **仿真画面闪烁**（用户反馈）：「仿真画面全屏」在画布上画 `<img>`，每帧换 `src` 后在解码完成前 `img.complete` 为 false，画布被清空并显示「尚未收到仿真演示画面」，每帧都闪一次。修复方法：在后台用 `new Image()` 解码，只画已经解码好的最新帧（`simFrameCache`）；叠加层使用这一帧自己的相机位姿。只改了查看器。
+  - **自由视角**（用户要求“像 Isaac 视口一样操控”）：新增命令 `camera {eye, target, focal_mm, settle}`（`portal_core/live_control.py`：`COMMANDS` / `BROWSER_COMMANDS`、状态不变、`free_camera_limits`、`_parse_camera`），`config/presentation.yaml` 加 `free_camera`（焦距 4–100 mm、距离 0.15–20 m、包围盒、拖动时 `drag_still_updates` 2），schema `PresentationFreeCamera`。`portal_core/camera.py` 加 `free_presentation_camera_calibration` 和 `FREE_VIEW`；`sim/presentation.py` 加 `set_look_at`。`sim/live_session.py` 维护 `free_cam`：`view` 清除自由视角；帧和状态的 preset 报 `free`，`camera` 给出自由位姿；时间不推进时按 settle 渲染静帧；拖动产生的命令不写日志。网关 `Gateway(free_camera=…)` 校验后转发，客户端配置带上限值，回放拒绝 `camera`。查看器在全屏模式下：左键拖动旋转，右键、中键或 Shift 拖动平移，滚轮缩放，双击回到预设；同一时间只有一条命令在途，只发最新位姿。
+  - **测试**：新增 `tests/test_free_camera.py`（8 项：合法与非法参数、状态、上限递增、标定投影、网关转发与拒绝、客户端配置、回放拒绝）。全套 416 OK（7 跳过）。
+  - **过车信息「渲染延迟（实测）」在实时模式下一直显示“—”**：实时模式的 meta 在预热探针运行之前就发出了，值实际在 `status.render_latency` 里。现在优先读 meta（回放的清单），没有时读 status；对 pass_0015 显示 33.3 ms。无头 Chrome 也确认「仿真画面全屏」能稳定显示已解码的帧。pass_0015 注入 `hot_wheel:2:right:40`，告警为车轮过热、第 2 轴右侧，正确（仿真）。
+  - **未验证**：自由视角在 Isaac 中的实际交互和响应速度。网关和仿真都需要重启才能加载新代码；重启网关会连同它启动的仿真一起停掉。
+  - **画质排查**（用户反馈“3DGS 质量变差”）：
+    - 资产没有变差：`projectroom_gs_cart_removed` 保留了 99% 的高斯点，3 阶 SH 完整（`sim/gs_edit.py` 过滤时保留每个点的全部数组）。原始模型 PSNR 22.3、SSIM 0.74。源资产的 README 说明 Isaac RTX 渲染与 gsplat/Spark 不同，且 Isaac 渲染没有验证过。
+    - 原因是 Isaac 的 `apps/isaacsim.exp.base.kit` 设置了 `rtx.post.dlss.execMode = 0`（Performance），项目没有覆盖。
+    - 网关在我重启后跑的是新代码；用户批准跑对比实验后，我通过 `/api/sim` 正常停掉了仿真（退出码 0）。
+  - **渲染对比实验**（用户批准，仿真）：`wip/explore/render_quality_compare.py`，详细区域对比用 `wip/explore/rq_detail.py`。
+    - 方法：静止场景，小车在门架下方，时间轴播放（Replicator 只在播放时采集；时间轴停止时 `get_data` 返回空数组），关闭主循环限速（开着时空跑一次更新约 15.6 ms，即 60 Hz 上限）；每种组合只建一个 render product，预热 30 次、计时 20 次。清晰度 = 中心 1:1 裁剪的拉普拉斯方差；与默认的平均差值底噪约 3.8（时间噪声），这个指标没有参考价值。
+    - 第一次运行超过工具的 10 分钟上限被终止，结果没有写盘；改为每个相机写一次后在后台重跑。
+    - 结果（`wip/data/render_quality/20261215_180639/results.json`；空场景每次更新 9.1 ms）：
+      - 演示相机 720p：默认 682 / 19.3 ms，单独设 Performance 682 / 18.0，Balanced 804 / 18.8，Quality 906 / 24.2，原生 + TAA 686 / 20.6，原生不抗锯齿 687 / 21.8，rtxaa 1214 / 30.7，全局 Quality 903 / 23.3。
+      - 演示相机 1080p：默认 556 / 29，Quality 686 / 33，rtxaa 866 / 50。
+      - rgb_top live：153 / 19.0，Quality 179 / 21.6，rtxaa 195 / 30.0。
+      - rgb_top dataset：79 / 39.3，Quality 94 / 53.8。
+    - 结论：按 render product 设 `dlss:execMode` 有效（单独设 Quality 与全局 Quality 一致，单独设 Performance 与默认一致）；`aa:op` 设成 none 或 taa 没有效果。目视对比：演示相机用 rtxaa 时道砟、车轮、门架明显更清楚，Quality 次之；RGB 仪器差别很小，受 3DGS 本身限制。
+    - 无效数据：反复创建、销毁 render product 导致显存一直增长，最后耗尽（`run.log` 中 `ERROR_OUT_OF_DEVICE_MEMORY`）。rgb_top_dataset 的 rtxaa（2056 ms）和全局 Quality（497 ms），以及 rgb_left_dataset 的全部组合（144–448 ms，其中 3 组没有出图）都不能用。
+    - 这些耗时是单个 render product 在静止场景下测的，不等于实时过车时的整体负载。
+  - **待用户决定**：演示相机采用哪种设置（建议 rtxaa 或 Quality，按 render product 设置，配置写在 `presentation.yaml`）；RGB 仪器是否改动（会影响录制数据，以前的录制不能直接对比）。
+
 - 2026-12-15 — **M4 热像决策最小闭环、查看器重做、回放跳转与预取、运动鲁棒性评估、文档整理**。分支 `feat/m4-thermal-alerts`（自 `main` `4683033`），未提交。实现者 Claude（用户决定本次不安排独立评审）。
   - **仓库清理**：删除 37 个已合并的过期 worktree 与除 `main` 外的全部已合并本地分支（用户批准）。portal_sim-27 / 29 的未提交改动（M2 早期两版）存档在 `wip/archive/worktrees/`。**事故**：删除前只检查了未跟踪文件，没查被忽略的文件，某 worktree 的 `wip/m3eval/batch2`（22 遍 Isaac 录制与 `m3_t6_t7_report.md`）被删除且无法恢复。可用 `tools/thermal_batch.py` 按种子与配置原样重录（需 Isaac 与用户批准）。
   - **M4**：`fusion/decision.py`（热点 → Alert JSON，规则、弃权、去重、证据、分数定义见 SENSOR_FUSION “Thermal decision and Alert JSON”）；`config/fusion.yaml` `decision`；`OnlineLidarFusion` 每圈结果加 `alert`、`alert_diagnostics`、`scan_accumulated`；网关转发 `alert`；`tools/run_fusion.py` 写 `alert.json` / `alert_diagnostics.json`；`evaluation/alert_accuracy.py`（`config/evaluation.yaml` `alert_accuracy`）。pass_0010 CPU 回放（`--rate 0 --background pass_0004 --output-root wip/data/m4`，53 s 墙钟，0 圈超预算）：`bearing_overheat @ axle_1_left`，分数 1.00，证据 lidar_left、thermal_left、thermal_right；TP 1 / FP 0 / FN 0。

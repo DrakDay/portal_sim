@@ -239,6 +239,17 @@ def presentation_camera_calibration(pres_cfg: dict, preset: str, *, offset_x: fl
     )
 
 
+FREE_VIEW = 'free'      # preset name reported for a free (viewer-driven) presentation view
+
+
+def free_presentation_camera_calibration(pres_cfg: dict, eye, target, focal_mm: float) -> dict:
+    """Intrinsics and portal-frame pose of a free presentation view (command 'camera'); same layout as a preset's."""
+    w, h = pres_cfg['resolution']
+    return dict(preset=FREE_VIEW, label='自由视角', frame='portal', instrument=False, follow_cart=False,
+                intrinsics=camera_intrinsics(int(w), int(h), float(focal_mm), float(pres_cfg['horizontal_aperture_mm'])),
+                pose=look_at_pose([float(v) for v in eye], [float(v) for v in target]))
+
+
 def all_presentation_presets_calibration(pres_cfg: dict) -> dict[str, dict]:
     """Configured base intrinsics and nominal poses for every presentation preset."""
     return {name: presentation_camera_calibration(pres_cfg, name, offset_x=0.0) for name in pres_cfg['presets']}

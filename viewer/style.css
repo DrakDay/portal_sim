@@ -60,6 +60,8 @@ button, select { font: inherit; color: inherit; }
 .btn:disabled { opacity: .4; cursor: default; }
 .btn.primary { background: #0e7490; border-color: #0891b2; color: #fff; min-width: 86px; }
 .btn.primary:hover:not(:disabled) { background: #0891b2; }
+.btn.danger { border-color: #b91c1c; color: #fca5a5; }
+.btn.danger:hover:not(:disabled) { background: #7f1d1d; color: #fff; }
 .btn.busy { opacity: .6; }
 .btn-select, .speed select {
   height: 30px; border-radius: 6px; border: 1px solid var(--line-2); background: var(--bg-3); padding: 0 6px;

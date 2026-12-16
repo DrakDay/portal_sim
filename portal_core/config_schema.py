@@ -1118,6 +1118,18 @@ class PresentationLive:
 
 
 @dataclass(frozen=True)
+class PresentationFreeCamera:
+    """Free presentation view (orbit / pan / zoom from the viewer, command 'camera'): limits checked by the gateway and
+    the simulator. Never an instrument."""
+
+    focal_mm_range: tuple[Positive, Positive]
+    distance_m_range: tuple[Positive, Positive]   # eye-target distance
+    bounds_min_m: Vec3                             # eye and target inside this portal-frame box
+    bounds_max_m: Vec3
+    drag_still_updates: PositiveInt                # renderer updates per view change while dragging (time stands)
+
+
+@dataclass(frozen=True)
 class PresentationConfig:
     camera_path: str
     resolution: Resolution
@@ -1127,6 +1139,7 @@ class PresentationConfig:
     default_preset: str
     presets: dict[str, PresentationPreset]
     live: PresentationLive
+    free_camera: PresentationFreeCamera
 
 
 @dataclass(frozen=True)

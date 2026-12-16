@@ -160,7 +160,7 @@ class ReplaySource:
         command = Command(request_id, cmd, args)
         with self.lock:
             try:
-                if cmd == 'view':
+                if cmd in ('view', 'camera'):
                     raise CommandRejected('replay has no recorded presentation frames for this pass; views cannot change')
                 new = next_state(self.state, cmd)
                 if cmd in ('start', 'reset', 'seek'):

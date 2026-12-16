@@ -30,10 +30,11 @@ import omni.timeline
 from pxr import Gf, Usd, UsdGeom
 
 from portal_core import LivePublisher, RunWriter
-from portal_core.camera import all_presentation_presets_calibration, presentation_camera_calibration
+from portal_core.camera import (FREE_VIEW, all_presentation_presets_calibration, free_presentation_camera_calibration,
+                                presentation_camera_calibration)
 from portal_core.config import Config, display_path
 from portal_core.live_control import (COMMANDS, IDLE, PASS_COMPLETE, PAUSED, RUNNING, STOPPED, CommandRejected, ControlServer, Pacer, ack, frame_every_updates,
-                                      next_state, parse_command)
+                                      free_camera_limits, next_state, parse_command)
 from portal_core.live_metrics import RtfMeter
 from sim import presentation as pres
 from sim import runtime as sim_runtime
@@ -124,6 +125,8 @@ class LiveSession:
         self.state, self.epoch, self.pass_id = IDLE, 0, None
         self.generation = uuid.uuid4().hex[:12]              # this simulator session (acquisition identity)
         self.preset = self.pc['default_preset']
+        self.free_cam = None                                 # dict(eye, target, focal_mm) while a free view is active
+        self.free_limits = free_camera_limits(self.pc['free_camera'])
         self.pacer = Pacer(None)
         self.rtf = RtfMeter(self.viewer.rtf_window_s)
         self.frame_seq = 0
@@ -197,7 +200,13 @@ class LiveSession:
         return dict(status='measured during warm-up of this pass; value in status.render_latency and the pass manifest',
                     previous=getattr(self, 'last_render_latency', None))
 
+    def _view_name(self) -> str:
+        return FREE_VIEW if self.free_cam is not None else self.preset
+
     def _presentation_camera(self) -> dict:
+        if self.free_cam is not None:
+            f = self.free_cam
+            return free_presentation_camera_calibration(self.pc, f['eye'], f['target'], f['focal_mm'])
         return presentation_camera_calibration(self.pc, self.preset, offset_x=getattr(self, 'cart_x', 0.0))
 
     def _publish_meta(self) -> None:
@@ -216,7 +225,10 @@ class LiveSession:
     def _set_pose(self, x: float) -> None:
         with Usd.EditContext(self.stage, self.session_layer):
             self.cart_tr.Set(Gf.Vec3d(x, 0, 0))
-            pres.set_pose(self.camera, self.pc, self.preset, x)
+            if self.free_cam is not None:                    # free view stays fixed in the portal frame
+                pres.set_look_at(self.camera, self.free_cam['eye'], self.free_cam['target'], self.free_cam['focal_mm'])
+            else:
+                pres.set_pose(self.camera, self.pc, self.preset, x)
         self.cart_x = x
 
     def _sim_t(self) -> float | None:
@@ -233,7 +245,7 @@ class LiveSession:
         self.frame_seq += 1
         self.frames_rendered += 1
         self.encoder.submit(data.copy(), dict(epoch=self.epoch, generation=self.generation, pass_id=self.pass_id, seq=self.frame_seq,
-                                              sim_t=self._presentation_t(playing), preset=self.preset, state=self.state,
+                                              sim_t=self._presentation_t(playing), preset=self._view_name(), state=self.state,
                                               width=int(data.shape[1]), height=int(data.shape[0]),
                                               camera=self._presentation_camera(),
                                               rendered_wall=time.time()))
@@ -246,18 +258,19 @@ class LiveSession:
             return t
         return t - rl['get_data_s']
 
-    def _render_still(self) -> None:
-        """Timeline not advancing (idle, paused, completed): render the presentation view without moving time."""
+    def _render_still(self, updates: int | None = None) -> None:
+        """Timeline not advancing (idle, paused, completed): render the presentation view without moving time.
+        updates: renderer updates (default presentation.live.still_updates; fewer while the viewer drags the view)."""
         if self.timeline.is_playing():
             self.timeline.pause()
-        sim_runtime.update(self.app, self.pc['live']['still_updates'])
+        sim_runtime.update(self.app, updates or self.pc['live']['still_updates'])
         self._grab_frame()
 
     def status(self) -> dict:
         p = self.pass_
         return dict(state=self.state, epoch=self.epoch, generation=self.generation, pass_id=self.pass_id, sim_t=self._sim_t(),
                     rtf_measured=self.rtf.value(), rtf_window_s=self.rtf.span_s(), requested_rate=self.pacer.rate,
-                    preset=self.preset, camera=self._presentation_camera(), render_latency=self.cap.render_latency,
+                    preset=self._view_name(), camera=self._presentation_camera(), render_latency=self.cap.render_latency,
                     progress=None if p is None else min(1.0, p['updates'] / p['n_updates']),
                     pass_sim_s=self.plan.t_total, frames_rendered=self.frames_rendered, frames_encoded=self.encoder.encoded,
                     frames_dropped_encode=self.encoder.dropped,
@@ -441,12 +454,17 @@ class LiveSession:
             self.pacer.set_rate(cmd.args['rate'])
             applied['rate'] = cmd.args['rate']
         elif cmd.cmd == 'view':
-            self.preset = cmd.args['preset']
+            self.preset, self.free_cam = cmd.args['preset'], None
             self._set_pose(self.cart_x)
             applied['preset'] = self.preset
+        elif cmd.cmd == 'camera':
+            self.free_cam = {k: cmd.args[k] for k in ('eye', 'target', 'focal_mm')}
+            self._set_pose(self.cart_x)
+            applied['camera'] = dict(self.free_cam)
         self.state = new
-        if new != RUNNING and new != STOPPED and cmd.cmd in ('reset', 'view', 'pause'):
-            self._render_still()
+        if new != RUNNING and new != STOPPED and cmd.cmd in ('reset', 'view', 'pause', 'camera'):
+            drag = cmd.cmd == 'camera' and not cmd.args['settle']
+            self._render_still(self.pc['free_camera']['drag_still_updates'] if drag else None)
         return applied
 
     def _handle(self, requests) -> None:
@@ -454,7 +472,8 @@ class LiveSession:
         for req in requests:
             try:
                 cmd = parse_command(req.msg, presets=self.pc['presets'], speed_choices=sp.choices,
-                                    allow_unthrottled=sp.allow_unthrottled, allowed=COMMANDS)
+                                    allow_unthrottled=sp.allow_unthrottled, allowed=COMMANDS,
+                                    free_camera=self.free_limits)
             except CommandRejected as exc:
                 rid = req.msg.get('id') if isinstance(req.msg, dict) else None
                 req.reply(ack(None, ok=False, state=self.state, epoch=self.epoch, pass_id=self.pass_id, error=str(exc),
@@ -465,8 +484,9 @@ class LiveSession:
                 error = applied.get('error')        # state changed, but writing the pass reported a failure
                 req.reply(ack(cmd, ok=error is None, state=self.state, epoch=self.epoch, pass_id=self.pass_id,
                               applied=applied, error=error))
-                print(f'[live] {cmd.cmd} {cmd.args or ""} -> {self.state} (epoch {self.epoch}, {self.pass_id})'
-                      f'{"; ERROR " + error if error else ""}', flush=True)
+                if cmd.cmd != 'camera' or cmd.args['settle'] or error:     # drags send many; log only where they end
+                    print(f'[live] {cmd.cmd} {cmd.args or ""} -> {self.state} (epoch {self.epoch}, {self.pass_id})'
+                          f'{"; ERROR " + error if error else ""}', flush=True)
             except CommandRejected as exc:
                 req.reply(ack(cmd, ok=False, state=self.state, epoch=self.epoch, pass_id=self.pass_id, error=str(exc)))
             except Exception as exc:  # noqa: BLE001 - report to the client; the simulator loop keeps running

@@ -45,6 +45,7 @@ def build_client_config(app_cfg, *, source_kind: str, bg_pass: str | None, repla
     from portal_core.camera import (all_presentation_presets_calibration, camera_intrinsics, rgb_acquisition_parameters,
                                     rotmat_to_rpy_deg, sensor_parameters)
     from portal_core.config import load_scene_calibration
+    from portal_core.live_control import free_camera_limits
     from portal_core.thermal import thermal_intrinsics
 
     cfg = app_cfg.as_dict()
@@ -252,6 +253,7 @@ def build_client_config(app_cfg, *, source_kind: str, bg_pass: str | None, repla
             resolution=list(app_cfg.presentation.resolution),
             horizontal_aperture_mm=float(app_cfg.presentation.horizontal_aperture_mm),
             preset_cameras=all_presentation_presets_calibration(cfg['presentation']),
+            free_camera={k: list(v) for k, v in free_camera_limits(app_cfg.presentation.free_camera).items()},
         ),
         portal=portal_geom,
         speed=dict(choices=list(viewer.speed.choices), allow_unthrottled=viewer.speed.allow_unthrottled),
@@ -276,6 +278,7 @@ def main(argv=None) -> int:
         sys.path.insert(0, str(ROOT))
     from portal_core import Run
     from portal_core.config import load_config
+    from portal_core.live_control import free_camera_limits
     from .app import Gateway
     from .server import make_server
     from .sources import LiveLink, ReplaySource, discover_runs
@@ -298,7 +301,8 @@ def main(argv=None) -> int:
     instruments = [dict(id=i.id, type=i.type, frame=i.frame) for i in app_cfg.sensors.instances]
     presets = {k: dict(label=v.label, follow_cart=v.follow_cart) for k, v in app_cfg.presentation.presets.items()}
     source_kind = LIVE if a.live else REPLAY
-    gateway = Gateway(source_kind, viewer_cfg=viewer, presets=presets, instruments=instruments, fusion_factory=factory)
+    gateway = Gateway(source_kind, viewer_cfg=viewer, presets=presets, instruments=instruments, fusion_factory=factory,
+                      free_camera=free_camera_limits(app_cfg.presentation.free_camera))
     gateway_ref.append(gateway)
     bg_for_client = bg_pass if background else None
 

@@ -260,6 +260,10 @@ function renderTop() {
   const simSel = $('sim-presets');
   simSel.hidden = src !== 'live';
   if (S.status && S.status.preset && document.activeElement !== simSel) simSel.value = S.status.preset;
+  if (S.status && S.status.preset && S.status.preset !== 'free') {
+    S.lastPreset = S.status.preset;                      // double click returns here
+    if (!drag && !FC.inFlight && !FC.wanted) S.freeCam = null;   // a preset was chosen: next drag starts from it
+  }
   $('view-mode').hidden = !(src === 'live' || hasPresentation());
   renderSourceSelect();
   document.querySelectorAll('#view-mode button').forEach(b => b.classList.toggle('active', b.dataset.mode === S.viewMode));
@@ -360,6 +364,8 @@ function renderSimPanel() {
   const st = procState();
   $('sim-dot').className = `dot ${S.conn ? 'ok' : st === 'starting' ? 'warn' : st === 'exited' && sim.process.exit_code ? 'err' : 'off'}`;
   $('sim-btn-text').textContent = S.conn ? '仿真 · 已连接' : `仿真 · ${PROC_LABEL[st] || st}`;
+  const stopBtn = $('btn-sim-stop');                     // always reachable in the top bar, not only in the panel
+  stopBtn.hidden = !live || !sim || !sim.enabled || !['starting', 'running'].includes(st);
   const auto = live && !S.conn;
   const panel = $('sim-panel');
   panel.hidden = S.page !== 'fusion' || !(S.simPanelOpen || (auto && !S.simPanelDismissed));
@@ -428,6 +434,11 @@ async function simPost(body) {
 }
 $('sim-start').addEventListener('click', () => simPost({ action: 'start', options: simOptions() }));
 $('sim-stop').addEventListener('click', () => simPost({ action: 'stop' }));
+$('btn-sim-stop').addEventListener('click', () => {
+  if (!confirm('停止 Isaac 仿真进程？正在进行的一遍会结束并写入 runs/。')) return;
+  S.simPanelDismissed = false;                           // panel reopens with the options and「启动」once disconnected
+  simPost({ action: 'stop' });
+});
 
 // ---------------------------------------------------------------- timeline (replay: click / drag to seek)
 const tlTrack = $('tl-track');
@@ -686,7 +697,9 @@ function renderSide() {
   // pass info
   const ci = FusionLogic.fusedCloudColourInfo(S.cloud);
   const ti = thermalInfo();
-  const rl = S.meta && S.meta.time_base && S.meta.time_base.render_latency;
+  // replay: measured value in the manifest time_base; live: meta goes out before the warm-up probe, status carries it
+  const rlMeta = S.meta && S.meta.time_base && S.meta.time_base.render_latency;
+  const rl = rlMeta && rlMeta.writer_s !== undefined ? rlMeta : (S.status && S.status.render_latency);
   const rows = [
     ['过车', S.pass_id || '—'],
     ['数据来源', isReplay() ? `回放录制 ${S.cfg.replay_pass || ''}` : '实时仿真'],
@@ -877,14 +890,14 @@ function renderStage() {
   empty.hidden = true; note.hidden = true;
 
   if (S.viewMode === 'sim') {
-    const img = $('sim-frame');
-    const src = Acq.frameSrc(S);
-    if (src && img.src !== src) img.src = src;
-    if (src && img.complete && img.naturalWidth) {
+    const img = simFrameImage();
+    if (img) {
       rect = Projection.fitAspectRect(W, H, img.naturalWidth, img.naturalHeight);
       ctx.drawImage(img, rect.x, rect.y, rect.w, rect.h);
-      cam = presentationCamera();
-      note.hidden = false; note.textContent = '仿真演示画面（不是仪器数据）· 叠加层按演示相机投影';
+      cam = simFrameCache.camera || presentationCamera();     // the pose this very frame was rendered with
+      note.hidden = false;
+      note.textContent = '仿真演示画面（不是仪器数据）· 叠加层按演示相机投影' + (canFreeCam()
+        ? ` · 拖动旋转 · 右键 / Shift 拖动平移 · 滚轮缩放 · 双击回到预设${FC.inFlight ? ' · Isaac 渲染新视角…' : ''}` : '');
     } else {
       empty.hidden = false;
       empty.textContent = isReplay() ? '本录制不含演示画面，请切换到「3D 融合」。' : '尚未收到仿真演示画面。';
@@ -1203,17 +1216,106 @@ function renderLegend() {
   el.innerHTML = html; el.hidden = false;
 }
 
+// Live presentation frames are decoded off-screen and drawn only once decoded: drawing an <img> whose src was just
+// replaced blanked the canvas until the decode finished (flicker on every frame, 2026-12-15).
+const simFrameCache = { img: null, src: null, camera: null, pendingSrc: null, req: 0, shown: 0 };
+function simFrameImage() {
+  const src = Acq.frameSrc(S);
+  if (!src) { Object.assign(simFrameCache, { img: null, src: null, camera: null, pendingSrc: null }); return null; }
+  if (src !== simFrameCache.src && src !== simFrameCache.pendingSrc) {
+    const n = ++simFrameCache.req, im = new Image(), camera = S.frame && S.frame.camera;
+    simFrameCache.pendingSrc = src;
+    im.onload = () => {
+      if (n <= simFrameCache.shown) return;                  // an even newer frame is already on screen
+      Object.assign(simFrameCache, { shown: n, img: im, src, camera });
+      schedule('stage');
+    };
+    im.src = src;
+  }
+  return simFrameCache.img;
+}
+
+// Free presentation view (live, 「仿真画面全屏」): the simulator renders the Isaac camera where the mouse puts it.
+// Drag = orbit around the target, right / middle / Shift drag = pan, wheel = zoom, double click = back to the preset.
+// One camera command in flight; newer poses replace the queued one (latest wins). settle=true on release renders a
+// fully converged still while time stands.
+const FC = { inFlight: false, wanted: null, wheelTimer: null };
+const freeCamLimits = () => S.cfg && S.cfg.presentation && S.cfg.presentation.free_camera;
+const canFreeCam = () => S.viewMode === 'sim' && !isReplay() && S.conn && Boolean(freeCamLimits());
+const clampTo = (v, [lo, hi]) => Math.max(lo, Math.min(hi, v));
+function ensureFreeCam() {
+  if (S.freeCam) return S.freeCam;
+  const c = simFrameCache.camera || presentationCamera();
+  if (!c || !c.pose || !c.intrinsics) return null;
+  const e = c.pose.eye, t = c.pose.target, d = [e[0] - t[0], e[1] - t[1], e[2] - t[2]], dist = Math.hypot(...d);
+  if (!(dist > 0)) return null;
+  S.freeCam = { target: [...t], dist, yaw: Math.atan2(d[1], d[0]), pitch: Math.asin(d[2] / dist), focal: c.intrinsics.focal_mm };
+  return S.freeCam;
+}
+function freeCamEye(f) {
+  const cp = Math.cos(f.pitch);
+  return [f.target[0] + f.dist * cp * Math.cos(f.yaw), f.target[1] + f.dist * cp * Math.sin(f.yaw), f.target[2] + f.dist * Math.sin(f.pitch)];
+}
+function pushFreeCam(settle) {
+  const f = S.freeCam, L = freeCamLimits();
+  f.dist = clampTo(f.dist, L.distance_m_range);
+  f.pitch = clampTo(f.pitch, [-1.5, 1.5]);
+  f.target = f.target.map((v, i) => clampTo(v, [L.bounds_min_m[i], L.bounds_max_m[i]]));
+  FC.wanted = { eye: freeCamEye(f), target: [...f.target], focal_mm: f.focal, settle };
+  if (!FC.inFlight) flushFreeCam();
+}
+async function flushFreeCam() {
+  const args = FC.wanted;
+  if (!args) return;
+  FC.wanted = null; FC.inFlight = true; schedule('stage');
+  try {
+    const a = await (await fetch('/api/control', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                                     body: JSON.stringify({ cmd: 'camera', args }) })).json();
+    if (!a.ok) showAck(`✗ 视角：${a.error || '被拒绝'}`, true);
+  } catch (err) { showAck(`✗ 视角：${err}`, true); }
+  FC.inFlight = false;
+  if (FC.wanted) flushFreeCam(); else schedule('stage');
+}
+
 // orbit / pan / zoom and click targets
 let drag = null;
 canvas.addEventListener('mousedown', e => {
+  if (S.viewMode === 'sim') {
+    if (!canFreeCam() || !ensureFreeCam()) return;
+    e.preventDefault();
+    drag = { x: e.clientX, y: e.clientY, pan: e.button !== 0 || e.shiftKey, moved: false, sim: true };
+    canvas.classList.add('dragging');
+    return;
+  }
   if (S.viewMode !== 'fusion' || !S.orbit) return;
   drag = { x: e.clientX, y: e.clientY, pan: e.button !== 0 || e.shiftKey, moved: false };
   canvas.classList.add('dragging');
 });
 canvas.addEventListener('contextmenu', e => e.preventDefault());
-window.addEventListener('mouseup', () => { drag = null; canvas.classList.remove('dragging'); });
+window.addEventListener('mouseup', () => {
+  if (drag && drag.sim && drag.moved && S.freeCam) pushFreeCam(true);
+  drag = null; canvas.classList.remove('dragging');
+});
+canvas.addEventListener('dblclick', () => {
+  if (S.viewMode !== 'sim' || !canFreeCam()) return;
+  S.freeCam = null;
+  send('view', { preset: S.lastPreset || S.cfg.default_preset });
+});
 canvas.addEventListener('mousemove', e => {
   const r = canvas.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+  if (drag && drag.sim) {
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y, f = S.freeCam;
+    if (Math.abs(dx) + Math.abs(dy) > 2) drag.moved = true;
+    drag.x = e.clientX; drag.y = e.clientY;
+    if (drag.pan) {
+      const s = f.dist * 0.0015, cy = Math.cos(f.yaw), sy = Math.sin(f.yaw);
+      f.target[0] -= -sy * dx * s; f.target[1] -= cy * dx * s; f.target[2] += dy * s;   // same grab feel as 3D 融合
+    } else {
+      f.yaw -= dx * 0.006; f.pitch += dy * 0.006;
+    }
+    pushFreeCam(false);
+    return;
+  }
   if (drag) {
     const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
     if (Math.abs(dx) + Math.abs(dy) > 2) drag.moved = true;
@@ -1246,6 +1348,15 @@ canvas.addEventListener('click', e => {
   if (hit) hit.act();
 });
 canvas.addEventListener('wheel', e => {
+  if (S.viewMode === 'sim') {
+    if (!canFreeCam() || !ensureFreeCam()) return;
+    e.preventDefault();
+    S.freeCam.dist *= Math.exp(e.deltaY * 0.001);
+    pushFreeCam(false);
+    clearTimeout(FC.wheelTimer);                           // converged still once the wheel stops
+    FC.wheelTimer = setTimeout(() => { if (S.freeCam) pushFreeCam(true); }, 300);
+    return;
+  }
   if (S.viewMode !== 'fusion' || !S.orbit) return;
   e.preventDefault();
   S.orbit.dist = Math.max(0.5, Math.min(12, S.orbit.dist * Math.exp(e.deltaY * 0.001)));
@@ -1670,11 +1781,13 @@ async function init() {
   }
   $('speed').innerHTML = S.cfg.speed.choices.map(c => `<option value="${c}">${c}×</option>`).join('')
     + (S.cfg.speed.allow_unthrottled ? '<option value="max">尽快</option>' : '');
-  $('sim-presets').innerHTML = Object.entries(S.cfg.presets || {}).map(([k, p]) => `<option value="${esc(k)}">${esc(p.label)}</option>`).join('');
+  $('sim-presets').innerHTML = Object.entries(S.cfg.presets || {}).map(([k, p]) => `<option value="${esc(k)}">${esc(p.label)}</option>`).join('')
+    + '<option value="free" disabled>自由视角（鼠标拖动）</option>';
   showPage();
   loadRuns();
   connect();
   setInterval(() => schedule('side', 'sensors'), 1000);     // ages and rates keep moving between events
-  if (!isReplay()) { loadSim(); setInterval(loadSim, 1500); }
+  loadSim();                                               // polled whenever the source is live (also after a switch)
+  setInterval(() => { if (!isReplay()) loadSim(); }, 1500);
 }
 init();

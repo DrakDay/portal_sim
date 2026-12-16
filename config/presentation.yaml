@@ -40,3 +40,12 @@ live:
   rate_hz: 15          # 每仿真秒帧数（按时间轴更新取整：updates_hz / rate_hz 次更新出一帧）。实际墙钟 fps 由查看器实测显示
   encode_queue: 2      # 等待 JPEG 编码的帧数上限；满时丢弃最旧帧并计数，不阻塞采集
   still_updates: 6     # 时间不推进时（空闲、暂停、切换视角）渲染静帧所需的更新次数；2026-12-12 探查：切换视角后约 5 次更新画面才稳定
+
+# 自由视角（2026-12-15 用户要求：仿真画面要能像 Isaac 视口一样用鼠标旋转 / 平移 / 缩放）。查看器把 eye / target / 焦距
+# 发给仿真（命令 camera），仿真移动本演示相机并渲染；预设命令 view 回到预设。下面是仿真与网关都执行的合理性限制。
+free_camera:
+  focal_mm_range: [4.0, 100.0]          # 焦距（mm）
+  distance_m_range: [0.15, 20.0]        # eye 到 target 的距离（m）
+  bounds_min_m: [-20.0, -20.0, -2.0]    # eye 与 target 必须在此包围盒内（门架坐标，m），只防误输入
+  bounds_max_m: [20.0, 20.0, 10.0]
+  drag_still_updates: 2                 # 拖动过程中（时间不推进时）每次视角变化的渲染更新数；松开鼠标后用 live.still_updates 出稳定画面

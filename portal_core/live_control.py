@@ -24,11 +24,13 @@ IDLE, RUNNING, PAUSED, COMPLETED, STOPPED = 'idle', 'running', 'paused', 'comple
 STATES = (IDLE, RUNNING, PAUSED, COMPLETED, STOPPED)
 # Commands a client may send. 'shutdown' ends the simulator process (operator / test harness; the gateway does not
 # expose it to the browser).
-COMMANDS = ('start', 'pause', 'resume', 'reset', 'speed', 'view', 'shutdown')
+COMMANDS = ('start', 'pause', 'resume', 'reset', 'speed', 'view', 'camera', 'shutdown')
+# 'camera' = free presentation view (eye, target, focal_mm, settle) inside presentation.free_camera limits; 'view' returns
+# to a preset. Both move only the presentation camera, never an instrument, and are allowed in every running state.
 # 'seek' (jump to a pass time) exists only for recorded passes (gateway ReplaySource); a live simulation cannot jump
 # in time, so it is not a simulator command and the live link rejects it before the simulator sees it.
 REPLAY_COMMANDS = ('seek',)
-BROWSER_COMMANDS = ('start', 'pause', 'resume', 'reset', 'speed', 'view') + REPLAY_COMMANDS
+BROWSER_COMMANDS = ('start', 'pause', 'resume', 'reset', 'speed', 'view', 'camera') + REPLAY_COMMANDS
 # Internal event, not a command: the planned pass reached its end and the run was written.
 PASS_COMPLETE = 'pass_complete'
 
@@ -39,6 +41,7 @@ _TRANSITIONS = {
     'reset': {IDLE: IDLE, RUNNING: IDLE, PAUSED: IDLE, COMPLETED: IDLE},
     'speed': {s: s for s in (IDLE, RUNNING, PAUSED, COMPLETED)},
     'view': {s: s for s in (IDLE, RUNNING, PAUSED, COMPLETED)},
+    'camera': {s: s for s in (IDLE, RUNNING, PAUSED, COMPLETED)},
     'shutdown': {s: STOPPED for s in (IDLE, RUNNING, PAUSED, COMPLETED)},
     'seek': {s: PAUSED for s in (IDLE, RUNNING, PAUSED, COMPLETED)},   # replay: re-deliver up to t, then hold
     PASS_COMPLETE: {RUNNING: COMPLETED},
@@ -67,8 +70,52 @@ class Command:
     args: dict = field(default_factory=dict)
 
 
-def parse_command(msg: dict, *, presets, speed_choices, allow_unthrottled: bool, allowed=COMMANDS) -> Command:
-    """Validate a request against the configured presets and speed choices. Raises CommandRejected."""
+def free_camera_limits(fc) -> dict:
+    """presentation.free_camera (typed config or its dict) as the plain limits parse_command checks."""
+    get = (lambda k: fc[k]) if isinstance(fc, dict) else (lambda k: getattr(fc, k))
+    lim = dict(focal_mm_range=tuple(map(float, get('focal_mm_range'))),
+               distance_m_range=tuple(map(float, get('distance_m_range'))),
+               bounds_min_m=tuple(map(float, get('bounds_min_m'))), bounds_max_m=tuple(map(float, get('bounds_max_m'))))
+    if not (lim['focal_mm_range'][0] < lim['focal_mm_range'][1] and lim['distance_m_range'][0] < lim['distance_m_range'][1]
+            and all(a < b for a, b in zip(lim['bounds_min_m'], lim['bounds_max_m']))):
+        raise ValueError(f'presentation.free_camera: ranges must be increasing, got {lim}')
+    return lim
+
+
+def _parse_camera(args: dict, limits: dict | None) -> dict:
+    if limits is None:
+        raise CommandRejected('free camera is not configured (presentation.free_camera)')
+    if set(args) != {'eye', 'target', 'focal_mm', 'settle'}:
+        raise CommandRejected('camera needs eye [x, y, z], target [x, y, z], focal_mm and settle (bool)')
+
+    def vec(name):
+        v = args[name]
+        if (not isinstance(v, list) or len(v) != 3
+                or any(isinstance(c, bool) or not isinstance(c, (int, float)) or not math.isfinite(c) for c in v)):
+            raise CommandRejected(f'camera {name} must be 3 finite numbers')
+        v = [float(c) for c in v]
+        if any(not lo <= c <= hi for c, lo, hi in zip(v, limits['bounds_min_m'], limits['bounds_max_m'])):
+            raise CommandRejected(f"camera {name} {v} outside presentation.free_camera bounds "
+                                  f"{list(limits['bounds_min_m'])}..{list(limits['bounds_max_m'])}")
+        return v
+    eye, target = vec('eye'), vec('target')
+    d = math.dist(eye, target)
+    lo, hi = limits['distance_m_range']
+    if not lo <= d <= hi:
+        raise CommandRejected(f'camera eye-target distance {d:.3f} m outside {lo}..{hi} m')
+    f = args['focal_mm']
+    lo, hi = limits['focal_mm_range']
+    if isinstance(f, bool) or not isinstance(f, (int, float)) or not math.isfinite(f) or not lo <= f <= hi:
+        raise CommandRejected(f'camera focal_mm must be within {lo}..{hi} mm')
+    if not isinstance(args['settle'], bool):
+        raise CommandRejected('camera settle must be true or false')
+    return dict(eye=eye, target=target, focal_mm=float(f), settle=args['settle'])
+
+
+def parse_command(msg: dict, *, presets, speed_choices, allow_unthrottled: bool, allowed=COMMANDS,
+                  free_camera: dict | None = None) -> Command:
+    """Validate a request against the configured presets, speed choices and free-camera limits (free_camera_limits();
+    None rejects 'camera'). Raises CommandRejected."""
     if not isinstance(msg, dict):
         raise CommandRejected('expected a JSON object')
     cid, cmd, args = msg.get('id'), msg.get('cmd'), msg.get('args') or {}
@@ -81,6 +128,8 @@ def parse_command(msg: dict, *, presets, speed_choices, allow_unthrottled: bool,
     if cmd == 'view':
         if set(args) != {'preset'} or args['preset'] not in presets:
             raise CommandRejected(f'view needs preset, one of {sorted(presets)}')
+    elif cmd == 'camera':
+        args = _parse_camera(args, free_camera)
     elif cmd == 'speed':
         rate = args.get('rate', 'missing')
         if set(args) != {'rate'}:

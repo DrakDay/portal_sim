@@ -22,8 +22,11 @@ logger = logging.getLogger(__name__)
 
 
 class Gateway:
-    def __init__(self, source_kind: str, *, viewer_cfg, presets: dict, instruments: list[dict], fusion_factory=None):
+    def __init__(self, source_kind: str, *, viewer_cfg, presets: dict, instruments: list[dict], fusion_factory=None,
+                 free_camera: dict | None = None):
+        """free_camera: live_control.free_camera_limits(presentation.free_camera); None rejects 'camera'."""
         self.cfg, self.presets, self.instruments = viewer_cfg, presets, instruments
+        self.free_camera = free_camera
         self.state = GatewayState(source_kind, instruments, viewer_cfg=viewer_cfg)
         self.client_config: dict | None = None        # /api/config of the current source (set by the composer)
         self.replay_pass: str | None = None
@@ -214,7 +217,8 @@ class Gateway:
         request_id = f"browser-{self.counts['control']}-{time.time_ns()}"
         try:
             cmd = parse_command(dict(body, id=request_id) if isinstance(body, dict) else body, presets=self.presets,
-                                speed_choices=sp.choices, allow_unthrottled=sp.allow_unthrottled, allowed=BROWSER_COMMANDS)
+                                speed_choices=sp.choices, allow_unthrottled=sp.allow_unthrottled, allowed=BROWSER_COMMANDS,
+                                free_camera=self.free_camera)
         except CommandRejected as exc:
             return 400, ack(None, ok=False, state=(self.state.status or {}).get('state'), epoch=self.state.epoch,
                             pass_id=self.state.pass_id, error=str(exc), request_id=request_id)

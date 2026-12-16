@@ -44,6 +44,14 @@
 - **运动模型只有沿轨 1 个自由度**（`evaluation/motion_robustness.py`，合成，2026-12-15，46 圈 × 3500 点）：匀速速度 RMSE 0.005 m/s；速度正弦波动 ±0.08 m/s 时 RMSE 0.043 m/s（中值窗口滞后）；横向晃动 ±20 mm 使融合宽度多出 +0.040 m、体素翻倍（Y 方向未估计）；偏航 ±1° 时速度 RMSE 0.016 m/s。真车若有明显横摆，须先扩展运动模型。
 - **回放速度受 PNG 解码限制**：3 路 5 MP RGB 每帧解码加编码约 120 ms；6 线程预取后，pass_0010 整遍回放约 21 s（0.36× 实时，此前单线程约 0.1×）。跳转需从起点重算，跳到 3 s 约 6 s；快进期间融合每圈耗时会超过 100 ms 预算（非实时场景，仅显示）。
 - 所有性能数字均在开发台式机（RTX 5080）上测得，不是 Jetson Orin/Thor 指标。
+- **RTX 渲染默认使用 DLSS Performance 模式**（2026-12-15 发现，未改）：Isaac 的 `apps/isaacsim.exp.base.kit` 设置了 `rtx.post.dlss.execMode = 0`，项目没有覆盖。每个方向大约只按 50% 分辨率渲染再放大，演示画面（1280×720）和 3 台 5 MP RGB 仪器都受影响。所有 RGB 录制都是在这个设置下得到的。可以按 render product 单独设置（`OmniRtxSettingsRtAPI_1` 的 `omni:rtx:post:dlss:execMode`、`OmniRtxPostDebugSettingsAPI_1` 的 `omni:rtx:post:aa:op`），已用对比实验验证（2026-12-15，仿真，单个 render product、静止场景，结果在 `wip/data/render_quality/20261215_180639/`）：
+  - 按 render product 设置 `dlss:execMode` **能生效**，与全局设置得到的清晰度一致。`aa:op` 设成 none 或 taa 与默认没有区别。
+  - 演示相机 720p（清晰度指标 / 每次更新耗时）：默认 682 / 19 ms，Quality 906 / 24 ms，rtxaa 1214 / 31 ms。
+  - rgb_top live：152 / 19 ms，Quality 179 / 22 ms，rtxaa 195 / 30 ms。rgb_top dataset：78 / 39 ms，Quality 94 / 54 ms。
+  - RGB 仪器看起来提升不大，道砟等细节受限于 3DGS 模型本身。
+  - 实验后段 GPU 显存耗尽：rgb_top_dataset 的 rtxaa 和全局 Quality 两组，以及 rgb_left_dataset 全部，**数据无效**。
+
+仪器渲染设置要改的话需要用户决定。
 - `confidence`（分数）不是概率：为簇温度超出阈值的幅度除以 `decision.score.full_excess_c`，截断到 0–1。
 
 ## 待办（未开始）
@@ -64,9 +72,13 @@
 
 运行 Isaac（`sim\scene.py`、`sim\capture.py`、`sim\live.py`、`tools\thermal_batch.py`）须用户事先批准。
 
-## 最近一次交接（2026-12-15，分支 `feat/m4-thermal-alerts`，未提交）
+## 最近一次交接（2026-12-15，分支 `feat/m4-thermal-alerts`）
+
+**追加修复（未提交）**：实时仿真 reset 后，第二遍起所有 pass 都在预热阶段失败，探针看不到小车。原因是 RTX 相机包装器把 xform op 写到了根层，探针关闭后这些 op 残留下来，下一遍探针相机的位姿被叠加了两次。修复在 `sim/render_latency.py`：探针的全部 authoring 都放进 session layer，开始前检查有无残留，挂接后校验位姿。新增测试 `tests/test_render_latency.py` `ProbeCamerasAcrossPasses`，全套 408 OK（7 跳过）。用户从界面启动的仿真跑出了 pass_0011，这一遍完成，每台 LiDAR 67 圈，说明界面启动和第一遍实时采集可以工作（仿真）；修复后的多遍运行**未验证**：重启后的 pass_0015 完成，但 reset 之后的第二遍还没跑。同一批改动还包括：顶栏「■ 停止仿真」；仿真画面闪烁修复（只画已经解码好的帧）；自由视角命令 `camera`，在「仿真画面全屏」里用鼠标旋转、平移、缩放 Isaac 演示相机（`presentation.free_camera`，新测试 `tests/test_free_camera.py`）。全套 416 OK（7 跳过）。自由视角在 Isaac 中的交互**未验证**，需要重启网关和仿真。详见 FUSION_LOG 2026-12-15（续）。
+
+以下为提交 `979824a`（已推送到 `origin/feat/m4-thermal-alerts`）的内容：
 
 - **做了什么**：M4 热像决策最小闭环；查看器重做（含界面内切换实时 / 回放、界面内配置并启动实时仿真、实时模式 3D 主视图 + 演示画面小窗、传感器全屏 + 属性面板、扫描点数滑块）；回放跳转与预取；1-DoF 运动鲁棒性评估；文档过期内容修正，本页瘦身（旧内容移至 FUSION_LOG.md）；清理已合并分支与 worktree（只剩 `main`）。
 - **改动路径**：`fusion/decision.py`（新）、`fusion/online.py`（每圈结果加 `alert`、`alert_diagnostics`、`scan_accumulated`）、`gateway/fusion_worker.py`（转发 `alert`）、`gateway/sources.py`（`seek`、预取、`discover_runs`、实时链路可关闭）、`gateway/app.py`（`switch_source`、`list_runs`）、`gateway/server.py`（`/api/runs`、`/api/source`、`/api/sim`）、`gateway/sim_launcher.py`（新）、`sim/live_options.py`（新，启动选项契约）、`sim/live.py` / `sim/capture.py`（`--speed`，live 加 `--rgb`）、`gateway/__main__.py`（数据源工厂）、`portal_core/live_control.py`（回放专用命令 `seek`）、`portal_core/config_schema.py`、`config/fusion.yaml`（`decision`）、`config/evaluation.yaml`（`alert_accuracy`）、`config/viewer.yaml`（`replay`、`display.orbit_presets`）、`tools/run_fusion.py`（写 `alert.json`）、`evaluation/alert_accuracy.py`、`evaluation/motion_robustness.py`（新）、`viewer/index.html`、`viewer/app.js`、`viewer/style.css`（重写；`fusion_logic.js`、`projection.js`、`acquisition.js`、`pointcloud.js` 未改）、新测试 `tests/test_m4_alerts.py`、`tests/test_replay_seek.py`、`tests/test_motion_robustness.py`、`tests/test_source_switch.py`、`tests/test_sim_launcher.py`，`tests/test_live_viewer.py` 一处首页断言改为检查脚本标签（界面不再有英文“Overview”）。
 - **结果**：单元测试 405 OK（7 跳过）。pass_0010 回放告警正确（见上表）。查看器在无头 Chrome 中对 pass_0010 网关回放截图检查：告警卡片、点击聚焦热点、温度着色、时间轴跳转、传感器九宫格（3 RGB 画面、2 LiDAR 点云、2 热像、2 声学“未采集”）均正常显示；界面内切到实时（无仿真时显示启动方法）再切回 pass_0009 / pass_0010 正常。实时模式（`sim/live.py`）连上仿真后的新查看器、以及从界面启动 Isaac 的整条路径**未验证**（需 Isaac；启动器只用假进程测过）。
-- **下一步**：经用户批准后重录 batch2（`tools/thermal_batch.py`），对 22 遍跑 `tools/run_fusion.py` 与 `evaluation/alert_accuracy.py`，得到告警层的 P/R/F1 和健康遍虚警数。
+- **下一步**：先在界面上重启仿真，验证连续多遍（跑完 → 重置 → 再跑）；再经用户批准后重录 batch2（`tools/thermal_batch.py`），对 22 遍跑 `tools/run_fusion.py` 与 `evaluation/alert_accuracy.py`，得到告警层的 P/R/F1 和健康遍虚警数。

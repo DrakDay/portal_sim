@@ -86,15 +86,6 @@ class RenderLatencyProbe:
                       for r in self.rates}
         self.path = self.paths[0.0]
         w, h = rl['probe_resolution']
-        with Usd.EditContext(stage, stage.GetSessionLayer()):
-            for path in self.paths.values():
-                cam = UsdGeom.Camera.Define(stage, path)
-                cam.AddTransformOp().Set(m)
-                cam.CreateFocalLengthAttr(src_cam.GetFocalLengthAttr().Get())
-                ha = src_cam.GetHorizontalApertureAttr().Get()
-                cam.CreateHorizontalApertureAttr(ha)
-                cam.CreateVerticalApertureAttr(ha * h / w)
-                cam.CreateClippingRangeAttr(src_cam.GetClippingRangeAttr().Get())
         self.stage = stage
         self.cart_prefix = str(paths.cart).rstrip('/') + '/'
         self.frames: dict[float, list] = {r: [] for r in self.rates}   # writer path per tick rate: (reference time, mask)
@@ -121,14 +112,17 @@ class RenderLatencyProbe:
             _registered = True
         _active = self
         self.sensors, self.writers = {}, []
-        for r, path in self.paths.items():
+
+        def attach(r: float, path: str) -> None:
             camera = RtxCamera(path, tick_rate=r)
             self.sensors[r] = CameraSensor(camera, resolution=(h, w), annotators=['instance_id_segmentation'])
             writer = rep.WriterRegistry.get(self.WRITER, init_params=dict(tag=r))
             writer.attach([str(self.sensors[r].render_product.GetPath())])
             self.writers.append(writer)
-        self.annotator = rep.AnnotatorRegistry.get_annotator('instance_id_segmentation_fast')
-        self.annotator.attach(str(self.sensors[0.0].render_product.GetPath()))
+            if r == 0.0:
+                self.annotator = rep.AnnotatorRegistry.get_annotator('instance_id_segmentation_fast')
+                self.annotator.attach(str(self.sensors[0.0].render_product.GetPath()))
+        place_probe_cameras(stage, self.paths, m, src_cam, w, h, attach)
 
     def _mask(self, seg):
         np = self.np
@@ -236,12 +230,53 @@ class RenderLatencyProbe:
         try:
             for writer in self.writers:
                 writer.detach()
-            self.annotator.detach()
+            if getattr(self, 'annotator', None) is not None:
+                self.annotator.detach()
         finally:
-            from pxr import Usd
-            with Usd.EditContext(self.stage, self.stage.GetSessionLayer()):
-                for path in self.paths.values():
-                    self.stage.RemovePrim(path)
+            self.sensors = {}                    # render products released with the wrappers, not kept across passes
+            remove_probe_cameras(self.stage, self.paths.values())
+
+
+def place_probe_cameras(stage, paths: dict, m, src_cam, w: int, h: int, attach) -> None:
+    """Define the probe cameras (pose m, optics of src_cam, aspect w x h) and run attach(rate, path) for each.
+
+    Everything, including what attach authors through the RTX wrappers (schemas, the xform-op reset to
+    translate/orient/scale on the current edit target), goes to the session layer, so remove_probe_cameras removes the
+    probe completely. Authored on the root layer those ops outlived the probe: the next pass of a live session
+    re-defined the camera over them and its pose was applied twice (2026-12-15: every pass after the first saw no
+    cart and failed). A probe prim that already exists, or a camera off its placed pose, fails here."""
+    from pxr import Usd, UsdGeom
+    stale = [p for p in paths.values() if stage.GetPrimAtPath(p).IsValid()]
+    if stale:
+        raise RuntimeError(f'render latency probe: prims {stale} already on the stage (left by an earlier probe?)')
+    try:
+        with Usd.EditContext(stage, stage.GetSessionLayer()):
+            for path in paths.values():
+                cam = UsdGeom.Camera.Define(stage, path)
+                cam.AddTransformOp().Set(m)
+                cam.CreateFocalLengthAttr(src_cam.GetFocalLengthAttr().Get())
+                ha = src_cam.GetHorizontalApertureAttr().Get()
+                cam.CreateHorizontalApertureAttr(ha)
+                cam.CreateVerticalApertureAttr(ha * h / w)
+                cam.CreateClippingRangeAttr(src_cam.GetClippingRangeAttr().Get())
+            for r, path in paths.items():
+                attach(r, path)
+        for path in paths.values():
+            got = UsdGeom.Xformable(stage.GetPrimAtPath(path)).GetLocalTransformation(Usd.TimeCode.Default())
+            err = max(abs(got[i][j] - m[i][j]) for i in range(4) for j in range(4))
+            if err > 1e-6:
+                raise RuntimeError(f'render latency probe camera {path} is not at its placed pose (max matrix '
+                                   f'difference {err:.3g})')
+    except BaseException:
+        remove_probe_cameras(stage, paths.values())
+        raise
+
+
+def remove_probe_cameras(stage, paths) -> None:
+    from pxr import Usd
+    with Usd.EditContext(stage, stage.GetSessionLayer()):
+        for path in paths:
+            stage.RemovePrim(path)
 
 
 def latency_window_check(rl: dict, warmup_updates: int) -> None:
