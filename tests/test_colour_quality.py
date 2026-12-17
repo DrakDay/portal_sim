@@ -1,4 +1,4 @@
-"""Colour quality options of stage 8 (fusion/rgb_colour.py): lossless offline source width, bilinear sampling and
+"""Colour quality options of stage 8 (fusion/rgb/colouring.py): lossless offline source width, bilinear sampling and
 robust per-voxel accumulation. Deterministic synthetic fixtures only."""
 from __future__ import annotations
 
@@ -6,7 +6,8 @@ import unittest
 
 import numpy as np
 
-from fusion.rgb_colour import FrameStore, VoxelColours, robust_colour, sample_colours
+from fusion.rgb.frames import FrameStore
+from fusion.rgb.colouring import VoxelColours, robust_colour, sample_colours
 from portal_core.config import load_config
 from test_rgb_colour import cloud, colouriser, down_camera, image, scan
 from tools.run_fusion import resolve_rgb_source

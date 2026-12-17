@@ -1,4 +1,4 @@
-"""Robustness of the 1-DoF along-track motion model (fusion/motion.py) to cart motion that breaks its assumptions.
+"""Robustness of the 1-DoF along-track motion model (fusion/lidar/motion.py) to cart motion that breaks its assumptions.
 
 Synthetic, deterministic and Isaac-free: a cart-like surface point set (two side frames, four wheels, a top plate) moves
 past two LiDARs placed in the portal frame; each scan observes a random subset of the surface at each point's own time.

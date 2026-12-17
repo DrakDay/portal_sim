@@ -8,10 +8,11 @@ from unittest.mock import patch
 
 import numpy as np
 
-from fusion.accumulation import CartAccumulator
-from fusion.background import Background, voxel_keys
-from fusion.motion import MotionEstimator
-from fusion.preprocessing import ScanPreprocessor
+from fusion.lidar.accumulation import CartAccumulator
+from fusion.lidar.background import Background
+from fusion.voxel_grid import voxel_keys
+from fusion.lidar.motion import MotionEstimator
+from fusion.lidar.preprocessing import ScanPreprocessor
 from portal_core import LIDAR_DTYPE, LidarProfile, Run, RunWriter
 from portal_core.config import load_config
 from portal_core.sensors.lidar import resolve_lidar_devices

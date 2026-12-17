@@ -8,16 +8,10 @@ from tempfile import NamedTemporaryFile
 
 import numpy as np
 
+from fusion.voxel_grid import KEY_STRIDE, voxel_keys
 from portal_core import Run, select_points, sensor_to_portal
 from portal_core.config import ResourceRoots
 from portal_core.sensors.lidar import lidar_provenance, resolve_lidar_devices
-
-_OFF, _S = 1 << 15, 1 << 16          # voxel index offset / stride: +-32768 voxels per axis
-
-
-def voxel_keys(xyz: np.ndarray, voxel: float) -> np.ndarray:
-    i = np.floor(xyz / voxel).astype(np.int64) + _OFF
-    return (i[:, 0] * _S + i[:, 1]) * _S + i[:, 2]
 
 
 class Background:
@@ -69,11 +63,11 @@ class Background:
                 keys.append(np.unique(voxel_keys(sensor_to_portal(selected, T), voxel)))
         base = np.unique(np.concatenate(keys)) if keys else np.empty(0, np.int64)
         if dilate:
-            i = np.stack([base // (_S * _S), (base // _S) % _S, base % _S], 1)
+            i = np.stack([base // (KEY_STRIDE * KEY_STRIDE), (base // KEY_STRIDE) % KEY_STRIDE, base % KEY_STRIDE], 1)
             r = np.arange(-dilate, dilate + 1)
             offs = np.stack(np.meshgrid(r, r, r, indexing='ij'), -1).reshape(-1, 3)
             j = (i[:, None, :] + offs[None]).reshape(-1, 3)
-            base = np.unique((j[:, 0] * _S + j[:, 1]) * _S + j[:, 2])
+            base = np.unique((j[:, 0] * KEY_STRIDE + j[:, 1]) * KEY_STRIDE + j[:, 2])
         directory.mkdir(parents=True, exist_ok=True)
         with NamedTemporaryFile(dir=directory, suffix='.npz', delete=False) as f:
             temporary = Path(f.name)

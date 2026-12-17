@@ -1,4 +1,4 @@
-"""Stage-8 speed options (fusion/rgb_colour.py): on-demand decoding with deferred colouring, prefetch, stable-voxel
+"""Stage-8 speed options (fusion/rgb/colouring.py): on-demand decoding with deferred colouring, prefetch, stable-voxel
 skip and JPEG decoder choice. Deterministic synthetic cameras; no Isaac Sim."""
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-from fusion.rgb_colour import FrameStore, decode_jpeg_reduced
+from fusion.rgb.frames import FrameStore, decode_jpeg_reduced
 
 from test_rgb_colour import BLUE, GREEN, RED, cloud, colouriser, down_camera, image, scan
 

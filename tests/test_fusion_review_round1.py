@@ -8,10 +8,11 @@ from unittest.mock import patch
 
 import numpy as np
 
-from fusion.background import _OFF, _S, voxel_keys
-from fusion.compute import ComputeBackend
-from fusion.motion import MotionEstimator, registration_scores
-from fusion.rgb_colour import FrameStore
+from fusion.voxel_grid import KEY_OFFSET, KEY_STRIDE, voxel_keys
+from fusion.compute.dispatch import ComputeBackend
+from fusion.lidar.motion import MotionEstimator
+from fusion.compute.numpy_kernels import registration_scores
+from fusion.rgb.frames import FrameStore
 from portal_core.config import load_config
 from reference_fusion_loops import shift_loop
 
@@ -251,8 +252,8 @@ class Minor6PackedRangeTests(unittest.TestCase):
         s = np.zeros(len(fg))
         d = np.zeros(1)
         dense = registration_scores(fg, s, d, voxel_m, model)
-        import fusion.motion as motion
-        with patch.object(motion, '_MAX_GRID_CELLS', 0):
+        import fusion.voxel_grid as voxel_grid
+        with patch.object(voxel_grid, '_MAX_GRID_CELLS', 0):
             packed = registration_scores(fg, s, d, voxel_m, model)
         return dense, packed
 
@@ -263,7 +264,7 @@ class Minor6PackedRangeTests(unittest.TestCase):
 
     def test_boundary_indices(self):
         v = 0.01
-        for idx in (_S - 1 - _OFF, _S - _OFF, -_OFF, -_OFF - 1):           # last in-range, first out, both ends
+        for idx in (KEY_STRIDE - 1 - KEY_OFFSET, KEY_STRIDE - KEY_OFFSET, -KEY_OFFSET, -KEY_OFFSET - 1):           # last in-range, first out, both ends
             y = (idx + 0.5) * v
             fg = np.array([[0.0, y, 0.05], [0.0, 0.0, 0.05]])
             dense, packed = self._both(fg, v)

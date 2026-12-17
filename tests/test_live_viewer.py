@@ -535,7 +535,7 @@ class GatewayEndToEndTests(unittest.TestCase):
 
 class FusionWorkerTests(unittest.TestCase):
     def test_every_scan_is_fused_and_epochs_reset(self):
-        from fusion.accumulation import cloud_dimensions
+        from fusion.lidar.accumulation import cloud_dimensions
         from gateway.fusion_worker import FusionWorker
         cfg = CFG.as_dict()
         portal = dict(cart=dict(width_y=cfg['portal']['cart']['width_y'], height=cfg['portal']['cart']['height']),

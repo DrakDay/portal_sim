@@ -112,7 +112,7 @@ class CameraCalibrationAndProjectionTests(unittest.TestCase):
 
 class FusionOverlayDataTests(unittest.TestCase):
     def test_cart_bbox_portal_is_derived_from_fusion_estimate_only(self):
-        from fusion.accumulation import cart_bbox_portal
+        from fusion.lidar.accumulation import cart_bbox_portal
         dims = dict(length_m=0.76, width_m=0.94, height_m=0.27, min=[-0.98, -0.47, 0.0], max=[-0.22, 0.47, 0.27])
         bbox = cart_bbox_portal(dims, displacement=0.60, v_est=0.25, v_scan=0.24, t=2.8)
         self.assertEqual(bbox['source'], 'fusion_estimate')
@@ -126,7 +126,7 @@ class FusionOverlayDataTests(unittest.TestCase):
     def test_shared_cloud_dimensions_rejects_leaked_rail_voxel_and_matches_m1(self):
         import tempfile
         from evaluation.m1_lidar import fusion_section
-        from fusion.accumulation import cart_bbox_portal, cloud_dimensions
+        from fusion.lidar.accumulation import cart_bbox_portal, cloud_dimensions
 
         # Dense 0.77 x 0.94 x 0.27 m cart cloud (2000 voxels) + 1 far leaked rail voxel at x = -2.258 m
         rng = np.random.default_rng(42)
@@ -420,8 +420,9 @@ class FusionOverlayDataTests(unittest.TestCase):
         self.assertEqual(gw.state.last_scans['lidar_left']['stride'], 4)
 
     def test_preprocessor_caches_removed_bg_from_single_pass(self):
-        from fusion.background import Background, voxel_keys
-        from fusion.preprocessing import ScanPreprocessor
+        from fusion.lidar.background import Background
+        from fusion.voxel_grid import voxel_keys
+        from fusion.lidar.preprocessing import ScanPreprocessor
         from portal_core import LidarProfile
 
         profiles = {'lidar_left': LidarProfile(channels=16, min_range_m=0.05, ring_elevation_deg=tuple(range(16)))}
@@ -556,7 +557,7 @@ class FusionOverlayDataTests(unittest.TestCase):
         self.assertLessEqual(float(np.diff(rev_disps).max()), 1e-9)
 
     def test_fusion_worker_preserves_bit_identical_online_fusion_estimates(self):
-        from fusion.accumulation import cloud_dimensions
+        from fusion.lidar.accumulation import cloud_dimensions
         from fusion.online import OnlineLidarFusion
         from gateway.fusion_worker import FusionWorker
 

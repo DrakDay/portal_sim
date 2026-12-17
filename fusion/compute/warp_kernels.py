@@ -1,4 +1,4 @@
-"""NVIDIA Warp kernels for fusion.compute (imported only when compute.backend is gpu and Warp is available).
+"""NVIDIA Warp kernels (imported by dispatch.py only when compute.backend is gpu and Warp is available).
 
 Each kernel reproduces the NumPy reference bit for bit: the same float64 operations in the same order, integer
 voxel indices, exact occupancy membership.
@@ -8,8 +8,8 @@ from __future__ import annotations
 import numpy as np
 import warp as wp
 
-from .background import _OFF
-from .motion import occupancy_grid, registration_scores as _registration_scores_numpy, yz_in_packed_range
+from fusion.compute.numpy_kernels import registration_scores as _registration_scores_numpy
+from fusion.voxel_grid import KEY_OFFSET, occupancy_grid, yz_in_packed_range
 
 
 @wp.kernel
@@ -32,14 +32,14 @@ def _registration_kernel(fg: wp.array2d(dtype=wp.float64), s: wp.array(dtype=wp.
 
 def registration_scores(wp_mod, device: str, fg: np.ndarray, s: np.ndarray, deltas: np.ndarray, voxel_m: float,
                         model_keys: np.ndarray, occupancy=None) -> np.ndarray:
-    """GPU version of fusion.motion.registration_scores (same result)."""
+    """GPU version of numpy_kernels.registration_scores (same result)."""
     if not yz_in_packed_range(fg, voxel_m):                      # packed-key semantics: exact NumPy path
         return _registration_scores_numpy(fg, s, deltas, voxel_m, model_keys)
     grid, lo = occupancy if occupancy is not None else occupancy_grid(model_keys)
     if grid is None:
         return _registration_scores_numpy(fg, s, deltas, voxel_m, model_keys, occupancy=(grid, lo))
     scores = wp.zeros(len(deltas), dtype=wp.int32, device=device)
-    offset = wp.vec3l(*(int(_OFF - v) for v in lo))
+    offset = wp.vec3l(*(int(KEY_OFFSET - v) for v in lo))
     wp.launch(_registration_kernel, dim=len(fg), device=device, inputs=[
         wp.array(np.ascontiguousarray(fg, np.float64), dtype=wp.float64, device=device),
         wp.array(np.ascontiguousarray(np.broadcast_to(s, len(fg)), np.float64), dtype=wp.float64, device=device),
@@ -52,5 +52,5 @@ def registration_scores(wp_mod, device: str, fg: np.ndarray, s: np.ndarray, delt
 
 def warmup(device: str) -> None:
     """Load the kernel module once at backend construction (first launch costs tens of ms) so no scan pays for it."""
-    keys = np.array([((_OFF * (1 << 16)) + _OFF) * (1 << 16) + _OFF], np.int64)
+    keys = np.array([((KEY_OFFSET * (1 << 16)) + KEY_OFFSET) * (1 << 16) + KEY_OFFSET], np.int64)
     registration_scores(wp, device, np.zeros((1, 3)), np.zeros(1), np.zeros(1), 0.01, keys)

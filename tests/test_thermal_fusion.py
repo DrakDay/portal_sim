@@ -1,4 +1,4 @@
-"""M3 T4 thermal fusion tests (fusion/thermal_map.py, fusion/projection.py, fusion/online.py).
+"""M3 T4 thermal fusion tests (fusion/thermal/mapping.py, fusion/projection.py, fusion/online.py).
 
 All tests run on deterministic SYNTHETIC data (no thermal recordings exist yet; no Isaac Sim, no GPU).
 Covers: RGB bit-identity after factoring shared projection helpers, projection of known hot parts with FLIR A70
@@ -16,11 +16,12 @@ from unittest.mock import patch
 
 import numpy as np
 
-from fusion.background import voxel_keys
+from fusion.voxel_grid import voxel_keys
 from fusion.online import OnlineLidarFusion
 from fusion.projection import depth_buffer, dilate_cells_for_depth, sample_scalar, visible_in_camera
-from fusion.rgb_colour import sample_colours, select_colours
-from fusion.thermal_map import ThermalMapper, VoxelThermal, detect_hotspots, robust_thermal
+from fusion.rgb.colouring import sample_colours, select_colours
+from fusion.thermal.mapping import ThermalMapper, VoxelThermal, robust_thermal
+from fusion.thermal.hotspots import detect_hotspots
 from portal_core import LIDAR_DTYPE
 from portal_core.calibration.pinhole import instrument_camera_calibration, project_points
 from portal_core.config import load_config
@@ -144,7 +145,7 @@ def _synthetic_cart_points(x_origin: float = 1.37) -> np.ndarray:
 
 
 class RgbProjectionBitIdentityTests(unittest.TestCase):
-    """Proves factoring shared projection/occlusion helpers out of fusion/rgb_colour.py keeps RGB outputs bit-identical."""
+    """Proves factoring shared projection/occlusion helpers out of fusion/rgb/colouring.py keeps RGB outputs bit-identical."""
 
     def test_rgb_colouriser_matches_inline_reference_bit_for_bit(self):
         rng = np.random.default_rng(42)
@@ -215,7 +216,7 @@ class RgbProjectionBitIdentityTests(unittest.TestCase):
                         cols.append(c_arr)
                     ref_rgb, ref_ok, _ = select_colours(views, cols, selection, len(xyz))
                     self.assertEqual(r['coloured'], int(ref_ok.sum()), (selection, sampling, acc))
-                    from fusion.rgb_colour import VoxelColours
+                    from fusion.rgb.colouring import VoxelColours
                     vc = VoxelColours(acc, 32, 0.25)
                     ranges = np.linalg.norm(xyz - np.array([0.0, 1.0, 0.5]), axis=1)
                     vc.add(keys, ranges, ref_rgb, ref_ok)
@@ -675,7 +676,7 @@ class OnlineThermalIntegrationTests(unittest.TestCase):
 
         # Corrupt PNG16 bytes: marked failed once, never retried, never crashes fusion.
         fusion.add_frame('thermal_left', _thermal_entry('thermal_left', 1.52, seq=99), png16=b'not-a-png')
-        with self.assertLogs('fusion.thermal_map', level='WARNING'):
+        with self.assertLogs('fusion.thermal', level='WARNING'):
             r_corrupt = fusion.process(make_scan(1.5, 0.125))
         self.assertIsNotNone(r_corrupt['v_est'])
         self.assertEqual(fusion._thermal.stores['thermal_left'].decode_errors, 1)
@@ -683,7 +684,7 @@ class OnlineThermalIntegrationTests(unittest.TestCase):
         self.assertEqual(fusion._thermal.stores['thermal_left'].decode_errors, 1)
 
         # Malformed calibration disables camera cleanly without raising.
-        with self.assertLogs('fusion.thermal_map', level='WARNING'):
+        with self.assertLogs('fusion.thermal', level='WARNING'):
             bad = _make_mapper({'thermal_left': dict(intrinsics=dict(width=-1), pose={})})
         bad.add_frame('thermal_left', _thermal_entry('thermal_left', 1.0, 1),
                       temp_c=np.full((480, 640), 30.0, np.float32))

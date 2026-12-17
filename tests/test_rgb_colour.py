@@ -1,4 +1,4 @@
-"""Data-level RGB-to-LiDAR colouring (fusion/rgb_colour.py): deterministic synthetic cameras and points. No Isaac."""
+"""Data-level RGB-to-LiDAR colouring (fusion/rgb/colouring.py): deterministic synthetic cameras and points. No Isaac."""
 from __future__ import annotations
 
 import ast
@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 
 from fusion.projection import depth_buffer, dilate_cells_for_depth, visible_in_camera
-from fusion.rgb_colour import RgbColouriser, VoxelColours, select_colours
+from fusion.rgb.colouring import RgbColouriser, VoxelColours, select_colours
 from portal_core.calibration.pinhole import project_point, project_points
 from portal_core.config import load_config
 
@@ -63,7 +63,7 @@ def scan(col: RgbColouriser, xyz, *, times=None, v_est=0.0, model=None):
 
 
 def cloud(col: RgbColouriser, xyz, displacement=0.0):
-    from fusion.background import voxel_keys
+    from fusion.voxel_grid import voxel_keys
     cart = np.asarray(xyz, float).copy()
     cart[:, 0] -= displacement
     return col.cloud_colours(voxel_keys(cart, 0.01))
@@ -255,7 +255,7 @@ class ConfigAndOnlineIntegrationTests(unittest.TestCase):
     def test_online_fusion_exposes_coloured_cloud_aligned_with_cart_cloud(self):
         from fusion.online import OnlineLidarFusion
         fusion = OnlineLidarFusion.__new__(OnlineLidarFusion)
-        from fusion.accumulation import CartAccumulator
+        from fusion.lidar.accumulation import CartAccumulator
         fusion._accumulator = CartAccumulator(0.01, 1)
         fusion._colour = colouriser({'cam': down_camera([0.0, 0.0, 2.0])})
         fusion._colour.add_frame('cam', dict(sim_t=0.0), rgb=image(RED))
@@ -270,8 +270,8 @@ class ConfigAndOnlineIntegrationTests(unittest.TestCase):
         self.assertEqual(len(fusion._accumulator.positions()), 2)
 
     def test_cloud_keys_rows_match_cloud_and_keys_match_voxels(self):
-        from fusion.accumulation import CartAccumulator
-        from fusion.background import voxel_keys
+        from fusion.lidar.accumulation import CartAccumulator
+        from fusion.voxel_grid import voxel_keys
         rng = np.random.default_rng(1)
         acc = CartAccumulator(0.01, 2)
         for i in range(30):
@@ -348,7 +348,7 @@ class LayeringBoundaryTests(unittest.TestCase):
             names |= {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
             mods = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module}
             bad = sorted(names & self.FUSION_NAMES) + sorted(m for m in mods if m.startswith('fusion.') and m not in
-                                                             ('fusion.online', 'fusion.background'))
+                                                             ('fusion.online', 'fusion.lidar.background'))
             if bad:
                 offenders.append(f'{path.name}: {bad}')
         self.assertEqual(offenders, [])
@@ -475,7 +475,7 @@ class ReviewRegressionTests(unittest.TestCase):
     def test_finding2_async_decode_never_blocks_and_uses_ready_frame_or_skips(self):
         import threading
         from unittest.mock import patch
-        from fusion.rgb_colour import FrameStore
+        from fusion.rgb.frames import FrameStore
 
         gate = threading.Event()
         started = threading.Event()
@@ -577,7 +577,7 @@ class ReviewRegressionTests(unittest.TestCase):
 
         # Part B: Corrupt JPEG does not fail fusion and is not retried across subsequent scans.
         fusion.add_frame('rgb_top', dict(sim_t=0.4), jpeg=b'not-a-valid-jpeg')
-        with self.assertLogs('fusion.rgb_colour', level='WARNING'):
+        with self.assertLogs('fusion.rgb', level='WARNING'):
             r1 = fusion.process(make_scan(0.4, 0.100))
         self.assertIsNotNone(r1['v_est'])
         err_after_first = fusion._colour.stores['rgb_top'].decode_errors
@@ -586,7 +586,7 @@ class ReviewRegressionTests(unittest.TestCase):
         self.assertEqual(fusion._colour.stores['rgb_top'].decode_errors, 1)  # failed frame not retried
 
         # Part B2: Malformed camera calibration disables that camera cleanly without raising.
-        with self.assertLogs('fusion.rgb_colour', level='WARNING'):
+        with self.assertLogs('fusion.rgb', level='WARNING'):
             bad_col = colouriser({'bad': dict(intrinsics=dict(width=-1), pose={})})
             self.addCleanup(bad_col.close)
         bad_col.add_frame('bad', dict(sim_t=0.0), rgb=image(RED))
@@ -727,8 +727,8 @@ class ReviewRegressionTests(unittest.TestCase):
         import threading
         from concurrent.futures import ThreadPoolExecutor
         from unittest.mock import patch
-        import fusion.rgb_colour as rc_mod
-        from fusion.rgb_colour import FrameStore
+        import fusion.rgb.colouring as rc_mod
+        from fusion.rgb.frames import FrameStore
 
         barrier = threading.Barrier(2, timeout=2.0)
         tl = threading.local()

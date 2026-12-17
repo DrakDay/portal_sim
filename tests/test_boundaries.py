@@ -33,8 +33,11 @@ NON_SOURCE_DIRS = {'.git', '.claude', 'assets', 'runs', 'preview', 'reports', 'w
 TRUTH_MODULE = 'portal_core.runs.truth'
 # Observation side (PROJECT_STRUCTURE §1, ENGINEERING_STANDARDS §4): importing these must not load the truth module.
 OBSERVATION_MODULES = ('portal_core', 'portal_core.runs.reader', 'portal_core.live', 'portal_core.sensors.lidar', 'portal_core.config',
-                       'fusion.lidar_merge', 'fusion.background', 'fusion.online', 'fusion.preprocessing', 'fusion.motion',
-                       'fusion.accumulation', 'fusion.projection', 'fusion.rgb_colour', 'fusion.thermal_map', 'fusion.decision',
+                       'fusion.online', 'fusion.decision', 'fusion.projection', 'fusion.voxel_grid',
+                       'fusion.lidar.merge', 'fusion.lidar.background', 'fusion.lidar.preprocessing', 'fusion.lidar.motion',
+                       'fusion.lidar.accumulation', 'fusion.rgb.frames', 'fusion.rgb.colouring', 'fusion.thermal.frames',
+                       'fusion.thermal.mapping', 'fusion.thermal.hotspots', 'fusion.compute.dispatch',
+                       'fusion.compute.numpy_kernels',
                        'tools.run_fusion', 'portal_core.calibration.pinhole', 'portal_core.calibration.presentation',
                        'portal_core.sensors.rgb', 'portal_core.sensors.instruments', 'portal_core.sensors.thermal',
                        'portal_core.sensors.image_stream', 'portal_core.live.control', 'portal_core.live.metrics',

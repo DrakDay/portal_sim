@@ -20,8 +20,8 @@ from portal_core.config import ResourceRoots, load_config  # noqa: E402
 from portal_core.config.schema.evaluation import NearFieldConfig, StaticJitterConfig  # noqa: E402
 from portal_core.sensors.lidar import DeviceParameters, lidar_provenance, resolve_lidar_devices  # noqa: E402
 from portal_core.runs.truth import HitClasses, hit_prim_table, is_raycast, load_hits  # noqa: E402
-from fusion.accumulation import cloud_dimensions  # noqa: E402
-from fusion.background import Background  # noqa: E402
+from fusion.lidar.accumulation import cloud_dimensions  # noqa: E402
+from fusion.lidar.background import Background  # noqa: E402
 
 logger = logging.getLogger(__name__)
 

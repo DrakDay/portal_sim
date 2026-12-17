@@ -1,7 +1,14 @@
-"""Incremental dual-LiDAR fusion (M1, option A): one call per scan.
+"""Online fusion pipeline: one call per LiDAR scan, each scan finished within one scan period (option A).
 
-Inputs are observation scans and calibration. Foreground returns in the portal frame are
-motion-compensated by their acquisition times and accumulated in the cart frame.
+Inputs are observation scans, instrument frames and calibration from a manifest; never truth, never Isaac Sim.
+process() runs the stages in order:
+  1-3  fusion/lidar/preprocessing.py  device profile, portal frame, corridor, static background removal
+  4-5  fusion/lidar/motion.py         along-track speed and displacement (bootstrap correlation, then registration)
+  6-7  fusion/lidar/accumulation.py   motion-compensated accumulation in the cart frame, robust dimensions, bounding box
+  8    fusion/rgb/colouring.py        colour of the cart voxels from the RGB cameras (optional)
+  9    fusion/thermal/mapping.py      temperature of the cart voxels and candidate hotspots (optional)
+  10   fusion/decision.py             hotspots -> Alert JSON
+A failing colour or thermal stage is logged and reported in the result; geometry and tracking are always emitted.
 """
 from __future__ import annotations
 
@@ -10,16 +17,15 @@ import time
 
 import numpy as np
 
+from fusion.compute.dispatch import ComputeBackend
+from fusion.decision import decide
+from fusion.lidar.accumulation import CartAccumulator, cart_bbox_portal, cloud_dimensions
+from fusion.lidar.background import Background
+from fusion.lidar.motion import MotionEstimator
+from fusion.lidar.preprocessing import ScanPreprocessor
+from fusion.rgb.colouring import RgbColouriser
+from fusion.thermal.mapping import ThermalMapper
 from portal_core.sensors.lidar import resolve_lidar_devices
-
-from .accumulation import CartAccumulator, cart_bbox_portal, cloud_dimensions
-from .background import Background
-from .compute import ComputeBackend
-from .decision import decide
-from .motion import MotionEstimator
-from .preprocessing import ScanPreprocessor
-from .rgb_colour import RgbColouriser
-from .thermal_map import ThermalMapper
 
 logger = logging.getLogger(__name__)
 
@@ -196,7 +202,36 @@ class OnlineLidarFusion:
         return decide(hotspots, pass_id=self._pass_id, timestamp=timestamp, decision_cfg=self._decision,
                       hotspot_cfg=self._hotspot_cfg, modalities=self._modalities)
 
+    def _colour_stage(self, stream: str, foreground, times, displacement: float, t_end: float) -> dict:
+        """Stage 8 for one scan; a failure is reported in the result instead of raised."""
+        try:
+            return self._colour.colour_scan(stream, foreground, times, displacement, float(self.v_est),
+                                            self._accumulator.positions())
+        except Exception as exc:  # noqa: BLE001 - colour failure must never drop LiDAR geometry/tracking
+            self._colour_errors += 1
+            logger.warning('RGB colouring failed on %s scan t_end=%.6f; emitting geometry without colour',
+                           stream, float(t_end), exc_info=True)
+            return dict(available=False, error=f'{type(exc).__name__}: {exc}', points=int(len(foreground)), coloured=0)
+
+    def _thermal_stage(self, stream: str, foreground, times, displacement: float, t_end: float) -> tuple[dict, list[dict]]:
+        """Stage 9 for one scan: (thermal result, current candidate hotspots); a failure is reported, not raised."""
+        try:
+            thermal = self._thermal.map_scan(stream, foreground, times, displacement, float(self.v_est),
+                                             self._accumulator.positions())
+            if self._thermal.cameras and thermal['mapped'] > 0:
+                rows, keys = self._accumulator.cloud_keys()
+                if len(rows):
+                    self._last_thermal_hotspots = self._thermal.detect_cloud_hotspots(
+                        rows, keys, extent_percentiles=self._extent_percentiles)
+            return thermal, list(self._last_thermal_hotspots)
+        except Exception as exc:  # noqa: BLE001 - thermal failure must never drop LiDAR geometry/tracking
+            self._thermal_errors += 1
+            logger.warning('Thermal mapping failed on %s scan t_end=%.6f; emitting geometry without thermal',
+                           stream, float(t_end), exc_info=True)
+            return dict(available=False, error=f'{type(exc).__name__}: {exc}', points=int(len(foreground)), mapped=0), []
+
     def process(self, scan: dict) -> dict:
+        """One scan through every stage; returns the per-scan result (also appended to self.results)."""
         t0 = time.perf_counter()
         stream, points = scan['stream'], scan['points']
         t_end = scan['entry']['t_end']
@@ -210,32 +245,9 @@ class OnlineLidarFusion:
         if displacement is not None:
             new_points = self._accumulator.add(foreground, displacement, self._source_index[stream])
             if self._colour is not None and len(foreground):
-                try:
-                    colour = self._colour.colour_scan(stream, foreground, times, displacement, float(self.v_est),
-                                                      self._accumulator.positions())
-                except Exception as exc:  # noqa: BLE001 - colour failure must never drop LiDAR geometry/tracking
-                    self._colour_errors += 1
-                    logger.warning('RGB colouring failed on %s scan t_end=%.6f; emitting geometry without colour',
-                                   stream, float(t_end), exc_info=True)
-                    colour = dict(available=False, error=f'{type(exc).__name__}: {exc}',
-                                  points=int(len(foreground)), coloured=0)
+                colour = self._colour_stage(stream, foreground, times, displacement, t_end)
             if self._thermal is not None and len(foreground):
-                try:
-                    thermal = self._thermal.map_scan(stream, foreground, times, displacement, float(self.v_est),
-                                                     self._accumulator.positions())
-                    if self._thermal.cameras and thermal['mapped'] > 0:
-                        rows, keys = self._accumulator.cloud_keys()
-                        if len(rows):
-                            self._last_thermal_hotspots = self._thermal.detect_cloud_hotspots(
-                                rows, keys, extent_percentiles=self._extent_percentiles)
-                            thermal_hotspots = list(self._last_thermal_hotspots)
-                except Exception as exc:  # noqa: BLE001 - thermal failure must never drop LiDAR geometry/tracking
-                    self._thermal_errors += 1
-                    logger.warning('Thermal mapping failed on %s scan t_end=%.6f; emitting geometry without thermal',
-                                   stream, float(t_end), exc_info=True)
-                    thermal = dict(available=False, error=f'{type(exc).__name__}: {exc}',
-                                   points=int(len(foreground)), mapped=0)
-                    thermal_hotspots = []
+                thermal, thermal_hotspots = self._thermal_stage(stream, foreground, times, displacement, t_end)
         elif self._colour is not None and self._colour.pending_jobs:
             self.drain_colour()                       # no accumulation (stall/tail): still complete decoded scans
         proc = time.perf_counter() - t0

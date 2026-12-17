@@ -35,8 +35,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from portal_core import Run  # noqa: E402
 from portal_core.config import load_config  # noqa: E402
-from fusion.accumulation import cloud_dimensions  # noqa: E402
-from fusion.background import Background  # noqa: E402
+from fusion.lidar.accumulation import cloud_dimensions  # noqa: E402
+from fusion.lidar.background import Background  # noqa: E402
 from fusion.online import OnlineLidarFusion  # noqa: E402
 
 STAGES = ('1_preprocess', '3_background', '4_motion', '5_accumulate', '6_extent', '7_align', '8_colour', '9_thermal',

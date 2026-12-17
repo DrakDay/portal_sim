@@ -1,4 +1,6 @@
-"""Data-level thermal-to-LiDAR fusion and candidate hotspot detection (M3 T4, stage 9).
+"""Data-level thermal-to-LiDAR fusion (stage 9): per-voxel temperature statistics and the hotspots found in them.
+
+Frame buffering is in frames.py, hotspot detection (step 5 below) in hotspots.py; ThermalMapper here ties them together.
 
 Per LiDAR scan (parameters from config/fusion.yaml thermal + projection/occlusion from rgb_colour):
   1. Nearest-frame time alignment: for each thermal camera take the buffered radiometric frame closest in simulation
@@ -21,131 +23,17 @@ Pure NumPy (no Isaac Sim, no truth access, never reads generation-side temperatu
 """
 from __future__ import annotations
 
-import logging
 import math
 import time
-from collections import deque
 
 import numpy as np
 
-from portal_core.sensors.thermal import (KIND, associate_part_candidates, decode_grid, decode_png16,
-                                         encode_thermal_layer, raw_to_celsius)
-
-from .background import _S, voxel_keys
-from .motion import key_indices
-from .projection import (PROJECTION_KEYS, SAMPLING_METHODS, SELECTION_RULES, sample_scalar, select_scalar,
-                         validate_camera_calibration, visible_in_camera)
-
-logger = logging.getLogger(__name__)
-HOTSPOT_STATS = ('median', 'p90')
-_FAILED = object()
-
-
-def _decode_raw_celsius(raw: np.ndarray, kelvin_per_lsb: float) -> np.ndarray:
-    """uint16 kelvin-step array -> float32 deg C, mapping 0 (no-data sentinel) to NaN."""
-    arr = np.asarray(raw)
-    if arr.ndim != 2 or arr.size == 0:
-        raise ValueError(f'thermal raw image must be a non-empty 2D array, got shape {arr.shape}')
-    if arr.dtype != np.uint16:
-        arr = arr.astype(np.uint16)
-    step = float(kelvin_per_lsb)
-    if not (math.isfinite(step) and step > 0.0):
-        raise ValueError(f'thermal kelvin_per_lsb must be finite and positive, got {kelvin_per_lsb!r}')
-    c = raw_to_celsius(arr, step)
-    c[arr == 0] = np.nan
-    return c.astype(np.float32)
-
-
-class ThermalFrameStore:
-    """Recent radiometric frames of one thermal camera (current acquisition only).
-
-    Accepts 16-bit PNG bytes (png16_kelvin), uint16 raw arrays, float deg C arrays, or live radiometric preview grids
-    (entry['radiometric']). Never derives temperature from false-colour JPEG previews. Decodes lazily on first use and
-    permanently marks corrupt frames failed so they are never retried.
-    """
-
-    def __init__(self, stream: str, calibration: dict | None, keep_s: float, *,
-                 default_kelvin_per_lsb: float | None = None):
-        self.stream = stream
-        self.calibration = validate_camera_calibration(calibration, stream, label='thermal', log=logger)
-        self.keep_s = float(keep_s)
-        self.default_kelvin_per_lsb = default_kelvin_per_lsb
-        self.frames: deque = deque()      # (sim_t, seq | None, entry, png16 | None, raw | None, temp_c | None)
-        self._decoded: dict[float, np.ndarray | object] = {}
-        self.received = 0
-        self.decoded = 0
-        self.decode_errors = 0
-
-    def set_calibration(self, calib: dict | None) -> bool:
-        if calib == self.calibration:
-            return self.calibration is not None
-        validated = validate_camera_calibration(calib, self.stream, label='thermal', log=logger)
-        self.calibration = validated
-        return validated is not None
-
-    def add(self, entry: dict, *, png16: bytes | None = None, raw: np.ndarray | None = None,
-            temp_c: np.ndarray | None = None) -> bool:
-        if png16 is None and raw is None and temp_c is None and entry.get('radiometric') is None:
-            return False
-        t = float(entry['sim_t'])
-        if not math.isfinite(t):
-            raise ValueError(f'thermal frame sim_t must be finite, got {entry["sim_t"]!r}')
-        if self.frames and t <= self.frames[-1][0]:
-            return False                  # out of order or duplicate: keep first delivery
-        seq = int(entry['seq']) if entry.get('seq') is not None else None
-        item = (t, seq, entry, png16, raw, temp_c)
-        self.frames.append(item)
-        self.received += 1
-        while self.frames and self.frames[0][0] < t - self.keep_s:
-            old = self.frames.popleft()
-            self._decoded.pop(old[0], None)
-        return True
-
-    def nearest(self, t: float, max_offset_s: float):
-        best = None
-        for item in self.frames:
-            dt = abs(item[0] - t)
-            if dt <= max_offset_s and (best is None or dt < abs(best[0] - t)):
-                best = item
-        return best
-
-    def _decode(self, item) -> np.ndarray:
-        _, _, entry, png16, raw, temp_c = item
-        if temp_c is not None:
-            arr = np.asarray(temp_c, np.float32)
-            if arr.ndim != 2 or arr.size == 0:
-                raise ValueError(f'thermal temp_c must be a non-empty 2D array, got shape {arr.shape}')
-            return arr
-        step = entry.get('kelvin_per_lsb')
-        if step is None:
-            step = self.default_kelvin_per_lsb
-        if raw is not None:
-            return _decode_raw_celsius(raw, step)
-        if png16 is not None:
-            return _decode_raw_celsius(decode_png16(png16), step)
-        if entry.get('radiometric') is not None:
-            return decode_grid(entry['radiometric'])
-        raise ValueError(f'thermal frame for {self.stream} has no radiometric payload')
-
-    def image(self, item) -> np.ndarray | None:
-        """Decoded float32 deg C 2D array for a buffered frame, or None if corrupt (marked failed permanently)."""
-        t = item[0]
-        cached = self._decoded.get(t)
-        if cached is _FAILED:
-            return None
-        if isinstance(cached, np.ndarray):
-            return cached
-        try:
-            img = self._decode(item)
-        except Exception:  # noqa: BLE001 - corrupt thermal frame must never fail online fusion or be retried
-            self._decoded[t] = _FAILED
-            self.decode_errors += 1
-            logger.warning('Thermal decode failed for %s at sim_t=%.6f; marking frame failed',
-                           self.stream, t, exc_info=True)
-            return None
-        self._decoded[t] = img
-        self.decoded += 1
-        return img
+from fusion.projection import (PROJECTION_KEYS, SAMPLING_METHODS, SELECTION_RULES, sample_scalar, select_scalar,
+                               visible_in_camera)
+from fusion.thermal.frames import ThermalFrameStore
+from fusion.thermal.hotspots import HOTSPOT_STATS, detect_hotspots
+from fusion.voxel_grid import voxel_keys
+from portal_core.sensors.thermal import KIND, encode_thermal_layer
 
 
 def robust_thermal(samples: np.ndarray, n: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -341,161 +229,6 @@ class VoxelThermal:
         t_first = float(np.min(self._t_first[r]))
         t_last = float(np.max(self._t_last[r]))
         return dict(streams=streams, frame_seqs=frame_seqs, t_first=t_first, t_last=t_last)
-
-
-def _positive_offsets(gap: int) -> list[tuple[int, int, int]]:
-    out = []
-    for dx in range(0, gap + 1):
-        for dy in range(-gap, gap + 1):
-            for dz in range(-gap, gap + 1):
-                if (dx, dy, dz) > (0, 0, 0):
-                    out.append((dx, dy, dz))
-    return out
-
-
-def cluster_voxel_keys(hot_keys: np.ndarray, gap: int = 1) -> list[np.ndarray]:
-    """3D connected components of packed voxel keys with Chebyshev distance <= gap (gap=1 -> 26-neighbourhood).
-
-    Returns a list of index arrays into hot_keys (pure NumPy + Union-Find).
-    """
-    keys = np.asarray(hot_keys, np.int64)
-    h = len(keys)
-    if h == 0:
-        return []
-    if h == 1:
-        return [np.array([0], dtype=np.int64)]
-    gap = int(gap)
-    if gap < 1:
-        raise ValueError(f'thermal.hotspot.cluster_gap_voxels must be >= 1, got {gap!r}')
-
-    parent = list(range(h))
-    rank = [0] * h
-
-    def find(x: int) -> int:
-        while parent[x] != x:
-            parent[x] = parent[parent[x]]
-            x = parent[x]
-        return x
-
-    def union(a: int, b: int) -> None:
-        ra, rb = find(a), find(b)
-        if ra == rb:
-            return
-        if rank[ra] < rank[rb]:
-            ra, rb = rb, ra
-        parent[rb] = ra
-        if rank[ra] == rank[rb]:
-            rank[ra] += 1
-
-    ijk = key_indices(keys)
-    yz = ijk[:, 1:]
-    packed_safe = bool(int(yz.min()) >= gap and int(yz.max()) < _S - gap)
-    offsets = _positive_offsets(gap)
-
-    if packed_safe:
-        order = np.argsort(keys, kind='stable')
-        sk = keys[order]
-        # Merge any identical keys first.
-        same = np.flatnonzero(sk[:-1] == sk[1:])
-        for i in same.tolist():
-            union(i, i + 1)
-        for dx, dy, dz in offsets:
-            delta = (dx * _S + dy) * _S + dz
-            q = sk + delta
-            pos = np.searchsorted(sk, q)
-            in_bounds = pos < h
-            idx = np.flatnonzero(in_bounds)
-            if len(idx):
-                p = pos[idx]
-                hit = sk[p] == q[idx]
-                if hit.any():
-                    for a, b in zip(idx[hit].tolist(), p[hit].tolist()):
-                        union(a, b)
-        groups: dict[int, list[int]] = {}
-        for s_idx in range(h):
-            groups.setdefault(find(s_idx), []).append(int(order[s_idx]))
-        return [np.asarray(sorted(members), dtype=np.int64) for members in groups.values()]
-
-    # Exact tuple fallback when coordinates lie near the 16-bit packed field edges.
-    coord_to_idx: dict[tuple[int, int, int], int] = {}
-    for i, (ix, iy, iz) in enumerate(ijk.tolist()):
-        coord = (ix, iy, iz)
-        prev = coord_to_idx.get(coord)
-        if prev is not None:
-            union(prev, i)
-        else:
-            coord_to_idx[coord] = i
-    for (ix, iy, iz), i in coord_to_idx.items():
-        for dx, dy, dz in offsets:
-            j = coord_to_idx.get((ix + dx, iy + dy, iz + dz))
-            if j is not None:
-                union(i, j)
-    groups = {}
-    for i in range(h):
-        groups.setdefault(find(i), []).append(i)
-    return [np.asarray(members, dtype=np.int64) for members in groups.values()]
-
-
-def detect_hotspots(rows_xyz: np.ndarray, keys: np.ndarray, median: np.ndarray, p90: np.ndarray,
-                    observed: np.ndarray, *, hotspot_cfg: dict, nominal_parts: list[dict],
-                    cart_center_x: float, evidence_fn) -> list[dict]:
-    """Detect connected hotspot clusters on observed cart voxels and associate each with nominal_parts."""
-    if not len(keys) or not observed.any():
-        return []
-    stat_name = hotspot_cfg['statistic']
-    if stat_name not in HOTSPOT_STATS:
-        raise ValueError(f'thermal.hotspot.statistic: expected one of {HOTSPOT_STATS}, got {stat_name!r}')
-    stat_vals = p90 if stat_name == 'p90' else median
-    t_ref = float(np.median(median[observed]))
-    abs_thr = float(hotspot_cfg['abs_threshold_c'])
-    rel_thr = t_ref + float(hotspot_cfg['apparent_rise_c'])
-    hot_mask = observed & ((stat_vals > abs_thr) | (stat_vals > rel_thr))
-    hot_idx = np.flatnonzero(hot_mask)
-    min_vox = int(hotspot_cfg['min_voxels'])
-    if len(hot_idx) < min_vox:
-        return []
-    gap = int(hotspot_cfg['cluster_gap_voxels'])
-    max_dist = float(hotspot_cfg['max_part_distance_m'])
-    components = cluster_voxel_keys(keys[hot_idx], gap=gap)
-    hotspots = []
-    for comp in components:
-        if len(comp) < min_vox:
-            continue
-        cloud_idx = hot_idx[comp]
-        pts = np.asarray(rows_xyz[cloud_idx, :3], dtype=np.float64)
-        centroid = pts.mean(axis=0)
-        bmin = pts.min(axis=0)
-        bmax = pts.max(axis=0)
-        centroid_cart = [float(v) for v in centroid]
-        centroid_rel = [float(centroid[0] - cart_center_x), float(centroid[1]), float(centroid[2])]
-        side = 'left' if centroid_cart[1] >= 0.0 else 'right'
-        c_stat = stat_vals[cloud_idx]
-        t_peak = float(np.max(c_stat))
-        t_stat = float(np.median(c_stat))
-        delta_c = float(t_stat - t_ref)
-        part, part_dist, candidates = associate_part_candidates(centroid_rel, nominal_parts, max_dist)
-        hotspots.append(dict(
-            id=0,
-            side=side,
-            centroid_cart_m=centroid_cart,
-            bbox_cart_m=dict(min=[float(v) for v in bmin], max=[float(v) for v in bmax]),
-            centroid_rel_m=centroid_rel,
-            n_voxels=int(len(cloud_idx)),
-            t_peak_c=t_peak,
-            t_stat_c=t_stat,
-            t_reference_c=t_ref,
-            delta_c=delta_c,
-            part=part,
-            part_distance_m=part_dist,
-            part_candidates=candidates,
-            evidence=evidence_fn(cloud_idx),
-            state='candidate',
-        ))
-    hotspots.sort(key=lambda h: (-h['t_peak_c'], -h['n_voxels'],
-                                 h['centroid_cart_m'][0], h['centroid_cart_m'][1], h['centroid_cart_m'][2]))
-    for i, h in enumerate(hotspots):
-        h['id'] = i
-    return hotspots
 
 
 class ThermalMapper:

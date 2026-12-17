@@ -31,7 +31,7 @@ class Online:
 
 @dataclass(frozen=True)
 class RgbColour:
-    """Data-level RGB-to-LiDAR colouring of the fused cart cloud (fusion/rgb_colour.py)."""
+    """Data-level RGB-to-LiDAR colouring of the fused cart cloud (fusion/rgb/colouring.py)."""
 
     enabled: bool
     max_frame_offset_s: Positive
@@ -61,7 +61,7 @@ class RgbColour:
 
 @dataclass(frozen=True)
 class Compute:
-    """Compute backend of fusion kernels (fusion/compute.py)."""
+    """Compute backend of fusion kernels (fusion/compute/dispatch.py)."""
 
     backend: Literal['numpy', 'gpu']
     gpu_min_points: Unsigned

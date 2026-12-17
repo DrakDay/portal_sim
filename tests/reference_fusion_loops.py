@@ -1,13 +1,13 @@
 """Frozen pre-vectorisation reference (fusion/ at main 3c30dca) for old-vs-new equivalence tests only.
 
-Copied verbatim from fusion/motion.py (MotionEstimator._shift, _register) and fusion/accumulation.py (CartAccumulator)
+Copied verbatim from fusion/lidar/motion.py (MotionEstimator._shift, _register) and fusion/lidar/accumulation.py (CartAccumulator)
 before the Python loops were vectorised. Do not import from production code.
 """
 from __future__ import annotations
 
 import numpy as np
 
-from fusion.background import voxel_keys
+from fusion.voxel_grid import voxel_keys
 
 
 def shift_loop(a: np.ndarray, b: np.ndarray, max_lag: int) -> float | None:

@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def build_fusion_factory(app_cfg, background_pass: str | None, *, want_removed_bg=None):
-    from fusion.background import Background
+    from fusion.lidar.background import Background
     from portal_core import Run
     from .fusion_worker import FusionWorker
     cfg, resources = app_cfg.as_dict(), app_cfg.resources

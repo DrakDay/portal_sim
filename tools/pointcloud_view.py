@@ -23,7 +23,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from fusion.lidar_merge import merge_scans  # noqa: E402
+from fusion.lidar.merge import merge_scans  # noqa: E402
 from portal_core import Run  # noqa: E402
 from portal_core.config import load_config  # noqa: E402
 from portal_core.sensors.lidar import DeviceParameters, lidar_provenance, resolve_lidar_devices  # noqa: E402

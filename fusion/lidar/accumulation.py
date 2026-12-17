@@ -3,8 +3,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from .background import voxel_keys
-from .motion import key_indices, occupancy_grid
+from fusion.voxel_grid import key_indices, occupancy_grid, voxel_keys
 
 # Free cells kept around the model's index box when the registration occupancy grid is (re)built, so a growing model
 # rarely forces a rebuild. Membership stays exact; only the array is larger.
@@ -33,7 +32,7 @@ class CartAccumulator:
         self._grid: tuple[np.ndarray | None, np.ndarray] | None = None   # (grid, lo) for registration, lazily built
 
     def occupancy(self) -> tuple[np.ndarray | None, np.ndarray]:
-        """Dense occupancy (grid, lo) of model_keys for fusion.motion.registration_scores, kept up to date by add()."""
+        """Dense occupancy (grid, lo) of model_keys for the registration kernel (fusion/compute/), kept up to date by add()."""
         if self._grid is None:
             self._grid = occupancy_grid(self.model_keys, pad=GRID_PAD_CELLS)
         return self._grid

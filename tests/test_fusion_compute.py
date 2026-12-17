@@ -8,9 +8,10 @@ from unittest.mock import patch
 
 import numpy as np
 
-from fusion.accumulation import CartAccumulator
-from fusion.compute import ComputeBackend
-from fusion.motion import key_indices, occupancy_grid, registration_scores
+from fusion.lidar.accumulation import CartAccumulator
+from fusion.compute.dispatch import ComputeBackend
+from fusion.voxel_grid import key_indices, occupancy_grid
+from fusion.compute.numpy_kernels import registration_scores
 from portal_core.config import load_config
 
 DELTAS = np.arange(-0.05, 0.05 + 0.00125, 0.0025)
@@ -93,7 +94,7 @@ class GpuEquivalenceTests(unittest.TestCase):
                     gpu.registration_scores(fg, s, DELTAS, 0.01, acc.model_keys, occupancy=acc.occupancy()), ref)
 
     def test_gpu_out_of_packed_range_equals_numpy(self):
-        from fusion.background import voxel_keys
+        from fusion.voxel_grid import voxel_keys
         gpu = ComputeBackend('gpu', gpu_min_points=0)
         fg = np.array([[0.0, 0.4, 0.0], [0.0, 0.1, 0.0]])
         model = np.unique(voxel_keys(fg, 0.00001))
@@ -101,7 +102,7 @@ class GpuEquivalenceTests(unittest.TestCase):
                                       registration_scores(fg, np.zeros(2), np.zeros(1), 0.00001, model))
 
     def test_real_gpu_runtime_failure_falls_back(self):
-        import fusion.compute_warp as cw
+        import fusion.compute.warp_kernels as cw
         gpu = ComputeBackend('gpu', gpu_min_points=0, gpu_max_failures=1)
         acc, scans = _model_and_scans(20)
         fg, s = scans[0]

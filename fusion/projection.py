@@ -1,7 +1,7 @@
 """Shared camera projection, motion compensation, z-buffer occlusion and sampling helpers for fusion (stages 8 & 9).
 
-Pure NumPy (no Isaac Sim, no truth access). Used by both RGB colouring (fusion/rgb_colour.py) and thermal mapping
-(fusion/thermal_map.py) so both modalities apply the exact same recorded intrinsics/extrinsics/OpenCV distortion,
+Pure NumPy (no Isaac Sim, no truth access). Used by both RGB colouring (fusion/rgb/colouring.py) and thermal mapping
+(fusion/thermal/mapping.py) so both modalities apply the exact same recorded intrinsics/extrinsics/OpenCV distortion,
 along-track motion compensation, depth-scaled z-buffer occlusion and multi-camera selection rules.
 """
 from __future__ import annotations
@@ -322,6 +322,18 @@ def visible_in_camera(points: np.ndarray, occluders: np.ndarray, calib: dict, cf
         vis_idx = np.flatnonzero(visible)
         radius[vis_idx] = np.hypot((u[vis_idx] - intr['cx']) / intr['fx'], (v[vis_idx] - intr['cy']) / intr['fy'])
     return dict(u=u, v=v, depth=depth, radius=radius, visible=visible)
+
+
+def nearest_frame(frames, t: float, max_offset_s: float):
+    """The buffered frame closest in time to t if it lies within max_offset_s, else None.
+
+    frames: items whose first element is the frame time; of two equally close frames the earlier one is kept."""
+    best = None
+    for item in frames:
+        dt = abs(item[0] - t)
+        if dt <= max_offset_s and (best is None or dt < abs(best[0] - t)):
+            best = item
+    return best
 
 
 def motion_compensate_to_frame(xyz: np.ndarray, times: np.ndarray, displacement0: float, t0: float, v_est: float,

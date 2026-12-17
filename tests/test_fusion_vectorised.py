@@ -5,8 +5,9 @@ import unittest
 
 import numpy as np
 
-from fusion.accumulation import CartAccumulator
-from fusion.motion import MotionEstimator, registration_scores
+from fusion.lidar.accumulation import CartAccumulator
+from fusion.lidar.motion import MotionEstimator
+from fusion.compute.numpy_kernels import registration_scores
 from reference_fusion_loops import CartAccumulatorLoop, register_loop, shift_loop
 
 PARAMS = dict(register_step_m=0.0025, register_search_m=0.05, accumulate_voxel_m=0.01, register_min_hits=1,
@@ -36,7 +37,7 @@ class RegistrationEquivalenceTests(unittest.TestCase):
             ref = []
             base = fg.copy()
             base[:, 0] -= s
-            from fusion.background import voxel_keys
+            from fusion.voxel_grid import voxel_keys
             for d in deltas:
                 p = base.copy()
                 p[:, 0] -= d
@@ -49,7 +50,7 @@ class RegistrationEquivalenceTests(unittest.TestCase):
 
     def test_dense_grid_and_sorted_key_paths_agree(self):
         from unittest.mock import patch
-        import fusion.motion as motion
+        import fusion.voxel_grid as voxel_grid
         rng = np.random.default_rng(5)
         model = _model(rng)
         deltas = np.arange(-0.05, 0.05 + 0.00125, 0.0025)
@@ -58,7 +59,7 @@ class RegistrationEquivalenceTests(unittest.TestCase):
             fg = rng.uniform([-0.7, -0.7, -0.1], [0.7, 0.7, 0.5], (n, 3))     # includes points outside the model box
             s = rng.uniform(-0.05, 0.05, n)
             dense = registration_scores(fg, s, deltas, 0.01, model)
-            with patch.object(motion, '_MAX_GRID_CELLS', 0):
+            with patch.object(voxel_grid, '_MAX_GRID_CELLS', 0):
                 np.testing.assert_array_equal(registration_scores(fg, s, deltas, 0.01, model), dense)
 
     def test_empty_inputs_score_zero(self):

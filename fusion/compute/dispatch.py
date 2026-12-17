@@ -1,4 +1,4 @@
-"""Compute backend selection for fusion kernels (config/fusion.yaml compute.backend: numpy | gpu).
+"""Where a fusion kernel runs (config/fusion.yaml compute.backend: numpy | gpu). Unrelated to the web backend.
 
 The fusion pipeline calls the same functions whatever the backend; this module decides where a kernel runs.
   numpy  every stage on the CPU with NumPy (reference implementation, always available)
@@ -15,6 +15,8 @@ from __future__ import annotations
 import logging
 
 import numpy as np
+
+from fusion.compute import numpy_kernels
 
 logger = logging.getLogger(__name__)
 BACKENDS = ('numpy', 'gpu')
@@ -43,9 +45,9 @@ class ComputeBackend:
                 if not wp.is_cuda_available():
                     raise RuntimeError('Warp reports no CUDA device')
                 self.device = str(wp.get_device(device))
-                from . import compute_warp
-                compute_warp.warmup(self.device)
-                self._wp, self._kernels = wp, compute_warp
+                from fusion.compute import warp_kernels
+                warp_kernels.warmup(self.device)
+                self._wp, self._kernels = wp, warp_kernels
                 self.active, self.reason = 'gpu', f'warp {wp.__version__} on {device}'
             except Exception as exc:  # noqa: BLE001 - any GPU setup failure falls back to the CPU reference path
                 self.reason = f'gpu unavailable, numpy fallback: {type(exc).__name__}: {exc}'
@@ -81,15 +83,14 @@ class ComputeBackend:
 
     def registration_scores(self, fg: np.ndarray, s: np.ndarray, deltas: np.ndarray, voxel_m: float,
                             model_keys: np.ndarray, occupancy=None) -> np.ndarray:
-        from .motion import registration_scores
         if not self.use_gpu(len(fg)) or not len(model_keys) or not len(fg):
-            return registration_scores(fg, s, deltas, voxel_m, model_keys, occupancy=occupancy)
+            return numpy_kernels.registration_scores(fg, s, deltas, voxel_m, model_keys, occupancy=occupancy)
         try:
             return self._kernels.registration_scores(self._wp, self.device, fg, s, deltas, voxel_m, model_keys,
                                                      occupancy=occupancy)
         except Exception as exc:  # noqa: BLE001 - CUDA launch/alloc/sync failure: same result from the CPU path
             self._gpu_failed('registration_scores', exc)
-            return registration_scores(fg, s, deltas, voxel_m, model_keys, occupancy=occupancy)
+            return numpy_kernels.registration_scores(fg, s, deltas, voxel_m, model_keys, occupancy=occupancy)
 
 
 NUMPY = ComputeBackend('numpy')

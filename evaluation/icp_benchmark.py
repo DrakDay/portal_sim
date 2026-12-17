@@ -23,10 +23,10 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from fusion.accumulation import CartAccumulator, cloud_dimensions  # noqa: E402
-from fusion.background import Background  # noqa: E402
+from fusion.lidar.accumulation import CartAccumulator, cloud_dimensions  # noqa: E402
+from fusion.lidar.background import Background  # noqa: E402
 from fusion.online import OnlineLidarFusion  # noqa: E402
-from fusion.preprocessing import ScanPreprocessor  # noqa: E402
+from fusion.lidar.preprocessing import ScanPreprocessor  # noqa: E402
 from portal_core import Run, select_mask, sensor_to_portal  # noqa: E402
 from portal_core.calibration.pinhole import rotmat_to_rpy_deg  # noqa: E402
 from portal_core.config import load_config, load_experiment_yaml  # noqa: E402

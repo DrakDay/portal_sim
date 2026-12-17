@@ -3,85 +3,12 @@ from __future__ import annotations
 
 import numpy as np
 
-from .background import _OFF, _S
-
-
-def registration_scores(fg: np.ndarray, s: np.ndarray, deltas: np.ndarray, voxel_m: float,
-                        model_keys: np.ndarray, occupancy: tuple[np.ndarray | None, np.ndarray] | None = None) -> np.ndarray:
-    """Number of foreground points that fall into model voxels for every X correction in deltas, (D,) int64.
-
-    Point p maps to the cart-frame voxel of (x - s - delta, y, z). All candidates are evaluated in one array pass; the
-    float arithmetic per element is the same as voxel_keys() on the shifted copy (x - s first, then - delta), so the
-    scores equal the former per-delta loop exactly. occupancy: precomputed (grid, lo) of model_keys (the
-    accumulator keeps one up to date), otherwise built here.
-    """
-    if not len(model_keys) or not len(fg):
-        return np.zeros(len(deltas), np.int64)
-    bx = fg[:, 0] - s
-    px = bx[None, :] - deltas[:, None]                                    # (D, N)
-    ix = np.floor(px / voxel_m).astype(np.int64) + _OFF
-    iyz = np.floor(fg[:, 1:] / voxel_m).astype(np.int64) + _OFF
-    # The dense grid decodes model keys into canonical fields; it equals the packed-key lookup only while every query
-    # Y/Z index fits its 16-bit field (outside it voxel_keys carries into the next field). Otherwise use packed keys.
-    in_range = bool(len(iyz)) and int(iyz.min()) >= 0 and int(iyz.max()) < _S
-    grid, lo = (None, None) if not in_range else (occupancy if occupancy is not None else occupancy_grid(model_keys))
-    if grid is None:                                                      # out of field range or model too spread out
-        keys = (ix * _S + iyz[:, 0]) * _S + iyz[:, 1]
-        pos = np.searchsorted(model_keys, keys)
-        pos[pos == len(model_keys)] = 0
-        return (model_keys[pos] == keys).sum(axis=1)
-    ny, nz = grid.shape[1:]
-    jy, jz = iyz[:, 0] - lo[1], iyz[:, 1] - lo[2]
-    keep_yz = (jy >= 0) & (jy < ny) & (jz >= 0) & (jz < nz)
-    if not keep_yz.any():
-        return np.zeros(len(deltas), np.int64)
-    jx = ix[:, keep_yz] - lo[0]
-    yz = jy[keep_yz] * nz + jz[keep_yz]
-    inside = (jx >= 0) & (jx < grid.shape[0])
-    flat = grid.reshape(-1)
-    hits = np.zeros(jx.shape, bool)
-    hits[inside] = flat[(jx * (ny * nz) + yz[None, :])[inside]]
-    return hits.sum(axis=1)
-
-
-# Upper bound on the dense occupancy grid used by registration (cells, 1 byte each). The cart model spans about
-# 1 m x 1 m x 0.3 m (~3e5 cells at 1 cm); beyond this bound the exact sorted-key lookup is used instead.
-_MAX_GRID_CELLS = 1 << 26
-
-
-def yz_in_packed_range(fg: np.ndarray, voxel_m: float) -> bool:
-    """True when every point's Y and Z voxel index fits the packed 16-bit key fields (floor is monotonic, so the
-    extremes decide). Dense-grid lookups (NumPy or GPU) are exact only then."""
-    if not len(fg):
-        return True
-    lo = np.floor(fg[:, 1:].min(axis=0) / voxel_m).astype(np.int64) + _OFF
-    hi = np.floor(fg[:, 1:].max(axis=0) / voxel_m).astype(np.int64) + _OFF
-    return bool((lo >= 0).all() and (hi < _S).all())
-
-
-def key_indices(keys: np.ndarray) -> np.ndarray:
-    """(N, 3) offset voxel indices of packed voxel keys (inverse of voxel_keys before the offset is removed)."""
-    return np.stack([keys // (_S * _S), (keys // _S) % _S, keys % _S], axis=1)
-
-
-def occupancy_grid(model_keys: np.ndarray, pad: int = 0) -> tuple[np.ndarray | None, np.ndarray]:
-    """Dense boolean grid over the voxel-index bounding box of the model, widened by pad cells per side (exact
-    membership), as (grid, lo); grid is None if it would exceed _MAX_GRID_CELLS."""
-    idx = key_indices(model_keys)
-    lo, hi = idx.min(axis=0) - pad, idx.max(axis=0) + pad
-    shape = hi - lo + 1
-    if int(np.prod(shape)) > _MAX_GRID_CELLS:
-        return None, lo
-    grid = np.zeros(tuple(int(v) for v in shape), bool)
-    j = idx - lo
-    grid[j[:, 0], j[:, 1], j[:, 2]] = True
-    return grid, lo
+from fusion.compute.dispatch import NUMPY
 
 
 class MotionEstimator:
     def __init__(self, cfg: dict, x_edges: np.ndarray, z_range: tuple[float, float],
                  rotation_hz: dict[str, float], backend=None):
-        from .compute import NUMPY
         self.c = cfg
         self.backend = backend if backend is not None else NUMPY
         self.x_edges = x_edges

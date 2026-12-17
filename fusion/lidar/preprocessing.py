@@ -5,7 +5,7 @@ import numpy as np
 
 from portal_core import LidarProfile, select_mask
 
-from .background import Background
+from fusion.lidar.background import Background
 
 
 class ScanPreprocessor:
