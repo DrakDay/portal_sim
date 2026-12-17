@@ -12,6 +12,15 @@ ISAAC_PREFIXES = ('isaacsim', 'omni', 'pxr', 'carb')
 # The importable packages of the product. tools/ holds entry scripts.
 PACKAGES = ('portal_core', 'fusion', 'evaluation', 'backend', 'sim', 'synth', 'tools')
 
+# The parts of sim/ that run without Isaac Sim, Kit or USD; the unit tests of tests/unit/sim/ rely on it, and the
+# Isaac-only set (everything else in sim/ and tools/) is its complement.
+PURE_SIM_MODULES = ('sim.runtime', 'sim.scene_builder', 'sim.scene_builder.context',
+                    'sim.scene_builder.authoring.geometry', 'sim.scene_builder.authoring.prim_paths',
+                    'sim.scene_builder.environment.signatures', 'sim.scene_builder.environment.lidar_proxy',
+                    'sim.scene_builder.portal.placement', 'sim.scene_builder.cart.frozen_asset',
+                    'sim.acquisition.plan', 'sim.acquisition.render_latency', 'sim.acquisition.lidar.returns',
+                    'sim.acquisition.lidar.rtx_attributes')
+
 
 def source_files():
     """Every Python source of the repository except tests (test fixtures name prim paths on purpose)."""

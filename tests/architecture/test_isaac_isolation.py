@@ -10,18 +10,11 @@ import sys
 import unittest
 
 from tests.fixtures.repository import ROOT
-from tests.fixtures.source_tree import ISAAC_PREFIXES, module_name, package_files, parse
+from tests.fixtures.source_tree import ISAAC_PREFIXES, PURE_SIM_MODULES, module_name, package_files, parse
 
 # Every module of these packages is imported by the check below. The GPU kernels need NVIDIA Warp and are left out.
 PURE_PACKAGES = ('portal_core', 'fusion', 'evaluation', 'backend', 'synth')
 NEEDS_WARP = {'fusion.compute.warp_kernels'}
-# The parts of sim/ that run without Isaac Sim, Kit or USD; the unit tests of tests/unit/sim/ rely on it.
-PURE_SIM_MODULES = ('sim.runtime', 'sim.scene_builder', 'sim.scene_builder.context',
-                    'sim.scene_builder.authoring.geometry', 'sim.scene_builder.authoring.prim_paths',
-                    'sim.scene_builder.environment.signatures', 'sim.scene_builder.environment.lidar_proxy',
-                    'sim.scene_builder.portal.placement', 'sim.scene_builder.cart.frozen_asset',
-                    'sim.acquisition.plan', 'sim.acquisition.render_latency', 'sim.acquisition.lidar.returns',
-                    'sim.acquisition.lidar.rtx_attributes')
 # Entry points that start Isaac Sim only when run, never when imported.
 GUARDED_ENTRYPOINTS = ('sim/scene.py', 'sim/capture.py', 'sim/live.py', 'tools/audit_scene.py', 'tools/open_scene.py')
 # Isaac-side tools owned by the scene layer.
