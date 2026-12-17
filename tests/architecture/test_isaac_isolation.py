@@ -13,7 +13,7 @@ from tests.fixtures.repository import ROOT
 from tests.fixtures.source_tree import ISAAC_PREFIXES, module_name, package_files, parse
 
 # Every module of these packages is imported by the check below. The GPU kernels need NVIDIA Warp and are left out.
-PURE_PACKAGES = ('portal_core', 'fusion', 'evaluation', 'backend', 'gateway', 'synth')
+PURE_PACKAGES = ('portal_core', 'fusion', 'evaluation', 'backend', 'synth')
 NEEDS_WARP = {'fusion.compute.warp_kernels'}
 # The parts of sim/ that run without Isaac Sim, Kit or USD; the unit tests of tests/unit/sim/ rely on it.
 PURE_SIM_MODULES = ('sim.runtime', 'sim.scene_builder', 'sim.scene_builder.context',

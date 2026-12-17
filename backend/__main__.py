@@ -5,7 +5,7 @@
 The viewer can switch between live and any recorded pass at runtime (POST /api/source); the flag picks the start.
 --profile records a timeline profile under runtime.profiling.output_dir (default off; tools/profile_report.py).
 Then open http://<runtime.gateway.host>:<runtime.gateway.port>/ in a browser on this machine.
-No Isaac Sim is needed. `python -m gateway` is kept as an alias of this command.
+No Isaac Sim is needed.
 """
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ from portal_core.simulator_cli import launch_schema
 
 ROOT = Path(__file__).resolve().parents[1]
 FRONTEND_DIR = ROOT / 'frontend'
-PROCESS = 'gateway'             # this process in profiler sessions and logs (a recorded name: saved sessions use it)
+PROCESS = 'gateway'             # this process in profiler sessions and logs; a recorded name, saved sessions use it
 
 
 def parse_args(argv=None) -> tuple[argparse.ArgumentParser, argparse.Namespace]:

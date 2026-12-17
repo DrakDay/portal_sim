@@ -11,7 +11,7 @@ from sim.acquisition.lidar.rtx_attributes import rtx_range_attributes
 from tests.fixtures.repository import ROOT
 
 
-SCANNED = ('portal_core', 'sim', 'synth', 'fusion', 'evaluation', 'backend', 'gateway', 'tools', 'tests')
+SCANNED = ('portal_core', 'sim', 'synth', 'fusion', 'evaluation', 'backend', 'tools', 'tests')
 # The loader's own tests write YAML into a temporary copy of config/ to exercise it.
 LOADER_TESTS = 'tests/unit/portal_core/config/test_loader.py'
 

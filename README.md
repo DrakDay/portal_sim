@@ -90,8 +90,6 @@ Commands that start Isaac Sim (they need the GPU and take minutes):
 Every script prints its options with `--help`. `--background` names an empty-track pass used to remove the
 static scene from the LiDAR data. Passes are numbered by the simulator (`runs/pass_0001`, ...).
 
-`python -m gateway` is the former name of `python -m backend` and still works.
-
 ## Configuration
 
 Parameters live in `config/*.yaml`, one file per concern, and are read through one typed loader

@@ -9,8 +9,8 @@ from tests.fixtures.repository import ROOT
 # Top-level directories that hold no tracked source (generated, local or test data).
 NON_SOURCE_DIRS = {'.git', '.claude', 'assets', 'runs', 'preview', 'reports', 'wip', '__pycache__'}
 ISAAC_PREFIXES = ('isaacsim', 'omni', 'pxr', 'carb')
-# The importable packages of the product. tools/ holds entry scripts; gateway/ is the former name of backend/.
-PACKAGES = ('portal_core', 'fusion', 'evaluation', 'backend', 'gateway', 'sim', 'synth', 'tools')
+# The importable packages of the product. tools/ holds entry scripts.
+PACKAGES = ('portal_core', 'fusion', 'evaluation', 'backend', 'sim', 'synth', 'tools')
 
 
 def source_files():

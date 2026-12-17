@@ -205,8 +205,6 @@ with `--help`.
 | `evaluation\m1_lidar.py --cart PASS --empty PASS`, `alert_accuracy.py PASS...`, `thermal_accuracy.py --batch DIR ...`, `colour_accuracy.py ...`, `motion_robustness.py`, `icp_benchmark.py ...` | no | Metrics against truth | `<output root>/...` |
 | `-m unittest discover -s tests` | no | The test suite | nothing |
 
-`python -m gateway` runs `python -m backend` and logs a deprecation notice.
-
 ## 6. Package tour
 
 ### `portal_core/` — contracts
@@ -483,5 +481,5 @@ The current list with numbers is in FUSION_STATE "已知限制". In short:
 | A1 ..., B1 ... | Finding numbers of the code audit that led to that refactoring |
 | T0 ... T7 | Work packages of M3 thermal: contract (T0), synthesis (T1), capture and live (T2, T3), fusion (T4), viewer (T5), fault batch and evaluation (T6, T7) |
 | D1 ... D9 | User decisions for M3 thermal of 2026-12-14 (PROJECT_SPEC, section on the FLIR A70) |
-| Gateway | The class `backend.app.Gateway` and the former name of the backend package |
+| Gateway | The class `backend.app.Gateway`, the configuration key `runtime.gateway` and the profiler process name: the backend package was called `gateway/` until 2026-12-17 |
 | Viewer | The web frontend with the backend that serves it |

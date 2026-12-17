@@ -28,7 +28,6 @@ Allowed imports between packages (everything else is a violation):
 | `fusion/` | `portal_core` |
 | `evaluation/` | `portal_core`, `fusion` |
 | `backend/` | `portal_core`, `fusion` |
-| `gateway/` | `backend` (it is only the former command name) |
 | `tools/` | any package (entry scripts) |
 
 | Rule | Enforcement |
@@ -41,7 +40,7 @@ Allowed imports between packages (everything else is a violation):
 | Parameters come from `config/` through the single typed loader (`portal_core/config/`). Code holds no geometry, rates or thresholds; prim paths come from `config/scene.yaml` through `sim/scene_builder/authoring/prim_paths.py`. | Fail-fast schema validation, `tests/unit/portal_core/config/`, `tests/architecture/test_config_access.py`, `tests/architecture/test_usd_path_convention.py`; config hashes recorded in every manifest |
 | Replay works without Isaac Sim installed: `portal_core`, `fusion`, `evaluation`, `backend`, `frontend` run on recorded `runs/`. | Tests build synthetic runs with `RunWriter` and replay them (`tests/integration/test_recording_to_fusion.py`, `tests/unit/backend/sources/test_replay.py`); no tracked recorded-run fixture exists since the P0 safety net was removed (see §5) |
 
-Names that did not change with the directories, because recorded data and configuration use them: the class `Gateway` (`backend/app.py`), the configuration key `runtime.gateway`, the file `config/viewer.yaml`, the profiler process name `gateway`, the log directory `wip/data/gateway_logs`. `python -m gateway` and the static route `/viewer/` still work as aliases of `python -m backend` and `/frontend/`.
+Names that did not change with the directories, because recorded data and configuration use them: the class `Gateway` (`backend/app.py`), the configuration key `runtime.gateway`, the file `config/viewer.yaml`, the profiler process name `gateway`, the log directory `wip/data/gateway_logs`. The static route `/viewer/` is still served as an alias of `/frontend/`, for browser bookmarks. The `python -m gateway` alias existed from the rename until 2026-12-17, when the user had it removed; the command is `python -m backend`.
 
 ## 2. Layout
 
@@ -96,7 +95,6 @@ portal_sim/
 │  ├─ app.py  state.py  client_config.py  fusion_worker.py  sim_launcher.py  profile_history.py
 │  ├─ api/                           server.py (routes, static files, SSE), hub.py (per-browser queues)
 │  └─ sources/                       live.py (link to the simulator), replay.py (a recorded pass in the live format)
-├─ gateway/                          `python -m gateway`: alias that runs the backend and says so
 │
 ├─ frontend/                         static web frontend, classic scripts in one global scope (no bundler)
 │  ├─ index.html  style.css  app.js

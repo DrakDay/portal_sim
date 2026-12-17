@@ -1,4 +1,4 @@
-"""backend/__main__.py: `python -m backend`, and the former name `python -m gateway` kept as an alias."""
+"""backend/__main__.py: the command line of `python -m backend`."""
 from __future__ import annotations
 
 import subprocess
@@ -27,10 +27,3 @@ class BackendEntry(unittest.TestCase):
         proc = run_module('backend')
         self.assertEqual(proc.returncode, 2)                         # argparse usage error, before anything starts
         self.assertIn('--live', proc.stderr)
-
-    def test_former_command_still_starts_the_backend_and_says_so(self):
-        old, new = run_module('gateway', '--help'), run_module('backend', '--help')
-        self.assertEqual(old.returncode, 0, old.stderr[-2000:])
-        self.assertIn('deprecated alias', old.stdout + old.stderr)
-        self.assertIn('python -m backend', old.stdout + old.stderr)
-        self.assertEqual(old.stdout[old.stdout.index('usage:'):], new.stdout[new.stdout.index('usage:'):])

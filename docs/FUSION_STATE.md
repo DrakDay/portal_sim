@@ -101,7 +101,7 @@ pass_0019 之前的录制（含 live 的 pass_0011–0018）小车都是**沿 +X
   - 测试按被测模块重排（用户 2026-12-17）：`tests/unit/` 镜像源码树，`tests/integration/`、`tests/regression/`、`tests/architecture/`、`tests/fixtures/`；混合多个模块的测试类拆到方法级。架构规则改为递归覆盖所有子包（层依赖、无循环导入、Isaac 仅在 `sim/` `tools/`、观测侧不触碰 truth、测试目录可被发现）。
   - 用例必要性核查（用户 2026-12-17）：逐用例行覆盖与语句相似度扫描，未发现复制粘贴式重复；去掉 7 个（3 个被递归架构规则取代的源码扫描、1 个源码文本比对改为行为测试、2 个只重复类型化 schema 约束的断言、1 个改写）。发现并修正：2 个扫描用的是不递归的 `glob('*.py')`，模块搬进子包后悄悄少扫了文件。
   - 文档：新增 `README.md`、`docs/DEVELOPER_GUIDE.md`（英文）；重写 `PROJECT_STRUCTURE.md`；`ENGINEERING_STANDARDS.md`、`SENSOR_FUSION.md`、`PROJECT_SPEC.md` 路径与过期表述更新。
-- **改动路径**：新旧路径对照表见 FUSION_LOG 2026-12-17；现行布局见 [PROJECT_STRUCTURE.md §2](PROJECT_STRUCTURE.md#2-layout)。兼容入口：`python -m gateway`（转到 backend 并提示）、静态路径 `/viewer/`（`/frontend/` 的别名）。未改名：类 `Gateway`、配置键 `runtime.gateway`、`config/viewer.yaml`、profiler 进程名 `gateway`、日志目录 `wip/data/gateway_logs`。`config/` 与 `assets/` 一个字节未改。
+- **改动路径**：新旧路径对照表见 FUSION_LOG 2026-12-17；现行布局见 [PROJECT_STRUCTURE.md §2](PROJECT_STRUCTURE.md#2-layout)。静态路径 `/viewer/` 保留为 `/frontend/` 的别名（浏览器书签）；`python -m gateway` 兼容入口在 2026-12-17 按用户要求删除，命令统一为 `python -m backend`。未改名：类 `Gateway`、配置键 `runtime.gateway`、`config/viewer.yaml`、profiler 进程名 `gateway`、日志目录 `wip/data/gateway_logs`。`config/` 与 `assets/` 一个字节未改。
 - **结果**：
   - **合成**：单元测试 **485 OK（7 跳过：4 个 Warp/CUDA、2 个可选 ICP 包、1 个计时预算）**。基线 471 个用例中 464 个保留（122 个换了类名或方法名），7 个带理由移除，新增 21 个；全套执行到的产品代码行重组前后均为 7 360 行。18 条故意违规逐条被新架构规则检出。
   - **回放**：`tools/run_fusion.py` 对 pass_0019、pass_0010 的输出数组与基线逐位一致（仅计时字段不同）；`alert_accuracy`、`m1_lidar`、`motion_robustness`、`profile_report`、`pointcloud_view`、`check_render_latency` 的输出和浏览器配置 JSON 与基线一致；8790 回放后端的 API 响应一致，三页无头 Chrome 截图差异 ≤ 0.024 %（均在实测速率与计数处），控制台只有 favicon 404。
