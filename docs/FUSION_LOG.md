@@ -112,6 +112,152 @@ Copy this block for the next development session. Use actual evidence and leave 
 
 ## Session log
 
+- 2026-12-17（仓库重组）— **目录重组、内部重构、测试按模块重排、文档**。分支 `refactor/repo-restructure`（自 `main` `826a883`），未合并、未推送。实现者 Claude，无独立评审轮（用户要求独立完成、不派生子代理）。
+  - **用户决定**：目录按领域细分（“看目录就知道模块职责”，不设 common / utils / misc）；`gateway/` → `backend/`、`viewer/` → `frontend/` 并保留兼容；入口脚本与包不同名（`scene_builder/`、`acquisition/`、`liveview/`）；后端不得依赖 `sim`；配置、数据契约、数值、时间与坐标约定不变；冻结资产不得覆盖，重新生成须单独确认；结束时批准一次 Isaac live 冒烟；新文档用英文；测试按模块重新设计并细分（2026-12-17）；顺带核查用例是否都需要（2026-12-17）。
+  - **提交**（按阶段，每阶段全套单测 + 与基线对照）：`858abe5` 死代码与未用导入；`7f11f28` portal_core 子包；`3db4450` `portal_core/simulator_cli.py`；`75fc4e7` fusion 子包与无环核分派；`122e683` sim 三个包；`572ed0e` backend；`bb79064` frontend；`29d647b` tests；`a57b90c` 失效的路径导入回退与注释；`03e68a2` 文档；本条记录与 FUSION_STATE 另一个提交。
+  - **方法**：移动用 `git mv` 并用 AST 改写导入（`wip/explore/refactor/migrate.py`、`split_module.py`）；测试按“类 / 方法 → 目标文件”的映射搬移，代码逐行照搬、只重写导入（`regroup_tests.py`，同时生成旧 ID → 新 ID 对照 `id_map.json`）；`app.js` 按分区机械拆分并校验每行恰好落在一处。工具与中间数据都在 `wip/explore/refactor/`、`wip/data/refactor_baseline/`、`wip/data/refactor_check/`、`wip/data/refactor_final/`（未跟踪）。
+  - **基线（重构前）**：471 项单测 OK（7 跳过）；`tools/run_fusion.py` 对 pass_0019、pass_0010 连跑两次数组逐位一致；冻结小车 sha256 `761ebe05…f1c27`，签名无漂移；8790 回放网关的 API 响应与三页截图。
+  - **冻结资产**：签名的键不变、判定逻辑不变。四个生成文件只移动、只改导入行：`cart_refinement.py` `34294baa…` → `f320906b…`、`scene/cart.py` `1f6a4964…` → `2314a510…`、`usd_geom.py` `317042b4…` → `171e7c15…`，`geometry.py` 字节不变。`prove_cart_sources.py`：去掉导入行后四个文件逐字节相同。构建时如实打印漂移告警，未用对照表或放宽比较去消除。`assets/` 47 个文件哈希 / 大小 / mtime 不变；`config/` 未改。
+  - **测试重排**：38 个平铺文件 → 85 个测试模块（其中 2 个是新增的架构测试：层依赖与无环、测试布局）+ 15 个 fixtures 模块。移除的 7 个用例与理由：`ColourAccuracyTests.test_fusion_never_imports_evaluation_or_truth`、`ThermalBoundaries.test_contract_module_is_pure`、`DecisionTests.test_decision_reads_no_truth`（被递归的层依赖 / truth 规则覆盖）；`OnlineAlertTests.test_gateway_relays_fusion_alert_unchanged`（源码文本比对，换成行为测试 `AlertRelay.test_worker_relays_the_fusion_alert_unchanged`，已验证丢弃或复制告警都会使其失败）；`Boundaries.test_no_isaac_and_no_truth_outside_sim`（只扫 `<包>/*.py`，改写为两条递归规则）；`Major1…test_config_has_failure_limit`、`ConfigAndOnlineIntegrationTests.test_config_has_rgb_colour_block`（schema 已用 `PositiveInt` / `Literal` / `Positive` 约束）。一个四段式用例按模块拆成三个。完整对照：`wip/data/refactor_check/p7/test_id_comparison.md`。
+  - **必要性核查的数据**：478 个用例中 52 个不执行产品代码行（源码扫描、Node、子进程、跳过）；216 个没有独有覆盖行，但逐对比较语句相似度只有 2 对相近（同一函数的不同错误分支、两个可选 ICP 运行器），即它们是同一段代码的不同输入而非重复，保留。始终跳过的 7 个只在装有 Warp/CUDA、可选 ICP 包或设置 `PORTAL_SIM_PERF_TESTS=1` 时运行。
+  - **指标（重构前 → 后）**：跟踪文件 200 → 358；Python 文件 130 → 279，行数 31 562 → 33 055（测试 11 265 → 12 204）；Web 4 421 → 4 408 行；含 Python 的目录 9 → 58；单目录最多文件 23（`sim/`）→ 16（`portal_core/config/schema/`）；最大文件 1 485 行（`config_schema.py`）→ 1 350 行（`evaluation/icp_benchmark.py`，未动），其次 578 行；超过 80 行的函数 21 → 19；未用导入 26 → 0；函数内的项目内导入 86 → 62；重复函数体 1 → 0；导入环（含函数内）1 → 0；跨层导入 1 → 0。
+  - **最终验证**：见 FUSION_STATE 2026-12-17 交接“结果”。冒烟命令：`POST /api/sim {action: start, options: {defects: [hot_bearing 1 left 40]}}` → `POST /api/control {cmd: start}` → `POST /api/sim {action: stop}`（`wip/explore/refactor/live_smoke.py`，记录 `wip/data/refactor_final/smoke/live_smoke.json`，仿真日志 `runs/sim_live_logs/live_20261217_005637.log`）。
+  - **对运行环境的改动**：重构开始时结束了 8780 上的原网关（PID 24280，当时无仿真子进程）；结束时用新代码在 8780 重启（PID 36092）。新增录制 `runs/pass_0031`。未删除任何被忽略的本地数据。
+  - **未做 / 遗留**：两处 LF 归一 sha16 辅助函数未合并（值写入清单与资产，且只在 Isaac 内运行）；sRGB 转换在小车生成文件与 `evaluation/colour_accuracy.py` 各有一份（前者字节计入签名）；`backend/api/server.py` `make_server` 仍是 150 行的闭包式处理器；`tools/validate_cart.py` 在导入时执行；profiler 与 Replicator 注册表的模块级状态保留（进程级单例，已核查）。
+  - **新旧路径对照**（此前各条记录保留当时的路径）：
+
+    | 旧路径 | 新路径 |
+    |---|---|
+    | `fusion/accumulation.py` | `fusion/lidar/accumulation.py` |
+    | `fusion/background.py` | fusion/lidar/background.py, fusion/voxel_grid.py |
+    | `fusion/compute.py` | `fusion/compute/dispatch.py` |
+    | `fusion/compute_warp.py` | `fusion/compute/warp_kernels.py` |
+    | `fusion/lidar_merge.py` | `fusion/lidar/merge.py` |
+    | `fusion/motion.py` | fusion/lidar/motion.py, fusion/compute/numpy_kernels.py |
+    | `fusion/preprocessing.py` | `fusion/lidar/preprocessing.py` |
+    | `fusion/rgb_colour.py` | fusion/rgb/colouring.py, fusion/rgb/frames.py |
+    | `fusion/thermal_map.py` | fusion/thermal/mapping.py, fusion/thermal/frames.py, fusion/thermal/hotspots.py |
+    | `gateway/app.py` | `backend/app.py` |
+    | `gateway/fusion_worker.py` | `backend/fusion_worker.py` |
+    | `gateway/hub.py` | `backend/api/hub.py` |
+    | `gateway/profile_history.py` | `backend/profile_history.py` |
+    | `gateway/server.py` | `backend/api/server.py` |
+    | `gateway/sim_launcher.py` | `backend/sim_launcher.py` |
+    | `gateway/sources.py` | backend/sources/live.py, backend/sources/replay.py |
+    | `gateway/state.py` | `backend/state.py` |
+    | `portal_core/camera.py` | portal_core/calibration/pinhole.py, portal_core/calibration/presentation.py, portal_core/sensors/rgb.py, portal_core/sensors/instruments.py |
+    | `portal_core/config.py` | portal_core/config/loader.py, portal_core/config/model.py, portal_core/config/conversion.py, portal_core/config/validation.py, portal_core/config/resources.py, portal_core/config/errors.py, portal_core/calibration/scene_baseline.py |
+    | `portal_core/config_schema.py` | portal_core/config/schema/ (one module per config/*.yaml, field_types.py) |
+    | `portal_core/image_stream.py` | `portal_core/sensors/image_stream.py` |
+    | `portal_core/lidar.py` | `portal_core/sensors/lidar.py` |
+    | `portal_core/live.py` | `portal_core/live/channel.py` |
+    | `portal_core/live_control.py` | `portal_core/live/control.py` |
+    | `portal_core/live_metrics.py` | `portal_core/live/metrics.py` |
+    | `portal_core/profile_analysis.py` | `portal_core/profiling/analysis.py` |
+    | `portal_core/profile_live.py` | `portal_core/profiling/live_stats.py` |
+    | `portal_core/profiling.py` | `portal_core/profiling/recorder.py` |
+    | `portal_core/run_io.py` | `portal_core/runs/reader.py` |
+    | `portal_core/thermal.py` | `portal_core/sensors/thermal.py` |
+    | `portal_core/truth.py` | `portal_core/runs/truth.py` |
+    | `portal_core/writer.py` | `portal_core/runs/writer.py` |
+    | `sim/asset_signatures.py` | `sim/scene_builder/environment/signatures.py` |
+    | `sim/capture_plan.py` | `sim/acquisition/plan.py` |
+    | `sim/capture_session.py` | `sim/acquisition/session.py` |
+    | `sim/cart_refinement.py` | `sim/scene_builder/cart/refinement.py` |
+    | `sim/geometry.py` | `sim/scene_builder/authoring/geometry.py` |
+    | `sim/gs_edit.py` | `sim/scene_builder/environment/gaussians.py` |
+    | `sim/lidar_raycast.py` | `sim/acquisition/lidar/raycast.py` |
+    | `sim/lidar_returns.py` | `sim/acquisition/lidar/returns.py` |
+    | `sim/lidar_settings.py` | `sim/acquisition/lidar/rtx_attributes.py` |
+    | `sim/live_options.py` | portal_core/simulator_cli.py (with the option handling of sim/capture.py) |
+    | `sim/live_session.py` | sim/liveview/session.py, sim/liveview/frame_encoder.py |
+    | `sim/presentation.py` | `sim/scene_builder/presentation_camera.py` |
+    | `sim/render_latency.py` | `sim/acquisition/render_latency.py` |
+    | `sim/rgb_capture.py` | `sim/acquisition/rgb.py` |
+    | `sim/room_proxy.py` | `sim/scene_builder/environment/lidar_proxy.py` |
+    | `sim/scene/__init__.py` | `sim/scene_builder/__init__.py` |
+    | `sim/scene/build.py` | `sim/scene_builder/build.py` |
+    | `sim/scene/cart.py` | `sim/scene_builder/cart/build.py` |
+    | `sim/scene/cart_sources.py` | `sim/scene_builder/cart/frozen_asset.py` |
+    | `sim/scene/checks.py` | `sim/scene_builder/checks.py` |
+    | `sim/scene/context.py` | `sim/scene_builder/context.py` |
+    | `sim/scene/export.py` | `sim/scene_builder/export.py` |
+    | `sim/scene/placement.py` | `sim/scene_builder/portal/placement.py` |
+    | `sim/scene/rig.py` | sim/scene_builder/track.py, sim/scene_builder/visibility.py, sim/scene_builder/environment/stage.py, sim/scene_builder/portal/frame.py |
+    | `sim/scene/sensors.py` | `sim/scene_builder/portal/instruments.py` |
+    | `sim/scene_preview.py` | `sim/scene_builder/preview.py` |
+    | `sim/thermal_capture.py` | `sim/acquisition/thermal.py` |
+    | `sim/usd_geom.py` | `sim/scene_builder/authoring/usd_prims.py` |
+    | `sim/usd_paths.py` | `sim/scene_builder/authoring/prim_paths.py` |
+    | `synth/thermal_batch.py` | `synth/thermal_fault_batch.py` |
+    | `tests/reference_fusion_loops.py` | tests/: fixtures/reference_fusion_loops.py |
+    | `tests/test_boundaries.py` | tests/: fixtures/source_tree.py, architecture/test_usd_path_convention.py, architecture/test_truth_isolation.py, architecture/test_isaac_isolation.py, architecture/test_backend_frontend_roles.py |
+    | `tests/test_capture_layer.py` | tests/: fixtures/lidar_returns.py, unit/portal_core/config/test_validation.py, unit/portal_core/runs/test_truth.py, unit/portal_core/test_simulator_cli.py, unit/sim/acquisition/test_plan.py, unit/sim/acquisition/test_lidar_returns.py, unit/evaluation/test_m1_lidar.py, regression/test_capture_equivalence.py |
+    | `tests/test_colour_accuracy.py` | tests/: unit/portal_core/config/test_validation.py, unit/evaluation/test_colour_accuracy.py |
+    | `tests/test_colour_quality.py` | tests/: unit/fusion/rgb/test_frames.py, unit/fusion/rgb/test_colouring_quality.py, unit/tools/test_run_fusion.py |
+    | `tests/test_config_layer.py` | tests/: architecture/test_config_access.py, unit/portal_core/config/test_loader.py, unit/portal_core/sensors/test_lidar.py, unit/portal_core/live/test_channel.py, unit/sim/scene_builder/test_signatures.py, integration/test_recording_to_fusion.py |
+    | `tests/test_evaluation_config.py` | tests/: unit/portal_core/config/test_validation.py, unit/evaluation/test_m1_lidar.py |
+    | `tests/test_free_camera.py` | tests/: fixtures/free_camera.py, unit/portal_core/calibration/test_presentation.py, unit/portal_core/live/test_control.py, unit/backend/sources/test_replay.py, unit/backend/test_app.py, unit/backend/test_client_config.py |
+    | `tests/test_fusion_components.py` | tests/: unit/fusion/lidar/test_preprocessing.py, unit/fusion/lidar/test_motion.py, unit/fusion/lidar/test_accumulation.py, unit/fusion/test_online.py, unit/tools/test_pointcloud_view.py |
+    | `tests/test_fusion_compute.py` | tests/: fixtures/registration_inputs.py, unit/fusion/lidar/test_accumulation.py, unit/fusion/compute/test_dispatch.py, unit/fusion/compute/test_numpy_kernels.py, unit/fusion/compute/test_warp_kernels.py |
+    | `tests/test_fusion_review_round1.py` | tests/: unit/fusion/rgb/test_colouring_deferral.py, unit/fusion/compute/test_dispatch.py, unit/fusion/compute/test_numpy_kernels.py, unit/backend/test_fusion_worker.py, regression/test_fusion_vectorised_equivalence.py |
+    | `tests/test_fusion_vectorised.py` | tests/: fixtures/reference_fusion_loops.py, unit/fusion/lidar/test_motion.py, unit/fusion/compute/test_numpy_kernels.py, regression/test_fusion_vectorised_equivalence.py |
+    | `tests/test_fusion_view.py` | tests/: unit/portal_core/config/test_validation.py, unit/portal_core/calibration/test_pinhole.py, unit/portal_core/calibration/test_presentation.py, unit/fusion/lidar/test_preprocessing.py, unit/fusion/lidar/test_accumulation.py, unit/fusion/test_online.py, unit/backend/api/test_hub.py, unit/backend/test_state.py, unit/backend/test_client_config.py, unit/backend/test_fusion_worker.py, unit/frontend/logic/test_projection.py, unit/frontend/logic/test_fusion_logic.py |
+    | `tests/test_icp_benchmark.py` | tests/: unit/portal_core/config/test_loader.py, unit/evaluation/test_icp_benchmark.py |
+    | `tests/test_live_viewer.py` | tests/: fixtures/live_session.py, unit/portal_core/config/test_validation.py, unit/portal_core/live/test_channel.py, unit/portal_core/live/test_control.py, unit/portal_core/live/test_metrics.py, unit/backend/api/test_server.py, unit/backend/sources/test_replay.py, unit/backend/test_app.py, unit/backend/test_state.py, unit/backend/test_fusion_worker.py, unit/sim/acquisition/test_plan.py, unit/frontend/logic/test_acquisition.py, integration/test_live_to_browser.py |
+    | `tests/test_m1_lidar.py` | tests/: fixtures/lidar_recording.py, unit/portal_core/sensors/test_lidar.py, unit/portal_core/runs/test_reader_writer.py, unit/portal_core/live/test_channel.py, unit/fusion/test_online.py |
+    | `tests/test_m2_rgb.py` | tests/: fixtures/rgb_recording.py, unit/portal_core/config/test_validation.py, unit/portal_core/calibration/test_pinhole.py, unit/portal_core/sensors/test_rgb.py, unit/portal_core/sensors/test_image_stream.py, unit/portal_core/runs/test_reader_writer.py, unit/backend/sources/test_replay.py, unit/sim/scene_builder/test_placement.py, integration/test_live_to_browser.py, integration/test_camera_placement_to_browser.py |
+    | `tests/test_m3_eval.py` | tests/: unit/synth/test_thermal_fault_batch.py, unit/evaluation/test_thermal_accuracy.py |
+    | `tests/test_m3_hotspot_rules.py` | tests/: unit/portal_core/sensors/test_thermal.py, unit/fusion/thermal/test_hotspots.py, unit/frontend/logic/test_fusion_logic.py |
+    | `tests/test_m3_integration.py` | tests/: fixtures/thermal_stream.py, unit/portal_core/sensors/test_thermal.py, unit/backend/sources/test_replay.py, unit/backend/test_fusion_worker.py, unit/tools/test_run_fusion.py |
+    | `tests/test_m3_review_fixes.py` | tests/: fixtures/thermal_stream.py, unit/portal_core/sensors/test_thermal.py, unit/portal_core/sensors/test_image_stream.py, unit/portal_core/runs/test_reader_writer.py, unit/fusion/thermal/test_mapping.py, unit/backend/test_state.py |
+    | `tests/test_m3_thermal_contract.py` | tests/: architecture/test_truth_isolation.py, unit/portal_core/config/test_validation.py, unit/portal_core/calibration/test_pinhole.py, unit/portal_core/sensors/test_thermal.py, unit/portal_core/sensors/test_image_stream.py, unit/portal_core/runs/test_reader_writer.py, unit/synth/test_thermal_parts.py |
+    | `tests/test_m3_thermal_synth.py` | tests/: unit/synth/test_thermal.py |
+    | `tests/test_m3_thermal_viewer.py` | tests/: fixtures/thermal_stream.py, unit/backend/api/test_hub.py, unit/backend/test_client_config.py, unit/frontend/logic/test_projection.py, unit/frontend/logic/test_fusion_logic.py |
+    | `tests/test_m4_alerts.py` | tests/: unit/fusion/test_decision.py, unit/fusion/test_online.py, unit/evaluation/test_alert_accuracy.py |
+    | `tests/test_motion_robustness.py` | tests/: unit/evaluation/test_motion_robustness.py |
+    | `tests/test_profile_panel.py` | tests/: unit/portal_core/config/test_validation.py, unit/portal_core/profiling/test_analysis.py, unit/portal_core/profiling/test_live_stats.py, unit/portal_core/test_simulator_cli.py, unit/backend/test_app_profiling.py, unit/backend/test_sim_launcher.py, unit/backend/test_profile_history.py, unit/frontend/logic/test_perf_logic.py, unit/frontend/test_page_wiring.py |
+    | `tests/test_profiling.py` | tests/: fixtures/profile_sessions.py, unit/portal_core/config/test_loader.py, unit/portal_core/sensors/test_image_stream.py, unit/portal_core/profiling/test_recorder.py, unit/portal_core/profiling/test_analysis.py, unit/portal_core/test_simulator_cli.py, unit/backend/test_app_profiling.py, unit/sim/acquisition/test_plan.py |
+    | `tests/test_render_latency.py` | tests/: unit/portal_core/test_simulator_cli.py, unit/sim/acquisition/test_plan.py, unit/sim/acquisition/test_render_latency.py, unit/evaluation/test_render_latency.py |
+    | `tests/test_replay_seek.py` | tests/: unit/portal_core/live/test_control.py, unit/backend/sources/test_live.py, unit/backend/sources/test_replay.py |
+    | `tests/test_rgb_colour.py` | tests/: fixtures/rgb_colouring.py, architecture/test_backend_frontend_roles.py, unit/portal_core/calibration/test_pinhole.py, unit/fusion/lidar/test_accumulation.py, unit/fusion/rgb/test_frames.py, unit/fusion/rgb/test_colouring.py, unit/fusion/rgb/test_colouring_deferral.py, unit/fusion/test_projection.py, unit/fusion/test_online.py, unit/backend/test_fusion_worker.py, unit/tools/test_run_fusion.py, unit/frontend/logic/test_fusion_logic.py |
+    | `tests/test_rgb_colour_speed.py` | tests/: unit/fusion/rgb/test_frames.py, unit/fusion/rgb/test_colouring_deferral.py |
+    | `tests/test_scene_layer.py` | tests/: fixtures/usd.py, architecture/test_tracked_files.py, unit/portal_core/config/test_validation.py, unit/sim/scene_builder/test_geometry.py, unit/sim/scene_builder/test_prim_paths.py, unit/sim/scene_builder/test_placement.py, unit/sim/scene_builder/test_frozen_asset.py, unit/sim/scene_builder/test_visibility.py, unit/sim/scene_builder/test_context.py |
+    | `tests/test_sim_launcher.py` | tests/: unit/portal_core/test_simulator_cli.py, unit/backend/test_sim_launcher.py |
+    | `tests/test_source_switch.py` | tests/: unit/backend/test_app.py |
+    | `tests/test_thermal_fusion.py` | tests/: fixtures/thermal_mapping.py, unit/fusion/thermal/test_mapping.py, unit/fusion/thermal/test_hotspots.py, unit/fusion/test_online.py, regression/test_projection_equivalence.py |
+    | `viewer/acquisition.js` | `frontend/logic/acquisition.js` |
+    | `viewer/app.js` | frontend/app.js, frontend/shell/state.js, frontend/shell/navigation.js, frontend/shell/sim_launch.js, frontend/pages/fusion_page.js, frontend/pages/sensors_page.js, frontend/pages/perf_page.js, frontend/render/stage3d.js |
+    | `viewer/fusion_logic.js` | `frontend/logic/fusion_logic.js` |
+    | `viewer/index.html` | `frontend/index.html` |
+    | `viewer/perf_logic.js` | `frontend/logic/perf_logic.js` |
+    | `viewer/pointcloud.js` | `frontend/render/pointcloud_view.js` |
+    | `viewer/projection.js` | `frontend/logic/projection.js` |
+    | `viewer/style.css` | `frontend/style.css` |
+    | `gateway/__main__.py (kept as the alias entry)` | backend/__main__.py, backend/client_config.py |
+    | `gateway/__init__.py (kept)` | `backend/__init__.py` |
+
+  - **上一版 FUSION_STATE“最近一次交接”原文存档**（2026-12-16，为保持状态页一页而移到这里，未改动）：
+
+    > ## 最近一次交接（2026-12-16，分支 `feat/profiler`，自 `main` `535e210`；已提交并快进合并到本地 `main`，未推送）
+    >
+    > **「性能」页历史记录（B2，用户 2026-12-16：“更细”（拆分渲染与引擎 / Kit profiler）暂不做）**：网关 `gateway/profile_history.py` 只读 `wip/data/profiles`，新接口 `/api/profiles`（列表）、`/detail`、`/compare`、`/trace`；统计由 `profile_analysis.pass_detail` / `compare` / `windowed_trace` 计算。页面加「实时 / 历史记录」切换：左侧列出各次记录与各遍，右侧显示整遍逐次更新图（滚轮缩放、拖动平移、双击复位，点最慢的更新定位）、KPI、组成、最慢更新、延迟、线程表，可选另一遍对比（差异最大的 20 项，可展开），可下载该遍 trace。测试加到 `tests/test_profile_panel.py`（共 21 项），全套 467 OK（7 跳过）。**已验证（回放网关 + 已保存记录）**：用户那次运行的 session `20261216_191316`（pass_0028、pass_0029）在 8790 回放网关上可列出、打开、对比（截图 `wip/explore/perf_history.png`；pass_0029 RTF 0.130，每次更新 p50 121 / p95 223 ms，开头两次更新 930 / 681 ms）。端到端延迟改为分段显示（仿真内 / 传输 / 网关内 / 推送，网关逐条消息计时；旧记录按累计值相减估算并标“估算”），图表悬停提示不再被裁切，全套 471 OK。8780 网关已用新代码重启（普通模式，未开 profiler），历史记录可用；重启时用 `taskkill /T` 连带结束了由旧网关启动的空闲仿真（pass_0030 已写完，无数据丢失），需在界面重新启动仿真。
+    >
+    > **查看器「性能」页（F1–F3，用户 2026-12-16：单独一页、窗口 5 秒、浏览器端耗时 F5 与报告页 F4 暂不做）**：统计由仿真和网关算（`portal_core/profile_live.py` `LiveStats`，profiler 监听器），仿真把快照放进 status（`viewer.profile_panel.publish_hz`），网关从转发的 status 里取出并每秒推 `profile` 事件；查看器第三页「性能」（`viewer/perf_logic.js` 只做布局和阈值分类）显示 RTF、每次更新 p50/p95/最大、按组成堆叠的最近 5 秒逐次更新图（宽度 = 墙钟时长，悬停看明细）、组成占比与最慢一次、端到端延迟表、后台线程与网关 span 表、GPU 显存 / 占用。启动面板加「性能记录」开关（`sim/live_options` `profile`）：开 = 网关没在记录就临时开始记录（仿真退出后结束），仿真加入同一 session；关 = 仿真明确不记录。配置 `viewer.profile_panel`（窗口、频率、阈值、堆叠颜色；阈值为临时值）。新测试 `tests/test_profile_panel.py`（15 项，含 Node 下的 `perf_logic.js`），全套 461 OK（7 跳过）。**已验证（无 Isaac）**：用假仿真重放 `p3_live_check` 的真实事件，无头 Chrome 截图检查页面（`wip/explore/perf_page.png`）；用假 `python.bat` 验证「性能记录」开 / 关的环境变量与网关自动开始 / 结束记录。**未验证**：真 Isaac 实时运行时打开该页（需用户批准）。8780 网关已用新代码重启（未开 profiler）。
+    >
+    > **Profiler（P1 / P2 / P3 / P5，用户 2026-12-16：默认关、输出在 wip、先不做浏览器端 P4）**：`portal_core/profiling.py`（记录、分块写出、GPU / 进程采样）、`portal_core/profile_analysis.py`（汇总、pass 窗口、每步拆分、RTF、对比、Markdown）、`tools/profile_report.py`；配置 `runtime.profiling`（`ProfilingConfig`）；`--profile` 加在 `sim/capture.py`、`sim/live.py`、`python -m gateway`，网关会让它启动的仿真写进同一 session；打点在 `sim/capture_plan.py`、`sim/capture_session.py`、`sim/live_session.py`、`sim/rgb_capture.py`、`sim/thermal_capture.py`、`portal_core/image_stream.py`、`gateway/app.py`、`fusion_worker.py`、`hub.py`、`server.py`、`sources.py`、`sim_launcher.py`。顺带修正：运行时环境变量的布尔值原来用 `bool(字符串)` 转换（`'0'` 会变成 true），现在严格解析；可选字段也能从环境变量读取。新测试 `tests/test_profiling.py`（26 项），全套 446 OK（7 跳过）。**已验证**：回放（pass_0019 经带 profiler 的网关，`wip/data/profiles/p2_replay_check/`）；仿真（用户批准的 P3：live session `p3_live_check`，pass_0026 → reset → pass_0027，两遍都完成，探针 2 次更新、每台 LiDAR 67 圈，**reset 后多遍运行已验证**；经网关「停止」正常退出，退出码 0）。交叉核对 app_update：146.983 vs 147.011 ms、133.738 vs 133.766 ms（0.02 %）；每步未计入时间 0.19 ms；开销约每步 0.1 ms（≈ 0.06 %）。实测（桌面机，仅供参考）：pass_0026 RTF 0.107，step p50 128 ms / p95 313 ms；`lidar.returns` 每圈 p50 186 ms（worker 线程）；`thermal.synth` 每帧 p50 58 ms；扫描发布 → 融合结果 p50 67 ms / p95 200 ms；演示画面渲染 → SSE p50 22 ms；热像（合成完成）→ SSE p50 47 ms / p95 158 ms。详见 SENSOR_FUSION “Profiler” 与 FUSION_LOG 2026-12-16（profiler）。
+    >
+    > **行进方向改为 −X（已提交并快进合并到本地 `main`，未推送）**：用户确认真实小车沿 −X 行进。门架坐标系与所有测量几何不变，车体朝向不变（部件名、车轴编号、left/right 照旧），只把 `capture.pass` 改为 x_start 0.8 → x_end −0.8。`sim/capture_plan.py` 加 `direction` / `velocity_mps`，时长取绝对值，位置按方向推进（含 steps 运动）；`portal_core/config.py` 校验改为 x_start ≠ x_end；`evaluation/m1_lidar.py` 速度真值带符号；演示预设 `cart_follow` 沿 X 镜像，仍在车后方；查看器坐标轴标签改为“+X”（行进方向箭头本来就由融合 v_est 的符号决定）。新测试 `tests/test_capture_layer.py` `PassPlanDirection`。全套 419 OK（7 跳过）。**已验证（仿真 + 回放）**：用户批准后从网关启动 live，`hot_bearing:1:left:40`，pass_0019 x 0.8 → −0.8 完成，渲染延迟探针 2 / 1 / 2 次更新，每台 LiDAR 67 圈；`tools/run_fusion.py` 回放 v ≈ −0.25 m/s，告警 `bearing_overheat @ axle_1_left`（1.00，证据 lidar_left、thermal_left、thermal_right），TP 1 / FP 0 / FN 0，RGB 着色覆盖 87 %、热像覆盖 43 %。之后用户在同一 live 进程内继续跑到 epoch 7（pass_0023，shutdown ack），reset 后多遍可运行，各遍清单未逐一核对；该进程收到 shutdown 后 20 s 未退出，已强制结束，原因未查。另：3D 融合视图「斜视 / 俯视」预设改为与演示 overview 同向（`config/viewer.yaml`，测试 `OrbitPresetMatchesPresentation`，420 OK），画面未目视确认。详见 FUSION_LOG 2026-12-16。
+    >
+    > **上一批（已提交 `8563110`，未推送）**：实时仿真 reset 后，第二遍起所有 pass 都在预热阶段失败，探针看不到小车。原因是 RTX 相机包装器把 xform op 写到了根层，探针关闭后这些 op 残留下来，下一遍探针相机的位姿被叠加了两次。修复在 `sim/render_latency.py`：探针的全部 authoring 都放进 session layer，开始前检查有无残留，挂接后校验位姿。新增测试 `tests/test_render_latency.py` `ProbeCamerasAcrossPasses`，全套 408 OK（7 跳过）。用户从界面启动的仿真跑出了 pass_0011，这一遍完成，每台 LiDAR 67 圈，说明界面启动和第一遍实时采集可以工作（仿真）；修复后的多遍运行**未验证**：重启后的 pass_0015 完成，但 reset 之后的第二遍还没跑。同一批改动还包括：顶栏「■ 停止仿真」；仿真画面闪烁修复（只画已经解码好的帧）；自由视角命令 `camera`，在「仿真画面全屏」里用鼠标旋转、平移、缩放 Isaac 演示相机（`presentation.free_camera`，新测试 `tests/test_free_camera.py`）。全套 416 OK（7 跳过）。自由视角在 Isaac 中的交互**未验证**，需要重启网关和仿真。详见 FUSION_LOG 2026-12-15（续）。
+    >
+    > 以下为提交 `979824a`（已推送到 `origin/feat/m4-thermal-alerts`）的内容：
+    >
+    > - **做了什么**：M4 热像决策最小闭环；查看器重做（含界面内切换实时 / 回放、界面内配置并启动实时仿真、实时模式 3D 主视图 + 演示画面小窗、传感器全屏 + 属性面板、扫描点数滑块）；回放跳转与预取；1-DoF 运动鲁棒性评估；文档过期内容修正，本页瘦身（旧内容移至 FUSION_LOG.md）；清理已合并分支与 worktree（只剩 `main`）。
+    > - **改动路径**：`fusion/decision.py`（新）、`fusion/online.py`（每圈结果加 `alert`、`alert_diagnostics`、`scan_accumulated`）、`gateway/fusion_worker.py`（转发 `alert`）、`gateway/sources.py`（`seek`、预取、`discover_runs`、实时链路可关闭）、`gateway/app.py`（`switch_source`、`list_runs`）、`gateway/server.py`（`/api/runs`、`/api/source`、`/api/sim`）、`gateway/sim_launcher.py`（新）、`sim/live_options.py`（新，启动选项契约）、`sim/live.py` / `sim/capture.py`（`--speed`，live 加 `--rgb`）、`gateway/__main__.py`（数据源工厂）、`portal_core/live_control.py`（回放专用命令 `seek`）、`portal_core/config_schema.py`、`config/fusion.yaml`（`decision`）、`config/evaluation.yaml`（`alert_accuracy`）、`config/viewer.yaml`（`replay`、`display.orbit_presets`）、`tools/run_fusion.py`（写 `alert.json`）、`evaluation/alert_accuracy.py`、`evaluation/motion_robustness.py`（新）、`viewer/index.html`、`viewer/app.js`、`viewer/style.css`（重写；`fusion_logic.js`、`projection.js`、`acquisition.js`、`pointcloud.js` 未改）、新测试 `tests/test_m4_alerts.py`、`tests/test_replay_seek.py`、`tests/test_motion_robustness.py`、`tests/test_source_switch.py`、`tests/test_sim_launcher.py`，`tests/test_live_viewer.py` 一处首页断言改为检查脚本标签（界面不再有英文“Overview”）。
+    > - **结果**：单元测试 405 OK（7 跳过）。pass_0010 回放告警正确（见上表）。查看器在无头 Chrome 中对 pass_0010 网关回放截图检查：告警卡片、点击聚焦热点、温度着色、时间轴跳转、传感器九宫格（3 RGB 画面、2 LiDAR 点云、2 热像、2 声学“未采集”）均正常显示；界面内切到实时（无仿真时显示启动方法）再切回 pass_0009 / pass_0010 正常。实时模式（`sim/live.py`）连上仿真后的新查看器、以及从界面启动 Isaac 的整条路径**未验证**（需 Isaac；启动器只用假进程测过）。
+    > - **下一步**：用 profiler 找实时卡顿的主要来源（`lidar.returns` 与 `thermal.synth` 在 worker 上、`app_update` 尖峰），按用户选择做优化并用 `tools/profile_report.py --compare` 对比；再经用户批准后重录 batch2（现在会是沿 −X）（`tools/thermal_batch.py`），对 22 遍跑 `tools/run_fusion.py` 与 `evaluation/alert_accuracy.py`，得到告警层的 P/R/F1 和健康遍虚警数。
+
 - 2026-12-16（性能页历史）— **「性能」页历史记录（B2）**。分支 `feat/profiler`；profiler、性能页、历史记录与分段延迟一起提交并快进合并到本地 `main`（用户要求），未推送。
   - **来由**：用户在实时运行时用了「性能」页（pass_0028 / pass_0029，session `20261216_191316`），问能否更细、并说应该保存记录。记录本来已经写在 `wip/data/profiles/`，只是界面上看不到。给出方案后用户决定：“更细”（A1 拆自己的 span、A2 Kit 内部 profiler）不做；做 B2（页面里回看已保存记录）。
   - **代码**：`portal_core/profile_analysis.py`（`step_rows` 从 `step_breakdown` 拆出来复用、`step_series`、`pass_detail`、`windowed_trace`）；新文件 `gateway/profile_history.py`；`gateway/server.py`（`/api/profiles`、`/detail`、`/compare`、`/trace`，trace 带 `Content-Disposition`）；`gateway/__main__.py`、`gateway/app.py`（挂上 `profile_history`）；`viewer/perf_logic.js`（`stackBarsRange`、`zoomRange`、`panRange`、`ticks`；实时图也改用 `stackBarsRange`）；`viewer/index.html`、`app.js`（性能页代码整理为共用的图表和表格函数，新增历史视图与对比；补上 `frame.*.publish_to_gateway`、`fusion_cloud` 等延迟名的中文标签）、`style.css`。
