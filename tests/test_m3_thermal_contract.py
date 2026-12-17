@@ -1,6 +1,5 @@
 """M3 T0: thermal config validation and the recorded/live/fusion contract (portal_core.thermal). No Isaac, no truth."""
 import ast
-import base64
 import math
 import re
 import unittest

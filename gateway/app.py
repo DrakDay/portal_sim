@@ -186,18 +186,13 @@ class Gateway:
             bad_sub = sorted(set(sub) - self.ALLOWED_SUBSCRIPTION_KEYS)
             if bad_sub:
                 return 400, dict(ok=False, error=f'unknown subscription key(s): {", ".join(bad_sub)}')
-            if 'presentation' in sub and not isinstance(sub['presentation'], bool):
-                return 400, dict(ok=False, error='subscriptions.presentation must be a boolean')
-            if 'scans' in sub and not isinstance(sub['scans'], bool):
-                return 400, dict(ok=False, error='subscriptions.scans must be a boolean')
-            if 'rgb_streams' in sub:
-                rs = sub['rgb_streams']
-                if rs is not None and (not isinstance(rs, list) or not all(isinstance(s, str) and s for s in rs)):
-                    return 400, dict(ok=False, error='subscriptions.rgb_streams must be a list of non-empty strings or null')
-            if 'thermal_streams' in sub:
-                ts = sub['thermal_streams']
-                if ts is not None and (not isinstance(ts, list) or not all(isinstance(s, str) and s for s in ts)):
-                    return 400, dict(ok=False, error='subscriptions.thermal_streams must be a list of non-empty strings or null')
+            for key in ('presentation', 'scans'):
+                if key in sub and not isinstance(sub[key], bool):
+                    return 400, dict(ok=False, error=f'subscriptions.{key} must be a boolean')
+            for key in ('rgb_streams', 'thermal_streams'):
+                names = sub.get(key)
+                if names is not None and (not isinstance(names, list) or not all(isinstance(s, str) and s for s in names)):
+                    return 400, dict(ok=False, error=f'subscriptions.{key} must be a list of non-empty strings or null')
             client_id, sub_spec = cid, sub
         with self.lock:
             client = None
@@ -231,27 +226,18 @@ class Gateway:
                         p = self.state.latest_scan_payload(s)
                         if p is not None:
                             client.push('scan', p)
-                all_frame_streams = sorted(set(self.state.last_frames) | set(self.state._last_raw_frames))
-                is_thermal = lambda st: (self.state.devices.get(st) and self.state.devices[st].kind == 'thermal')  # noqa: E731
-                new_rs = subs_out['rgb_streams']
-                prev_rs = prev['rgb_streams']
-                if new_rs is None:
-                    rgb_cands = ([s for s in all_frame_streams if s != 'presentation' and not is_thermal(s) and s not in prev_rs]
-                                 if prev_rs is not None else [])
-                else:
-                    rgb_cands = [s for s in new_rs if prev_rs is not None and s not in prev_rs]
-                for s in rgb_cands:
-                    p = self.state.latest_frame_payload(s)
-                    if p is not None:
-                        client.push('frame', p)
-                new_ts = subs_out.get('thermal_streams')
-                prev_ts = prev['thermal_streams']
-                if new_ts is None:
-                    th_cands = ([s for s in all_frame_streams if is_thermal(s) and s not in prev_ts]
-                                if prev_ts is not None else [])
-                else:
-                    th_cands = [s for s in new_ts if prev_ts is not None and s not in prev_ts]
-                for s in th_cands:
+                frame_streams = sorted(set(self.state.last_frames) | set(self.state._last_raw_frames))
+                thermal = [s for s in frame_streams if self.state.devices.get(s) and self.state.devices[s].kind == 'thermal']
+                rgb = [s for s in frame_streams if s != 'presentation' and s not in thermal]
+
+                def newly_enabled(key: str, available: list) -> list:
+                    """Streams this request turned on. A subscription of None means every stream of that kind."""
+                    new, old = subs_out.get(key), prev[key]
+                    if old is None:                       # already received every stream of this kind
+                        return []
+                    return [s for s in (available if new is None else new) if s not in old]
+
+                for s in newly_enabled('rgb_streams', rgb) + newly_enabled('thermal_streams', thermal):
                     p = self.state.latest_frame_payload(s)
                     if p is not None:
                         client.push('frame', p)

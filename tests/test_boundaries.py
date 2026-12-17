@@ -24,8 +24,9 @@ PURE_MODULES = ('sim.geometry', 'sim.usd_paths', 'sim.runtime', 'sim.asset_signa
                 'gateway.fusion_worker', 'gateway.sim_launcher', 'gateway.__main__')
 GUARDED_ENTRYPOINTS = ('sim/scene.py', 'sim/capture.py', 'sim/live.py', 'tools/audit_scene.py', 'tools/open_scene.py')
 ISAAC_PREFIXES = ('isaacsim', 'omni', 'pxr', 'carb')
-# Module-level calls allowed in import-safe modules (pure constructors).
-PURE_CALLS = {'Path', 'frozenset', 'set', 'dict', 'tuple', 'list', 'compile', 'TypeVar'}
+# Module-level calls allowed in import-safe modules (pure constructors; getLogger only creates the module's logger,
+# the form ENGINEERING_STANDARDS §5 prescribes).
+PURE_CALLS = {'Path', 'frozenset', 'set', 'dict', 'tuple', 'list', 'compile', 'TypeVar', 'getLogger'}
 # Top-level directories that hold no tracked source (generated, local or test data).
 NON_SOURCE_DIRS = {'.git', '.claude', 'assets', 'runs', 'preview', 'reports', 'wip', '__pycache__'}
 TRUTH_MODULE = 'portal_core.truth'

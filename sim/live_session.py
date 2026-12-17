@@ -47,8 +47,7 @@ from sim.lidar_returns import ReturnProcessor
 GENERATOR = 'sim/live.py'
 
 
-def _log() -> logging.Logger:
-    return logging.getLogger(__name__)
+logger = logging.getLogger(__name__)
 
 
 class _LiveCapture(CaptureSession):
@@ -392,13 +391,13 @@ class LiveSession:
                 return self._write_pass(end_reason)
         except Exception as exc:  # noqa: BLE001 - the simulator loop and the control channel must survive
             error = f'{type(exc).__name__}: {exc}'
-            _log().exception('[live] %s: writing the pass failed', self.pass_id)
+            logger.exception('[live] %s: writing the pass failed', self.pass_id)
             for name, capture in (('RGB', self.cap.rgb_capture), ('thermal', self.cap.thermal_capture)):
                 if capture is not None:
                     try:
                         capture.stop()
                     except Exception:  # noqa: BLE001
-                        _log().exception('[live] %s: %s stop after a failed pass', self.pass_id, name)
+                        logger.exception('[live] %s: %s stop after a failed pass', self.pass_id, name)
             marker = self.pass_['writer'].mark_incomplete(error, epoch=self.epoch, end_reason=end_reason)
             return marker, error
         finally:
@@ -529,7 +528,7 @@ class LiveSession:
             except CommandRejected as exc:
                 req.reply(ack(cmd, ok=False, state=self.state, epoch=self.epoch, pass_id=self.pass_id, error=str(exc)))
             except Exception as exc:  # noqa: BLE001 - report to the client; the simulator loop keeps running
-                _log().exception('[live] command %s failed', cmd.cmd)
+                logger.exception('[live] command %s failed', cmd.cmd)
                 req.reply(ack(cmd, ok=False, state=self.state, epoch=self.epoch, pass_id=self.pass_id,
                               error=f'{type(exc).__name__}: {exc}'))
             self._publish_status(force=True)
@@ -547,7 +546,7 @@ class LiveSession:
                         self._step()
                         self.pass_['wall_step'] += time.perf_counter() - t_step
                     except Exception as exc:  # noqa: BLE001 - e.g. RGB capture failure: end this pass, keep serving
-                        _log().exception('[live] %s: acquisition failed', self.pass_id)
+                        logger.exception('[live] %s: acquisition failed', self.pass_id)
                         _, error = self._finish_pass('error')
                         print(f'[live] {self.pass_id}: ended by error ({exc}); written incomplete'
                               f'{": " + error if error else ""}', flush=True)

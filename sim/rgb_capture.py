@@ -22,8 +22,7 @@ from portal_core import profiling
 from portal_core.image_stream import DeliveryGate, FrameSchedule, JpegPublisher, PngSink
 
 
-def _log() -> logging.Logger:
-    return logging.getLogger(__name__)
+logger = logging.getLogger(__name__)
 
 
 # Isaac Sim 6 RTX lens model matching portal_core.camera.distort_normalized (OpenCV pinhole, Brown-Conrady).
@@ -164,7 +163,7 @@ class RgbCapture:
                 self._accept(stream, channel, c, ref, data)
         except BaseException as exc:  # noqa: BLE001 - surfaced by check() on the simulation loop
             self.failure = exc
-            _log().exception('RGB %s: frame handling failed', stream)
+            logger.exception('RGB %s: frame handling failed', stream)
         finally:
             self.time_s['callback'] += time.perf_counter() - t0
 
@@ -175,7 +174,7 @@ class RgbCapture:
         lat = self.render_latency_s           # render-state time = delivered reference time - render latency
         kept = gate.accept(ref, data, lambda r: float(to_sim_t(r)) - self.origin_s - lat)
         if gate.anomalies != anomalies and (gate.anomalies == 1 or gate.anomalies % 100 == 0):
-            _log().warning('RGB %s: delivery skipped (%s); %d anomalous skips this pass', stream, gate.last_skip, gate.anomalies)
+            logger.warning('RGB %s: delivery skipped (%s); %d anomalous skips this pass', stream, gate.last_skip, gate.anomalies)
         if kept is None:
             return
         seq, sim_t = kept
@@ -223,7 +222,7 @@ class RgbCapture:
             self.channels[stream]['counters']['write_failed'] += 1
             errors.append(f'{stream}/{name}: {type(exc).__name__}: {exc}')
         if errors:
-            _log().error('RGB PNG write failed for %d frame(s); first: %s', len(errors), errors[0])
+            logger.error('RGB PNG write failed for %d frame(s); first: %s', len(errors), errors[0])
         if self.failure is not None:
             errors.append(f'RGB capture failed: {type(self.failure).__name__}: {self.failure}')
         for stream, channel in self.channels.items():

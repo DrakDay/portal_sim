@@ -31,8 +31,7 @@ SEGMENTATION = 'instance_id_segmentation'                  # CameraSensor annota
 SEGMENTATION_OUT = 'instance_id_segmentation_fast'         # its Replicator annotator / payload key
 
 
-def _log() -> logging.Logger:
-    return logging.getLogger(__name__)
+logger = logging.getLogger(__name__)
 
 
 def thermal_instances(sensors: dict) -> list[dict]:
@@ -191,7 +190,7 @@ class ThermalCapture:
             ch['futures'].append(future)
         except BaseException as exc:  # noqa: BLE001 - surfaced by check() on the simulation loop
             self.failure = exc
-            _log().exception('thermal %s: frame handling failed', stream)
+            logger.exception('thermal %s: frame handling failed', stream)
         finally:
             span.__exit__(None, None, None)
             self.time_s['callback'] += time.perf_counter() - t0
@@ -271,10 +270,10 @@ class ThermalCapture:
         try:
             self.stop()
             for e in getattr(self, 'process_errors', []):
-                _log().error('thermal: %s (during cleanup)', e)
+                logger.error('thermal: %s (during cleanup)', e)
         finally:
             for ch in self.channels.values():
                 try:
                     ch['writer'].detach()
                 except Exception:  # noqa: BLE001
-                    _log().exception('thermal writer detach failed')
+                    logger.exception('thermal writer detach failed')

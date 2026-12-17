@@ -12,7 +12,6 @@ sys.path.insert(0, str(ROOT))
 
 from gateway.app import Gateway  # noqa: E402
 from gateway.sources import ReplaySource, discover_runs  # noqa: E402
-from portal_core import Run  # noqa: E402
 from tests.test_live_viewer import CFG, PRESETS, instruments, synthetic_run, wait_until  # noqa: E402
 
 

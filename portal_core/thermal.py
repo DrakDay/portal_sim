@@ -20,9 +20,6 @@ ENCODING = 'png16_kelvin'            # recorded frame: 16-bit grey PNG, raw = ro
 KELVIN_OFFSET_C = 273.15
 UNIT = 'C'
 GRID_DTYPE = '<f2'                   # radiometric preview grid: little-endian float16 deg C, row-major (height, width)
-FRAME_EVENT = 'frame'                # gateway SSE event (entry.kind == 'thermal'), same event as RGB frames
-FUSION_CLOUD_EVENT = 'fusion_cloud'  # carries the `thermal` layer (THERMAL_LAYER_KEYS)
-FUSION_EVENT = 'fusion'              # per-scan event carries `thermal_hotspots` (list of HOTSPOT_KEYS dicts)
 
 # Entry fields of one thermal frame (recorded frames.json entries and live/gateway frame entries).
 FRAME_ENTRY_KEYS = ('generation', 'epoch', 'pass_id', 'stream', 'instrument', 'kind', 'seq', 'sim_t', 'raw_sim_t',

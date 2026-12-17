@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-from fusion.rgb_colour import FrameStore, RgbColouriser, decode_jpeg_reduced
+from fusion.rgb_colour import FrameStore, decode_jpeg_reduced
 
 from test_rgb_colour import BLUE, GREEN, RED, cloud, colouriser, down_camera, image, scan
 

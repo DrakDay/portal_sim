@@ -26,7 +26,6 @@ from __future__ import annotations
 import importlib.util
 import io
 import logging
-import math
 import threading
 import time
 from collections import deque
@@ -34,11 +33,9 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
-from portal_core.camera import DISTORTION_KEYS, project_points
-
 from .background import voxel_keys
-from .projection import (SAMPLING_METHODS, SELECTION_RULES, _min_filter_2d, depth_buffer, dilate_cells_for_depth,
-                         motion_compensate_to_frame, validate_camera_calibration, visible_in_camera)
+from .projection import (SAMPLING_METHODS, SELECTION_RULES, motion_compensate_to_frame, validate_camera_calibration,
+                         visible_in_camera)
 
 logger = logging.getLogger(__name__)
 _FAILED = object()

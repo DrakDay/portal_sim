@@ -11,8 +11,8 @@ from pathlib import Path
 
 import numpy as np
 
-from fusion.rgb_colour import (RgbColouriser, VoxelColours, depth_buffer, dilate_cells_for_depth,
-                               select_colours, visible_in_camera)
+from fusion.projection import depth_buffer, dilate_cells_for_depth, visible_in_camera
+from fusion.rgb_colour import RgbColouriser, VoxelColours, select_colours
 from portal_core.camera import project_point, project_points
 from portal_core.config import load_config
 

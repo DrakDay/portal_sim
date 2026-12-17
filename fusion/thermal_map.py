@@ -31,10 +31,10 @@ import numpy as np
 from portal_core.thermal import (KIND, associate_part_candidates, decode_grid, decode_png16, encode_thermal_layer,
                                  raw_to_celsius)
 
-from .background import _OFF, _S, voxel_keys
+from .background import _S, voxel_keys
 from .motion import key_indices
-from .projection import (PROJECTION_KEYS, SAMPLING_METHODS, SELECTION_RULES, motion_compensate_to_frame,
-                         sample_scalar, select_scalar, validate_camera_calibration, visible_in_camera)
+from .projection import (PROJECTION_KEYS, SAMPLING_METHODS, SELECTION_RULES, sample_scalar, select_scalar,
+                         validate_camera_calibration, visible_in_camera)
 
 logger = logging.getLogger(__name__)
 HOTSPOT_STATS = ('median', 'p90')

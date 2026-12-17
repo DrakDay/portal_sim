@@ -5,7 +5,6 @@ globals turned into arguments. They exist only to prove the refactor is behaviou
 """
 from __future__ import annotations
 
-import json
 import sys
 import tempfile
 import unittest

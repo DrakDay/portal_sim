@@ -26,7 +26,7 @@ MESH, REFERENCE, CAMERA = (PATHS.validation(n) for n in (VALIDATION_MESH, VALIDA
 app = runtime.start_app()
 import numpy as np
 from PIL import Image, ImageDraw
-from pxr import Usd, UsdGeom, UsdLux, Sdf, Gf, Vt
+from pxr import Usd, UsdGeom, Sdf, Gf, Vt
 import omni.replicator.core as rep
 from sim import presentation
 

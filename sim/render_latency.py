@@ -16,9 +16,7 @@ Module import is side-effect free and needs no Isaac Sim (the probe imports it i
 """
 from __future__ import annotations
 
-import math
-
-_active = None          # the probe receiving writer frames (one at a time); the writer class is registered once
+_active = None         # the probe receiving writer frames (one at a time); the writer class is registered once
 _registered = False
 
 
@@ -284,7 +282,3 @@ def latency_window_check(rl: dict, warmup_updates: int) -> None:
     need = rl['step_update'] + rl['hold_updates'] + rl['max_latency_updates']
     if need >= warmup_updates:
         raise ValueError(f'render latency probe needs {need} warm-up updates, warm-up has {warmup_updates}')
-
-
-def updates_in(seconds: float, dt: float) -> int:
-    return int(math.floor(seconds / dt + 1e-9))

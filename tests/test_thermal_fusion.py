@@ -16,20 +16,17 @@ from unittest.mock import patch
 
 import numpy as np
 
-from fusion.accumulation import CartAccumulator
 from fusion.background import voxel_keys
 from fusion.online import OnlineLidarFusion
-from fusion.projection import (depth_buffer, dilate_cells_for_depth, sample_scalar, select_scalar,
-                               visible_in_camera)
-from fusion.rgb_colour import RgbColouriser, sample_colours, select_colours
-from fusion.thermal_map import (ThermalFrameStore, ThermalMapper, VoxelThermal, cluster_voxel_keys,
-                                detect_hotspots, robust_thermal)
+from fusion.projection import depth_buffer, dilate_cells_for_depth, sample_scalar, visible_in_camera
+from fusion.rgb_colour import sample_colours, select_colours
+from fusion.thermal_map import ThermalMapper, VoxelThermal, detect_hotspots, robust_thermal
 from portal_core import LIDAR_DTYPE
 from portal_core.camera import instrument_camera_calibration, project_points
 from portal_core.config import load_config, load_scene_calibration
 from portal_core import thermal as th
 
-from test_rgb_colour import BLUE, GREEN, RED, colouriser, down_camera, image as rgb_image, scan as rgb_scan
+from test_rgb_colour import colouriser, down_camera
 
 
 def _rpy_to_rotmat(rpy_deg) -> np.ndarray:
