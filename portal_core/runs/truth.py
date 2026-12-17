@@ -1,7 +1,7 @@
 """LiDAR truth: file names, hit labels and hit classes (audits B5, B6). No Isaac Sim imports.
 
 Who may use it (docs/ENGINEERING_STANDARDS.md §4):
-  - portal_core/writer.py takes the truth file names from here (generation side, write only);
+  - portal_core/runs/writer.py takes the truth file names from here (generation side, write only);
   - sim/ capture code uses the hit label constants when it labels returns;
   - evaluation/ and the allowlisted diagnostic tools/pointcloud_view.py read truth through it.
 fusion/, gateway/ and the observation readers (run_io, live) never import it; tests/test_boundaries.py checks that

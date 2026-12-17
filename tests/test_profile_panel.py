@@ -13,10 +13,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'tests'))
 
-from portal_core import profile_live as pl  # noqa: E402
+from portal_core.profiling import live_stats as pl  # noqa: E402
 from portal_core import profiling  # noqa: E402
 from portal_core.config import ConfigError, load_config  # noqa: E402
-from portal_core.config_schema import ProfilingConfig  # noqa: E402
+from portal_core.config.schema.runtime import ProfilingConfig  # noqa: E402
 
 CFG = load_config(environ={})
 PANEL = CFG.viewer.profile_panel
@@ -164,7 +164,7 @@ class LatencySegments(unittest.TestCase):
         self.assertEqual(rows['fusion']['count'], 134)
 
     def test_history_detail_and_live_payload_carry_segments(self):
-        from portal_core import profile_analysis as pa
+        from portal_core.profiling import analysis as pa
         from test_profiling import synthetic_session
         with tempfile.TemporaryDirectory() as tmp:
             d = pa.pass_detail(pa.load_session(synthetic_session(Path(tmp))), 'pass_0001')
@@ -314,7 +314,7 @@ class HistoryAnalysis(unittest.TestCase):
     """B2 (2026-12-16): full-pass series and windowed trace from saved chunks (profile_analysis)."""
 
     def test_pass_detail_series_and_trace(self):
-        from portal_core import profile_analysis as pa
+        from portal_core.profiling import analysis as pa
         from test_profiling import synthetic_session
         with tempfile.TemporaryDirectory() as tmp:
             s = pa.load_session(synthetic_session(Path(tmp)))

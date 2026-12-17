@@ -15,10 +15,10 @@ from concurrent.futures import ThreadPoolExecutor
 
 from portal_core import Run, profiling
 from portal_core.live import LiveSource, acquisition
-from portal_core.live_control import (IDLE, PASS_COMPLETE, REPLAY_COMMANDS, RUNNING, CommandRejected, ControlClient, Pacer,
-                                      ack, next_state)
-from portal_core.live_metrics import RtfMeter
-from portal_core.thermal import live_frame, preview_every, preview_hz
+from portal_core.live.control import (IDLE, PASS_COMPLETE, REPLAY_COMMANDS, RUNNING, CommandRejected, ControlClient,
+                                      Pacer, ack, next_state)
+from portal_core.live.metrics import RtfMeter
+from portal_core.sensors.thermal import live_frame, preview_every, preview_hz
 
 logger = logging.getLogger(__name__)
 
@@ -156,7 +156,7 @@ class ReplaySource:
         self.on_message(dict(type='status', status=self.status(), received_wall=time.time(), published_wall=time.time()))
 
     def control(self, cmd: str, args: dict, request_id: str) -> dict:
-        from portal_core.live_control import Command
+        from portal_core.live.control import Command
         command = Command(request_id, cmd, args)
         with self.lock:
             try:

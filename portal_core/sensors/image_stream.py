@@ -6,7 +6,7 @@ import math
 
 import numpy as np
 
-from . import profiling
+from portal_core import profiling
 
 
 class FrameSchedule:
@@ -159,7 +159,7 @@ class PngSink:
         if self.claimed or not self.failures:
             return 0
         import logging
-        log = logging.getLogger('portal_core.image_stream')
+        log = logging.getLogger('portal_core.sensors.image_stream')
         for stream, name, exc in self.failures:
             log.error('RGB %s/%s: PNG write failed (pass not finished): %s: %s', stream, name, type(exc).__name__, exc)
         self.claimed = True
@@ -174,7 +174,7 @@ class JpegPublisher:
         import logging
         import threading
         from collections import deque
-        self.log = logging.getLogger('portal_core.image_stream')
+        self.log = logging.getLogger('portal_core.sensors.image_stream')
         self.publisher, self.quality, self.capacity = publisher, quality, capacity
         self.q, self.cv = deque(), threading.Condition()
         self.dropped = self.published = self.errors = self.pending_at_close = 0

@@ -14,7 +14,7 @@ Per LiDAR scan (parameters from config/fusion.yaml thermal + projection/occlusio
      t_reference_c + apparent_rise_c (t_reference_c = median of all observed cart voxels; all values are apparent
      temperatures as the camera sees them, emissivity included) are grouped into 3D connected components in the cart
      voxel grid (Chebyshev distance <= cluster_gap_voxels; 1 = 26-neighbourhood), filtered by min_voxels, and
-     associated with nominal_parts via portal_core.thermal.associate_part_candidates (overlapping part volumes: nearest
+     associated with nominal_parts via portal_core.sensors.thermal.associate_part_candidates (overlapping part volumes: nearest
      centre, other containing parts reported as part_candidates) using X relative to the stage-6 robust cart X centre.
 
 Pure NumPy (no Isaac Sim, no truth access, never reads generation-side temperature tables or imports synth).
@@ -28,8 +28,8 @@ from collections import deque
 
 import numpy as np
 
-from portal_core.thermal import (KIND, associate_part_candidates, decode_grid, decode_png16, encode_thermal_layer,
-                                 raw_to_celsius)
+from portal_core.sensors.thermal import (KIND, associate_part_candidates, decode_grid, decode_png16,
+                                         encode_thermal_layer, raw_to_celsius)
 
 from .background import _S, voxel_keys
 from .motion import key_indices

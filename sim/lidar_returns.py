@@ -23,8 +23,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from portal_core.run_io import LIDAR_DTYPE
-from portal_core.truth import RAYCAST_SUFFIX, UNMAPPED_HIT
+from portal_core.runs.reader import LIDAR_DTYPE
+from portal_core.runs.truth import RAYCAST_SUFFIX, UNMAPPED_HIT
 
 MIN_NOISY_RANGE_M = 1e-3            # numerical floor after adding range noise
 

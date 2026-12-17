@@ -16,12 +16,12 @@ import numpy as np
 
 from portal_core import LIDAR_DTYPE, LivePublisher, LiveSource, Run, RunWriter
 from portal_core.config import ConfigError, load_config
-from portal_core.config_schema import ISAAC_PYTHON_SERVER_PORT
+from portal_core.config.schema.runtime import ISAAC_PYTHON_SERVER_PORT
 from portal_core.live import SubscriberQueue, check_loopback
-from portal_core.live_control import (BROWSER_COMMANDS, COMPLETED, IDLE, PASS_COMPLETE, PAUSED, RUNNING, STOPPED,
+from portal_core.live.control import (BROWSER_COMMANDS, COMPLETED, IDLE, PASS_COMPLETE, PAUSED, RUNNING, STOPPED,
                                       CommandRejected, ControlClient, ControlServer, Pacer, ack, frame_every_updates,
                                       next_state, parse_command)
-from portal_core.live_metrics import RateMeter, RtfMeter, missing_periods
+from portal_core.live.metrics import RateMeter, RtfMeter, missing_periods
 from sim.capture_plan import PassPlan, epoch_origin_ns, epoch_updates, rebase_scan
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -527,7 +527,7 @@ class GatewayEndToEndTests(unittest.TestCase):
         self.assertEqual(cm.exception.code, 400)
         with urllib.request.urlopen(base + '/', timeout=5) as r:      # the viewer page (2026-12-15 redesign: no
             self.assertIn(b'<script src="/viewer/app.js">', r.read())    # English UI text to look for)
-        for path in ('/viewer/../portal_core/config.py', '/viewer/..%2F..%2Fconfig%2Fruntime.yaml'):
+        for path in ('/viewer/../portal_core/config/loader.py', '/viewer/..%2F..%2Fconfig%2Fruntime.yaml'):
             with self.assertRaises(urllib.error.HTTPError):
                 urllib.request.urlopen(base + path, timeout=5)
         b2.close()

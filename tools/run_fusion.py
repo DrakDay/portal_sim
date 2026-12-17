@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from portal_core import LiveSource, Run  # noqa: E402
 from portal_core.config import load_config  # noqa: E402
-from portal_core.lidar import lidar_provenance  # noqa: E402
+from portal_core.sensors.lidar import lidar_provenance  # noqa: E402
 from portal_core.live import acquisition  # noqa: E402
 from fusion.background import Background  # noqa: E402
 from fusion.online import OnlineLidarFusion  # noqa: E402

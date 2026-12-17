@@ -1,7 +1,7 @@
 """Write runs/<pass_id>/ (generation side: sim/capture.py, later the hardware recorder).
 
 The only module that writes truth/. Observation readers (run_io.Run, live.LiveSource) never open it. Truth file names
-come from portal_core/truth.py, imported only inside the truth writers so that importing portal_core for observation
+come from portal_core/runs/truth.py, imported only inside the truth writers so that importing portal_core for observation
 (fusion, gateway) does not load the truth module.
 """
 from __future__ import annotations
@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .run_io import LIDAR_DTYPE, SCHEMA, scan_name
+from portal_core.runs.reader import LIDAR_DTYPE, SCHEMA, scan_name
 
 
 def save_png(path: Path, rgb: np.ndarray, compress_level: int) -> int:
@@ -81,7 +81,7 @@ class RunWriter:
         self.index.setdefault(stream, []).append(dict(file=name, t_start=t_start, t_end=t_end, points=int(len(points)), **raw))
 
     def write_truth(self, name: str, data) -> Path:
-        from . import truth
+        from portal_core.runs import truth
         d = self.dir / truth.TRUTH_DIR
         d.mkdir(exist_ok=True)
         p = d / name
@@ -96,7 +96,7 @@ class RunWriter:
     def write_thermal_frame(self, stream: str, raw: np.ndarray, entry: dict, *, compress_level: int = 6, executor=None):
         """Append one radiometric thermal frame (16-bit PNG, M3 contract); never replace a sample. The index entry is
         appended in acquisition order; with an executor the PNG encode/write runs there and its Future is returned."""
-        from .thermal import encode_png16, validate_frame_entry
+        from portal_core.sensors.thermal import encode_png16, validate_frame_entry
         t = float(entry['sim_t'])
         if Path(stream).name != stream or stream in ('.', '..'):
             raise ValueError('thermal stream must be a single path component')
@@ -128,8 +128,8 @@ class RunWriter:
 
     def write_thermal_mask(self, stream: str, sim_t: float, mask: np.ndarray, *, compress_level: int = 6, executor=None):
         """Truth: instance-index mask of one thermal frame (truth/<stream>/<sim_t>.png)."""
-        from . import truth
-        from .thermal import encode_png16
+        from portal_core.runs import truth
+        from portal_core.sensors.thermal import encode_png16
         if Path(stream).name != stream or mask.dtype != np.uint16 or mask.ndim != 2:
             raise ValueError('thermal mask requires a single-component stream and an (H, W) uint16 mask')
         d = self.dir / truth.TRUTH_DIR / stream
@@ -147,7 +147,7 @@ class RunWriter:
         return executor.submit(save)
 
     def write_thermal_instances(self, stream: str, table: dict[str, str]) -> Path:
-        from . import truth
+        from portal_core.runs import truth
         d = self.dir / truth.TRUTH_DIR / stream
         d.mkdir(parents=True, exist_ok=True)
         p = d / truth.THERMAL_INSTANCES_FILE
@@ -155,25 +155,25 @@ class RunWriter:
         return p
 
     def write_thermal_events(self, events: dict) -> Path:
-        from .truth import THERMAL_EVENTS_FILE
+        from portal_core.runs.truth import THERMAL_EVENTS_FILE
         return self.write_truth(THERMAL_EVENTS_FILE, events)
 
     def write_lidar_hits(self, stream: str, t_start: float, hit_index: np.ndarray) -> Path:
         """Per-point index into the hit prim table, same order as write_lidar_scan(stream, ..., t_start)."""
-        from .truth import hits_name
+        from portal_core.runs.truth import hits_name
         return self.write_truth(hits_name(stream, t_start), hit_index)
 
     def write_hit_prims(self, table: dict[str, str]) -> Path:
         """{str(index): hit label}."""
-        from .truth import HIT_PRIMS_FILE
+        from portal_core.runs.truth import HIT_PRIMS_FILE
         return self.write_truth(HIT_PRIMS_FILE, table)
 
     def write_cart_trajectory(self, csv: str) -> Path:
-        from .truth import CART_TRAJECTORY_FILE
+        from portal_core.runs.truth import CART_TRAJECTORY_FILE
         return self.write_truth(CART_TRAJECTORY_FILE, csv)
 
     def truth_files(self) -> list[str]:
-        from .truth import truth_dir
+        from portal_core.runs.truth import truth_dir
         return sorted(f.name for f in truth_dir(self.dir).glob('*'))      # thermal masks: one entry per stream directory
 
     INCOMPLETE_MARKER = 'INCOMPLETE.json'

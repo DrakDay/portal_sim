@@ -12,7 +12,7 @@ import logging
 import threading
 from pathlib import Path
 
-from portal_core import profile_analysis as pa
+from portal_core.profiling import analysis as pa
 from portal_core.profiling import SESSION_NAME, TRACE_SUFFIX
 
 logger = logging.getLogger(__name__)

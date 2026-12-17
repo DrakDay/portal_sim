@@ -7,7 +7,7 @@ processing and runs/<pass_id>/ output); in addition the session
   * renders the presentation camera (config/presentation.yaml; never an instrument) every k timeline updates,
     JPEG-encodes it in a worker thread (bounded queue, oldest dropped) and publishes it on the live channel,
   * publishes status (state, epoch, sim time, measured real-time factor) at viewer.status_hz,
-  * takes control commands (portal_core.live_control) between updates and acknowledges each one only after the state
+  * takes control commands (portal_core.live.control) between updates and acknowledges each one only after the state
     changed: start, pause, resume, reset, speed (requested sim rate cap), view (presentation preset), shutdown.
 
 Passes are acquisition epochs on one continuous timeline (sim/capture_plan.epoch_origin_ns): the timeline is paused,
@@ -29,18 +29,20 @@ import omni.replicator.core as rep
 import omni.timeline
 from pxr import Gf, Usd, UsdGeom
 
-from portal_core import LivePublisher, RunWriter, profile_live, profiling
-from portal_core.camera import (FREE_VIEW, all_presentation_presets_calibration, free_presentation_camera_calibration,
-                                presentation_camera_calibration)
+from portal_core import LivePublisher, RunWriter, profiling
+from portal_core.profiling import live_stats
+from portal_core.calibration.presentation import (FREE_VIEW, all_presentation_presets_calibration,
+                                                  free_presentation_camera_calibration, presentation_camera_calibration)
 from portal_core.config import Config, display_path
-from portal_core.live_control import (COMMANDS, IDLE, PASS_COMPLETE, PAUSED, RUNNING, STOPPED, CommandRejected, ControlServer, Pacer, ack, frame_every_updates,
-                                      free_camera_limits, next_state, parse_command)
-from portal_core.live_metrics import RtfMeter
+from portal_core.live.control import (COMMANDS, IDLE, PASS_COMPLETE, PAUSED, RUNNING, STOPPED, CommandRejected,
+                                      ControlServer, Pacer, ack, frame_every_updates, free_camera_limits, next_state,
+                                      parse_command)
+from portal_core.live.metrics import RtfMeter
 from sim import presentation as pres
 from sim import runtime as sim_runtime
 from sim.scene import rig as scene_rig
 from sim.capture_plan import FLUSH_UPDATES, epoch_origin_ns, epoch_updates, rebase_scan
-from portal_core.thermal import preview_streams
+from portal_core.sensors.thermal import preview_streams
 from sim.capture_session import CaptureSession, _hide, matrix_col
 from sim.lidar_returns import ReturnProcessor
 
@@ -135,8 +137,8 @@ class LiveSession:
         self.last_status_wall = 0.0
         # 性能 page (viewer.profile_panel): rolling statistics of this process's profiler, only while profiling
         self.profile_session = profiling.current_session()
-        live = profile_live.attach(self.profile_session, self.viewer.profile_panel)
-        self.profile_snapshots = (profile_live.ThrottledSnapshot(live, self.viewer.profile_panel.publish_hz)
+        live = live_stats.attach(self.profile_session, self.viewer.profile_panel)
+        self.profile_snapshots = (live_stats.ThrottledSnapshot(live, self.viewer.profile_panel.publish_hz)
                                   if live is not None else None)
 
     # ---- setup ---------------------------------------------------------------------------------------------------

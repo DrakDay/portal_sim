@@ -17,7 +17,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 
-from .live import check_loopback
+from portal_core.live import check_loopback
 
 # States of the simulator's live session.
 IDLE, RUNNING, PAUSED, COMPLETED, STOPPED = 'idle', 'running', 'paused', 'completed', 'stopped'

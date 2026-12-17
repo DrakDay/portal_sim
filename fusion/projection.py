@@ -11,7 +11,7 @@ import math
 
 import numpy as np
 
-from portal_core.camera import DISTORTION_KEYS, project_points
+from portal_core.calibration.pinhole import DISTORTION_KEYS, project_points
 
 logger = logging.getLogger(__name__)
 

@@ -28,10 +28,10 @@ from fusion.background import Background  # noqa: E402
 from fusion.online import OnlineLidarFusion  # noqa: E402
 from fusion.preprocessing import ScanPreprocessor  # noqa: E402
 from portal_core import Run, select_mask, sensor_to_portal  # noqa: E402
-from portal_core.camera import rotmat_to_rpy_deg  # noqa: E402
+from portal_core.calibration.pinhole import rotmat_to_rpy_deg  # noqa: E402
 from portal_core.config import load_config, load_experiment_yaml  # noqa: E402
-from portal_core.lidar import resolve_lidar_devices  # noqa: E402
-from portal_core.truth import HitClasses, hit_prim_table, load_hits  # noqa: E402
+from portal_core.sensors.lidar import resolve_lidar_devices  # noqa: E402
+from portal_core.runs.truth import HitClasses, hit_prim_table, load_hits  # noqa: E402
 
 logger = logging.getLogger(__name__)
 

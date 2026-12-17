@@ -22,9 +22,9 @@ from pxr import Gf, Usd, UsdGeom
 
 from portal_core import LIDAR_DTYPE, LivePublisher, RunWriter, profiling
 from portal_core.config import Config, display_path
-from portal_core.truth import UNMAPPED_HIT
+from portal_core.runs.truth import UNMAPPED_HIT
 from sim import runtime as sim_runtime
-from portal_core.thermal import preview_streams
+from portal_core.sensors.thermal import preview_streams
 from sim.capture_plan import PassPlan, drive_pass, rgb_acquisition_enabled, thermal_acquisition_enabled
 from sim.lidar_returns import (BodyContext, RaycastContext, ReturnProcessor, body_occluder_ids, object_id_words, StableIdTable,
                                rtx_hidden_body_ids)

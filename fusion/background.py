@@ -10,7 +10,7 @@ import numpy as np
 
 from portal_core import Run, select_points, sensor_to_portal
 from portal_core.config import ResourceRoots
-from portal_core.lidar import lidar_provenance, resolve_lidar_devices
+from portal_core.sensors.lidar import lidar_provenance, resolve_lidar_devices
 
 _OFF, _S = 1 << 15, 1 << 16          # voxel index offset / stride: +-32768 voxels per axis
 

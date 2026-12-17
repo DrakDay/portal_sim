@@ -1,0 +1,50 @@
+"""config/presentation.yaml: presentation (audience) camera presets and free-view limits."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Annotated
+
+from .field_types import Bounds, Clip, Positive, PositiveInt, Resolution, Vec3
+
+
+@dataclass(frozen=True)
+class PresentationPreset:
+    label: str
+    eye: Vec3
+    target: Vec3
+    focal_mm: Positive
+    follow_cart: bool = False  # stationary camera
+
+
+@dataclass(frozen=True)
+class PresentationLive:
+    """Live presentation stream (V1): rendered by the simulator during a pass, never an instrument."""
+
+    rate_hz: Positive          # frames per simulated second; rounded to whole timeline updates
+    encode_queue: PositiveInt  # frames waiting for JPEG encoding; the oldest is dropped when full
+    still_updates: PositiveInt  # renderer updates for a still frame while time stands (paused, idle, view change)
+
+
+@dataclass(frozen=True)
+class PresentationFreeCamera:
+    """Free presentation view (orbit / pan / zoom from the viewer, command 'camera'): limits checked by the gateway and
+    the simulator. Never an instrument."""
+
+    focal_mm_range: tuple[Positive, Positive]
+    distance_m_range: tuple[Positive, Positive]   # eye-target distance
+    bounds_min_m: Vec3                             # eye and target inside this portal-frame box
+    bounds_max_m: Vec3
+    drag_still_updates: PositiveInt                # renderer updates per view change while dragging (time stands)
+
+
+@dataclass(frozen=True)
+class PresentationConfig:
+    camera_path: str
+    resolution: Resolution
+    horizontal_aperture_mm: Positive
+    clipping_range_m: Clip
+    jpeg_quality: Annotated[int, Bounds(1, 100)]
+    default_preset: str
+    presets: dict[str, PresentationPreset]
+    live: PresentationLive
+    free_camera: PresentationFreeCamera

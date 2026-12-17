@@ -13,7 +13,7 @@ from pathlib import Path
 
 import numpy as np
 
-from portal_core import thermal as th
+from portal_core.sensors import thermal as th
 from portal_core.config import ConfigError, load_config
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -80,7 +80,7 @@ class ThermalViewerConfigAndGatewayTests(unittest.TestCase):
         self.assertFalse(td['frustum_outlines_default'])
         self.assertTrue(td['placeholder_temperatures'])
 
-        # Live thermal instruments carry distorted intrinsics from portal_core.thermal.thermal_intrinsics
+        # Live thermal instruments carry distorted intrinsics from portal_core.sensors.thermal.thermal_intrinsics
         th_insts = [i for i in cc['instruments'] if i['type'] == 'thermal']
         self.assertEqual(len(th_insts), 2)
         for ti in th_insts:

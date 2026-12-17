@@ -9,9 +9,10 @@ from pathlib import Path
 import numpy as np
 
 from portal_core import Run, RunWriter, LivePublisher, LiveSource
-from portal_core.camera import instrument_camera_calibration, project_point, sensor_parameters
+from portal_core.calibration.pinhole import instrument_camera_calibration, project_point
+from portal_core.sensors.instruments import sensor_parameters
 from portal_core.config import load_config, ConfigError
-from portal_core.image_stream import FrameSchedule
+from portal_core.sensors.image_stream import FrameSchedule
 from gateway.hub import BrowserClient
 from gateway.sources import ReplaySource
 from gateway.state import GatewayState
@@ -242,14 +243,15 @@ class RgbResolutionConfig(unittest.TestCase):
     the lens focal length, sensor size and resolution."""
 
     def resolved(self, overrides=None, cam='rgb_top', profile='dataset'):
-        from portal_core.camera import rgb_acquisition_parameters, rgb_device_record
+        from portal_core.sensors.instruments import rgb_acquisition_parameters
+        from portal_core.sensors.rgb import rgb_device_record
         cfg = load_config(environ={}, overrides=overrides).as_dict()
         prm = rgb_acquisition_parameters(cfg['sensors'], rgb_instance(cfg, cam), profile)
         cal = instrument_camera_calibration(prm, cfg['sensors']['camera_defaults'], TOP_T, 'portal/' + cam)
         return prm, cal, rgb_device_record(prm, cal, 'ideal pinhole, no distortion')
 
     def test_profiles_default_full_and_binned_at_23_hz(self):
-        from portal_core.camera import rgb_acquisition_parameters
+        from portal_core.sensors.instruments import rgb_acquisition_parameters
         cfg = load_config(environ={}).as_dict()
         expected = dict(live=([1224, 1024], 23, 2.0), dataset=([2448, 2048], 23, 1.0))
         for inst in (i for i in cfg['sensors']['instances'] if i['type'] == 'rgb'):
@@ -311,7 +313,7 @@ class RgbResolutionConfig(unittest.TestCase):
 
     def test_fov_follows_focal_length_and_sensor_size(self):
         import math
-        from portal_core.camera import rgb_fov_deg
+        from portal_core.sensors.rgb import rgb_fov_deg
         cfg = load_config(environ={}).as_dict()
         sw, sh = 2448 * 2.74e-3, 2048 * 2.74e-3
         for cam, focal in (('rgb_top', 3.5), ('rgb_left', 4.0), ('rgb_right', 4.0)):
@@ -327,7 +329,7 @@ class RgbResolutionConfig(unittest.TestCase):
         self.assertLess(top['hfov_deg'], 60)
 
     def test_top_roof_coverage_and_blur_free_exposure(self):
-        from portal_core.camera import blur_free_exposure_s, rgb_footprint_m
+        from portal_core.sensors.rgb import blur_free_exposure_s, rgb_footprint_m
         cfg = load_config(environ={}).as_dict()
         rgb, portal = cfg['sensors']['rgb'], cfg['portal']
         distance = portal['portal']['beam_underside_z'] - rgb['body_length'] - portal['cart']['height']
@@ -371,7 +373,7 @@ class LensDistortionModel(unittest.TestCase):
             self.assertEqual(project_point(p, zero), project_point(p, absent))   # exact equality, not approx
 
     def test_nonzero_round_trip_python_and_browser_parity(self):
-        from portal_core.camera import distort_normalized, pixel_ray, undistort_normalized
+        from portal_core.calibration.pinhole import distort_normalized, pixel_ray, undistort_normalized
         cam = self.cam(NONZERO)
         ideal = self.cam('absent')
         pts = self.points()
@@ -403,7 +405,7 @@ class OffLoopEncoding(unittest.TestCase):
         return [rng.integers(0, 256, size=(18, 32, 3), dtype=np.uint8) for _ in range(n)]
 
     def test_async_png_identical_to_sync_and_never_drops(self):
-        from portal_core.image_stream import PngSink
+        from portal_core.sensors.image_stream import PngSink
         frames = self.frames()
         with tempfile.TemporaryDirectory() as tmp:
             runs = {}
@@ -426,7 +428,7 @@ class OffLoopEncoding(unittest.TestCase):
                                  (threaded.dir / 'rgb_top' / b['file']).read_bytes())
 
     def test_rgba_buffer_stores_the_same_rgb_pixels_and_jpeg(self):
-        from portal_core.image_stream import PngSink, encode_jpeg
+        from portal_core.sensors.image_stream import PngSink, encode_jpeg
         frames = self.frames(4)
         rgba = [np.dstack([f, np.full(f.shape[:2], 17 * k, np.uint8)]) for k, f in enumerate(frames)]
         with tempfile.TemporaryDirectory() as tmp:
@@ -444,7 +446,7 @@ class OffLoopEncoding(unittest.TestCase):
         self.assertEqual(encode_jpeg(rgba[1], 80), encode_jpeg(frames[1], 80))
 
     def test_png_failures_are_reported_not_swallowed(self):
-        from portal_core.image_stream import PngSink
+        from portal_core.sensors.image_stream import PngSink
         for threads in (0, 2):
             with self.subTest(threads=threads), tempfile.TemporaryDirectory() as tmp:
                 writer = RunWriter(Path(tmp))
@@ -463,7 +465,7 @@ class OffLoopEncoding(unittest.TestCase):
 
     def test_unclaimed_png_failures_are_logged_once(self):
         """Review M2-R2 N2: a pass stopped by before_close and never finished still reports its PNG failures."""
-        from portal_core.image_stream import PngSink
+        from portal_core.sensors.image_stream import PngSink
         with tempfile.TemporaryDirectory() as tmp:
             writer = RunWriter(Path(tmp))
             (writer.dir / 'rgb_top').mkdir()
@@ -471,7 +473,7 @@ class OffLoopEncoding(unittest.TestCase):
             sink = PngSink(2, max_pending=2)
             sink.submit(writer, 'rgb_top', self.frames(1)[0], dict(seq=1, sim_t=1.0), 6)
             sink.close()                                   # stop(): drained, not yet reported
-            with self.assertLogs('portal_core.image_stream', 'ERROR') as logs:
+            with self.assertLogs('portal_core.sensors.image_stream', 'ERROR') as logs:
                 self.assertEqual(sink.log_unclaimed(), 1)
             self.assertIn('FileExistsError', logs.output[0])
             self.assertEqual(sink.log_unclaimed(), 0)          # once
@@ -494,7 +496,7 @@ class OffLoopEncoding(unittest.TestCase):
             self.assertIn('render product lost', data['traceback'])
 
     def test_live_jpeg_drops_oldest_and_counts(self):
-        from portal_core.image_stream import JpegPublisher
+        from portal_core.sensors.image_stream import JpegPublisher
 
         class Gate:
             def __init__(self):
@@ -522,7 +524,7 @@ class OffLoopEncoding(unittest.TestCase):
         self.assertEqual((pub.dropped, gate.sent[-1]), (3, 5))
 
     def test_live_jpeg_errors_counted_and_logged_pending_reported(self):
-        from portal_core.image_stream import JpegPublisher
+        from portal_core.sensors.image_stream import JpegPublisher
 
         class Failing:
             def publish_frame(self, entry, jpeg):
@@ -531,7 +533,7 @@ class OffLoopEncoding(unittest.TestCase):
         px = self.frames(1)[0]
         for capacity in (0, 3):
             pub = JpegPublisher(Failing(), 80, capacity=capacity)
-            with self.assertLogs('portal_core.image_stream', 'ERROR') as logs:
+            with self.assertLogs('portal_core.sensors.image_stream', 'ERROR') as logs:
                 for seq in (1, 2):
                     pub.submit(px, dict(seq=seq))
                 pub.close(5)
@@ -550,13 +552,13 @@ class OffLoopEncoding(unittest.TestCase):
         pub = JpegPublisher(stuck, 80, capacity=4)
         for seq in range(1, 4):
             pub.submit(px, dict(seq=seq))
-        with self.assertLogs('portal_core.image_stream', 'WARNING'):
+        with self.assertLogs('portal_core.sensors.image_stream', 'WARNING'):
             pub.close(0.2)
         self.assertEqual(pub.pending_at_close, 3)        # one in flight + two queued
         stuck.release.set()
 
     def test_delivery_gate_accounts_every_payload_and_keeps_one_per_slot(self):
-        from portal_core.image_stream import DeliveryGate
+        from portal_core.sensors.image_stream import DeliveryGate
         sched = FrameSchedule(1.0, 2.0, 30)
         gate = DeliveryGate(sched, (18, 32), max_bad=3)
         px = self.frames(1)[0]
@@ -579,7 +581,7 @@ class OffLoopEncoding(unittest.TestCase):
         self.assertGreater(c['outside_window'], 0)
 
     def test_delivery_gate_mismatched_buffers(self):
-        from portal_core.image_stream import DeliveryGate
+        from portal_core.sensors.image_stream import DeliveryGate
         gate = DeliveryGate(FrameSchedule(0.0, 10.0, 30), (18, 32), max_bad=3)
         to_t = lambda r: r[0] / r[1]  # noqa: E731
         good, wrong = self.frames(1)[0], np.zeros((20, 32, 3), np.uint8)

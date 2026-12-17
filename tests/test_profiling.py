@@ -1,4 +1,4 @@
-"""Profiler (portal_core/profiling.py, profile_analysis.py): deterministic, no timing assertions (ENGINEERING_STANDARDS §6)."""
+"""Profiler (portal_core/profiling/recorder.py, profile_analysis.py): deterministic, no timing assertions (ENGINEERING_STANDARDS §6)."""
 from __future__ import annotations
 
 import io
@@ -13,10 +13,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'tests'))          # shared gateway fixtures of test_live_viewer
 
-from portal_core import profile_analysis as pa  # noqa: E402
+from portal_core.profiling import analysis as pa  # noqa: E402
 from portal_core import profiling  # noqa: E402
 from portal_core.config import ConfigError, load_config  # noqa: E402
-from portal_core.config_schema import ProfilingConfig  # noqa: E402
+from portal_core.config.schema.runtime import ProfilingConfig  # noqa: E402
 
 
 class FakeClock:
@@ -450,7 +450,7 @@ class SimProfiling(unittest.TestCase):
     def test_image_stream_spans(self):
         import numpy as np
 
-        from portal_core.image_stream import JpegPublisher, PngSink
+        from portal_core.sensors.image_stream import JpegPublisher, PngSink
         p = self.install()
         published = []
 

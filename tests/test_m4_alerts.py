@@ -95,7 +95,7 @@ class DecisionTests(unittest.TestCase):
 
     def test_decision_reads_no_truth(self):
         text = (ROOT / 'fusion' / 'decision.py').read_text(encoding='utf-8')
-        for needle in ('truth/', 'labels.json', 'portal_core.truth', "['plan']", 'import evaluation'):
+        for needle in ('truth/', 'labels.json', 'portal_core.runs.truth', "['plan']", 'import evaluation'):
             self.assertNotIn(needle, text, needle)
 
 

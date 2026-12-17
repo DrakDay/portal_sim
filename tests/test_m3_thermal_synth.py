@@ -4,7 +4,7 @@ import unittest
 import numpy as np
 
 from portal_core.config import load_config
-from portal_core.thermal import raw_to_celsius
+from portal_core.sensors.thermal import raw_to_celsius
 from synth.thermal import ThermalSynthesizer, blur, gaussian_kernel
 from synth.thermal_parts import apparent_temperature_c
 

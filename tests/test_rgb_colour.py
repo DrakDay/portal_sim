@@ -13,7 +13,7 @@ import numpy as np
 
 from fusion.projection import depth_buffer, dilate_cells_for_depth, visible_in_camera
 from fusion.rgb_colour import RgbColouriser, VoxelColours, select_colours
-from portal_core.camera import project_point, project_points
+from portal_core.calibration.pinhole import project_point, project_points
 from portal_core.config import load_config
 
 from test_fusion_view import run_node
@@ -392,8 +392,9 @@ class ReviewRegressionTests(unittest.TestCase):
 
     @staticmethod
     def _shipped_camera_calibs(profile_name: str = 'dataset') -> dict[str, dict]:
-        from portal_core.camera import instrument_camera_calibration, rgb_acquisition_parameters
-        from portal_core.config import load_scene_calibration
+        from portal_core.calibration.pinhole import instrument_camera_calibration
+        from portal_core.sensors.instruments import rgb_acquisition_parameters
+        from portal_core.calibration.scene_baseline import load_scene_calibration
         from sim.geometry import rotmat_rpy_deg
 
         cfg_dict = load_config(environ={}).as_dict()

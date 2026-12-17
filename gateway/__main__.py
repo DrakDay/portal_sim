@@ -45,12 +45,13 @@ def build_client_config(app_cfg, *, source_kind: str, bg_pass: str | None, repla
                         replay_manifest: dict | None = None) -> dict:
     """Assemble browser configuration strictly from typed config and (for replay) the recorded run manifest."""
     import math
-    from portal_core.camera import (all_presentation_presets_calibration, camera_intrinsics, rgb_acquisition_parameters,
-                                    rotmat_to_rpy_deg, sensor_parameters)
-    from portal_core.config import load_scene_calibration
-    from portal_core.profile_live import SEGMENT_KEYS, STACK_KEYS
-    from portal_core.live_control import free_camera_limits
-    from portal_core.thermal import thermal_intrinsics
+    from portal_core.calibration.presentation import all_presentation_presets_calibration
+    from portal_core.calibration.pinhole import camera_intrinsics, rotmat_to_rpy_deg
+    from portal_core.sensors.instruments import rgb_acquisition_parameters, sensor_parameters
+    from portal_core.calibration.scene_baseline import load_scene_calibration
+    from portal_core.profiling.live_stats import SEGMENT_KEYS, STACK_KEYS
+    from portal_core.live.control import free_camera_limits
+    from portal_core.sensors.thermal import thermal_intrinsics
 
     cfg = app_cfg.as_dict()
     viewer = app_cfg.viewer
@@ -289,9 +290,10 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     if str(ROOT) not in sys.path:
         sys.path.insert(0, str(ROOT))
-    from portal_core import Run, profile_live, profiling
+    from portal_core import Run, profiling
+    from portal_core.profiling import live_stats
     from portal_core.config import load_config
-    from portal_core.live_control import free_camera_limits
+    from portal_core.live.control import free_camera_limits
     from .app import Gateway
     from .server import make_server
     from .sources import LiveLink, ReplaySource, discover_runs
@@ -307,7 +309,7 @@ def main(argv=None) -> int:
     app_cfg = load_config(overrides=overrides or None)
     profile = profiling.start_from_config('gateway', app_cfg)
     viewer, live, gw = app_cfg.viewer, app_cfg.runtime.live, app_cfg.runtime.gateway
-    profile_live.attach(profile, viewer.profile_panel)
+    live_stats.attach(profile, viewer.profile_panel)
     if a.rate is not None and a.rate not in viewer.speed.choices:
         ap.error(f'--rate must be one of {list(viewer.speed.choices)}')
     bg_pass = a.background or viewer.fusion.background_pass
@@ -343,7 +345,7 @@ def main(argv=None) -> int:
 
     gateway.set_source_factory(make_source)
     if viewer.sim_launch.enabled:
-        from portal_core.live_control import ControlClient
+        from portal_core.live.control import ControlClient
         from .sim_launcher import SimLauncher, launch_schema
 
         def shutdown_sim():
@@ -368,7 +370,7 @@ def main(argv=None) -> int:
             if session is None:
                 settings = dataclasses.replace(app_cfg.runtime.profiling, enabled=True)
                 session = profiling.start('gateway', settings, app_cfg.resources.writable(settings.output_dir))
-                profile_live.attach(session, viewer.profile_panel)
+                live_stats.attach(session, viewer.profile_panel)
                 launch_profile.append(session)
             return profiling.child_environment(os.environ, session)
 

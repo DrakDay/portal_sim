@@ -20,9 +20,9 @@ import omni.replicator.core as rep
 from isaacsim.core.simulation_manager import SimulationManager
 
 from portal_core import profiling
-from portal_core.camera import instrument_camera_calibration
-from portal_core.image_stream import DeliveryGate, FrameSchedule
-from portal_core.thermal import ENCODING, KIND, live_frame, preview_every, thermal_camera_parameters
+from portal_core.calibration.pinhole import instrument_camera_calibration
+from portal_core.sensors.image_stream import DeliveryGate, FrameSchedule
+from portal_core.sensors.thermal import ENCODING, KIND, live_frame, preview_every, thermal_camera_parameters
 from synth.thermal import MODEL, MODEL_VERSION, ThermalSynthesizer
 
 LENS_API = 'OmniLensDistortionOpenCvPinholeAPI'

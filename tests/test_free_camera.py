@@ -9,10 +9,11 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from portal_core import Run, RunWriter  # noqa: E402
-from portal_core.camera import FREE_VIEW, free_presentation_camera_calibration, project_point  # noqa: E402
+from portal_core.calibration.presentation import FREE_VIEW, free_presentation_camera_calibration  # noqa: E402
+from portal_core.calibration.pinhole import project_point  # noqa: E402
 from portal_core.config import load_config  # noqa: E402
-from portal_core.live_control import (BROWSER_COMMANDS, COMMANDS, COMPLETED, IDLE, PAUSED, RUNNING, STOPPED,  # noqa: E402
-                                      CommandRejected, free_camera_limits, next_state, parse_command)
+from portal_core.live.control import (BROWSER_COMMANDS, COMMANDS, COMPLETED, IDLE, PAUSED, RUNNING,  # noqa: E402
+                                      STOPPED, CommandRejected, free_camera_limits, next_state, parse_command)
 
 CFG = load_config(environ={})
 LIM = free_camera_limits(CFG.presentation.free_camera)

@@ -10,7 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from portal_core.live_control import (BROWSER_COMMANDS, COMMANDS, COMPLETED, PAUSED, CommandRejected,  # noqa: E402
+from portal_core.live.control import (BROWSER_COMMANDS, COMMANDS, COMPLETED, PAUSED, CommandRejected,  # noqa: E402
                                       parse_command)
 from tests.test_live_viewer import synthetic_run, wait_until  # noqa: E402
 

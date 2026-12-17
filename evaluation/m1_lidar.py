@@ -17,9 +17,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from portal_core import Run, select_mask, sensor_to_portal  # noqa: E402
 from portal_core.config import ResourceRoots, load_config  # noqa: E402
-from portal_core.config_schema import NearFieldConfig, StaticJitterConfig  # noqa: E402
-from portal_core.lidar import DeviceParameters, lidar_provenance, resolve_lidar_devices  # noqa: E402
-from portal_core.truth import HitClasses, hit_prim_table, is_raycast, load_hits  # noqa: E402
+from portal_core.config.schema.evaluation import NearFieldConfig, StaticJitterConfig  # noqa: E402
+from portal_core.sensors.lidar import DeviceParameters, lidar_provenance, resolve_lidar_devices  # noqa: E402
+from portal_core.runs.truth import HitClasses, hit_prim_table, is_raycast, load_hits  # noqa: E402
 from fusion.accumulation import cloud_dimensions  # noqa: E402
 from fusion.background import Background  # noqa: E402
 

@@ -129,7 +129,7 @@ def truth_apparent(run: Path) -> tuple[dict, dict]:
 
 def evaluate_pass(run: Path, fusion: Path, reference_path: Path, cfg, scenario: str) -> dict:
     from evaluation.colour_accuracy import nearest_surface, truth_alignment
-    from portal_core.thermal import decode_thermal_layer
+    from portal_core.sensors.thermal import decode_thermal_layer
     tc = cfg.evaluation.thermal_accuracy
     manifest = json.loads((run / 'manifest.json').read_text(encoding='utf-8'))
     results = json.loads((fusion / 'results.json').read_text(encoding='utf-8'))

@@ -12,9 +12,10 @@ import logging
 import threading
 import time
 
-from portal_core import profile_live, profiling
+from portal_core.profiling import live_stats
+from portal_core import profiling
 from portal_core.live import acquisition
-from portal_core.live_control import BROWSER_COMMANDS, CommandRejected, ack, parse_command
+from portal_core.live.control import BROWSER_COMMANDS, CommandRejected, ack, parse_command
 
 from .hub import BrowserHub
 from .state import LIVE, REPLAY, GatewayState
@@ -25,7 +26,7 @@ logger = logging.getLogger(__name__)
 def message_origin(msg: dict) -> dict | None:
     """Where a message's end-to-end delays start (profiling): tag (cumulative delay names '<tag>_to_gateway' /
     '<tag>_to_sse'), the wall stamps start / published / received, and paths {browser event: segment path}
-    (profile_live.LATENCY_PATHS). Scans and status start at their publish time, frames at their render time (rgb,
+    (live_stats.LATENCY_PATHS). Scans and status start at their publish time, frames at their render time (rgb,
     presentation) or synthesis (thermal)."""
     kind = msg.get('type')
     pub, rec = msg.get('published_wall'), msg.get('received_wall')
@@ -302,7 +303,7 @@ class Gateway:
         received), or None when neither process is profiling."""
         now = time.monotonic() if now is None else now
         session = profiling.current_session()
-        live = profile_live.attach(session, self.profile_panel)
+        live = live_stats.attach(session, self.profile_panel)
         sim = self.sim_profile
         if sim is not None and now - sim[1] > self.profile_panel.window_s + self.profile_panel.stale_after_s:
             sim = None                                       # older than any update it describes
@@ -311,7 +312,7 @@ class Gateway:
         gw = None
         if live is not None:
             gw = dict(live.snapshot(), process='gateway')
-            gw['segments'] = profile_live.latency_segments(gw['latency'])     # 端到端延迟 rows (computed here)
+            gw['segments'] = live_stats.latency_segments(gw['latency'])     # 端到端延迟 rows (computed here)
         return dict(recording=session is not None, session=None if session is None else session.session,
                     output=None if session is None else str(session.dir), window_s=self.profile_panel.window_s,
                     wall=time.time(), gateway=gw,

@@ -23,7 +23,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from portal_core import profiling
 from portal_core.live import check_loopback
-from portal_core.profile_live import SEGMENT_PREFIX, segment_samples
+from portal_core.profiling.live_stats import SEGMENT_PREFIX, segment_samples
 
 logger = logging.getLogger(__name__)
 MAX_BODY = 1 << 16

@@ -1,4 +1,6 @@
-"""Read and write runs/<pass_id>/. Observation readers expose an allowlisted manifest and no truth access."""
+"""Observation reader of runs/<pass_id>/: an allowlisted manifest and the recorded streams, never truth.
+
+The same reader serves simulated passes and, later, passes written by a hardware recorder (portal_core/runs/writer.py)."""
 from __future__ import annotations
 
 import json
@@ -71,7 +73,7 @@ class Run:
 
     def load_thermal_c(self, stream: str, entry: dict) -> np.ndarray:
         """Recorded thermal frame in deg C (float64; raw 0 = no data -> NaN), M3 contract (png16_kelvin)."""
-        from .thermal import ENCODING, decode_png16, raw_to_celsius
+        from portal_core.sensors.thermal import ENCODING, decode_png16, raw_to_celsius
         if stream not in self.thermal_streams:
             raise ValueError(f'{stream}: not a recorded thermal observation stream')
         info = self.manifest['streams'][stream]

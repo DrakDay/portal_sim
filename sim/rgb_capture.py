@@ -16,16 +16,17 @@ import omni.replicator.core as rep
 from isaacsim.core.simulation_manager import SimulationManager
 from pxr import Gf, Sdf, Usd, UsdGeom
 
-from portal_core.camera import (distortion_is_zero, instrument_camera_calibration, rgb_acquisition_parameters,
-                                rgb_device_record)
+from portal_core.calibration.pinhole import distortion_is_zero, instrument_camera_calibration
+from portal_core.sensors.instruments import rgb_acquisition_parameters
+from portal_core.sensors.rgb import rgb_device_record
 from portal_core import profiling
-from portal_core.image_stream import DeliveryGate, FrameSchedule, JpegPublisher, PngSink
+from portal_core.sensors.image_stream import DeliveryGate, FrameSchedule, JpegPublisher, PngSink
 
 
 logger = logging.getLogger(__name__)
 
 
-# Isaac Sim 6 RTX lens model matching portal_core.camera.distort_normalized (OpenCV pinhole, Brown-Conrady).
+# Isaac Sim 6 RTX lens model matching portal_core.calibration.pinhole.distort_normalized (OpenCV pinhole, Brown-Conrady).
 OPENCV_PINHOLE_API = 'OmniLensDistortionOpenCvPinholeAPI'
 OPENCV_PINHOLE_ATTR = 'omni:lensdistortion:opencvPinhole:'
 

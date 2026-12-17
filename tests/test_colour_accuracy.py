@@ -123,7 +123,7 @@ class ColourAccuracyTests(unittest.TestCase):
             tree = ast.parse(path.read_text(encoding='utf-8'))
             imports = [a.name for n in ast.walk(tree) if isinstance(n,ast.Import) for a in n.names]
             imports += [n.module or '' for n in ast.walk(tree) if isinstance(n,ast.ImportFrom)]
-            self.assertFalse(any(m.startswith(('evaluation','portal_core.truth')) for m in imports),path)
+            self.assertFalse(any(m.startswith(('evaluation','portal_core.runs.truth')) for m in imports),path)
 
 
 if __name__ == '__main__':

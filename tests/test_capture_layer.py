@@ -16,8 +16,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from portal_core import LIDAR_DTYPE, RunWriter  # noqa: E402
 from portal_core.config import ConfigError, load_config  # noqa: E402
-from portal_core.truth import (HitClasses, hit_prim_table, hits_name, load_hits, recorded_scene_paths,  # noqa: E402
-                               recorded_sensor_ids, sensor_ids_from_instances)
+from portal_core.runs.truth import (HitClasses, hit_prim_table, hits_name, load_hits,  # noqa: E402
+                                    recorded_scene_paths, recorded_sensor_ids, sensor_ids_from_instances)
 from sim.capture_plan import FLUSH_UPDATES, PassPlan, drive_pass  # noqa: E402
 from sim.lidar_returns import (BodyContext, RaycastContext, ReturnProcessor, body_occluder_ids,  # noqa: E402
                                rtx_hidden_body_ids)
@@ -184,7 +184,7 @@ class ReturnProcessingEquivalence(unittest.TestCase):
     def test_object_ids_resolve_like_per_entry_parsing_and_dict_lookup(self):
         """Sim speed: objId words + StableIdTable == isaacsim parse_object_ids (int.from_bytes) + stable_ids.get."""
         from sim.lidar_returns import StableIdTable, object_id_words
-        from portal_core.truth import UNMAPPED_HIT
+        from portal_core.runs.truth import UNMAPPED_HIT
         g = np.random.default_rng(7)
         stable = {1: '/World/a', 2**64 + 1: '/World/b_same_low_word', 2**127 + 3: '/World/c', 0xDEADBEEF << 70: '/World/d'}
         others = [int(v) for v in g.integers(5, 2**62, 300)] + [2**65 + 1, 3 << 64]          # unregistered (3DGS)

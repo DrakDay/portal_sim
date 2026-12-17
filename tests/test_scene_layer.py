@@ -14,8 +14,9 @@ from typing import get_args
 
 import numpy as np
 
-from portal_core.config import ConfigError, check_scene_calibration, load_config, load_scene_calibration
-from portal_core.config_schema import SUPPORTED_MOUNTS, Mount, SensorType
+from portal_core.config import ConfigError, load_config
+from portal_core.calibration.scene_baseline import check_scene_calibration, load_scene_calibration
+from portal_core.config.schema.sensors import SUPPORTED_MOUNTS, Mount, SensorType
 from sim.geometry import ear_clip, quat_rpy_deg_wxyz, rotmat_rpy_deg
 from sim.scene import cart_sources
 from sim.scene.placement import MOUNTS, calibration_record, place, place_all

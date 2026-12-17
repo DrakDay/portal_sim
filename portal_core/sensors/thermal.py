@@ -13,7 +13,7 @@ import math
 
 import numpy as np
 
-from portal_core.camera import camera_intrinsics, undistort_normalized
+from portal_core.calibration.pinhole import camera_intrinsics, undistort_normalized
 
 KIND = 'thermal'
 ENCODING = 'png16_kelvin'            # recorded frame: 16-bit grey PNG, raw = round(T_kelvin / kelvin_per_lsb)
@@ -233,7 +233,7 @@ def live_frame(entry: dict, t_c: np.ndarray, calibration: dict, preview: dict, r
     """Live channel thermal frame (contract "Live (D6)"): entry with LIVE_ENTRY_KEYS + the palette preview JPEG.
     preview: sensors.thermal.preview (palette, range_c, jpeg_quality, grid); stops: palettes[preview.palette].
     Used by sim capture and gateway replay."""
-    from portal_core.image_stream import encode_jpeg
+    from portal_core.sensors.image_stream import encode_jpeg
     jpeg = encode_jpeg(colourise(t_c, preview['range_c'], stops), preview['jpeg_quality'])
     h, w = np.asarray(t_c).shape
     out = dict(entry, camera=calibration, width=int(w), height=int(h), palette=preview['palette'],

@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from portal_core.config import load_config  # noqa: E402
-from portal_core.image_stream import FrameSchedule  # noqa: E402
+from portal_core.sensors.image_stream import FrameSchedule  # noqa: E402
 from sim.capture_plan import PassPlan  # noqa: E402
 
 
@@ -65,7 +65,7 @@ class MultiTickSlots(unittest.TestCase):
 
 def preview_meta(fps=30.0, rate=15.0):
     """Meta as the live channel / gateway replay publish it (production shape: sim.preview_streams)."""
-    from portal_core.thermal import preview_streams
+    from portal_core.sensors.thermal import preview_streams
     devices = {s: dict(kind='thermal', profile=dict(fps=fps, preview=dict(rate_hz=rate)), effective=dict(fps=fps))
                for s in ('thermal_left', 'thermal_right')}
     return dict(pass_id='p', devices=devices, streams=preview_streams(devices))
@@ -128,13 +128,13 @@ class WriterAndReader(unittest.TestCase):
         import numpy as np
         from unittest.mock import patch
         from portal_core import RunWriter
-        from portal_core import thermal as th
+        from portal_core.sensors import thermal as th
         with tempfile.TemporaryDirectory() as tmp:
             w = RunWriter(Path(tmp))
             e = dict(generation='g', epoch=1, pass_id=w.pass_id, stream='thermal_left', instrument=True, kind='thermal',
                      seq=1, sim_t=1.0, raw_sim_t=1.0, reference_time={}, encoding='png16_kelvin', kelvin_per_lsb=0.01)
             raw = th.celsius_to_raw(np.full((4, 6), 20.0), 0.01)
-            with patch('portal_core.thermal.encode_png16', side_effect=OSError('disk full')):
+            with patch('portal_core.sensors.thermal.encode_png16', side_effect=OSError('disk full')):
                 with self.assertRaises(OSError):
                     w.write_thermal_frame('thermal_left', raw, e)
             self.assertEqual(w.frame_index.get('thermal_left'), [])

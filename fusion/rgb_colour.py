@@ -5,7 +5,7 @@ Per LiDAR scan (all parameters from config/fusion.yaml rgb_colour):
      within max_frame_offset_s. Frames are never interpolated or reused across acquisitions.
   2. Motion compensation: a return acquired at t_i is where the cart surface was at t_i. At the frame time t_f that
      surface sits v_est * (t_f - t_i) further along +X (estimated along-track motion, never truth).
-  3. Project through the frame's recorded intrinsics, extrinsics and OpenCV distortion (portal_core.camera.project_points).
+  3. Project through the frame's recorded intrinsics, extrinsics and OpenCV distortion (portal_core.calibration.pinhole.project_points).
   4. Occlusion: a per-camera depth buffer (zbuffer_width_cells across, aspect from the image) of the accumulated cart
      model plus this scan's returns, both at frame time. Each occluder's dilation radius in cells is derived from its
      projected voxel footprint (zbuffer_dilate_voxels * accumulate_voxel_m at that depth, capped by

@@ -12,8 +12,8 @@ from pathlib import Path
 import numpy as np
 
 from portal_core import LIDAR_DTYPE
-from portal_core.camera import (all_presentation_presets_calibration, camera_intrinsics, look_at_pose,
-                                presentation_camera_calibration, project_point, rotmat_to_rpy_deg)
+from portal_core.calibration.presentation import all_presentation_presets_calibration, presentation_camera_calibration
+from portal_core.calibration.pinhole import camera_intrinsics, look_at_pose, project_point, rotmat_to_rpy_deg
 from portal_core.config import ConfigError, load_config
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -765,7 +765,8 @@ console.log(JSON.stringify({
         self.assertFalse(r['coverageDefaultOn'])
 
     def test_js_rgb_image_plane_grid_matches_python_pixel_ray_and_distortion(self):
-        from portal_core.camera import instrument_camera_calibration, pixel_ray, rgb_acquisition_parameters
+        from portal_core.calibration.pinhole import instrument_camera_calibration, pixel_ray
+        from portal_core.sensors.instruments import rgb_acquisition_parameters
         from sim.geometry import rotmat_rpy_deg
 
         cdict = CFG.as_dict()

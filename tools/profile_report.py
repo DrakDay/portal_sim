@@ -1,4 +1,4 @@
-"""Summarise a profiler session (runtime.profiling; portal_core/profiling.py) and optionally compare two.
+"""Summarise a profiler session (runtime.profiling; portal_core/profiling/recorder.py) and optionally compare two.
 
   python tools/profile_report.py <session> [--pass pass_0024] [--compare <session> [--compare-pass pass_0025]]
 
@@ -19,7 +19,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from portal_core import profile_analysis as pa  # noqa: E402
+from portal_core.profiling import analysis as pa  # noqa: E402
 from portal_core.config import load_config  # noqa: E402
 
 logger = logging.getLogger('profile_report')

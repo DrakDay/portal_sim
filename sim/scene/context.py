@@ -4,8 +4,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from portal_core.config import Config, load_scene_calibration, relative_asset_path
-from portal_core.config_schema import RuntimeConfig
+from portal_core.config import Config, relative_asset_path
+from portal_core.calibration.scene_baseline import load_scene_calibration
+from portal_core.config.schema.runtime import RuntimeConfig
 from sim.usd_paths import ScenePaths
 
 # Config sections recorded in the scene layer and sidecar (portal_sim:config_sha256).

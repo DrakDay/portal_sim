@@ -1,4 +1,4 @@
-"""Analysis of profiler sessions (portal_core/profiling.py chunks). Pure: json + numpy, no Isaac; used by
+"""Analysis of profiler sessions (portal_core/profiling/recorder.py chunks). Pure: json + numpy, no Isaac; used by
 tools/profile_report.py and the tests.
 
 Conventions the instrumented code follows (SENSOR_FUSION "Profiler"):
@@ -17,7 +17,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .profiling import LATENCY, TRACE_SUFFIX
+from portal_core.profiling import LATENCY, TRACE_SUFFIX
 
 STEP = 'step'
 PASS_START, PASS_END = 'pass_start', 'pass_end'
@@ -151,7 +151,7 @@ def step_rows(events: list[dict]) -> list[dict]:
 def step_series(rows: list[dict], t0_us: float) -> dict:
     """Per-update series for the viewer's history chart: end time (s after t0_us), duration, sim time and the
     profile_live.STACK_KEYS parts of every non-flush update (same split as the live 性能 page)."""
-    from .profile_live import STACK_KEYS, step_stack
+    from portal_core.profiling.live_stats import STACK_KEYS, step_stack
     rows = [r for r in rows if not r['flush']]
     stacks = [step_stack(r['dur_ms'], r['children']) for r in rows]
     return dict(t_s=[round((r['ts'] + r['dur_ms'] * 1e3 - t0_us) / 1e6, 6) for r in rows],
@@ -167,7 +167,7 @@ def pass_detail(session: dict, pass_id: str | None = None, *, slowest: int = 10)
     t0 = summary['window_us'][0] if summary['window_us'] else (ev[0]['ts'] if ev else 0.0)
     t_end = (summary['window_us'][1] if summary['window_us'] and summary['window_us'][1] is not None
              else max((e['ts'] + e.get('dur', 0) for e in ev), default=t0))
-    from .profile_live import latency_segments
+    from portal_core.profiling.live_stats import latency_segments
     merged = {}
     for d in summary['latency'].values():                # the gateway records them; one process in practice
         merged.update(d)

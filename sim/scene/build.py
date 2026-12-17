@@ -4,7 +4,8 @@ Call run() after sim.runtime.start_app(); sim/scene.py is the command-line entry
 """
 from __future__ import annotations
 
-from portal_core.config import check_scene_calibration, display_path
+from portal_core.calibration.scene_baseline import check_scene_calibration
+from portal_core.config import display_path
 from sim import gs_edit, presentation
 from sim.scene import cart, checks, export, rig, sensors
 

@@ -9,7 +9,7 @@ Per frame:
   3. optics: separable Gaussian PSF (sensors.thermal.synthesis.psf_sigma_px)
   4. detector lag: first-order low-pass with time constant bolometer_tau_s (0 = off, decision D5)
   5. NETD noise: Gaussian, sigma = netd_mk, seeded by (runtime seed, stream, frame seq): reproducible in any order
-  6. quantisation: raw = round(T_kelvin / kelvin_per_lsb) (portal_core.thermal.celsius_to_raw)
+  6. quantisation: raw = round(T_kelvin / kelvin_per_lsb) (portal_core.sensors.thermal.celsius_to_raw)
 Outputs: observation (uint16 raw) and generation truth (instance-index mask, index -> prim path, per-prim states).
 """
 from __future__ import annotations
@@ -20,7 +20,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from portal_core.thermal import celsius_to_raw
+from portal_core.sensors.thermal import celsius_to_raw
 from synth.thermal_parts import PartState, apparent_temperature_c, reflected_temperature_c, resolve
 
 MODEL = 'instance segmentation + temperatures.yaml + broadband emissivity'

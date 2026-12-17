@@ -28,8 +28,8 @@ from typing import Iterator
 
 import numpy as np
 
-from .config_schema import ISAAC_PYTHON_SERVER_PORT, LiveConfig
-from .run_io import LIDAR_DTYPE, OBSERVATION_MANIFEST_KEYS
+from portal_core.config.schema.runtime import ISAAC_PYTHON_SERVER_PORT, LiveConfig
+from portal_core.runs.reader import LIDAR_DTYPE, OBSERVATION_MANIFEST_KEYS
 
 DROPPABLE_KINDS = ('scan', 'frame', 'status')
 
@@ -118,7 +118,7 @@ class LivePublisher:
         self.limits = dict(scan=queue_scans, frame=settings.queue_frames, status=settings.queue_status)
         self.clients: list[dict] = []
         self.lock = threading.Lock()
-        self.dropped = 0                                  # scans (kept for compatibility)
+        self.dropped = 0                                  # scans only (reported in the pass manifest); every kind below
         self.dropped_by_kind = {k: 0 for k in DROPPABLE_KINDS}
         self.closed = False
         self.listener = threading.Thread(target=self._accept, daemon=True)

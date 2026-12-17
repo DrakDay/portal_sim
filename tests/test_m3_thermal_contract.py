@@ -1,4 +1,4 @@
-"""M3 T0: thermal config validation and the recorded/live/fusion contract (portal_core.thermal). No Isaac, no truth."""
+"""M3 T0: thermal config validation and the recorded/live/fusion contract (portal_core.sensors.thermal). No Isaac, no truth."""
 import ast
 import math
 import re
@@ -8,9 +8,9 @@ from pathlib import Path
 
 import numpy as np
 
-from portal_core.camera import instrument_camera_calibration, project_point
+from portal_core.calibration.pinhole import instrument_camera_calibration, project_point
 from portal_core.config import ConfigError, load_config
-from portal_core import thermal as th
+from portal_core.sensors import thermal as th
 
 ROOT = Path(__file__).resolve().parents[1]
 SIDE_T = [[0, 1, 0, 0], [-1, 0, 0, .713], [0, 0, 1, .173], [0, 0, 0, 1]]   # body +X -> world -Y (left camera)
@@ -203,11 +203,12 @@ class ThermalBoundaries(unittest.TestCase):
         self.assertEqual(offenders, [])
 
     def test_contract_module_is_pure(self):
-        tree = ast.parse((ROOT / 'portal_core' / 'thermal.py').read_text(encoding='utf-8'))
+        source = (ROOT / 'portal_core' / 'sensors' / 'thermal.py').read_text(encoding='utf-8')
+        tree = ast.parse(source)
         mods = {a.name.split('.')[0] for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
         mods |= {(n.module or '').split('.')[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
         self.assertFalse(mods & {'isaacsim', 'omni', 'pxr', 'carb', 'synth', 'evaluation'}, mods)
-        self.assertNotIn('truth', (ROOT / 'portal_core' / 'thermal.py').read_text(encoding='utf-8').replace('no truth', ''))
+        self.assertNotIn('truth', source.replace('no truth', ''))
 
 
 if __name__ == '__main__':
@@ -285,7 +286,7 @@ class ThermalCaptureHelpers(unittest.TestCase):
             th.colourise(np.zeros((1, 1)), (15, 80), [[0.0, 0, 0, 0]])
 
     def test_delivery_gate_for_segmentation_buffers(self):
-        from portal_core.image_stream import DeliveryGate, FrameSchedule
+        from portal_core.sensors.image_stream import DeliveryGate, FrameSchedule
         gate = DeliveryGate(FrameSchedule(0.0, 1.0, 30, step=1 / 60), (4, 6), 3, dtype=np.uint32, channels=None)
         ok = np.zeros((4, 6), np.uint32)
         self.assertEqual(gate.accept((0, 1), ok, lambda r: r[0] / r[1])[0], 1)

@@ -13,8 +13,8 @@ import time
 
 import numpy as np
 
-from portal_core.camera import rotmat_to_rpy_deg
-from portal_core.live_metrics import RateMeter, missing_periods
+from portal_core.calibration.pinhole import rotmat_to_rpy_deg
+from portal_core.live.metrics import RateMeter, missing_periods
 
 LIVE, REPLAY = 'live', 'replay'
 

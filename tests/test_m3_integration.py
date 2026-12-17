@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from portal_core import LIDAR_DTYPE, Run, RunWriter  # noqa: E402
-from portal_core import thermal as th  # noqa: E402
+from portal_core.sensors import thermal as th  # noqa: E402
 
 PREVIEW = dict(rate_hz=15.0, range_c=[0.0, 100.0], palette='iron', jpeg_quality=80, grid=[16, 12])
 STOPS = [[0.0, 0, 0, 10], [0.5, 184, 36, 107], [1.0, 255, 253, 232]]
@@ -63,7 +63,7 @@ class LiveFrame(unittest.TestCase):
 class GatewayReplayThermal(unittest.TestCase):
     def test_thermal_frames_at_preview_rate_in_live_format(self):
         from gateway.sources import ReplaySource
-        from portal_core.live_control import COMPLETED
+        from portal_core.live.control import COMPLETED
         with tempfile.TemporaryDirectory() as tmp:
             run = thermal_run(tmp)
             msgs = []

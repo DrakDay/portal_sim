@@ -14,8 +14,8 @@ from fusion.motion import MotionEstimator
 from fusion.preprocessing import ScanPreprocessor
 from portal_core import LIDAR_DTYPE, LidarProfile, Run, RunWriter
 from portal_core.config import load_config
-from portal_core.lidar import resolve_lidar_devices
-from portal_core.truth import HitClasses, sensor_ids_from_instances
+from portal_core.sensors.lidar import resolve_lidar_devices
+from portal_core.runs.truth import HitClasses, sensor_ids_from_instances
 from tools.pointcloud_view import load_frames
 
 

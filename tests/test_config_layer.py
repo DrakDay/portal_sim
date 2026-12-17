@@ -23,9 +23,10 @@ import numpy as np
 
 from evaluation import m1_lidar
 from portal_core import LIDAR_DTYPE, LivePublisher, LiveSource, RunWriter
-from portal_core.config import Config, ConfigError, check_scene_calibration, load_config, load_scene_calibration
-from portal_core.config_schema import ISAAC_PYTHON_SERVER_PORT
-from portal_core.lidar import resolve_lidar_devices
+from portal_core.config import Config, ConfigError, load_config
+from portal_core.calibration.scene_baseline import check_scene_calibration, load_scene_calibration
+from portal_core.config.schema.runtime import ISAAC_PYTHON_SERVER_PORT
+from portal_core.sensors.lidar import resolve_lidar_devices
 from sim.asset_signatures import gaussian_signatures, gaussian_source, room_proxy_signature, room_proxy_source
 from sim.lidar_settings import rtx_range_attributes
 from tools import pointcloud_view, run_fusion
@@ -211,7 +212,7 @@ class SidecarTests(unittest.TestCase):
 class SourceContractTests(unittest.TestCase):
     def test_only_loader_can_read_yaml_or_build_yaml_paths(self):
         for path, tree in sources():
-            if path == 'portal_core/config.py':
+            if path == 'portal_core/config/loader.py':
                 continue
             with self.subTest(path=path):
                 for node in ast.walk(tree):
@@ -258,7 +259,7 @@ class SourceContractTests(unittest.TestCase):
         metadata_groups = {'lab_room.measured'}
         consumed = set()
         for path, tree in sources():
-            if path.startswith('tests/') or path == 'portal_core/config_schema.py':
+            if path.startswith(('tests/', 'portal_core/config/schema/')):       # a field's own declaration is no consumer
                 continue
             for node in ast.walk(tree):
                 if isinstance(node, ast.Constant) and isinstance(node.value, str):

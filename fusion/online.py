@@ -10,7 +10,7 @@ import time
 
 import numpy as np
 
-from portal_core.lidar import resolve_lidar_devices
+from portal_core.sensors.lidar import resolve_lidar_devices
 
 from .accumulation import CartAccumulator, cart_bbox_portal, cloud_dimensions
 from .background import Background

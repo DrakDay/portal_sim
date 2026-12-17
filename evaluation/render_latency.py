@@ -86,7 +86,7 @@ def check_run(run_dir, check_cfg: dict, hit_classes_cfg) -> dict:
     """All RTX streams of one recorded pass. check_cfg: evaluation.render_latency_check."""
     from pathlib import Path
     from portal_core import Run
-    from portal_core.truth import HitClasses, hit_prim_table, is_raycast, load_hits
+    from portal_core.runs.truth import HitClasses, hit_prim_table, is_raycast, load_hits
     run_dir = Path(run_dir)
     run = Run(run_dir)
     traj = np.loadtxt(run_dir / 'truth' / 'cart_trajectory.csv', delimiter=',', skiprows=1, ndmin=2)
@@ -177,8 +177,8 @@ def mask_changes(masks, fraction: float) -> np.ndarray:
 def thermal_cart_masks(run_dir, stream: str, frames, classes) -> list:
     """Cart pixels of each thermal frame from truth/<stream>/ (instance index PNG + instances.json)."""
     import json
-    from portal_core.thermal import decode_png16
-    from portal_core.truth import THERMAL_INSTANCES_FILE, thermal_mask_name, truth_dir
+    from portal_core.sensors.thermal import decode_png16
+    from portal_core.runs.truth import THERMAL_INSTANCES_FILE, thermal_mask_name, truth_dir
     d = truth_dir(run_dir) / stream
     inst = json.loads((d / THERMAL_INSTANCES_FILE).read_text(encoding='utf-8'))
     cart = np.array([int(k) for k, v in inst.items() if classes.label(v) == 'cart'], np.int64)

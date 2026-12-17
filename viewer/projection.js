@@ -1,5 +1,5 @@
 // Pure pinhole camera projection, orbit camera math, calibrated FOV frusta and colour-blind-safe ramps.
-// Matches portal_core/camera.py and sim/presentation.py (USD camera: right=+X, up=+Y, forward=-Z; world=portal).
+// Matches portal_core/calibration/pinhole.py and sim/presentation.py (USD camera: right=+X, up=+Y, forward=-Z; world=portal).
 // Loaded by both browser (<script>) and Node unit tests (require).
 'use strict';
 
@@ -45,7 +45,7 @@ const Projection = (() => {
     return { u: intr.cx + intr.fx * xd, v: intr.cy + intr.fy * yd, depth };
   }
 
-  // OpenCV pinhole (Brown-Conrady) lens model, identical to portal_core/camera.py distort_normalized.
+  // OpenCV pinhole (Brown-Conrady) lens model, identical to portal_core/calibration/pinhole.py distort_normalized.
   function distortionIsZero(d) {
     return !d || ['k1', 'k2', 'p1', 'p2', 'k3'].every((k) => Number(d[k]) === 0);
   }
@@ -60,7 +60,7 @@ const Projection = (() => {
     return [xd, yd];
   }
 
-  // Inverse of distortNormalized by fixed-point iteration, identical to portal_core/camera.py undistort_normalized.
+  // Inverse of distortNormalized by fixed-point iteration, identical to portal_core/calibration/pinhole.py undistort_normalized.
   function undistortNormalized(xd, yd, d, iterations = 50, tolerance = 1e-14) {
     if (distortionIsZero(d)) return [xd, yd];
     const k1 = Number(d.k1), k2 = Number(d.k2), p1 = Number(d.p1), p2 = Number(d.p2), k3 = Number(d.k3);
@@ -335,7 +335,7 @@ const Projection = (() => {
   }
 
   // Display colour scales come from config (sensors.thermal.palettes via /api/config display.thermal.palette_stops):
-  // one source of truth shared with the preview JPEG in Python (portal_core.thermal.colourise). No palette set -> null.
+  // one source of truth shared with the preview JPEG in Python (portal_core.sensors.thermal.colourise). No palette set -> null.
   // Display only; never derive temperatures from palette colours.
   const PALETTES = {};
 

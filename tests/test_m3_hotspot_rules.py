@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT))
 
 from fusion.background import voxel_keys  # noqa: E402
 from fusion.thermal_map import detect_hotspots  # noqa: E402
-from portal_core import thermal as th  # noqa: E402
+from portal_core.sensors import thermal as th  # noqa: E402
 from portal_core.config import load_config  # noqa: E402
 
 CFG = load_config(environ={}).as_dict()

@@ -19,7 +19,8 @@ SCRIPT_ENTRYPOINTS = {'tools/validate_cart.py'}
 PURE_MODULES = ('sim.geometry', 'sim.usd_paths', 'sim.runtime', 'sim.asset_signatures', 'sim.lidar_settings',
                 'sim.room_proxy', 'sim.scene', 'sim.scene.context', 'sim.scene.placement',
                 'sim.scene.cart_sources', 'sim.capture_plan', 'sim.live_options', 'sim.lidar_returns', 'sim.render_latency',
-                'portal_core.camera', 'portal_core.live_control', 'portal_core.live_metrics',
+                'portal_core.calibration.pinhole', 'portal_core.calibration.presentation', 'portal_core.sensors.rgb',
+                'portal_core.sensors.instruments', 'portal_core.live.control', 'portal_core.live.metrics',
                 'gateway', 'gateway.state', 'gateway.hub', 'gateway.app', 'gateway.server', 'gateway.sources',
                 'gateway.fusion_worker', 'gateway.sim_launcher', 'gateway.__main__')
 GUARDED_ENTRYPOINTS = ('sim/scene.py', 'sim/capture.py', 'sim/live.py', 'tools/audit_scene.py', 'tools/open_scene.py')
@@ -29,17 +30,19 @@ ISAAC_PREFIXES = ('isaacsim', 'omni', 'pxr', 'carb')
 PURE_CALLS = {'Path', 'frozenset', 'set', 'dict', 'tuple', 'list', 'compile', 'TypeVar', 'getLogger'}
 # Top-level directories that hold no tracked source (generated, local or test data).
 NON_SOURCE_DIRS = {'.git', '.claude', 'assets', 'runs', 'preview', 'reports', 'wip', '__pycache__'}
-TRUTH_MODULE = 'portal_core.truth'
+TRUTH_MODULE = 'portal_core.runs.truth'
 # Observation side (PROJECT_STRUCTURE §1, ENGINEERING_STANDARDS §4): importing these must not load the truth module.
-OBSERVATION_MODULES = ('portal_core', 'portal_core.run_io', 'portal_core.live', 'portal_core.lidar', 'portal_core.config',
+OBSERVATION_MODULES = ('portal_core', 'portal_core.runs.reader', 'portal_core.live', 'portal_core.sensors.lidar', 'portal_core.config',
                        'fusion.lidar_merge', 'fusion.background', 'fusion.online', 'fusion.preprocessing', 'fusion.motion',
                        'fusion.accumulation', 'fusion.projection', 'fusion.rgb_colour', 'fusion.thermal_map', 'fusion.decision',
-                       'tools.run_fusion', 'portal_core.camera', 'portal_core.live_control', 'portal_core.live_metrics',
+                       'tools.run_fusion', 'portal_core.calibration.pinhole', 'portal_core.calibration.presentation',
+                       'portal_core.sensors.rgb', 'portal_core.sensors.instruments', 'portal_core.sensors.thermal',
+                       'portal_core.sensors.image_stream', 'portal_core.live.control', 'portal_core.live.metrics',
                        'gateway.state', 'gateway.hub', 'gateway.app', 'gateway.server', 'gateway.sources',
                        'gateway.fusion_worker', 'gateway.sim_launcher', 'gateway.__main__')
 # Code allowed to import the truth module: the truth writer, capture-side labelling, evaluation, the allowlisted
 # diagnostic viewer.
-TRUTH_IMPORTERS = ('portal_core/writer.py', 'sim/', 'evaluation/', 'tools/pointcloud_view.py')
+TRUTH_IMPORTERS = ('portal_core/runs/writer.py', 'sim/', 'evaluation/', 'tools/pointcloud_view.py')
 
 
 def scene_layer_files():
@@ -99,7 +102,7 @@ class UsdPathConventionTests(unittest.TestCase):
     def test_path_module_is_pure_and_matches_schema(self):
         from dataclasses import fields
 
-        from portal_core.config_schema import ScenePaths as SchemaPaths
+        from portal_core.config.schema.scene import ScenePaths as SchemaPaths
         from sim.usd_paths import ScenePaths
         self.assertEqual([f.name for f in fields(ScenePaths)], [f.name for f in fields(SchemaPaths)])
         tree = ast.parse((ROOT / PATH_MODULE).read_text(encoding='utf-8'))
@@ -114,7 +117,7 @@ class TruthIsolationTests(unittest.TestCase):
         for rel in source_files():
             package = '.'.join(Path(rel).parts[:-1])          # relative imports resolve against the file's directory
             mods = imported_modules(ast.parse((ROOT / rel).read_text(encoding='utf-8-sig')), package)
-            if any(m == TRUTH_MODULE or m.startswith(TRUTH_MODULE + '.') for m in mods) and rel != 'portal_core/truth.py':
+            if any(m == TRUTH_MODULE or m.startswith(TRUTH_MODULE + '.') for m in mods) and rel != 'portal_core/runs/truth.py':
                 if not rel.startswith(TRUTH_IMPORTERS):
                     offenders.append(rel)
         self.assertEqual(offenders, [])
@@ -139,7 +142,7 @@ class GatewayBoundaryTests(unittest.TestCase):
             if not p.is_file() or '__pycache__' in p.parts:
                 continue
             text = p.read_text(encoding='utf-8')
-            for needle in ('truth/', 'labels.json', 'portal_core.truth', 'cart_trajectory', '8226', '0.0.0.0'):
+            for needle in ('truth/', 'labels.json', 'portal_core.runs.truth', 'cart_trajectory', '8226', '0.0.0.0'):
                 if needle in text:
                     offenders.append(f'{p.relative_to(ROOT).as_posix()}: {needle}')
             if p.suffix == '.py':

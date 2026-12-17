@@ -13,7 +13,7 @@ import numpy as np
 from evaluation.m1_lidar import _recording_source, static_jitter
 from portal_core import LIDAR_DTYPE, Run
 from portal_core.config import ConfigError, ROOT, load_config
-from portal_core.lidar import resolve_lidar_devices
+from portal_core.sensors.lidar import resolve_lidar_devices
 
 
 class EvaluationConfigTests(unittest.TestCase):

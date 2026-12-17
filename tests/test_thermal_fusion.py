@@ -22,9 +22,10 @@ from fusion.projection import depth_buffer, dilate_cells_for_depth, sample_scala
 from fusion.rgb_colour import sample_colours, select_colours
 from fusion.thermal_map import ThermalMapper, VoxelThermal, detect_hotspots, robust_thermal
 from portal_core import LIDAR_DTYPE
-from portal_core.camera import instrument_camera_calibration, project_points
-from portal_core.config import load_config, load_scene_calibration
-from portal_core import thermal as th
+from portal_core.calibration.pinhole import instrument_camera_calibration, project_points
+from portal_core.config import load_config
+from portal_core.calibration.scene_baseline import load_scene_calibration
+from portal_core.sensors import thermal as th
 
 from test_rgb_colour import colouriser, down_camera
 

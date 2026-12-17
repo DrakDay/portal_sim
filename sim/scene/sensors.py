@@ -11,7 +11,7 @@ from collections.abc import Callable
 from pxr import Gf, Sdf, UsdGeom
 
 from sim import usd_paths
-from portal_core.camera import sensor_parameters
+from portal_core.sensors.instruments import sensor_parameters
 from sim.scene.placement import place_all
 from sim.usd_geom import cube, quat_rpy_deg, xform
 
