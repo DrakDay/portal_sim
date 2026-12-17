@@ -5,13 +5,13 @@ byte hash of the configuration files a run or a scene was produced from.
 """
 from __future__ import annotations
 
-import hashlib
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import get_type_hints
 
 from portal_core.config.conversion import plain
+from portal_core.provenance import file_sha256
 from portal_core.config.resources import ResourceRoots, display_path
 from portal_core.config.schema.capture import CaptureConfig
 from portal_core.config.schema.cart_model import CartModelConfig
@@ -74,7 +74,7 @@ class Config:
 
     def hashes(self, *sections: str, length: int | None = None) -> dict[str, str]:
         names = (*sections, 'environment') if sections and 'environment' in self.files else sections or tuple(self.files)
-        return {k: hashlib.sha256(self.files[k].read_bytes()).hexdigest()[:length] for k in names}
+        return {k: file_sha256(self.files[k], length=length) for k in names}
 
 
 def section_types() -> dict:

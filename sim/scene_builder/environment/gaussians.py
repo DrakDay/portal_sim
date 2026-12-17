@@ -11,7 +11,6 @@ Needs pxr, i.e. run inside Isaac Sim's python (sim/scene.py calls this after Sim
 """
 from __future__ import annotations
 
-import hashlib
 import json
 from pathlib import Path
 
@@ -20,17 +19,10 @@ from pxr import Gf, Sdf, Usd, Vt
 
 from sim.scene_builder.authoring.prim_paths import SPLAT_CHILD
 from sim.scene_builder.environment.signatures import gaussian_signatures, gaussian_source
+from portal_core.provenance import stream_sha256
 
 SH_C0 = 0.28209479177387814          # SH band-0 constant: DC colour = 0.5 + SH_C0 * coeff
 SH_ATTR = "radiance:sphericalHarmonicsCoefficients"
-
-
-def sha256(path: Path) -> str:
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def select_cart(pos: np.ndarray, sh_dc: np.ndarray, hollow_cfg: dict) -> np.ndarray:
@@ -112,7 +104,7 @@ def ensure_derived(root: Path, lab: dict, force: bool = False, *, resources=None
     """
     sig_lab = lab if signature_lab is None else signature_lab
     src = root / lab["source"]["dir"] / lab["source"]["gaussians"]
-    src_hash = sha256(src)
+    src_hash = stream_sha256(src)
     origin = cart_origin_in_room(lab)
     jobs = {
         "hollow": dict(dst=root / lab["hollow_cart"]["output"], offset=None),
@@ -151,11 +143,11 @@ def ensure_derived(root: Path, lab: dict, force: bool = False, *, resources=None
             "portal_sim:generator": "sim/scene_builder/environment/gaussians.py",
         }
         layer.Save()
-        if sha256(src) != src_hash:
+        if stream_sha256(src) != src_hash:
             raise RuntimeError("source splat changed while editing!")
         rec = dict(expected[kind], output=str((dst.relative_to(root) if dst.is_relative_to(root) else dst)).replace("\\", "/"), count=int(keep.sum()),
                    source_count=int(len(pos)), extent=[newpos.min(0).round(4).tolist(), newpos.max(0).round(4).tolist()])
-        side.write_text(json.dumps(rec, indent=2), encoding="utf-8")
+        side.write_text(json.dumps(rec, indent=2), encoding="utf-8", newline="\n")
         print(f"    kept {rec['count']} of {len(pos)}; {dst.stat().st_size / 1e6:.1f} MB")
         summary[kind] = rec
     return summary

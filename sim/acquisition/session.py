@@ -7,7 +7,6 @@ gets its session as an init argument.
 """
 from __future__ import annotations
 
-import hashlib
 import time
 import uuid
 from datetime import datetime, timezone
@@ -21,6 +20,7 @@ from isaacsim.sensors.experimental.rtx import (Lidar, LidarSensor, parse_generic
 from pxr import Gf, Usd, UsdGeom
 
 from portal_core import LIDAR_DTYPE, LivePublisher, RunWriter, profiling
+from portal_core.provenance import SHORT, file_sha256
 from portal_core.config import Config, display_path
 from portal_core.runs.truth import UNMAPPED_HIT
 from sim import runtime as sim_runtime
@@ -79,10 +79,6 @@ class ScanWriter(rep.Writer):
                 obj=None, obj_words=object_id_words(g.objId, n) if g.objId is not None else None,
                 id_table=self.id_table))
             self.session.on_scan(self.side, self.scans[-1], self.stable_ids)
-
-
-def sha16(p: Path) -> str:
-    return hashlib.sha256(p.read_bytes().replace(b'\r\n', b'\n')).hexdigest()[:16]
 
 
 def _hide(stage, layer, prim) -> None:
@@ -541,8 +537,9 @@ class CaptureSession:
             time_base=time_base,
             streams=streams, calibration=calibration, devices=devices,
             scene=dict(usd=str(scene.relative_to(self.root) if scene.is_relative_to(self.root) else scene),
-                       sha16=sha16(scene), cart_asset=cfg['portal']['cart']['asset'],
-                       cart_asset_sha16=sha16(self.root / cfg['portal']['cart']['asset']), mode=scene_cfg['architecture'],
+                       sha16=file_sha256(scene, length=SHORT), cart_asset=cfg['portal']['cart']['asset'],
+                       cart_asset_sha16=file_sha256(self.root / cfg['portal']['cart']['asset'], length=SHORT),
+                       mode=scene_cfg['architecture'],
                        session_overrides=dict(hidden_prims=hidden + ([] if plan.cart_present else [paths.cart]),
                                               cart_translate=f'{paths.cart} xformOp:translate set before each update to the planned x at the next timeline step')),
             software=dict(isaac_sim=version, generator=GENERATOR,

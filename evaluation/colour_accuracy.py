@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import argparse
 import csv
-import hashlib
 import html
 import json
 from pathlib import Path
@@ -18,18 +17,9 @@ from scipy.spatial import cKDTree
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from portal_core.colour import linear_to_srgb, srgb_to_linear
 from portal_core.config import load_config
-
-
-def srgb_to_linear(rgb):
-    """IEC sRGB transfer function; input and output in [0,1]."""
-    rgb = np.asarray(rgb, float)
-    return np.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4)
-
-
-def linear_to_srgb(rgb):
-    rgb = np.clip(rgb, 0, 1)
-    return np.where(rgb <= 0.0031308, 12.92 * rgb, 1.055 * rgb ** (1 / 2.4) - 0.055)
+from portal_core.provenance import file_sha256
 
 
 def closest_on_triangles(point, triangles):
@@ -156,10 +146,6 @@ def truth_alignment(trajectory, scans):
     return dict(t=float(t), x_offset_m=offset, method='first accumulated track: truth_x(track_t) - track_displacement')
 
 
-def file_hash(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
 def evaluate(run, fusion, reference_path, cfg):
     results = json.loads((fusion / 'results.json').read_text(encoding='utf-8'))
     manifest = json.loads((run / 'manifest.json').read_text(encoding='utf-8'))
@@ -203,10 +189,10 @@ def evaluate(run, fusion, reference_path, cfg):
                 thresholds=cfg.as_dict()['evaluation']['colour_accuracy'],
                 fusion_config=results['resolved_config'], rgb_source=results['summary']['rgb_colour']['source'],
                 background=results['summary']['background'], recording_scene=manifest['scene'],
-                code_sha256={str(p.relative_to(ROOT)): file_hash(p) for p in
+                code_sha256={str(p.relative_to(ROOT)): file_sha256(p) for p in
                              [Path(__file__), ROOT/'tools/export_colour_reference.py', ROOT/'tools/run_fusion.py',
                               *sorted((ROOT/'fusion').glob('*.py'))]},
-                input_sha256={str(p.resolve()): file_hash(p) for p in
+                input_sha256={str(p.resolve()): file_sha256(p) for p in
                               [run/'manifest.json', trajectory, fusion/'cart_cloud_rgb.npz', fusion/'results.json', reference_path]},
                 evaluation_config_sha256=cfg.hashes('evaluation'))
 

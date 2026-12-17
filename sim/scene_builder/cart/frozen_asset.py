@@ -5,10 +5,10 @@ with the current inputs and warns when the frozen cart is stale.
 """
 from __future__ import annotations
 
-import hashlib
 import json
 from collections.abc import Callable
 from pathlib import Path
+from portal_core.provenance import SHORT, data_sha256, file_sha256
 
 # Code that generates the cart: signature key -> repository-relative file. The keys are the identifiers recorded in
 # the frozen asset (portal_sim:cart_sources); they name the generator files, not their current location.
@@ -28,10 +28,6 @@ class CartAssetError(RuntimeError):
     """The frozen cart asset cannot be used with the current configuration."""
 
 
-def _sha16(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()[:16]
-
-
 def cart_inputs(root: Path, cfg: dict) -> dict:
     """Configuration outside cart_model.yaml that shapes the generated cart (cfg: resolved Config.as_dict())."""
     sidecar = (root / cfg['lab_room']['cart_display']['output']).with_suffix('.json')
@@ -46,8 +42,8 @@ def cart_source_hashes(root: Path, cart_model_file: Path, cfg: dict) -> dict:
     # Line endings normalised: git checkouts may switch CRLF/LF without changing content.
     files = {'cart_model.yaml': cart_model_file}
     files.update({key: root / rel for key, rel in CART_SOURCE_FILES.items()})
-    hashes = {k: _sha16(p.read_bytes().replace(b'\r\n', b'\n')) for k, p in files.items()}
-    hashes['cart_inputs'] = _sha16(json.dumps(cart_inputs(root, cfg), sort_keys=True).encode())
+    hashes = {k: file_sha256(p, text=True, length=SHORT) for k, p in files.items()}
+    hashes['cart_inputs'] = data_sha256(json.dumps(cart_inputs(root, cfg), sort_keys=True).encode(), length=SHORT)
     return hashes
 
 

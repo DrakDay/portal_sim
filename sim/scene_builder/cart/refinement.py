@@ -9,6 +9,7 @@ from pxr import Usd, UsdGeom, UsdShade, Gf, Sdf, Vt
 
 from sim.scene_builder.authoring.usd_prims import SIDES, box_rng, cylinder_y, extrude, mesh, quat_rpy_deg, xform
 from sim.scene_builder.authoring.prim_paths import SPLAT_CHILD
+from portal_core.colour import linear_to_srgb, srgb_to_linear
 
 def refine(stage, cfg, *, colors, splat_path, resources, root, cart_root):
     """cfg: resolved cart_model; colors: scene.display_colors; splat_path: cart-only 3DGS (lab_room.cart_display);
@@ -144,12 +145,6 @@ def material_category(path):
     if 'electronics' in path: return 'green'
     if 'bolster_top' in path: return 'cover'
     return 'paint'
-
-def srgb_to_linear(c):
-    c=np.clip(c,0,1); return np.where(c<=0.04045,c/12.92,((c+0.055)/1.055)**2.4)
-
-def linear_to_srgb(c):
-    c=np.clip(c,0,1); return np.where(c<=0.0031308,c*12.92,1.055*c**(1/2.4)-0.055)
 
 class SplatField:
     """Cart-only 3DGS splats evaluated as anisotropic Gaussians (DC colour, opacity, scale, orientation)."""

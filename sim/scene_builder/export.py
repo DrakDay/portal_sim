@@ -1,12 +1,12 @@
 """Scene layer creation, layer metadata, frozen-cart export and the JSON sidecar. Needs pxr."""
 from __future__ import annotations
 
-import hashlib
 import json
 
 from pxr import Sdf, Usd, UsdGeom
 
 from portal_core.config import display_path
+from portal_core.provenance import SHORT, file_sha256
 from sim.scene_builder.cart.build import cart_source_hashes, reference_frozen
 from sim.scene_builder.cart.frozen_asset import COMPONENT_KEY
 from sim.scene_builder.context import SCENE_CONFIG_SECTIONS
@@ -72,7 +72,7 @@ def write_layer_metadata(ctx, layer, stage, cart_mode):
                              "portal_sim:cart": cart_mode}
     cart_out = freeze_cart(ctx, layer, stage) if cart_mode == "generated" else ctx.cart_asset
     layer.customLayerData = dict(layer.customLayerData, **{"portal_sim:cart_asset_sha256":
-                                                             hashlib.sha256(cart_out.read_bytes()).hexdigest()[:16]})
+                                                             file_sha256(cart_out, length=SHORT)})
     layer.Save()
 
 
@@ -85,5 +85,5 @@ def record_config(ctx, info: dict) -> None:
 
 def write_sidecar(ctx, info: dict) -> None:
     side = ctx.out.with_suffix(".json")
-    side.write_text(json.dumps(info, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
+    side.write_text(json.dumps(info, indent=2, ensure_ascii=False, default=str), encoding="utf-8", newline="\n")
     print(f"[scene] wrote {display_path(side, ctx.root)}")
