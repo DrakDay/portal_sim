@@ -1,4 +1,4 @@
-"""M1 dual-LiDAR evaluation report (SENSOR_FUSION §6 M1 evidence). Reads truth; no Isaac Sim.
+"""M1 dual-LiDAR evaluation report (PROJECT_STRUCTURE §4, M1 exit evidence). Reads truth; no Isaac Sim.
 
 usage: python evaluation/m1_lidar.py --cart runs/pass_0005 --empty runs/pass_0004 [--fusion <dir with results.json>]...
 Writes <output root>/<cart pass>/evaluation_m1/report.json and report.md.

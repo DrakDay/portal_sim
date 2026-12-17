@@ -1,114 +1,13 @@
-# Fusion session log (archive) | Rail Cart Inspection Portal
+# Fusion session log | Rail Cart Inspection Portal
 
-Archived 2026-12-15 from docs/FUSION_STATE.md. This file keeps the complete dated session log up to 2026-12-14 and the
-original Revision 5 front matter unchanged, as historical evidence. It is no longer the place for the current status:
-read [FUSION_STATE.md](FUSION_STATE.md) first. Statements below such as "not merged", "all pending" or "no viewer code
-exists" describe the state on the day they were written; most were superseded later (see FUSION_STATE.md).
-New dated handoff entries are appended to the top of the "Session log" section below.
+Dated record of what each session did: commands, numbers, review rounds. Append only; newest entry first.
+This is not the current status — read [FUSION_STATE.md](FUSION_STATE.md) for that. Every entry below describes the
+state on the day it was written, and later work has superseded much of it.
 
----
-
-# Fusion handoff | Rail Cart Inspection Portal
-
-2026-12-11 · Revision 5 · Viewer and Fusion Lab planned · Scene-only implementation baseline · Baseline from the user’s project notes and V4 design. The scene implementation has now been inspected and run on the installed Isaac Sim 6.2.0 rc.14; see the dated implementation evidence below.
-
-## Start here
-
-Follow [AGENTS.md](../AGENTS.md). See [PROJECT_SPEC.md](PROJECT_SPEC.md) for scope, [SENSOR_FUSION.md](SENSOR_FUSION.md) for architecture, [PROJECT_STRUCTURE.md](PROJECT_STRUCTURE.md) for repository layout, and [ENGINEERING_STANDARDS.md](ENGINEERING_STANDARDS.md) for shared engineering standards and roles. Check the current working tree and the latest user request. Preserve the user's scope. The capture, real-time simulation and viewing tools were deliberately removed on 2026-12-11. Do not recreate them during documentation or scene-only work. Viewer and Fusion Lab are now core product goals. Rebuild capabilities incrementally when implementation is requested. No prior viewer code is assumed to exist.
-
-## Decisions to preserve
-
-- Exactly nine instruments (user extension 2026-12-14): lidar_left, lidar_right, thermal_left, thermal_right, acoustic_left, acoustic_right, rgb_top, rgb_left and rgb_right. The presentation view is separate.
-- Left is +Y and right is −Y. Use measured asymmetric mounting geometry. Acoustic arrays are shifted upstream by 0.16 m on both sides. Runtime parameters come from YAML.
-- **Single Pass** is the selected architecture. Retain a stationary 3DGS lab with the original cart removed. One measured, editable mesh cart supplies all moving geometry for RGB, presentation, LiDAR, thermal synthesis and acoustic source positioning. One Isaac Sim process, one stage, one time origin and one traversal per acquisition. The cart splat is an offline reference only.
-- Use float64 simulation seconds. Local files are the durable data source. A local gateway may serve previews and controls.
-- Windows 11, RTX 5080 16 GB, Isaac Sim 6.2. Use PowerShell and the installation in ISAAC_SIM_DIR. Check 6.2 APIs before implementing changes.
-- Keep the generator and evaluator separate from inference. No defect labels or exact moving object positions in fusion.
-
-## Migration checklist · all pending
-
-The user chose this architecture to reduce duplicate work. The existing scene code may still use legacy variants. Inspect before editing. A design change does not establish runtime support.
-
-1. **M0 / V0** — Inventory scene.py, gs_edit.py, cart_model.yaml, sensor bindings and existing USD paths. Preserve sources. Check for static tread at the original cart position, duplicated rails, portal and legacy sensors.
-2. Compose a cleaned background and exactly one mesh cart. Verify only one moving silhouette and one set of component transforms. Remove dependencies on the old display_cart warm-up condition. Preserve presentation presets.
-3. Replace solid side plates with open trusses and complete the wheels, axles, bearings and small details. Capture original reference views before tuning UVs and PBR. Preserve the dimensions and compare held-out views using the protocol in section 3 of SENSOR_FUSION.md.
-4. **M1 / M2** — Inspect empty track and stationary targets for both scanners. Compare background-on and diagnostic background-off observations. Check near-field loss, ghost returns and the unresolved lower rings. Confirm a single traversal provides RGB and both clouds with compatible times.
-5. **M3 / M4** — Generate thermal and acoustic observations from that same run. Validate all nine streams, one known structural change, an isolated heat event and an isolated sound event. Test that switching presentation views leaves perception unchanged.
-6. **M5 / V4** — Benchmark the two workload profiles individually. Save wall time, real-time factor, peak VRAM, measured Hz, frame loss and p95 latency. Report incomplete streams and any known visual or geometric discrepancy.
-
-**Earlier documentation-only evidence:** No new mesh, matched renders, point clouds, GPU benchmark or simulator execution was produced by this documentation update. The 0.88 historical silhouette IoU is a baseline reported by the user. Visual equivalence and real-time performance are unverified.
-
-## Existing work reported by the user
-
-| Item | Location or status |
-|---|---|
-| Scene builder | sim/scene.py generates assets/portal_scene.usd and assets/portal_scene.json |
-| Source handling | sim/gs_edit.py preserves assets/source/projectroom/ and writes derived assets under assets/lab/ |
-| Viewpoints | sim/presentation.py and config/presentation.yaml |
-| Preview | preview/final_scene/ contains fixed-scene RGB, thermal and presentation checks |
-| Cart geometry | config/cart_model.yaml. Reported average silhouette IoU 0.88. Mesh side plate and incomplete splat tread differ |
-| Data pipeline | Future work. No verified nine-stream capture, synchronization results or defect scores supplied |
-
-## Isaac Sim 6.2 observations to retest
-
-These are project observations from earlier experiments. Confirm them against the current installation.
-
-- Check stage startTimeCode < endTimeCode. The scene builder reportedly sets the range.
-- Previously the GenericModelOutput writer with simulation_app.update() produced LiDAR returns. Mixing rep.orchestrator.step with update caused missing output or double time advances. Check camera annotators separately with and without the writer.
-- LiDAR clock continued across timeline resets. Prefer monotonic stepping and record a separate origin per scan. Check actual per-point timestamp units and ring availability.
-- Confirm nearRangeM and minDistBetweenEchosM overrides of 0.3 m from config/sensors.yaml. Eleven of 64 rings below approximately −26° previously returned no hits. Cause unresolved. Compare with a controlled target before relying on coverage results.
-- The old per-frame variant switch was slow and produced unwanted splat returns. Keep a fixed scene, prewarm the room and verify mesh observations. Distinguish legitimate room returns from contamination in the travel corridor.
-
-## Open decisions
-
-RGB lens and distortion calibration, final acoustic array geometry, OS0 scan profile, normal and abnormal component temperatures, and swept-envelope tolerances remain open. Record provisional values as provisional. Do not silently promote them to purchasing or acceptance requirements.
-
-### Backlog (not started)
-
-- **Forward slashes in tracked asset paths** (2026-12-14): tracked sidecars store some repository-relative paths with Windows backslashes (`assets/portal_scene.json` preview `png` paths, `assets/lab/room_lidar_proxy.json` `source` / `output`). Switch the writers to forward slashes (POSIX form) for Linux portability; regenerate the sidecars (the room proxy cache signature includes the source path, so its tag changes once).
-- **RGB rate vs timeline rate** (2026-12-14): 23 Hz cameras on the 60 Hz timeline record frames at the first render of each 1/23 s slot (instants quantized to 1/60 s); the last partial slot of a pass can hold no render (reported as `frames_not_renderable`). A timeline rate that is a multiple of the camera rate (e.g. 69 Hz) would give exact 23 Hz instants; it changes the LiDAR/timeline step and needs a user decision.
-
-- **Per-camera RGB render tick** (user deferred 2026-12-14): render each RGB camera only on the simulation steps where it is due at its configured rate (30 Hz) instead of on every 60 Hz timeline step. Expected RTF gain: the three RGB render products add about 30–40 ms per update (`app.update()` 65 ms without RGB vs about 100–110 ms with three). Needs a render-scheduling change (per-render-product tick rate / multi-tick); verify unchanged frame times, counts and pixels before adopting.
-
-## Viewer and Fusion Lab delivery status
-
-V1 (live first, user decision 2026-12-12) is implemented on branch `feat/v1-live-viewer` (see the 2026-12-12 V1 session-log entry); all other items are pending. See docs/SENSOR_FUSION.md sections 7–10 for the contract. M stages describe sensing progress and V stages describe the user interface. Record both independently.
-
-| Stage | Pending proof |
-|---|---|
-| V0 · Inventory | Inspect M0 assets, available runs, timestamps, web code and rendering environment. Identify missing sources |
-| V1 · Live Overview and Sensors | **Done 2026-12-12 (branch `feat/v1-live-viewer`, not merged).** Browser-driven Isaac passes; live presentation frames, point clouds, fusion, device health, measured RTF; reconnect without lost scans. Open: dark presentation render (pre-existing), presentation frames not recorded |
-| V2a · Replay | Open one recorded pass, show recorded presentation frames and per-device health, seek, pause, step and report missing channels (V1 replays LiDAR scans in the live format without seek/step) |
-| V2 · Fusion Lab | Use M1 scans to compare left-only, right-only and merged clouds at a shared time. Save and rerun a comparison |
-| V3 · Multi-modal analysis | Verify RGB, thermal, acoustic overlays and component evidence on M2–M4 data. Exercise reconstruction, tracking, calibration and alert drill-down |
-| V4 · Live and Experiments | Verify headless controls, reconnection, reset isolation, real vs replay badges and reproducible M5 experiments. Measure one active presentation preset and full sensor load |
-
-### Next Viewer task
-
-When asked to implement the viewer, inspect the existing tree first. If no usable run exists, capture a short pass using the existing scene and deterministic plan. Start with a recorded presentation track and dual LiDAR. If only static previews exist, expose them as previews. Document missing capture capabilities. Do not substitute screenshots for recorded sequences.
-
-### Evidence for each handoff
-
-Record commit or changed paths, run ID, plan hash, calibration revision, scene and asset hashes, source mode, selected sensors, algorithm version, sample times, measured rates, dropped frames, A/B outputs, saved experiment path, checks performed and the next failing test. Never invent identifiers. If the GPU budget is exceeded, reduce presentation and preview load first. Log any capture changes. Do not add a second traversal to fill missing streams.
-
-## Scene command
-
-For the next requested scene task, check current YAML and scene metadata against the nine frames. For a requested fusion implementation, begin with M0 and a dual-LiDAR observability test before building a full pipeline. In PowerShell, the existing scene command from the project root is:
-
-```powershell
-& "$env:ISAAC_SIM_DIR\python.bat" sim\scene.py
-```
-
-Running the builder may regenerate assets. Review the existing outputs first. Report the actual command, paths, results, sensor counts, timestamp ranges, anomalies and any unavailable channels. Mark untested checks pending.
-
-## Handoff template
-
-Copy this block for the next development session. Use actual evidence and leave unavailable checks marked pending.
-
-- Date and task / working branch or revision if known
-- Changed paths and decision rationale
-- Commands run, outcomes and artifact locations
-- Pending checks, blockers and one next action
+The Revision 5 front matter of 2026-12-11 (a "start here" section, a migration checklist, a Viewer delivery table
+and a handoff template) was removed on 2026-12-17: every item in it had been overtaken by the work recorded below,
+and the routing it described now lives in [AGENTS.md](../AGENTS.md). Its two open backlog items moved to
+FUSION_STATE "待办".
 
 ## Session log
 

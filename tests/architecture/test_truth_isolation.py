@@ -14,7 +14,7 @@ TRUTH_MODULE = 'portal_core.runs.truth'
 # Code allowed to import the truth module: the truth writer, capture-side labelling, evaluation, the allowlisted
 # diagnostic viewer.
 TRUTH_IMPORTERS = ('portal_core/runs/writer.py', 'sim/', 'evaluation/', 'tools/pointcloud_view.py')
-# Observation side (PROJECT_STRUCTURE §1, ENGINEERING_STANDARDS §4): every module of these packages, and the fusion
+# Observation side (PROJECT_STRUCTURE §1): every module of these packages, and the fusion
 # entry script. Importing them must not load the truth module.
 OBSERVATION_PACKAGES = ('portal_core', 'fusion', 'backend')
 OBSERVATION_SCRIPTS = ('tools.run_fusion',)

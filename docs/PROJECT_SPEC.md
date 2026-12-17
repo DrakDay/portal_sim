@@ -12,22 +12,7 @@
 
 目标是在常用演示视角和顶部 RGB 下尽量匹配原车外观，保留真实几何和可编辑部件。逐像素一致不作为承诺。先完成环境清理和车体几何，再做材质与多视角验收。当前为设计决定，具体进度见状态文件。
 
-## 文档分工与迁移说明（V5）
-
-V5 将原 V4 的 CLAUDE.md 正文移至本文件，沿用 V4 的 Single Pass 决定。项目根目录下的 CLAUDE.md 将 Claude Code 引向 AGENTS.md。Codex 直接读取 AGENTS.md。两个工具共用同一套规则和三份正文，无需在两个入口间复制项目内容。
-
-| 文档 | 负责回答的问题 |
-|---|---|
-| [PROJECT_SPEC.md](PROJECT_SPEC.md) | 要做什么，哪些实测数据和约束必须遵守？ |
-| [SENSOR_FUSION.md](SENSOR_FUSION.md) | 怎么实现，各模块如何协作，怎样验收？ |
-| [FUSION_STATE.md](FUSION_STATE.md) | 哪些已经验证，还有哪些问题，下一步做什么？ |
-| [PROJECT_STRUCTURE.md](PROJECT_STRUCTURE.md) | 各阶段代码放在哪个目录，模块间的依赖边界，按什么顺序实现？ |
-| [ENGINEERING_STANDARDS.md](ENGINEERING_STANDARDS.md) | 写代码、配置和测试必须遵守哪些规则，有哪些自动检查？ |
-| [DEVELOPER_GUIDE.md](DEVELOPER_GUIDE.md) | 系统怎样工作，代码从哪里读起，怎样调试和扩展？（英文，面向新加入的工程师） |
-| [../README.md](../README.md) | 项目是什么，怎样运行？（英文） |
-| [FUSION_LOG.md](FUSION_LOG.md) | 每次会话具体做了什么？（只追加的历史记录） |
-
-实际运行参数由仓库 YAML 提供。本文保留决策及测量依据。发现配置和记录不一致时先核对来源。更新硬件参数时同步相关配置和依据；进度变化只记录在状态文件中。
+本文保留决策及测量依据；实际运行参数由仓库 YAML 提供。发现配置和记录不一致时先核对来源。更新硬件参数时同步相关配置和依据；进度变化只记录在 [FUSION_STATE.md](FUSION_STATE.md)。各文档分工见 [AGENTS.md](../AGENTS.md)。
 
 ## 最终产出
 

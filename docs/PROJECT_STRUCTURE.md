@@ -1,6 +1,6 @@
 # Rail Cart Inspection Portal | Repository structure
 
-2026-12-17 · Layout after the repository restructure (branch `refactor/repo-restructure`). Status and evidence are in [FUSION_STATE.md](FUSION_STATE.md); requirements in [PROJECT_SPEC.md](PROJECT_SPEC.md); design and acceptance in [SENSOR_FUSION.md](SENSOR_FUSION.md); engineering standards and roles in [ENGINEERING_STANDARDS.md](ENGINEERING_STANDARDS.md); a guided tour for a new developer in [DEVELOPER_GUIDE.md](DEVELOPER_GUIDE.md). This file answers one question: **where does each piece of code live, and which code may depend on which.**
+2026-12-17 · Layout after the repository restructure. This file answers one question: **where does each piece of code live, and which code may depend on which.** The other documents and what each answers: [AGENTS.md](../AGENTS.md).
 
 ## 1. Layers and dependency rules
 
@@ -39,6 +39,8 @@ Allowed imports between packages (everything else is a violation):
 | `frontend/` talks only to `backend/` over localhost HTTP. It never reaches the Isaac Sim python_server (127.0.0.1:8226). The backend talks to the simulator only through the live channel (`runtime.live.port`) and the control channel (`runtime.live.control_port`). Neither computes a fusion quantity. | The backend binds `runtime.gateway` (loopback, schema-checked); `portal_core.live.check_loopback` rejects non-loopback hosts and port 8226; `tests/architecture/test_backend_frontend_roles.py` |
 | Parameters come from `config/` through the single typed loader (`portal_core/config/`). Code holds no geometry, rates or thresholds; prim paths come from `config/scene.yaml` through `sim/scene_builder/authoring/prim_paths.py`. | Fail-fast schema validation, `tests/unit/portal_core/config/`, `tests/architecture/test_config_access.py`, `tests/architecture/test_usd_path_convention.py`; config hashes recorded in every manifest |
 | Replay works without Isaac Sim installed: `portal_core`, `fusion`, `evaluation`, `backend`, `frontend` run on recorded `runs/`. | Tests build synthetic runs with `RunWriter` and replay them (`tests/integration/test_recording_to_fusion.py`, `tests/unit/backend/sources/test_replay.py`); no tracked recorded-run fixture exists since the P0 safety net was removed (see §5) |
+| Every Isaac-only module of `sim/` and `tools/` still imports when `isaacsim`, `omni`, `carb`, `pxr` and `warp` are stubbed, so a moved or misspelled project import fails in the suite instead of in front of the GPU; every entry point answers `--help` without starting Isaac; no local variable shadows an imported module. It proves our own imports resolve, not that the Isaac API is used correctly. | `tests/architecture/test_module_imports.py` |
+| Every directory holding tests is a package (unittest skips one without `__init__.py` silently); tests live only in `test_*.py` under `architecture/`, `unit/`, `integration/`, `regression/`; test modules share code only through `tests/fixtures/`; `tests/unit/` has a directory only for a source directory that exists. | `tests/architecture/test_test_layout.py` |
 
 Names that did not change with the directories, because recorded data and configuration use them: the class `Gateway` (`backend/app.py`), the configuration key `runtime.gateway`, the file `config/viewer.yaml`, the profiler process name `gateway`, the log directory `wip/data/gateway_logs`. The static route `/viewer/` is still served as an alias of `/frontend/`, for browser bookmarks. The `python -m gateway` alias existed from the rename until 2026-12-17, when the user had it removed; the command is `python -m backend`.
 
@@ -140,7 +142,7 @@ The cart was frozen again on 2026-12-17, after the restructure moved three of th
 
 M (sensing) and V (viewer) stages interleave so each viewer stage has real recorded data. Status of each stage: FUSION_STATE.
 
-| # | Stage | Builds | Depends on | Exit evidence (detail in SENSOR_FUSION §6, §10) |
+| # | Stage | Builds | Depends on | Exit evidence (viewer stages: SENSOR_FUSION §10) |
 |---|---|---|---|---|
 | 1 | **M0** Scene audit | scene build and Isaac-side tools; frozen cart; depth-mask validation | — | Recorded in FUSION_STATE 2026-12-11. Open: GS-vs-mesh LiDAR duplicate returns, semantic labels of camera-hidden proxies |
 | 2 | **M1** Dual LiDAR — **done 2026-12-11** | `config/capture.yaml`, `config/fusion.yaml`; `sim/capture.py` (+ `--live`), `sim/scene_builder/environment/lidar_proxy.py`, `sim/acquisition/lidar/raycast.py`; `portal_core` (runs, LiDAR profile, live channel); `fusion/lidar/`, `fusion/online.py`; `evaluation/m1_lidar.py`; `tools/run_fusion.py`, `tools/pointcloud_view.py` | M0 | Empty and moving passes, per-ring hits, near-field coverage, monotonic float64 times, GS/proxy return classification; real-time online fusion (option A) |

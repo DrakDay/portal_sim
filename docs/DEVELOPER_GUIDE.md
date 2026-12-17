@@ -346,7 +346,7 @@ registration, derived assets), `scene` (prim paths, lights), `presentation` (aud
 plan, acquisition options), `fusion`, `evaluation`, `viewer` (backend and browser), `hit_classes`,
 `temperatures` (placeholders), `cart_validation`, `runtime` (roots, ports, seed, profiler; empty by default),
 plus `scene_calibration.json` (expected sensor poses). The schema of each file is the module of the same name in
-`portal_core/config/schema/`. Precedence and the rules for adding a parameter: ENGINEERING_STANDARDS §2 and §3.
+`portal_core/config/schema/`. Precedence and the rules for adding a parameter: ENGINEERING_STANDARDS §1 and §2.
 
 Parameters carry a comment naming their source (measurement, datasheet, user decision, placeholder). The bytes
 of the configuration files are hashed into every manifest, so even a comment change gives new hashes.
@@ -478,11 +478,10 @@ The current list with numbers is in FUSION_STATE "已知限制". In short:
 | 3DGS, splat | The scanned lab as 3D Gaussians (NuRec); shown to cameras, not used for LiDAR returns |
 | Frozen cart | `assets/cart/rail_cart.usd`, generated once and referenced by the scene |
 | Truth | Anything only the simulator knows; under `truth/` and hidden manifest keys |
-| M0 ... M5 | Sensing milestones: scene audit, dual LiDAR, RGB alignment, thermal and acoustic, nine-stream fusion, robustness |
+| M0 ... M5 | Sensing milestones: scene audit, dual LiDAR, RGB alignment, thermal and acoustic, nine-stream fusion, robustness (PROJECT_STRUCTURE §4) |
 | V0 ... V4 | Viewer milestones: inventory, live viewer, replay and Fusion Lab, multi-modal analysis, experiments |
-| P0 ... P5 | Phases of the refactoring of 2026-12-12 (typed configuration, scene layer, capture layer, ...); they appear in comments and in FUSION_LOG |
-| A1 ..., B1 ... | Finding numbers of the code audit that led to that refactoring |
 | T0 ... T7 | Work packages of M3 thermal: contract (T0), synthesis (T1), capture and live (T2, T3), fusion (T4), viewer (T5), fault batch and evaluation (T6, T7) |
 | D1 ... D9 | User decisions for M3 thermal of 2026-12-14 (PROJECT_SPEC, section on the FLIR A70) |
+| P0 ... P5, A1 ..., B1 ... | Phases and audit findings of the 2026-12-12 refactoring. Historical: they appear only in code comments and FUSION_LOG |
 | Gateway | The class `backend.app.Gateway`, the configuration key `runtime.gateway` and the profiler process name: the backend package was called `gateway/` until 2026-12-17 |
 | Viewer | The web frontend with the backend that serves it |

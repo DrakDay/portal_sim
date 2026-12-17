@@ -1,53 +1,66 @@
 # Rail Cart Inspection Portal | Shared instructions
 
-All coding agents (Claude Code, Codex, Antigravity/Gemini, and others) use this file as their common project workflow. Claude Code imports it through the root CLAUDE.md; other agents read AGENTS.md directly. Do not import CLAUDE.md from here. All paths below are relative to the repository root.
+The common workflow for every coding agent on this project (Claude Code, Codex, Antigravity/Gemini and others).
+This file is the only copy: Claude Code loads it through the one-line `CLAUDE.md`, other agents read it directly.
+Paths are relative to the repository root.
 
 ## Start a task
 
-1. Read [Project specification](docs/PROJECT_SPEC.md) for scope, measured geometry, environment and constraints.
-2. Read [Project state](docs/FUSION_STATE.md) for verified work, gaps and the next checkpoint. Open [the session log](docs/FUSION_LOG.md) only for the history of a specific item.
-3. Read the relevant sections of [Architecture](docs/SENSOR_FUSION.md) for design, interfaces, experiments and acceptance criteria. Review all three documents before implementing changes across modules.
-4. Before adding code or directories, check [Repository structure](docs/PROJECT_STRUCTURE.md) for where each stage's code lives and which layers may import Isaac Sim or read truth.
-5. Read [Engineering standards](docs/ENGINEERING_STANDARDS.md) for hardcoding, configuration, dependency, error/logging, testing, automated-check and role rules.
-6. Inspect the current working tree, relevant YAML, scripts and assets. Reconcile the handoff with actual files. Preserve unrelated changes. A plan, a prior model's summary or a preview alone cannot establish that a feature works.
+1. [PROJECT_SPEC.md](docs/PROJECT_SPEC.md) — scope, measured geometry, hardware decisions, environment.
+2. [FUSION_STATE.md](docs/FUSION_STATE.md) — what is verified, what is blocked, what comes next. Open
+   [FUSION_LOG.md](docs/FUSION_LOG.md) only for the history of one specific item.
+3. [SENSOR_FUSION.md](docs/SENSOR_FUSION.md) — the relevant sections for design, interfaces and acceptance.
+   Read all three before changing code across modules.
+4. [PROJECT_STRUCTURE.md](docs/PROJECT_STRUCTURE.md) — before adding code or directories: where each piece lives,
+   which layer may import Isaac Sim or read truth.
+5. [ENGINEERING_STANDARDS.md](docs/ENGINEERING_STANDARDS.md) — hardcoding, configuration, errors, logging, tests.
+6. Inspect the working tree, YAML, scripts and assets. Reconcile the handoff with the actual files, and preserve
+   unrelated changes. A plan, a previous model's summary or a preview is not evidence that a feature works.
+
+[DEVELOPER_GUIDE.md](docs/DEVELOPER_GUIDE.md) is the guided tour for someone new to the code; start there instead
+of 3–5 when the task is to understand the system rather than to change a known part of it.
 
 ## Work within the current request
 
-- Follow the user's latest scope. For documentation-only or review tasks, do not regenerate assets or launch simulations.
-- Preserve the V4 Single Pass decision, cleaned 3DGS background, one editable mesh cart and nine configured instruments. Keep the presentation view separate. Use the specification for all details.
-- Confirm local runtime access before claiming Isaac Sim or GPU results. Follow the PowerShell and reproducibility rules in the specification. Keep original scan data intact.
-- For visual changes inspect actual renders when available. For unavailable checks report what remains unverified. Distinguish synthetic fixtures, replay, simulation and hardware results.
+- Follow the user's latest scope. For documentation-only or review tasks, never regenerate assets or launch a
+  simulation.
+- Preserve the invariants in PROJECT_SPEC: V4 Single Pass, cleaned 3DGS background, one frozen editable mesh cart,
+  nine configured instruments, the presentation camera separate from them.
+- Confirm local runtime access before claiming any Isaac Sim or GPU result. Isaac runs need explicit user
+  approval. Keep `assets/source/` untouched.
+- Inspect actual renders for visual changes. Report unavailable checks as unverified, and distinguish synthetic
+  fixtures, replay, simulation and hardware evidence.
+- Do not commit, push or publish unless asked.
 
 ## Maintain one shared record
 
 | Change | Edit |
 |---|---|
-| Project scope, lasting constraints or confirmed hardware decisions | docs/PROJECT_SPEC.md |
-| Architecture, interfaces, experiment design or acceptance criteria | docs/SENSOR_FUSION.md |
-| Repository layout, module boundaries, stage order and version-control policy | docs/PROJECT_STRUCTURE.md |
-| Engineering standards and agent roles | docs/ENGINEERING_STANDARDS.md |
-| How the system works for a new developer: data flow, entry points, design decisions, debugging, extension | docs/DEVELOPER_GUIDE.md |
-| What the project is, requirements and how to run it | README.md |
-| Current implementation status, evidence, blockers and next action (one page, rewritten in place) | docs/FUSION_STATE.md |
-| Dated session details: commands, numbers, review rounds (append only) | docs/FUSION_LOG.md |
-| Shared workflow or document routing | AGENTS.md |
-| Claude-specific compatibility only | CLAUDE.md |
+| Scope, lasting constraints, confirmed hardware decisions | docs/PROJECT_SPEC.md |
+| Architecture, interfaces, algorithms as implemented, acceptance criteria | docs/SENSOR_FUSION.md |
+| Repository layout, module boundaries, stage order, version control | docs/PROJECT_STRUCTURE.md |
+| Engineering standards: hardcoding, configuration, errors, tests, automated checks | docs/ENGINEERING_STANDARDS.md |
+| How the system works for a new developer | docs/DEVELOPER_GUIDE.md |
+| What the project is and how to run it | README.md |
+| Current status, evidence, blockers, next action (one page, rewritten in place) | docs/FUSION_STATE.md |
+| Dated session details: commands, numbers (append only) | docs/FUSION_LOG.md |
+| Shared workflow and document routing | AGENTS.md |
 
-Update only affected documents. After development, refresh the handoff in FUSION_STATE.md (status table, blockers, latest handoff) and append the dated details to FUSION_LOG.md, with changed paths, observed results and a concrete next step. For read-only tasks, report findings without editing. Before writing a handoff, recheck the current file and preserve newer entries. Record unresolved conflicts rather than silently changing measurements or promoting plans to completed work.
+Update only the documents a change affects. After development, refresh FUSION_STATE.md (status table, blockers,
+latest handoff) and append the dated details to FUSION_LOG.md with changed paths, observed results and one concrete
+next step. Recheck the current FUSION_STATE.md first and preserve newer entries. For read-only tasks, report
+findings without editing. Record an unresolved conflict rather than silently changing a measurement or promoting a
+plan to completed work.
 
-All coding agents must access the same current files. Separate clones and branches require the relevant code, configuration and documentation changes to be transferred together. Do not rely on private chat memory. Do not commit, push or publish unless requested.
+All agents work from the same current files. Separate clones or branches must carry the code, configuration and
+documentation changes together; private chat memory is not a record.
 
+## Review policy
 
-## Agent Collaboration and Review Policy
-
-- Do not perform full-repository reviews unless explicitly requested.
-- Review only the Git diff, affected modules, and relevant dependencies.
-- Do not repeat reviews already completed by another agent unless material changes invalidate the previous review.
-- Prefer deterministic automated tests over LLM-based verification.
-- Assign only one independent reviewer per standard implementation task.
-- Require multi-model reviews only for high-risk architectural changes, security issues, or critical algorithms.
-- Limit automated AI review and revision to two rounds. Escalate unresolved issues to the human operator.
-- Report only actionable findings with severity, file location, evidence, and recommended fixes.
-- Share structured task summaries instead of complete conversation histories.
-- Do not introduce unrelated refactoring during code review.
-- Stop when the acceptance criteria are satisfied.
+- Review the git diff, the modules it touches and their dependencies — not the whole repository, unless asked.
+- Prefer deterministic automated tests to LLM verification.
+- Do not repeat a review another agent already completed, unless material changes invalidate it.
+- One independent reviewer per standard task; several models only for high-risk architecture, security or a
+  critical algorithm. At most two automated review-and-revision rounds, then escalate to the user.
+- Report actionable findings only: severity, file location, evidence, recommended fix.
+- No unrelated refactoring during a review. Stop when the acceptance criteria are met.

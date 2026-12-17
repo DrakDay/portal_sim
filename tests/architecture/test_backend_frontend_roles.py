@@ -13,7 +13,7 @@ from tests.fixtures.source_tree import ISAAC_PREFIXES, imported_modules
 
 class GatewayBoundaryTests(unittest.TestCase):
     def test_gateway_and_viewer_never_name_truth_or_the_python_server(self):
-        """backend/ reads observations only (ENGINEERING_STANDARDS §4); the frontend talks only to the backend."""
+        """backend/ reads observations only (PROJECT_STRUCTURE §1); the frontend talks only to the backend."""
         offenders = []
         for p in sorted((ROOT / 'backend').rglob('*.py')) + sorted((ROOT / 'frontend').rglob('*')):
             if not p.is_file() or '__pycache__' in p.parts:

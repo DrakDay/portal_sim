@@ -1,12 +1,16 @@
-# Rail Cart Inspection Portal | Viewer and Fusion Lab architecture
+# Rail Cart Inspection Portal | Architecture
 
-Revision 8 · 2026-12-15 (M4 thermal decision slice, replay seek, viewer redesign) · Nine instruments, four modalities, file-backed acquisition and interactive analysis
+Revision 9 · 2026-12-17 · Nine instruments, four modalities, file-backed acquisition and interactive analysis.
+
+**How to read this document.** Sections marked *implemented* describe the code as it stands and are the
+authoritative description of it; where this document and the code disagree, the code wins and this document is
+wrong. Sections marked *design intent* describe work that has not been built — they are not a contract and nothing
+in them may be cited as available. [FUSION_STATE.md](FUSION_STATE.md) says which is which today; requirements and
+measured data are in [PROJECT_SPEC.md](PROJECT_SPEC.md); the workflow is in [AGENTS.md](../AGENTS.md).
 
 ## 1. Project contract
 
-Shared workflow lives in [AGENTS.md](../AGENTS.md). Use [PROJECT_SPEC.md](PROJECT_SPEC.md) for requirements and [FUSION_STATE.md](FUSION_STATE.md) for implementation evidence. The V4 Single Pass design remains in force. Follow the latest user decisions and preserve the existing scene. Treat the pipeline below as planned until a run or test proves otherwise. Implement only the requested stage.
-
-The goal is to identify which component of a moving cart exhibits an anomaly, when it was observed and which measurements support it. Use the same data readers and fusion algorithms for simulated runs and future lab recordings. Keep Isaac Sim imports inside generation and capture code.
+The goal is to identify which component of a moving cart exhibits an anomaly, when it was observed and which measurements support it. Use the same data readers and fusion algorithms for simulated runs and future lab recordings. Keep Isaac Sim imports inside generation and capture code. The V4 Single Pass design remains in force.
 
 | Input | Frame IDs under portal/ | Intended contribution |
 |---|---|---|
@@ -393,18 +397,10 @@ User decision 2026-12-16: an opt-in profiler (default off, output under `wip/`) 
 - **Recordings unchanged.** Recorded data and `loop_timing` do not depend on the profiler; manifests gain only `resolved_config.runtime.profiling` (the effective settings).
 - **Verified 2026-12-16** (desktop RTX 5080, machine-specific): replay of pass_0019 through a profiling gateway (`wip/data/profiles/p2_replay_check/`); live session `p3_live_check` with two passes after a reset (pass_0026, pass_0027, `hot_bearing:1:left:40`). Cross-check app_update: 146.983 vs 147.011 ms (pass_0026) and 133.738 vs 133.766 ms (pass_0027), 0.02 %. Unaccounted loop time 0.19 ms per update. Measured span cost 2.6–3.0 µs; about 36 events per update, i.e. ≈ 0.1 ms of a ≈ 155 ms update (≈ 0.06 %).
 
-## 6. Verification roadmap
+## 6. Evaluation principles
 
-These are candidate milestones. The current scope preserves the scene-only repository. Begin implementation only when requested. Directory placement, import boundaries and the interleaved M/V order are in [PROJECT_STRUCTURE.md](PROJECT_STRUCTURE.md).
-
-| Stage | Evidence required |
-|---|---|
-| M0 Scene audit | Confirm cleaned 3DGS background, one mesh cart, config hashes, frame names, visibility, housing clearances and unresolved dimensions |
-| M1 Dual LiDAR | Empty and moving passes, independent and merged clouds, per-ring hit plots, near-field coverage and monotonic times |
-| M2 Single Pass alignment | Verify one run ID, monotonic clock, RGB projection on visible geometry, mesh reference comparison and a shared structural defect. Record timing residuals |
-| M3 Thermal and acoustic | Healthy and single-fault runs on both sides. Validate temperature maps and sound localization independently |
-| M4 Nine-stream fusion | Recover the correct axle and side, test clean cases, missing streams and conflicting evidence. Validate alert schema and truth isolation |
-| M5 Robustness | Sweep offsets, jitter, drift, speed and noise. Report per-defect precision, recall, false alerts per pass, component attribution accuracy and abstention rate |
+The stages, their exit evidence and their order are in
+[PROJECT_STRUCTURE.md §4](PROJECT_STRUCTURE.md#4-implementation-order); the status of each is in FUSION_STATE.
 
 Use held-out pass IDs for evaluation. Compare single-modality baselines with fused decisions on the same runs. Score only observable defects and report excluded cases. Simulation validates the pipeline under its signal assumptions. Recheck optics, thermal response, interference and acoustic reflections with physical recordings.
 
@@ -440,7 +436,14 @@ Reproduce with local `3c30dca` fusion: `tools/run_fusion.py --replay <recording>
 
 ## 7. Interactive Web Viewer
 
-The Viewer and Fusion Lab are core deliverables. Reuse the existing stage and presentation presets. Keep the frontend independent of Isaac Sim and the analysis pipeline callable without a browser. The following contracts are design proposals. Inspect existing code before selecting a framework or declaring any endpoint available.
+The Viewer and Fusion Lab are core deliverables. The frontend stays independent of Isaac Sim and the analysis
+pipeline stays callable without a browser.
+
+Implemented and described below as built: the live viewer (V1), replay with seek and prefetch (V2a), the
+render-state time base, the fusion and sensors pages, and the performance page. **Design intent, not built:** the
+eight-workspace layout of the operator-workflow table, 3D Reconstruction, Tracking, Calibration, Defect Analysis
+and Experiments as separate workspaces. The two pages that exist today are the fusion view and Sensors, plus the
+performance page.
 
 ```mermaid
 flowchart TD
@@ -550,7 +553,10 @@ flowchart LR
   - **Timeline**: progress, red marks at the sim time each alert first appeared, and in replay click / drag / ←→ to seek.
   - Missing, stale and not-captured data stay labelled and are never filled; the viewer computes no fusion quantity (`tests/architecture/test_backend_frontend_roles.py`). Live mode with the redesigned viewer is not yet verified (needs Isaac).
 
-## 8. Fusion Lab
+## 8. Fusion Lab (design intent, not implemented)
+
+V2 has not been started; nothing in this section exists in the code. It records the intended shape so the A/B
+semantics are settled before it is built.
 
 Use a left input panel, a central linked 3D and image view, a right inspection panel and a shared timeline. Discover available devices from the run metadata and expose their individual IDs. Provide select-all, clear, solo, compare and save actions. Keep a visible list of exclusions with reasons.
 
@@ -570,7 +576,9 @@ Single-device inspection remains available even when a recipe cannot run. Disabl
 
 ## 9. Data and integration contract
 
-Extend the pass layout additively. Keep existing runs readable. Prefer a sidecar index generated from existing data when available. Proposed additions:
+Extend the pass layout additively and keep existing runs readable. The recorded-pass layout as built is in
+[PROJECT_SPEC "数据格式"](PROJECT_SPEC.md) and in DEVELOPER_GUIDE §7; the backend API below is implemented. The
+following four locations are **design intent**, for the Fusion Lab and the experiment workflow:
 
 | Location / path | Purpose |
 |---|---|
@@ -607,10 +615,11 @@ The saved run must also resolve the exact sample IDs, tolerances, units and para
 
 ## 10. Viewer acceptance checks
 
+V0 and V1 were accepted on 2026-12-12; their evidence is in FUSION_STATE. These are the checks for the stages that
+remain.
+
 | Stage | Demonstration | Evidence to retain |
 |---|---|---|
-| V0 | Inventory stage, sensor registry, recorded streams, presets and missing capture code | Paths, config hashes and unsupported channels |
-| V1 Live (user decision 2026-12-12: live before replay; **implemented 2026-12-12**) | Drive a pass from the browser: start, pause, resume, reset, speed, switch view (also while paused). Disconnect and reconnect the browser mid-pass | Acknowledged state changes, live presentation frames, live point clouds and fusion speed/dimensions, per-device health with explicit missing/not-captured states, LIVE vs REPLAY badge, sim time and measured real-time factor, presentation fps, end-to-end latency, drops, VRAM; no lost scans across a browser reconnect |
 | V2 Replay + Fusion Lab | Replay a short pass, pause on a wheel, seek backward, step and switch pages. Try a missing frame. Compare a single LiDAR with both, hide a layer, change inputs and reopen the saved experiment | Same cursor and sample identities across pages, explicit gaps, no fabricated frames. Layer toggle preserves numerical output. Input change recomputes. Reload resolves the same sample set and metrics within documented tolerance |
 | V3 | Inspect RGB, thermal and acoustic evidence on the same estimated component. Disable one input. Review track and geometry | Linked observations, units, uncertainty, unavailable states, no unsupported evidence in exported alerts |
 | V4 | Repeat a seeded clock or dropout experiment; benchmark full sensor load with live control (basic controls, reset and reconnect are V1) | New run isolation, measured capture and preview rates, GPU usage, before/after errors, replay reproducibility and explicit limits on live modes |
@@ -618,47 +627,25 @@ The saved run must also resolve the exact sample IDs, tolerances, units and para
 Treat numerical thresholds as configurable until accepted. Test an empty pass, a clean cart, a known single defect and conflicting observations. Report precision, recall, F1, localization error, coverage, dropped samples and processing latency where meaningful. Rendering performance and algorithm accuracy are separate outcomes.
 
 
-## Implemented scene boundary · 2026-12-11
+## RGB acquisition · implemented 2026-12-14
 
-The production builder now implements the fixed Single Pass composition. `/World/Cart/test` is the sole cart subtree; its historical name is retained for attachment compatibility. Wheel roots now contain editable profile meshes and tread material subsets. Arm roots contain closed ribs around triangular apertures. Existing axle and bearing roots remain addressable. `portal_sim:component_id` supplies explicit part identities. There is no production `render_pass` variant or cart GS reference.
+The hardware decision, mounting geometry, derived fields of view and blur-free exposure limits are in
+[PROJECT_SPEC](PROJECT_SPEC.md) ("3 × RGB" and "侧面 RGB 扩展"). This section covers only how the code implements
+them. The earlier 1080p/30 Hz, 16:9 and 136° side settings are superseded.
 
-`gs_edit.py` preserves the original and cart-only assets and generates `projectroom_gs_cleaned.usdc` with config-defined exclusions for replaced rails, portal and retired sensors. Reference cameras and registration remain unchanged. The builder checks all nine configured frame IDs, origins and RPY values against the preserved baseline. `scene_preview.py` checks fixed-scene RGB and semantic output. Thermal previews are ordinary RGB/semantic checks, not temperatures.
-
-`validate_cart.py` is strictly offline and changes reference/mesh visibility for matched static comparisons. The scene-only camera benchmark script was removed on 2026-12-11 and no scene benchmark or workload-profile config currently exists (M5/V4 will define it). (The former static `check_lidar_background.py` diagnostic was removed in P2; LiDAR background is checked by `evaluation/m1_lidar.py`.) No nine-stream synchronization claim follows from these scene tests.
-
-Evidence, measured dimensions/conflicts, visual limitations, per-view metrics, benchmark results and exact PowerShell commands were written to reports/ (cart_reconstruction.md, cart_metrics.md, scene_performance.md). Since 2026-12-11 reports/ is local only (git-ignored) and those files predate the texture bake, lighting and mask changes; current metrics are in preview/comparison/metrics.json and the FUSION_STATE session log. The requested overall length remains inconsistent with wheel diameter plus axle spacing; do not silently rescale it in future capture code. Gaussian DC color maps are radiance approximations, not calibrated albedo.
-
-## M2 RGB extension · 2026-12-14
-
-Nine configured instruments include rgb_top, rgb_left and rgb_right. All three acquire in the same stage and pass alongside both LiDARs. Resolution, rate and optics follow the selected camera (see "RGB hardware model" below; the earlier 1080p/30 Hz, 16:9 and 136° side settings are superseded). Resolution is set only in `config/sensors.yaml`: `rgb.profiles.<live|dataset>` and optional `rgb.camera_overrides.<camera>.<profile>` (`resolution`, `fps`). The loader rejects non-positive or odd sizes, sizes whose aspect differs from the sensor and sizes above the sensor resolution or rate, with the full key path. Intrinsics are derived from the lens focal length, sensor size and effective resolution (`portal_core.calibration.pinhole.rgb_acquisition_parameters`, `instrument_camera_calibration`); `devices.<camera>.effective` in the manifest records the profile, resolution, fps, fx/fy/cx/cy, exposure, distortion, PNG level, JPEG quality and where each value came from. Recorded PNG is lossless (zlib level `rgb.png_compress_level`, any level is lossless); live JPEG quality defaults to configurable 80. `rgb.exposure_s = 0` is the user's ideal-simulation choice (2026-12-13), to be replaced from the real camera.
+Resolution is set only in `config/sensors.yaml`: `rgb.profiles.<live|dataset>` and optional `rgb.camera_overrides.<camera>.<profile>` (`resolution`, `fps`). The loader rejects non-positive or odd sizes, sizes whose aspect differs from the sensor and sizes above the sensor resolution or rate, with the full key path; it also checks the nominal sensor size against resolution × pixel size (1 %) and the lens image circle against the sensor diagonal (8.75 mm). Intrinsics are derived from the lens focal length, sensor size and effective resolution (`portal_core.calibration.pinhole.rgb_acquisition_parameters`, `rgb_fov_deg`, `instrument_camera_calibration`), and the render camera uses the sensor width as aperture; `devices.<camera>.effective` in the manifest records the profile, resolution, fps, fx/fy/cx/cy, exposure, distortion, PNG level, JPEG quality and where each value came from. Recorded PNG is lossless (zlib level `rgb.png_compress_level`, any level is lossless); live JPEG quality defaults to configurable 80. `rgb.exposure_s = 0` is the user's ideal-simulation choice (2026-12-13), to be replaced from the real camera.
 
 Lens model: `rgb.distortion` (top) and `rgb.side_mount.distortion` (side lens) hold OpenCV pinhole (Brown–Conrady) coefficients k1, k2, p1, p2, k3 on normalized image coordinates. All zero is the ideal pinhole and reproduces the earlier projection bit for bit (the zero path is not evaluated through the polynomial). `portal_core.calibration.pinhole.project_point` and `frontend/logic/projection.js` apply the same model to the recorded calibration; `pixel_ray` inverts it. Nonzero coefficients also apply `OmniLensDistortionOpenCvPinholeAPI` to the RTX render camera so rendered pixels and projection share one model (renderer side not yet validated with nonzero values). Values are placeholders until a lens is selected and calibrated.
 
-Side RGB shares the RGB type settings; `rgb.side_mount` overrides per-side rail-relative height, world X offset, mirrored yaw, lens and distortion. Mounts accepted by the user on 2026-12-14 (provisional): X +0.16 m, Z 0.133 m, lens Y +0.684/−0.734 m; 4 mm lens (80.0° × 70.1°) scanning the passing cart. Existing acoustic arrays remain at X −0.16 m.
+Frame times at 23 Hz are the first 60 Hz timeline render in each 1/23 s slot, so recorded frame instants are quantized to the timeline step (spacing 2 or 3 updates); every frame keeps its exact render time.
 
 RGB frames are delivered by one Replicator writer per camera (`sim/acquisition/rgb.py` RgbFrameWriter, the mechanism LiDAR uses): pixels and reference time come from the same payload, so an image is never paired with another frame's time. Each delivery is kept or counted under one reason (`capture_diagnostics.<camera>.deliveries`: repeated reference time, same cadence slot, outside window or pass, no reference time, empty buffer, shape mismatch, PNG write failed); `capture.rgb_io.max_consecutive_bad_frames` wrong-shape buffers in a row fail the pass. A PNG write failure removes that frame from the index and writes the pass with `completed: false` and `rgb_errors`; a failed live pass writes `INCOMPLETE.json` and the control command gets an error ack while the simulator keeps serving. RGB encoding runs off the simulation loop (`capture.rgb_io`): PNG encode and write on a thread pool whose bounded queue blocks the loop when full (a frame is never dropped; the index is written in acquisition order and every file is flushed before the manifest), and live display JPEG on a worker whose bounded queue drops the oldest waiting frame (one publisher per pass; published, dropped, errors and pending-at-close in `capture_diagnostics.loop_timing.rgb.live_jpeg`; recorded data are unaffected). RGB stops (PNG drained, live JPEG flushed) after the timeline stops and before the live channel closes. `png_threads: 0` / `live_jpeg_queue: 0` restore on-loop encoding for A/B measurements. `capture_diagnostics.loop_timing` splits wall time per update into `app.update()` (all render products and LiDAR callbacks) and RGB work.
 
 The viewer discovers RGB instruments from the instrument inventory, retains one image/frame identity per camera, and renders each camera as a toggleable 3D frustum + textured image-plane layer in Fusion view using that frame's recorded intrinsics, extrinsics, and lens distortion (and in `#sensors` raw detail). Gateway relays observations and existing fusion output; no new fusion algorithm is introduced. Missing RGB channels remain missing in legacy recordings.
 
-## RGB hardware model · 2026-12-14
+## M3 thermal contract · implemented 2026-12-14
 
-All three RGB instruments model the selected Basler ace 2 R a2A2448-23gcBAS (`sensors.rgb.sensor`: IMX547, 2448 × 2048, pixel 2.74 µm [ASSUMED, verify datasheet], 6.71 × 5.61 mm, max 23 fps, GigE). Lenses (`sensors.rgb.lens`, `sensors.rgb.side_mount.lens`) carry the focal length (3.5 mm top, 4 mm sides; model TBD, image circle ≥ 9 mm); the field of view is derived (`portal_core.calibration.pinhole.rgb_fov_deg`), the render camera uses the sensor width as aperture and the lens focal length. The loader checks the nominal sensor size against resolution × pixel size (1 %), the image circle against the sensor diagonal (8.75 mm) and every profile/override rate against `sensor.max_fps`.
-
-The side cameras scan the passing cart instead of seeing the whole side in one frame (coverage per frame and over the pass: docs/PROJECT_SPEC.md). Frame times at 23 Hz are the first 60 Hz timeline render in each 1/23 s slot, so recorded frame instants are quantized to the timeline step (spacing 2 or 3 updates); every frame keeps its exact render time.
-
-Blur-free exposure limits (1 px of motion at `capture.pass.speed_mps` = 0.25 m/s, `portal_core.calibration.pinhole.blur_free_exposure_s`):
-
-| Camera | Plane (distance) | Full 2448 × 2048 | Binned 1224 × 1024 |
-|---|---|---|---|
-| rgb_top | roof (0.669 m) | 2.09 ms | 4.19 ms |
-| rgb_left | side frame (0.227 m) / wheel face (0.246 m) | 0.62 / 0.67 ms | 1.24 / 1.35 ms |
-| rgb_right | side frame (0.277 m) / wheel face (0.296 m) | 0.76 / 0.81 ms | 1.52 / 1.62 ms |
-
-`exposure_s` stays 0 (ideal, user decision 2026-12-13).
-
-## M3 thermal contract · 2026-12-14 (T0)
-
-Interface the parallel M3 work (T1 synthesis, T2/T3 capture and live, T4 fusion, T5 viewer) codes against. Code: `portal_core/sensors/thermal.py` (pure; encoders, decoders, validators, `associate_part`), tests `tests/unit/portal_core/sensors/test_thermal.py`. User decisions D1–D9 (2026-12-14) are recorded in PROJECT_SPEC; temperature values are placeholders.
+Code:  `portal_core/sensors/thermal.py` (pure; encoders, decoders, validators, `associate_part`), tests `tests/unit/portal_core/sensors/test_thermal.py`. User decisions D1–D9 (2026-12-14) are recorded in PROJECT_SPEC; temperature values are placeholders.
 
 **Units.** Temperatures in °C (float), recorded pixels in kelvin steps (uint16), times in float64 pass-relative seconds, lengths in metres. Never derive a temperature from palette colours.
 

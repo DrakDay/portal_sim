@@ -22,7 +22,7 @@ SCENE_TOOLS = ('tools/audit_scene.py', 'tools/validate_cart.py', 'tools/open_sce
 # Entry scripts that still run at import time: validate_cart is an offline one-shot script.
 SCRIPT_ENTRYPOINTS = {'tools/validate_cart.py'}
 # Module-level calls allowed in import-safe modules (pure constructors; getLogger only creates the module's logger,
-# the form ENGINEERING_STANDARDS §5 prescribes).
+# the form ENGINEERING_STANDARDS §3 prescribes).
 PURE_CALLS = {'Path', 'frozenset', 'set', 'dict', 'tuple', 'list', 'compile', 'TypeVar', 'getLogger'}
 
 
