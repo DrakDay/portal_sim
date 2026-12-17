@@ -6,7 +6,7 @@ update on the 1/30 s grid) with the OpenCV pinhole lens of the contract (spec FO
 camera receives the instance-ID image, its ID -> prim path table and the reference time in one payload; `DeliveryGate`
 keeps one frame per cadence slot. Synthesis (synth/thermal.py) runs per stream on one worker thread, in frame order:
 radiometric PNG16 -> thermal_<side>/, instance mask -> truth/thermal_<side>/, live preview (iron JPEG + radiometric grid)
-every k-th frame. Lifecycle as sim/rgb_capture.py: start -> frames -> check -> stop -> finish -> close.
+every k-th frame. Lifecycle as sim/acquisition/rgb.py: start -> frames -> check -> stop -> finish -> close.
 """
 from __future__ import annotations
 
@@ -109,7 +109,7 @@ class ThermalCapture:
         return sorted({float(ch['tick_rate']) for ch in self.channels.values()})
 
     def set_render_latency(self, latency_s: float) -> None:
-        """Measured latency of this delivery path (sim/render_latency.py): frames are gated and stamped with their
+        """Measured latency of this delivery path (sim/acquisition/render_latency.py): frames are gated and stamped with their
         render-state time (SENSOR_FUSION "Time base: render-state time")."""
         self.render_latency_s = float(latency_s)
 

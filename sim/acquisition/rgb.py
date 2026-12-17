@@ -140,7 +140,7 @@ class RgbCapture:
         self.writer = writer                      # last: frames are accepted from here on
 
     def set_render_latency(self, latency_s: float) -> None:
-        """Measured RTX latency (sim/render_latency.py): frames are gated and stamped with their render-state time."""
+        """Measured RTX latency (sim/acquisition/render_latency.py): frames are gated and stamped with their render-state time."""
         self.render_latency_s = float(latency_s)
 
     def set_publisher(self, publisher) -> None:

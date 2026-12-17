@@ -1,7 +1,7 @@
 """Sensor frames, placeholder housings and cameras for the configured instruments (audit B1). Needs pxr.
 
 Builders are registered per sensor type; instances and their order come from sensors.instances. Placement maths is
-in sim/scene/placement.py.
+in sim/scene_builder/portal/placement.py.
 """
 from __future__ import annotations
 
@@ -10,10 +10,10 @@ from collections.abc import Callable
 
 from pxr import Gf, Sdf, UsdGeom
 
-from sim import usd_paths
+from sim.scene_builder.authoring import prim_paths
 from portal_core.sensors.instruments import sensor_parameters
-from sim.scene.placement import place_all
-from sim.usd_geom import cube, quat_rpy_deg, xform
+from sim.scene_builder.portal.placement import place_all
+from sim.scene_builder.authoring.usd_prims import cube, quat_rpy_deg, xform
 
 TypeBuilder = Callable[..., dict]
 TYPE_BUILDERS: dict[str, TypeBuilder] = {}
@@ -83,7 +83,7 @@ def build_sensors(stage, ctx) -> dict:
         fr = xform(stage, fpath, p.origin, quat_rpy_deg(*p.rpy_deg))
         fr.GetPrim().CreateAttribute("portal_sim:frame_id", Sdf.ValueTypeNames.String).Set(p.frame_id)
         fr.GetPrim().CreateAttribute("portal_sim:kind", Sdf.ValueTypeNames.String).Set(p.type)
-        cube(stage, usd_paths.child(fpath, usd_paths.SENSOR_BODY), -p.body_offset, p.size_xyz, ctx.colors["sensor"][p.type])
+        cube(stage, prim_paths.child(fpath, prim_paths.SENSOR_BODY), -p.body_offset, p.size_xyz, ctx.colors["sensor"][p.type])
         out[p.id] = dict(kind=p.type, side=p.side, path=fpath, frame_id=p.frame_id, origin=p.origin.round(4).tolist(),
                          rpy_deg=list(map(float, p.rpy_deg)), body_center=p.center.round(4).tolist())
         out[p.id].update(TYPE_BUILDERS[p.type](stage, ctx, p.id, sensor_parameters(S, next(i for i in S['instances'] if i['id'] == p.id))))

@@ -10,7 +10,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from portal_core.config import load_config
 from sim import runtime
-from sim.usd_paths import VALIDATION_CAMERA, VALIDATION_MESH, VALIDATION_REFERENCE, SPLAT_CHILD, ScenePaths, child
+from sim.scene_builder.authoring.prim_paths import (VALIDATION_CAMERA, VALIDATION_MESH, VALIDATION_REFERENCE,
+                                                    SPLAT_CHILD, ScenePaths, child)
 ap =argparse.ArgumentParser()
 ap.add_argument('--scene', help='override scene.output')
 ap.add_argument('--output', help='override preview/comparison output location')
@@ -28,7 +29,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 from pxr import Usd, UsdGeom, Sdf, Gf, Vt
 import omni.replicator.core as rep
-from sim import presentation
+from sim.scene_builder import presentation_camera
 
 def debris_mask(pos, cart, rule):
     """Reference splats that cannot belong to the cart, from the configured cart envelope only."""
@@ -104,7 +105,7 @@ def run():
               'sensor_capture':'none; static offline renders', 'views':{}}
     start = time.perf_counter()
     for name,v in views.items():
-        mat = Gf.Matrix4d(*np.array(v['matrix']).reshape(-1).tolist()) if 'matrix' in v else presentation.look_at_matrix(v['eye'],v['target'])
+        mat = Gf.Matrix4d(*np.array(v['matrix']).reshape(-1).tolist()) if 'matrix' in v else presentation_camera.look_at_matrix(v['eye'],v['target'])
         cam.GetOrderedXformOps()[0].Set(mat)
         focal = v['focal_mm'] if v['focal_mm'] is not None else cfg['focal_mm']
         cam.GetFocalLengthAttr().Set(focal)

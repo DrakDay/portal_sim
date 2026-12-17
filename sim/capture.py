@@ -8,8 +8,8 @@ stored in the sensor frame with pass-relative float64 times. Nothing is saved ba
 Run:  & "$env:ISAAC_SIM_DIR\\python.bat" sim\\capture.py [--empty]      (--empty: cart invisible, empty-track baseline)
 Truth (generation / evaluation only) goes to runs/<pass_id>/truth/: cart trajectory and per-point hit prims.
 
-Layout (P3, audits A4/A5): sim/capture_plan.py (pass timing, pure), sim/lidar_returns.py (return processing chain,
-pure), sim/capture_session.py (CaptureSession: stage, sensors, writer callbacks; needs Isaac Sim).
+Layout (P3, audits A4/A5): sim/acquisition/plan.py (pass timing, pure), sim/acquisition/lidar/returns.py (return processing chain,
+pure), sim/acquisition/session.py (CaptureSession: stage, sensors, writer callbacks; needs Isaac Sim).
 Importing this file has no side effects.
 """
 from __future__ import annotations
@@ -57,7 +57,7 @@ def main(argv=None) -> int:
     app = runtime.start_app()
 
     def body():
-        from sim.capture_session import CaptureSession      # needs Kit: import after the app has started
+        from sim.acquisition.session import CaptureSession  # needs Kit: import after the app has started
         profile = profiling.start_from_config('sim', config)
         try:
             CaptureSession(app, config, ROOT, live=args.live).run()

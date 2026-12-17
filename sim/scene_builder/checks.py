@@ -4,7 +4,7 @@ from __future__ import annotations
 import numpy as np
 from pxr import Usd, UsdGeom
 
-from sim.usd_paths import is_splat_type
+from sim.scene_builder.authoring.prim_paths import is_splat_type
 
 
 class SceneCheckError(RuntimeError):

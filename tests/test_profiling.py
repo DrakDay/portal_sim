@@ -392,7 +392,7 @@ class SimProfiling(unittest.TestCase):
         return p
 
     def test_drive_pass_records_one_step_per_update(self):
-        from sim.capture_plan import FLUSH_UPDATES, PassPlan, drive_pass
+        from sim.acquisition.plan import FLUSH_UPDATES, PassPlan, drive_pass
 
         class Timeline:
             def __init__(self):
@@ -424,7 +424,7 @@ class SimProfiling(unittest.TestCase):
         self.assertEqual([t for t, _ in run.traj], [e[6]['sim_t'] for e in steps[:plan.n_updates]])
 
     def test_drive_pass_unchanged_when_disabled(self):
-        from sim.capture_plan import PassPlan, drive_pass
+        from sim.acquisition.plan import PassPlan, drive_pass
 
         class Timeline:
             t = 0.0

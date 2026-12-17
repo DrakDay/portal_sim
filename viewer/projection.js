@@ -1,5 +1,5 @@
 // Pure pinhole camera projection, orbit camera math, calibrated FOV frusta and colour-blind-safe ramps.
-// Matches portal_core/calibration/pinhole.py and sim/presentation.py (USD camera: right=+X, up=+Y, forward=-Z; world=portal).
+// Matches portal_core/calibration/pinhole.py and sim/scene_builder/presentation_camera.py (USD camera: right=+X, up=+Y, forward=-Z; world=portal).
 // Loaded by both browser (<script>) and Node unit tests (require).
 'use strict';
 

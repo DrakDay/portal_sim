@@ -22,7 +22,7 @@ from portal_core.live.control import (BROWSER_COMMANDS, COMPLETED, IDLE, PASS_CO
                                       CommandRejected, ControlClient, ControlServer, Pacer, ack, frame_every_updates,
                                       next_state, parse_command)
 from portal_core.live.metrics import RateMeter, RtfMeter, missing_periods
-from sim.capture_plan import PassPlan, epoch_origin_ns, epoch_updates, rebase_scan
+from sim.acquisition.plan import PassPlan, epoch_origin_ns, epoch_updates, rebase_scan
 
 ROOT = Path(__file__).resolve().parents[1]
 CFG = load_config(environ={})

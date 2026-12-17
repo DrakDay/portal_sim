@@ -2,7 +2,7 @@
 
 Needs a running SimulationApp: import this module only after sim.runtime.start_app() (sim/capture.py does).
 The session owns everything the replicator writer callbacks and the post-processing share: the pass plan, the
-return processor (3DGS re-cast, range noise; sim/lidar_returns.py) and the optional live publisher. Each ScanWriter
+return processor (3DGS re-cast, range noise; sim/acquisition/lidar/returns.py) and the optional live publisher. Each ScanWriter
 gets its session as an init argument.
 """
 from __future__ import annotations
@@ -25,11 +25,11 @@ from portal_core.config import Config, display_path
 from portal_core.runs.truth import UNMAPPED_HIT
 from sim import runtime as sim_runtime
 from portal_core.sensors.thermal import preview_streams
-from sim.capture_plan import PassPlan, drive_pass, rgb_acquisition_enabled, thermal_acquisition_enabled
-from sim.lidar_returns import (BodyContext, RaycastContext, ReturnProcessor, body_occluder_ids, object_id_words, StableIdTable,
-                               rtx_hidden_body_ids)
-from sim.lidar_settings import rtx_range_attributes
-from sim.usd_paths import ScenePaths
+from sim.acquisition.plan import PassPlan, drive_pass, rgb_acquisition_enabled, thermal_acquisition_enabled
+from sim.acquisition.lidar.returns import (BodyContext, RaycastContext, ReturnProcessor, body_occluder_ids,
+                                           object_id_words, StableIdTable, rtx_hidden_body_ids)
+from sim.acquisition.lidar.rtx_attributes import rtx_range_attributes
+from sim.scene_builder.authoring.prim_paths import ScenePaths
 
 GENERATOR = 'sim/capture.py'
 
@@ -115,13 +115,13 @@ class CaptureSession:
         self.generation = uuid.uuid4().hex[:12]
         self.rgb_capture = None
         self.thermal_capture = None
-        self.render_latency: dict | None = None         # measured per run (sim/render_latency.py)
+        self.render_latency: dict | None = None         # measured per run (sim/acquisition/render_latency.py)
         self.render_latency_s = 0.0                     # writer-path latency applied to RTX samples (0 until measured)
         self.probe = None
         self._probe_step = None                         # (update index, absolute state time) of the last pose set
         self._hide_cart = None
-        self.origin_ns = 0                              # live: epoch origin of the running pass (sim/live_session.py)
-        from sim.lidar_returns import ScanWorker
+        self.origin_ns = 0                              # live: epoch origin of the running pass (sim/liveview/session.py)
+        from sim.acquisition.lidar.returns import ScanWorker
         self.scan_worker = ScanWorker(self.cap['lidar']['processing_queue']) if self.cap['lidar']['processing_queue'] else None
         self.reset_step_time()
 
@@ -227,7 +227,7 @@ class CaptureSession:
         cap_lidar, plan = self.cap['lidar'], self.plan
         if cap_lidar['gs_returns'] != 'replace':
             return None
-        from sim.lidar_raycast import SceneRaycaster     # warp: only needed for the re-cast
+        from sim.acquisition.lidar.raycast import SceneRaycaster  # warp: only needed for the re-cast
         cart_on = plan.cart_present
         rc = SceneRaycaster(stage, cap_lidar['replace_static_roots'], self.paths.cart_component if cart_on else None,
                             plan.cart_x(0.0), device=self.config.runtime.gpu_device)
@@ -241,7 +241,7 @@ class CaptureSession:
         """capture.yaml lidar_bodies: only_self -> per LiDAR, the bodies of the other LiDARs (housing + os0 mesh)."""
         if self.cap['lidar']['lidar_bodies'] != 'only_self':
             return None
-        from sim.lidar_raycast import BodyOccluders      # warp
+        from sim.acquisition.lidar.raycast import BodyOccluders  # warp
         # Every assembled LiDAR body counts, also one whose side is not captured in this pass (its housing box is in the
         # stage; its OS0 model exists only when that LiDAR is created).
         ids = body_occluder_ids({side: self.lidar_ids[side]['id'] for side in sensors},
@@ -300,12 +300,12 @@ class CaptureSession:
         try:
             devices, calibration = self._describe_devices(sensors)
             if self.rgb_wanted():
-                from sim.rgb_capture import RgbCapture
+                from sim.acquisition.rgb import RgbCapture
                 self.rgb_capture = RgbCapture(stage, self.cfg, paths, plan, matrix_col)
                 self.rgb_capture.metadata(devices, calibration)
                 self.rgb_capture.start(writer, origin_s=0.0, generation=self.generation, epoch=1)
             if self.thermal_wanted():
-                from sim.thermal_capture import ThermalCapture
+                from sim.acquisition.thermal import ThermalCapture
                 self.thermal_capture = ThermalCapture(stage, self.cfg, paths, plan, matrix_col)
                 self.thermal_capture.metadata(devices, calibration)
                 self.thermal_capture.start(writer, origin_s=0.0, generation=self.generation, epoch=1,
@@ -393,7 +393,7 @@ class CaptureSession:
 
     def start_render_latency_probe(self, stage, paths, plan) -> None:
         """Warm-up measurement of the RTX render latency (capture.render_latency); applied when measured."""
-        from sim.render_latency import RenderLatencyProbe, latency_window_check
+        from sim.acquisition.render_latency import RenderLatencyProbe, latency_window_check
         rl = self.cap['render_latency']
         if not rl['enabled']:
             self.render_latency = dict(enabled=False, note='not measured; RTX samples stamped with their raw times')

@@ -12,8 +12,8 @@ from pathlib import Path
 import numpy as np
 from scipy.ndimage import gaussian_filter, label
 if __package__:
-    from .asset_signatures import room_proxy_signature, room_proxy_source
-    from .usd_paths import is_splat_type
+    from sim.scene_builder.environment.signatures import room_proxy_signature, room_proxy_source
+    from sim.scene_builder.authoring.prim_paths import is_splat_type
 else:
     from asset_signatures import room_proxy_signature, room_proxy_source
     from usd_paths import is_splat_type
@@ -140,7 +140,7 @@ def build(root: Path, lab: dict, *, resources=None, signature_lab: dict | None =
     mesh.CreateDoubleSidedAttr(True)
     mesh.CreateExtentAttr([Gf.Vec3f(*verts.min(0).tolist()), Gf.Vec3f(*verts.max(0).tolist())])
     mesh.CreateDisplayColorAttr([Gf.Vec3f(0.5, 0.5, 0.5)])
-    layer.customLayerData = {'portal_sim:generator': 'sim/room_proxy.py', 'portal_sim:note': 'LiDAR-only proxy; hidden from cameras'}
+    layer.customLayerData = {'portal_sim:generator': 'sim/scene_builder/environment/lidar_proxy.py', 'portal_sim:note': 'LiDAR-only proxy; hidden from cameras'}
     layer.Save()
     info = dict(tag=tag, signature=sig, splats_used=int(keep.sum()), grid=shape.tolist(), components_removed=int(small.sum()),
                 shell=[slo.round(3).tolist(), shi.round(3).tolist()],

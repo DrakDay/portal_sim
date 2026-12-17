@@ -165,7 +165,7 @@ def drive_pass(plan: PassPlan, timeline, update: Callable[[], None], set_cart_x:
     return PassRun(traj=traj, wall_s=wall1 - wall0, updates=plan.n_updates, live_dropped=live_dropped)
 
 
-# ---- live acquisition epochs (V1 live viewer, sim/live_session.py) ----------------------------------------------------
+# ---- live acquisition epochs (V1 live viewer, sim/liveview/session.py) ----------------------------------------------------
 # One simulator process runs several passes on one continuous timeline. The timeline is never stopped or rewound (the
 # RTX LiDAR clock does not follow a timeline reset); each pass is an acquisition epoch whose origin is the next scan
 # boundary after the start command. Scan and point times are rebased to that origin, so a live pass has the same

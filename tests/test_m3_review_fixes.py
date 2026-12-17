@@ -9,7 +9,7 @@ sys.path.insert(0, str(ROOT))
 
 from portal_core.config import load_config  # noqa: E402
 from portal_core.sensors.image_stream import FrameSchedule  # noqa: E402
-from sim.capture_plan import PassPlan  # noqa: E402
+from sim.acquisition.plan import PassPlan  # noqa: E402
 
 
 def stamps(n_updates: int, dt: float, every: int, phase: int, quant: str, latency_s: float):

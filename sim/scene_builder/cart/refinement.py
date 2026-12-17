@@ -7,8 +7,8 @@ import json
 import numpy as np
 from pxr import Usd, UsdGeom, UsdShade, Gf, Sdf, Vt
 
-from sim.usd_geom import SIDES, box_rng, cylinder_y, extrude, mesh, quat_rpy_deg, xform
-from sim.usd_paths import SPLAT_CHILD
+from sim.scene_builder.authoring.usd_prims import SIDES, box_rng, cylinder_y, extrude, mesh, quat_rpy_deg, xform
+from sim.scene_builder.authoring.prim_paths import SPLAT_CHILD
 
 def refine(stage, cfg, *, colors, splat_path, resources, root, cart_root):
     """cfg: resolved cart_model; colors: scene.display_colors; splat_path: cart-only 3DGS (lab_room.cart_display);

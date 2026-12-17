@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from sim.geometry import rotmat_rpy_deg
+from sim.scene_builder.authoring.geometry import rotmat_rpy_deg
 from portal_core.sensors.instruments import sensor_parameters
 
 SIGNS = {'left': 1, 'right': -1}

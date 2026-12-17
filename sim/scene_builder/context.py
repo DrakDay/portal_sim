@@ -7,7 +7,7 @@ from pathlib import Path
 from portal_core.config import Config, relative_asset_path
 from portal_core.calibration.scene_baseline import load_scene_calibration
 from portal_core.config.schema.runtime import RuntimeConfig
-from sim.usd_paths import ScenePaths
+from sim.scene_builder.authoring.prim_paths import ScenePaths
 
 # Config sections recorded in the scene layer and sidecar (portal_sim:config_sha256).
 SCENE_CONFIG_SECTIONS = ('portal', 'scene', 'sensors', 'cart_model', 'lab_room', 'presentation')

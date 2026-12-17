@@ -85,7 +85,7 @@ class SimLauncher:
                 log.flush()
                 with self.lock:
                     self.tail.append(line.rstrip('\n'))
-                    if self.state == STARTING and line.startswith('[live] ready'):   # sim/live_session.py
+                    if self.state == STARTING and line.startswith('[live] ready'):   # sim/liveview/session.py
                         self.state = RUNNING
         code = proc.wait()
         with self.lock:

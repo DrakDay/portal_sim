@@ -12,7 +12,7 @@ Prim roots come from config/scene.yaml `paths` (defaults shown):
         camera                       USD Camera for rgb / thermal types (looks along body +X)
   /World/Cart                        cart Xform (kinematic; translate x = cart position)
         test/...                     reference to the frozen cart asset (portal.yaml cart.asset);
-                                     --rebuild-cart regenerates it from config/cart_model.yaml + cart_refinement.py
+                                     --rebuild-cart regenerates it from config/cart_model.yaml + scene_builder/cart/
   /World/Environment                 lab-room splat with the cart hollowed out, moved into the portal frame
         room, ReferenceCameras       (the colleague's capture cameras, for validation renders)
   /World/LidarProxy/room             LiDAR-only room proxy (hidden from cameras)
@@ -22,7 +22,7 @@ Prim roots come from config/scene.yaml `paths` (defaults shown):
 Run:  & "$env:ISAAC_SIM_DIR\\python.bat" sim\\scene.py [--rebuild-gs] [--rebuild-cart] [--no-preview]
 The preview renders the fixed scene from RGB, thermal and presentation cameras to preview/final_scene/.
 These are static RGB/semantic checks, not temperature synthesis or nine-stream acquisition.
-Importing this file has no side effects; the build code lives in the sim/scene/ package.
+Importing this file has no side effects; the build code lives in the sim/scene_builder/ package.
 """
 from __future__ import annotations
 
@@ -37,7 +37,7 @@ def parse_args(argv=None) -> argparse.Namespace:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--rebuild-gs", action="store_true", help="force regeneration of the derived splat files")
     ap.add_argument("--rebuild-cart", action="store_true",
-                    help="regenerate the cart from config/cart_model.yaml + cart_refinement.py and overwrite the frozen "
+                    help="regenerate the cart from config/cart_model.yaml + sim/scene_builder/cart/ and overwrite the frozen "
                          "asset (portal.yaml cart.asset); default: reference the frozen asset unchanged")
     ap.add_argument("--no-preview", action="store_true", help="skip the smoke-test renders")
     ap.add_argument("--preview-scale", type=float, help="override scene.preview.scale (resolution = sensor x scale)")
@@ -54,7 +54,7 @@ def main(argv=None) -> int:
     # Configuration, output locations and the calibration baseline are validated before Isaac Sim starts.
     from portal_core.config import load_config
     from sim import runtime
-    from sim.scene.context import make_context
+    from sim.scene_builder.context import make_context
 
     ctx = make_context(ROOT, load_config(), rebuild_cart=args.rebuild_cart, rebuild_gs=args.rebuild_gs)
     pv = ctx.scene["preview"]
@@ -65,7 +65,7 @@ def main(argv=None) -> int:
     app = runtime.start_app()
 
     def body():
-        from sim.scene import build      # needs pxr: import after Kit has started
+        from sim.scene_builder import build  # needs pxr: import after Kit has started
         build.run(app, ctx, **options)
 
     return runtime.run_and_close(app, body)

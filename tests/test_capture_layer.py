@@ -18,9 +18,9 @@ from portal_core import LIDAR_DTYPE, RunWriter  # noqa: E402
 from portal_core.config import ConfigError, load_config  # noqa: E402
 from portal_core.runs.truth import (HitClasses, hit_prim_table, hits_name, load_hits,  # noqa: E402
                                     recorded_scene_paths, recorded_sensor_ids, sensor_ids_from_instances)
-from sim.capture_plan import FLUSH_UPDATES, PassPlan, drive_pass  # noqa: E402
-from sim.lidar_returns import (BodyContext, RaycastContext, ReturnProcessor, body_occluder_ids,  # noqa: E402
-                               rtx_hidden_body_ids)
+from sim.acquisition.plan import FLUSH_UPDATES, PassPlan, drive_pass  # noqa: E402
+from sim.acquisition.lidar.returns import (BodyContext, RaycastContext, ReturnProcessor,  # noqa: E402
+                                           body_occluder_ids, rtx_hidden_body_ids)
 
 # ---- frozen pre-P3 references -------------------------------------------------------------------------------------
 GS_LABEL = '<unmapped: 3DGS or non-prim>'
@@ -98,7 +98,7 @@ def reference_hit_class(path: str) -> int:           # tools/pointcloud_view.py
 
 # ---- synthetic inputs ---------------------------------------------------------------------------------------------
 class FakeRaycaster:
-    """Deterministic stand-in for sim/lidar_raycast.SceneRaycaster.cast (misses, cart-time dependence, two prims)."""
+    """Deterministic stand-in for sim/acquisition/lidar/raycast.py SceneRaycaster.cast (misses, cart-time dependence, two prims)."""
 
     def __init__(self):
         self.calls = 0
@@ -183,7 +183,7 @@ class ReturnProcessingEquivalence(unittest.TestCase):
 
     def test_object_ids_resolve_like_per_entry_parsing_and_dict_lookup(self):
         """Sim speed: objId words + StableIdTable == isaacsim parse_object_ids (int.from_bytes) + stable_ids.get."""
-        from sim.lidar_returns import StableIdTable, object_id_words
+        from sim.acquisition.lidar.returns import StableIdTable, object_id_words
         from portal_core.runs.truth import UNMAPPED_HIT
         g = np.random.default_rng(7)
         stable = {1: '/World/a', 2**64 + 1: '/World/b_same_low_word', 2**127 + 3: '/World/c', 0xDEADBEEF << 70: '/World/d'}
@@ -208,7 +208,7 @@ class ReturnProcessingEquivalence(unittest.TestCase):
             object_id_words(raw.view(np.int16), 10)
 
     def test_decode_from_object_id_words_equals_per_return_ids(self):
-        from sim.lidar_returns import StableIdTable, decode, object_id_words
+        from sim.acquisition.lidar.returns import StableIdTable, decode, object_id_words
         for k in range(3):
             sc = make_scan(300 + k, ts_ns=2_000_000_000)
             raw = np.frombuffer(b''.join(int(v).to_bytes(16, 'little') for v in sc['obj']), dtype=np.uint8)
@@ -220,7 +220,7 @@ class ReturnProcessingEquivalence(unittest.TestCase):
     def test_scan_worker_equals_inline_processing(self):
         """Sim speed: queued processing (one worker, arrival order) gives the same points, paths and RNG use as inline."""
         import threading
-        from sim.lidar_returns import ScanWorker
+        from sim.acquisition.lidar.returns import ScanWorker
         cap = dict(self.cap, lidar=dict(self.cap['lidar'], lidar_bodies='all_lidar_bodies', validation_scans=3))
         results = {}
         for capacity in (0, 2):
@@ -600,7 +600,7 @@ class DrivePassResources(unittest.TestCase):
         self.assertTrue(box['pub'].closed)
 
     def test_rgb_acquisition_only_with_an_rgb_instrument(self):
-        from sim.capture_plan import rgb_acquisition_enabled
+        from sim.acquisition.plan import rgb_acquisition_enabled
         cfg = load_config(environ={}).as_dict()
         self.assertTrue(rgb_acquisition_enabled(cfg['capture'], cfg['sensors']))
         no_rgb = dict(cfg['sensors'], instances=[i for i in cfg['sensors']['instances'] if i['type'] != 'rgb'])

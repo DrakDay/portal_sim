@@ -3,11 +3,12 @@ import numpy as np
 from pxr import UsdGeom
 from PIL import Image
 
-from sim import presentation, runtime
-from sim.scene.checks import SceneCheckError, check_single_mesh_cart
+from sim.scene_builder import presentation_camera
+from sim import runtime
+from sim.scene_builder.checks import SceneCheckError, check_single_mesh_cart
 
 def render(app, root, output, sensors, pc, scale, subframes, warmup, *, resources=None, paths, load_timeout_s):
-    """paths: sim.usd_paths.ScenePaths; scale/subframes/warmup/load_timeout_s from config/scene.yaml (preview, stage_load)."""
+    """paths: sim.scene_builder.authoring.prim_paths.ScenePaths; scale/subframes/warmup/load_timeout_s from config/scene.yaml (preview, stage_load)."""
     import omni.replicator.core as rep
     stage=runtime.open_stage(app,output,warmup_updates=warmup,timeout_s=load_timeout_s)
     check_single_mesh_cart(stage,paths)          # no display/reference cart beside the mesh cart
@@ -20,7 +21,7 @@ def render(app, root, output, sensors, pc, scale, subframes, warmup, *, resource
     rows=[]
     for name,path,res in jobs:
         if name.startswith('presentation_'):
-            presentation.set_pose(UsdGeom.Camera(stage.GetPrimAtPath(path)),pc,name.removeprefix('presentation_'),0)
+            presentation_camera.set_pose(UsdGeom.Camera(stage.GetPrimAtPath(path)),pc,name.removeprefix('presentation_'),0)
         size=tuple(max(64,int(x*scale)) for x in res)
         rp=rep.create.render_product(path,size)
         rgb=rep.AnnotatorRegistry.get_annotator('rgb'); rgb.attach(rp)

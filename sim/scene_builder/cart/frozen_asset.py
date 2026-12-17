@@ -10,8 +10,12 @@ import json
 from collections.abc import Callable
 from pathlib import Path
 
-# Code that generates the cart (repository-relative).
-CART_SOURCE_FILES = ('sim/cart_refinement.py', 'sim/scene/cart.py', 'sim/usd_geom.py', 'sim/geometry.py')
+# Code that generates the cart: signature key -> repository-relative file. The keys are the identifiers recorded in
+# the frozen asset (portal_sim:cart_sources); they name the generator files, not their current location.
+CART_SOURCE_FILES = {'cart_refinement.py': 'sim/scene_builder/cart/refinement.py',
+                     'scene/cart.py': 'sim/scene_builder/cart/build.py',
+                     'usd_geom.py': 'sim/scene_builder/authoring/usd_prims.py',
+                     'geometry.py': 'sim/scene_builder/authoring/geometry.py'}
 # scene.display_colors entries written into the cart (build_test_cart and cart_refinement.refine).
 CART_COLORS = ('white', 'red', 'steel', 'green')
 # Gaussian-signature fields of the cart-only splat sidecar: what selected the splats the textures are baked from.
@@ -41,7 +45,7 @@ def cart_source_hashes(root: Path, cart_model_file: Path, cfg: dict) -> dict:
     """Everything that defines the generated cart: cart_model.yaml, other config inputs, generator code."""
     # Line endings normalised: git checkouts may switch CRLF/LF without changing content.
     files = {'cart_model.yaml': cart_model_file}
-    files.update({rel.removeprefix('sim/'): root / rel for rel in CART_SOURCE_FILES})
+    files.update({key: root / rel for key, rel in CART_SOURCE_FILES.items()})
     hashes = {k: _sha16(p.read_bytes().replace(b'\r\n', b'\n')) for k, p in files.items()}
     hashes['cart_inputs'] = _sha16(json.dumps(cart_inputs(root, cfg), sort_keys=True).encode())
     return hashes

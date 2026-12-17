@@ -7,9 +7,9 @@ from __future__ import annotations
 import numpy as np
 from pxr import Sdf
 
-from sim import cart_refinement
-from sim.scene import cart_sources
-from sim.usd_geom import SIDES, box_rng, cylinder_y, extrude, xform
+from sim.scene_builder.cart import refinement as cart_refinement
+from sim.scene_builder.cart import frozen_asset as cart_sources
+from sim.scene_builder.authoring.usd_prims import SIDES, box_rng, cylinder_y, extrude, xform
 
 
 def build_test_cart(stage, ctx):

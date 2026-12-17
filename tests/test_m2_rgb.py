@@ -43,8 +43,8 @@ def write_fixture(root):
 
 class RgbContracts(unittest.TestCase):
     def test_side_mounts_coverage_and_browser_bases(self):
-        from sim.scene.placement import place_all
-        from sim.geometry import rotmat_rpy_deg
+        from sim.scene_builder.portal.placement import place_all
+        from sim.scene_builder.authoring.geometry import rotmat_rpy_deg
         from gateway.__main__ import build_client_config
         cfg = load_config(environ={})
         data = cfg.as_dict()
@@ -99,7 +99,7 @@ class RgbContracts(unittest.TestCase):
                 self.assertTrue(parsed['hasLayer'])
 
     def test_side_mount_parameters_are_independent(self):
-        from sim.scene.placement import place_all
+        from sim.scene_builder.portal.placement import place_all
         original = load_config(environ={}).as_dict()
         changed = load_config(environ={}, overrides={'sensors': {'rgb': {'side_mount': {
             'mount_x': {'left': .22}, 'mount_z': {'right': .15}}}}}).as_dict()

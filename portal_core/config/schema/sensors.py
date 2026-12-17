@@ -35,7 +35,7 @@ SensorType = Literal['rgb', 'thermal', 'lidar', 'acoustic']
 Mount = Literal['beam_underside', 'post_inner_face']
 
 
-# Sensor types each mount can place (sim/scene/placement.py): the beam mount reads the rgb block's body_length/mount_y,
+# Sensor types each mount can place (sim/scene_builder/portal/placement.py): the beam mount reads the rgb block's body_length/mount_y,
 # the post mount reads mount_z/bracket_offset_xyz of the side-sensor blocks.
 SUPPORTED_MOUNTS: dict[str, frozenset[str]] = {
     'beam_underside': frozenset({'rgb'}),

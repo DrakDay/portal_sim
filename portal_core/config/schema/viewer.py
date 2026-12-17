@@ -190,7 +190,7 @@ class ViewerProfilePanel:
 
 @dataclass(frozen=True)
 class ViewerConfig:
-    """Live/replay viewer (gateway/, viewer/, sim/live_session.py). Rates are wall-clock unless named sim."""
+    """Live/replay viewer (gateway/, viewer/, sim/liveview/session.py). Rates are wall-clock unless named sim."""
 
     status_hz: Positive
     rtf_window_s: Positive

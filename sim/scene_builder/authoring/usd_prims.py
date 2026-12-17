@@ -10,7 +10,7 @@ import math
 import numpy as np
 from pxr import Gf, Sdf, UsdGeom, UsdSemantics, UsdShade, Vt
 
-from sim.geometry import ear_clip, quat_rpy_deg_wxyz
+from sim.scene_builder.authoring.geometry import ear_clip, quat_rpy_deg_wxyz
 
 SIDES = (("left", 1), ("right", -1))
 

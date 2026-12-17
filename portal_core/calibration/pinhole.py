@@ -106,7 +106,7 @@ def instrument_camera_calibration(profile: dict, defaults: dict, sensor_to_porta
 
 
 def look_at_pose(eye, target, up=(0.0, 0.0, 1.0)) -> dict:
-    """Orthonormal camera basis (right, up, forward) in portal coordinates matching sim/presentation.look_at_matrix."""
+    """Orthonormal camera basis (right, up, forward) in portal coordinates matching sim/scene_builder/presentation_camera.py look_at_matrix."""
     e = np.asarray(eye, dtype=np.float64)
     t = np.asarray(target, dtype=np.float64)
     u0 = np.asarray(up, dtype=np.float64)

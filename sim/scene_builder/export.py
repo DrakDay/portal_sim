@@ -7,9 +7,9 @@ import json
 from pxr import Sdf, Usd, UsdGeom
 
 from portal_core.config import display_path
-from sim.scene.cart import cart_source_hashes, reference_frozen
-from sim.scene.cart_sources import COMPONENT_KEY
-from sim.scene.context import SCENE_CONFIG_SECTIONS
+from sim.scene_builder.cart.build import cart_source_hashes, reference_frozen
+from sim.scene_builder.cart.frozen_asset import COMPONENT_KEY
+from sim.scene_builder.context import SCENE_CONFIG_SECTIONS
 
 GENERATOR = "sim/scene.py"
 

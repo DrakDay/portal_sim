@@ -10,18 +10,15 @@ processing and runs/<pass_id>/ output); in addition the session
   * takes control commands (portal_core.live.control) between updates and acknowledges each one only after the state
     changed: start, pause, resume, reset, speed (requested sim rate cap), view (presentation preset), shutdown.
 
-Passes are acquisition epochs on one continuous timeline (sim/capture_plan.epoch_origin_ns): the timeline is paused,
+Passes are acquisition epochs on one continuous timeline (sim/acquisition/plan.py epoch_origin_ns): the timeline is paused,
 never stopped or rewound, between passes. Reset ends the current pass (the data acquired so far is written, marked
 end_reason=reset) and starts a new epoch with clean queues. Nothing is saved back to the scene file.
 """
 from __future__ import annotations
 
-import io
 import logging
-import threading
-import uuid
 import time
-from collections import deque
+import uuid
 from pathlib import Path
 
 import numpy as np
@@ -30,21 +27,23 @@ import omni.timeline
 from pxr import Gf, Usd, UsdGeom
 
 from portal_core import LivePublisher, RunWriter, profiling
-from portal_core.profiling import live_stats
 from portal_core.calibration.presentation import (FREE_VIEW, all_presentation_presets_calibration,
                                                   free_presentation_camera_calibration, presentation_camera_calibration)
 from portal_core.config import Config, display_path
-from portal_core.live.control import (COMMANDS, IDLE, PASS_COMPLETE, PAUSED, RUNNING, STOPPED, CommandRejected,
-                                      ControlServer, Pacer, ack, frame_every_updates, free_camera_limits, next_state,
+from portal_core.live.control import (COMMANDS, CommandRejected, ControlServer, IDLE, PASS_COMPLETE, PAUSED, Pacer,
+                                      RUNNING, STOPPED, ack, frame_every_updates, free_camera_limits, next_state,
                                       parse_command)
 from portal_core.live.metrics import RtfMeter
-from sim import presentation as pres
-from sim import runtime as sim_runtime
-from sim.scene import rig as scene_rig
-from sim.capture_plan import FLUSH_UPDATES, epoch_origin_ns, epoch_updates, rebase_scan
+from portal_core.profiling import live_stats
 from portal_core.sensors.thermal import preview_streams
-from sim.capture_session import CaptureSession, _hide, matrix_col
-from sim.lidar_returns import ReturnProcessor
+from sim import runtime as sim_runtime
+from sim.acquisition.lidar.returns import ReturnProcessor
+from sim.acquisition.plan import FLUSH_UPDATES, epoch_origin_ns, epoch_updates, rebase_scan
+from sim.acquisition.session import CaptureSession, _hide, matrix_col
+from sim.liveview.frame_encoder import FrameEncoder
+from sim.scene_builder import presentation_camera
+from sim.scene_builder.visibility import exclude_from_light_shadows
+
 
 GENERATOR = 'sim/live.py'
 
@@ -58,7 +57,10 @@ class _LiveCapture(CaptureSession):
     origin_ns = 0
     capturing = False
     outside_pass = 0
-    published: dict = {}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.published: dict = {}          # scans published per side in the current pass (reset at each pass start)
 
     def on_scan(self, side: str, sc: dict, stable_ids: dict) -> None:
         rebase_scan(sc, self.origin_ns)
@@ -68,51 +70,6 @@ class _LiveCapture(CaptureSession):
         super().on_scan(side, sc, stable_ids)
         if self.plan.in_window(sc['ts_ns'], self.period_ns):       # processed (inline or queued) and published
             self.published[side] = self.published.get(side, 0) + 1
-
-
-class FrameEncoder:
-    """JPEG encoding off the simulation thread. Bounded: when full, the oldest waiting frame is dropped and counted."""
-
-    def __init__(self, publisher: LivePublisher, quality: int, capacity: int):
-        from PIL import Image                                   # Isaac Sim's bundled Pillow
-        self.Image, self.publisher, self.quality = Image, publisher, quality
-        self.q, self.capacity, self.cv = deque(), capacity, threading.Condition()
-        self.dropped = self.encoded = 0
-        self.encode_ms: deque = deque(maxlen=200)
-        self.closed = False
-        self.thread = threading.Thread(target=self._run, daemon=True)
-        self.thread.start()
-
-    def submit(self, rgba: np.ndarray, entry: dict) -> None:
-        with self.cv:
-            if len(self.q) >= self.capacity:
-                self.q.popleft()
-                self.dropped += 1
-            self.q.append((rgba, entry))
-            self.cv.notify()
-
-    def _run(self):
-        while True:
-            with self.cv:
-                while not self.q and not self.closed:
-                    self.cv.wait()
-                if self.closed and not self.q:
-                    return
-                rgba, entry = self.q.popleft()
-            t0 = time.perf_counter()
-            buf = io.BytesIO()
-            with profiling.get().span('presentation.jpeg', cat='sim'):
-                self.Image.fromarray(np.ascontiguousarray(rgba[..., :3])).save(buf, 'JPEG', quality=self.quality)
-            ms = (time.perf_counter() - t0) * 1e3
-            self.encode_ms.append(ms)
-            self.encoded += 1
-            self.publisher.publish_frame(dict(entry, encode_ms=round(ms, 2), jpeg_bytes=buf.tell()), buf.getvalue())
-
-    def close(self):
-        with self.cv:
-            self.closed = True
-            self.cv.notify()
-        self.thread.join(2.0)
 
 
 class LiveSession:
@@ -155,17 +112,17 @@ class LiveSession:
             self.cart_tr.Set(Gf.Vec3d(self.plan.cart_x(0.0), 0, 0))
             if not self.plan.cart_present:
                 UsdGeom.Imageable(cart).MakeInvisible()
-            scene_rig.exclude_from_light_shadows(stage, cap.paths.lights, scene_cfg['shadow_excluded_paths'])
+            exclude_from_light_shadows(stage, cap.paths.lights, scene_cfg['shadow_excluded_paths'])
         self.hidden = cap._hide_sensor_bodies(stage, sl)
         self.sensors = cap._create_sensors(stage, sl, self.hidden)
         self.devices, self.calibration = cap._describe_devices(self.sensors)
         cap.period_ns = self.period_ns = next(iter(self.devices.values()))['scan_period_ns']
         if cap.rgb_wanted():
-            from sim.rgb_capture import RgbCapture
+            from sim.acquisition.rgb import RgbCapture
             cap.rgb_capture = RgbCapture(stage, self.cfg, cap.paths, self.plan, matrix_col, profile_name='live')
             cap.rgb_capture.metadata(self.devices, self.calibration)
         if cap.thermal_wanted():
-            from sim.thermal_capture import ThermalCapture
+            from sim.acquisition.thermal import ThermalCapture
             cap.thermal_capture = ThermalCapture(stage, self.cfg, cap.paths, self.plan, matrix_col)
             cap.thermal_capture.metadata(self.devices, self.calibration)
         self.raycast = cap._raycast_context(stage, self.sensors, self.calibration)
@@ -233,9 +190,9 @@ class LiveSession:
         with Usd.EditContext(self.stage, self.session_layer):
             self.cart_tr.Set(Gf.Vec3d(x, 0, 0))
             if self.free_cam is not None:                    # free view stays fixed in the portal frame
-                pres.set_look_at(self.camera, self.free_cam['eye'], self.free_cam['target'], self.free_cam['focal_mm'])
+                presentation_camera.set_look_at(self.camera, self.free_cam['eye'], self.free_cam['target'], self.free_cam['focal_mm'])
             else:
-                pres.set_pose(self.camera, self.pc, self.preset, x)
+                presentation_camera.set_pose(self.camera, self.pc, self.preset, x)
         self.cart_x = x
 
     def _sim_t(self) -> float | None:
@@ -587,4 +544,3 @@ class LiveSession:
         self.encoder.close()
         self.control.close()
         self.publisher.close()
-

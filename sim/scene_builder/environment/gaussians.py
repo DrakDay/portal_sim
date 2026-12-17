@@ -18,8 +18,8 @@ from pathlib import Path
 import numpy as np
 from pxr import Gf, Sdf, Usd, Vt
 if __package__:
-    from .asset_signatures import gaussian_signatures, gaussian_source
-    from .usd_paths import SPLAT_CHILD
+    from sim.scene_builder.environment.signatures import gaussian_signatures, gaussian_source
+    from sim.scene_builder.authoring.prim_paths import SPLAT_CHILD
 else:
     from asset_signatures import gaussian_signatures, gaussian_source
     from usd_paths import SPLAT_CHILD
@@ -151,7 +151,7 @@ def ensure_derived(root: Path, lab: dict, force: bool = False, *, resources=None
             "portal_sim:edit": ("cart and replaced rig Gaussians removed (config/lab_room.yaml)" if kind == "cleaned"
                                 else "cart Gaussians removed (config/lab_room.yaml hollow_cart)" if kind == "hollow"
                                 else "cart-only Gaussians, positions relative to the cart-local origin"),
-            "portal_sim:generator": "sim/gs_edit.py",
+            "portal_sim:generator": "sim/scene_builder/environment/gaussians.py",
         }
         layer.Save()
         if sha256(src) != src_hash:

@@ -50,7 +50,7 @@ def main(argv=None) -> int:
     app = runtime.start_app()
 
     def body():
-        from sim.live_session import LiveSession            # needs Kit: import after the app has started
+        from sim.liveview.session import LiveSession  # needs Kit: import after the app has started
         profile = profiling.start_from_config('sim', config)
         try:
             LiveSession(app, config, ROOT, scene).run()

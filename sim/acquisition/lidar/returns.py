@@ -5,7 +5,7 @@ sensor frame (time-sorted) plus the hit prim path per point (truth). decode() al
 the steps in between come from capture.yaml lidar.return_processing, in that order:
 
   gs_returns   capture.yaml lidar.gs_returns: replace = re-cast returns whose object ID maps to no prim (the 3DGS)
-               along the same ray against the LiDAR-visible meshes (sim/lidar_raycast.py); rays without a mesh hit are
+               along the same ray against the LiDAR-visible meshes (sim/acquisition/lidar/raycast.py); rays without a mesh hit are
                dropped. keep = leave them as RTX returned them (only counted).
   lidar_bodies capture.yaml lidar.lidar_bodies (audit A9): only_self = every ray is also cast against the housings and
                os0 meshes of the *other* LiDARs (hidden from RTX, which cannot show a body to one LiDAR only); a closer
@@ -155,7 +155,7 @@ def body_occluder_ids(captured: Mapping[str, str], lidar_ids: Sequence[str], mod
 @dataclass(frozen=True)
 class BodyContext:
     """lidar_bodies needs: occluders.cast(side, origin, dirs, max_t) -> (range, normal, path) for that LiDAR's bodies
-    and occluders.summary() -> {side: {...}} for the manifest (sim/lidar_raycast.BodyOccluders)."""
+    and occluders.summary() -> {side: {...}} for the manifest (sim/acquisition/lidar/raycast.py BodyOccluders)."""
     occluders: object
     sensor_pose: Mapping[str, tuple[np.ndarray, np.ndarray]]
     far_m: float

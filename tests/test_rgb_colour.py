@@ -395,7 +395,7 @@ class ReviewRegressionTests(unittest.TestCase):
         from portal_core.calibration.pinhole import instrument_camera_calibration
         from portal_core.sensors.instruments import rgb_acquisition_parameters
         from portal_core.calibration.scene_baseline import load_scene_calibration
-        from sim.geometry import rotmat_rpy_deg
+        from sim.scene_builder.authoring.geometry import rotmat_rpy_deg
 
         cfg_dict = load_config(environ={}).as_dict()
         cal_file = load_scene_calibration()

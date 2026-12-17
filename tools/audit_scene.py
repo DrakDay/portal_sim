@@ -25,17 +25,17 @@ def audit(app_config, out: Path) -> None:
     from pxr import Usd, UsdGeom
 
     from portal_core.config import read_json
-    from sim import gs_edit
-    from sim.scene.checks import check_single_mesh_cart
-    from sim.usd_geom import SIDES
-    from sim.usd_paths import ScenePaths
+    from sim.scene_builder.environment import gaussians
+    from sim.scene_builder.checks import check_single_mesh_cart
+    from sim.scene_builder.authoring.usd_prims import SIDES
+    from sim.scene_builder.authoring.prim_paths import ScenePaths
 
     cfg = app_config.as_dict()
     paths = ScenePaths.from_config(cfg['scene']['paths'])
     scene_path = ROOT / cfg['scene']['output']
     source_dir = ROOT / cfg['lab_room']['source']['dir']
     lab = cfg['lab_room']
-    gs_edit.ensure_derived(ROOT, lab, resources=app_config.resources,
+    gaussians.ensure_derived(ROOT, lab, resources=app_config.resources,
                            signature_lab=app_config.as_dict(resolve_paths=False)['lab_room'])
     stage = Usd.Stage.Open(str(scene_path))
     cart = stage.GetPrimAtPath(paths.cart)
@@ -73,13 +73,13 @@ def audit(app_config, out: Path) -> None:
             require(Path(a.Get().resolvedPath).exists(), f'{p.GetPath()}: standalone asset texture does not resolve: {a.Get()}')
     manifest = read_json(source_dir / 'manifest.json')
     gaussians = lab['source']['gaussians']
-    source = gs_edit.sha256(source_dir / gaussians)
+    source = gaussians.sha256(source_dir / gaussians)
     recorded = manifest['files'][gaussians]['sha256']
     require(source == recorded, f'{source_dir / gaussians}: sha256 {source} differs from manifest {recorded}')
     frames = [str(p.GetAttribute('portal_sim:frame_id').Get()) for p in stage.Traverse() if p.HasAttribute('portal_sim:frame_id')]
     configured = [i['frame'] for i in cfg['sensors']['instances']]
     require(sorted(frames) == sorted(configured), f'sensor frames {sorted(frames)}, expected sensors.instances {sorted(configured)}')
-    result = dict(passed=True, stage_sha256=gs_edit.sha256(scene_path), source_sha256=source,
+    result = dict(passed=True, stage_sha256=gaussians.sha256(scene_path), source_sha256=source,
                   mesh_count=len(meshes), meshes=meshes, texture_bindings=len(textures), standalone_asset_resolves=True,
                   variant_sets=stage.GetPrimAtPath(paths.world).GetVariantSets().GetNames(), sensor_frames=frames)
     out.parent.mkdir(parents=True, exist_ok=True)

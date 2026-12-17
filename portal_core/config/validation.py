@@ -336,7 +336,7 @@ def _validate_scene_paths(cfg: Config) -> None:
             require(_under_prim(getattr(paths, name.name), paths.world), f'scene.paths.{name.name}', f'must be under {paths.world}')
     for child, parent in (('portal_frame', 'portal'), ('sensors', 'portal')):
         require(_under_prim(getattr(paths, child), getattr(paths, parent)), f'scene.paths.{child}', f'must be under scene.paths.{parent}')
-    # The cart Xform holds exactly one child, the component (sim/scene/checks.py check_single_mesh_cart).
+    # The cart Xform holds exactly one child, the component (sim/scene_builder/checks.py check_single_mesh_cart).
     require(paths.cart_component.rsplit('/', 1)[0] == paths.cart, 'scene.paths.cart_component',
             f'must be a direct child of scene.paths.cart ({paths.cart}/<name>)')
     for key, values in (('scene.camera_hidden_paths', cfg.scene.camera_hidden_paths),

@@ -99,7 +99,7 @@ class CameraCalibrationAndProjectionTests(unittest.TestCase):
             presentation_camera_calibration(pc, 'no_such_preset')
 
     def test_rotmat_to_rpy_deg_round_trip_and_gimbal_lock(self):
-        from sim.geometry import rotmat_rpy_deg
+        from sim.scene_builder.authoring.geometry import rotmat_rpy_deg
         for rpy in ([0.0, 0.0, -90.0], [0.0, 0.0, 90.0], [15.5, -22.25, 37.5], [-170.0, 40.0, -135.0],
                     [0.0, 90.0, 0.0], [0.0, -90.0, 0.0], [10.0, 90.0, 25.0]):
             R = rotmat_rpy_deg(*rpy)
@@ -449,7 +449,7 @@ class FusionOverlayDataTests(unittest.TestCase):
     def test_replay_calibration_uses_manifest_not_working_tree(self):
         from gateway.__main__ import build_client_config
         from gateway.state import GatewayState
-        from sim.geometry import rotmat_rpy_deg
+        from sim.scene_builder.authoring.geometry import rotmat_rpy_deg
 
         # Deliberately different pose from config/scene_calibration.json
         alt_origin = [0.25, 1.15, 0.45]
@@ -768,7 +768,7 @@ console.log(JSON.stringify({
     def test_js_rgb_image_plane_grid_matches_python_pixel_ray_and_distortion(self):
         from portal_core.calibration.pinhole import instrument_camera_calibration, pixel_ray
         from portal_core.sensors.instruments import rgb_acquisition_parameters
-        from sim.geometry import rotmat_rpy_deg
+        from sim.scene_builder.authoring.geometry import rotmat_rpy_deg
 
         cdict = CFG.as_dict()
         inst = next(i for i in cdict['sensors']['instances'] if i['id'] == 'rgb_left')

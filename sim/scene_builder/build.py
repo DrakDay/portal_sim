@@ -1,25 +1,31 @@
 """Scene build orchestration: derived assets, stage composition, checks, export, preview. Needs pxr.
 
-Call run() after sim.runtime.start_app(); sim/scene.py is the command-line entry point.
+Call run() after sim.runtime.start_app(); sim/scene.py is the command-line entry point. build() alone needs no Kit.
 """
 from __future__ import annotations
 
 from portal_core.calibration.scene_baseline import check_scene_calibration
 from portal_core.config import display_path
-from sim import gs_edit, presentation
-from sim.scene import cart, checks, export, rig, sensors
+from sim.scene_builder import checks, export
+from sim.scene_builder.cart.build import build_cart
+from sim.scene_builder.environment import gaussians, lidar_proxy
+from sim.scene_builder.environment.stage import add_lidar_proxy, build_environment, build_lights
+from sim.scene_builder.portal.frame import build_portal_frame
+from sim.scene_builder.portal.instruments import build_sensors
+from sim.scene_builder.presentation_camera import define_camera
+from sim.scene_builder.track import build_ground_and_rails
+from sim.scene_builder.visibility import exclude_from_light_shadows, hide_for_camera
 
 
 def ensure_derived_assets(ctx):
     """Derived splats and the LiDAR room proxy: reused when their sidecar signature matches, else rebuilt."""
     sc, lab = ctx.scene, ctx.lab
     print("[gs] derived splat files")
-    gs_summary = (gs_edit.ensure_derived(ctx.root, lab, force=ctx.rebuild_gs, resources=ctx.resources,
-                                         signature_lab=ctx.lab_yaml) if sc["room_splat"] else {})
+    gs_summary = (gaussians.ensure_derived(ctx.root, lab, force=ctx.rebuild_gs, resources=ctx.resources,
+                                           signature_lab=ctx.lab_yaml) if sc["room_splat"] else {})
     room_proxy = None
     if sc["room_splat"] and lab["lidar_room_proxy"] is not None:
-        from sim import room_proxy as rp
-        room_proxy = rp.build(ctx.root, lab, resources=ctx.resources, signature_lab=ctx.lab_yaml)
+        room_proxy = lidar_proxy.build(ctx.root, lab, resources=ctx.resources, signature_lab=ctx.lab_yaml)
     for k in ("hollow_cart", "cart_display"):
         if not (ctx.root / lab[k]["output"]).exists():
             raise FileNotFoundError(ctx.root / lab[k]["output"])
@@ -31,21 +37,21 @@ def build(ctx):
     gs_summary, room_proxy = ensure_derived_assets(ctx)
     layer, stage = export.new_scene_stage(ctx)
 
-    rig.build_lights(stage, ctx)
-    rig.build_ground_and_rails(stage, ctx)
-    arch = rig.build_portal_frame(stage, ctx)
-    sensor_info = sensors.build_sensors(stage, ctx)
-    cart_mode = cart.build_cart(stage, ctx)
+    build_lights(stage, ctx)
+    build_ground_and_rails(stage, ctx)
+    arch = build_portal_frame(stage, ctx)
+    sensor_info = build_sensors(stage, ctx)
+    cart_mode = build_cart(stage, ctx)
     print(f"[cart] {cart_mode}: {ctx.portal['cart']['asset'] if cart_mode == 'frozen' else 'config/cart_model.yaml'}")
     if ctx.scene["room_splat"]:
-        rig.build_environment(stage, ctx)
+        build_environment(stage, ctx)
     if room_proxy is not None:
-        rig.add_lidar_proxy(stage, ctx)
-    hidden = rig.hide_for_camera(stage, ctx.scene["camera_hidden_paths"])
-    shadow_lights = rig.exclude_from_light_shadows(stage, ctx.paths.lights, ctx.scene["shadow_excluded_paths"])
+        add_lidar_proxy(stage, ctx)
+    hidden = hide_for_camera(stage, ctx.scene["camera_hidden_paths"])
+    shadow_lights = exclude_from_light_shadows(stage, ctx.paths.lights, ctx.scene["shadow_excluded_paths"])
     print(f"[scene] camera-hidden (LiDAR/collision only) Gprims: {hidden}; shadow-link excluded on {shadow_lights} lights")
     # audience camera for the live dashboard; not a sensor, visible in every render pass
-    presentation.define_camera(stage, ctx.cfg["presentation"])
+    define_camera(stage, ctx.cfg["presentation"])
     print(f"[portal] arch meets posts/beam: {arch}")
     report = checks.clearance_report(stage, ctx, sensor_info)
     check_scene_calibration(sensor_info, ctx.calibration)
@@ -69,7 +75,7 @@ def run(app, ctx, *, preview: bool, preview_scale: float, rt_subframes: int, war
     export.record_config(ctx, info)
     if preview:
         stage = None
-        from sim import scene_preview
+        from sim.scene_builder import preview as scene_preview          # needs Kit (omni) to render
         info["preview"] = scene_preview.render(app, ctx.root, ctx.out, info["sensors"], ctx.cfg["presentation"],
                                                preview_scale, rt_subframes, warmup_updates, resources=ctx.resources,
                                                paths=ctx.paths, load_timeout_s=ctx.scene["stage_load"]["timeout_s"])

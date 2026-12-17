@@ -17,10 +17,10 @@ import numpy as np
 from portal_core.config import ConfigError, load_config
 from portal_core.calibration.scene_baseline import check_scene_calibration, load_scene_calibration
 from portal_core.config.schema.sensors import SUPPORTED_MOUNTS, Mount, SensorType
-from sim.geometry import ear_clip, quat_rpy_deg_wxyz, rotmat_rpy_deg
-from sim.scene import cart_sources
-from sim.scene.placement import MOUNTS, calibration_record, place, place_all
-from sim.usd_paths import ScenePaths
+from sim.scene_builder.authoring.geometry import ear_clip, quat_rpy_deg_wxyz, rotmat_rpy_deg
+from sim.scene_builder.cart import frozen_asset
+from sim.scene_builder.portal.placement import MOUNTS, calibration_record, place, place_all
+from sim.scene_builder.authoring.prim_paths import ScenePaths
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -107,7 +107,7 @@ class PlacementTests(unittest.TestCase):
         self.assertEqual(set(MOUNTS), set(get_args(Mount)))
         self.assertEqual(set(SUPPORTED_MOUNTS), set(get_args(Mount)))
         self.assertEqual(set().union(*SUPPORTED_MOUNTS.values()), set(get_args(SensorType)))
-        tree = ast.parse((ROOT / 'sim/scene/sensors.py').read_text(encoding='utf-8'))
+        tree = ast.parse((ROOT / 'sim/scene_builder/portal/instruments.py').read_text(encoding='utf-8'))
         registered = {d.args[0].value for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) for d in n.decorator_list
                       if isinstance(d, ast.Call) and getattr(d.func, 'id', '') == 'sensor_type'}
         self.assertEqual(registered, set(get_args(SensorType)))
@@ -204,7 +204,7 @@ class CartSourceTests(unittest.TestCase):
         self.cfg = self.app.as_dict()
 
     def hashes(self, cfg):
-        return cart_sources.cart_source_hashes(ROOT, self.app.files['cart_model'], cfg)
+        return frozen_asset.cart_source_hashes(ROOT, self.app.files['cart_model'], cfg)
 
     def test_signature_covers_every_cart_input(self):
         base = self.hashes(self.cfg)
@@ -237,10 +237,10 @@ class CartSourceTests(unittest.TestCase):
 
     def test_frozen_reference_target(self):
         prims = {'/World/Cart/test'}
-        target = cart_sources.frozen_reference_target
+        target = frozen_asset.frozen_reference_target
         self.assertEqual(target('a.usd', None, '/World/Cart/test', prims.__contains__), '/World/Cart/test')   # legacy asset
         self.assertEqual(target('a.usd', '/World/Cart/test', '/World/Cart/mesh', prims.__contains__), '/World/Cart/test')
-        with self.assertRaisesRegex(cart_sources.CartAssetError, r"no cart component prim '/World/Cart/mesh'.*--rebuild-cart"):
+        with self.assertRaisesRegex(frozen_asset.CartAssetError, r"no cart component prim '/World/Cart/mesh'.*--rebuild-cart"):
             target('a.usd', None, '/World/Cart/mesh', prims.__contains__)
 
 
@@ -271,7 +271,7 @@ class ShadowLinkTests(unittest.TestCase):
         if pxr is None:
             self.skipTest('pxr (omni.usd.libs) not available')
         Sdf, Usd, UsdGeom, UsdLux = pxr
-        from sim.scene.rig import exclude_from_light_shadows
+        from sim.scene_builder.visibility import exclude_from_light_shadows
 
         defaults = list(load_config(environ={}).scene.shadow_excluded_paths)
         self.assertGreaterEqual(len(defaults), 2)
@@ -358,7 +358,7 @@ class PortableTrackedAssets(unittest.TestCase):
         self.assertIn('max_consecutive_bad_frames', info['resolved_config']['capture']['rgb_io'])
 
     def test_builder_writes_logical_paths_when_roots_point_elsewhere(self):
-        from sim.scene.context import make_context
+        from sim.scene_builder.context import make_context
         elsewhere = Path(self.enterContext(tempfile.TemporaryDirectory()))
         (elsewhere / 'src').mkdir()
         (elsewhere / 'lab').mkdir()

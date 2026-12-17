@@ -55,7 +55,7 @@ class LidarCapture:
     replaced_intensity: Fraction
     validation_scans: Unsigned
     validation_rays: PositiveInt
-    # Return processing steps after decoding, in order (sim/lidar_returns.py STEPS); each at most once.
+    # Return processing steps after decoding, in order (sim/acquisition/lidar/returns.py STEPS); each at most once.
     return_processing: tuple[Literal['gs_returns', 'lidar_bodies', 'range_noise'], ...]
     processing_queue: Unsigned       # 0 = process each scan inside its writer callback; N = one worker thread, N queued
 

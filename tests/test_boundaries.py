@@ -9,16 +9,16 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-PATH_MODULE = 'sim/usd_paths.py'
+PATH_MODULE = 'sim/scene_builder/authoring/prim_paths.py'
 # Isaac-side tools owned by the scene layer.
 SCENE_TOOLS = ('tools/audit_scene.py', 'tools/validate_cart.py', 'tools/open_scene.py')
 # Entry scripts that still run at import time: validate_cart is an offline one-shot script kept unchanged apart from
 # bootstrap/paths.
 SCRIPT_ENTRYPOINTS = {'tools/validate_cart.py'}
 # Importable without Isaac Sim / pxr; checked by actually importing them.
-PURE_MODULES = ('sim.geometry', 'sim.usd_paths', 'sim.runtime', 'sim.asset_signatures', 'sim.lidar_settings',
-                'sim.room_proxy', 'sim.scene', 'sim.scene.context', 'sim.scene.placement',
-                'sim.scene.cart_sources', 'sim.capture_plan', 'portal_core.simulator_cli', 'sim.lidar_returns', 'sim.render_latency',
+PURE_MODULES = ('sim.scene_builder.authoring.geometry', 'sim.scene_builder.authoring.prim_paths', 'sim.runtime', 'sim.scene_builder.environment.signatures', 'sim.acquisition.lidar.rtx_attributes',
+                'sim.scene_builder.environment.lidar_proxy', 'sim.scene_builder', 'sim.scene_builder.context', 'sim.scene_builder.portal.placement',
+                'sim.scene_builder.cart.frozen_asset', 'sim.acquisition.plan', 'portal_core.simulator_cli', 'sim.acquisition.lidar.returns', 'sim.acquisition.render_latency',
                 'portal_core.calibration.pinhole', 'portal_core.calibration.presentation', 'portal_core.sensors.rgb',
                 'portal_core.sensors.instruments', 'portal_core.live.control', 'portal_core.live.metrics',
                 'gateway', 'gateway.state', 'gateway.hub', 'gateway.app', 'gateway.server', 'gateway.sources',
@@ -87,7 +87,7 @@ def docstring_nodes(tree) -> set[int]:
 
 class UsdPathConventionTests(unittest.TestCase):
     def test_no_world_literals_outside_path_module(self):
-        """Whole repository (audit B5): prim paths come from config scene.paths via sim/usd_paths.py or the truth module."""
+        """Whole repository (audit B5): prim paths come from config scene.paths via sim/scene_builder/authoring/prim_paths.py or the truth module."""
         offenders = []
         for rel in source_files():
             if rel == PATH_MODULE:
@@ -98,7 +98,7 @@ class UsdPathConventionTests(unittest.TestCase):
                 if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docs:
                     if node.value.startswith('/World'):
                         offenders.append(f'{rel}:{node.lineno} {node.value!r}')
-        self.assertEqual(offenders, [], 'build prim paths through sim/usd_paths.py (config scene.paths)')
+        self.assertEqual(offenders, [], 'build prim paths through sim/scene_builder/authoring/prim_paths.py (config scene.paths)')
         self.assertIn('evaluation/m1_lidar.py', source_files())
         self.assertIn('tools/pointcloud_view.py', source_files())
 
@@ -106,7 +106,7 @@ class UsdPathConventionTests(unittest.TestCase):
         from dataclasses import fields
 
         from portal_core.config.schema.scene import ScenePaths as SchemaPaths
-        from sim.usd_paths import ScenePaths
+        from sim.scene_builder.authoring.prim_paths import ScenePaths
         self.assertEqual([f.name for f in fields(ScenePaths)], [f.name for f in fields(SchemaPaths)])
         tree = ast.parse((ROOT / PATH_MODULE).read_text(encoding='utf-8'))
         imported = {a.name.split('.')[0] for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}

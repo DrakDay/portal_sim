@@ -27,8 +27,9 @@ from portal_core.config import Config, ConfigError, load_config
 from portal_core.calibration.scene_baseline import check_scene_calibration, load_scene_calibration
 from portal_core.config.schema.runtime import ISAAC_PYTHON_SERVER_PORT
 from portal_core.sensors.lidar import resolve_lidar_devices
-from sim.asset_signatures import gaussian_signatures, gaussian_source, room_proxy_signature, room_proxy_source
-from sim.lidar_settings import rtx_range_attributes
+from sim.scene_builder.environment.signatures import (gaussian_signatures, gaussian_source, room_proxy_signature,
+                                                      room_proxy_source)
+from sim.acquisition.lidar.rtx_attributes import rtx_range_attributes
 from tools import pointcloud_view, run_fusion
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -38,7 +39,7 @@ LEGACY_HARNESS = {'tests/test_m1_regression.py', 'tests/test_pure_functions.py',
 
 def sources():
     for package in ('portal_core', 'sim', 'synth', 'fusion', 'evaluation', 'gateway', 'tools', 'tests'):
-        for path in sorted((ROOT / package).rglob('*.py')):     # includes the sim/scene/ package
+        for path in sorted((ROOT / package).rglob('*.py')):     # includes the sim/scene_builder/ package
             relative = path.relative_to(ROOT).as_posix()
             if relative not in LEGACY_HARNESS and path != Path(__file__) and 'fixtures' not in path.parts:
                 yield relative, ast.parse(path.read_text(encoding='utf-8-sig'))
@@ -148,7 +149,7 @@ class LoaderTests(unittest.TestCase):
         scene = json.loads((ROOT / 'assets' / 'portal_scene.json').read_text(encoding='utf-8'))
         # The tracked scene asset must contain exactly the configured instruments (exact key set and values).
         check_scene_calibration(scene['sensors'], baseline)
-        from sim.scene.placement import place_all, calibration_record
+        from sim.scene_builder.portal.placement import place_all, calibration_record
         cfg = load_config(environ={}).as_dict()
         check_scene_calibration({p.id: calibration_record(p) for p in place_all(cfg['portal'], cfg['sensors'])}, baseline)
         (self.root / 'config' / 'scene_calibration.json').unlink()
@@ -297,18 +298,23 @@ class SourceContractTests(unittest.TestCase):
 
         visit(Config, '', cfg)
         self.assertEqual(sorted(set(unused)), [])
-        self.assertTrue(any('resolved_config' in ast.unparse(tree) for name, tree in sources() if name == 'sim/capture_session.py'))
+        self.assertTrue(any('resolved_config' in ast.unparse(tree) for name, tree in sources() if name == 'sim/acquisition/session.py'))
 
     def test_literal_reads_from_config_snapshots_exist(self):
         # The compatibility dictionary is used by Isaac-side code we cannot import in this suite.
         # Check fully qualified literal accesses, including the known section aliases in scene/capture.
         resolved = load_config(environ={}).as_dict()
         aliases = {'CFG': resolved}
-        # sim/scene/ modules bind config sections to these local names (ctx.portal, ctx.sensors, ...).
+        # These scene_builder modules bind config sections to these local names (ctx.portal, ctx.sensors, ...); the other
+        # modules of the package use the same short names for other things.
+        scene_modules = {'sim/scene_builder/' + m for m in (
+            'build.py', 'context.py', 'export.py', 'checks.py', 'track.py', 'visibility.py', 'environment/stage.py',
+            'portal/frame.py', 'portal/placement.py', 'portal/instruments.py', 'cart/build.py', 'cart/frozen_asset.py')}
+        self.assertTrue(all((ROOT / m).is_file() for m in scene_modules), scene_modules)
         scene = {k: resolved[v] for k, v in dict(P='portal', S='sensors', CM='cart_model', lab='lab_room', sc='scene').items()}
         scene['col'] = resolved['scene']['display_colors']
         lidar = dict(resolved['sensors']['lidar'], sim_attribute_overrides=rtx_range_attributes(resolved['sensors']['lidar']['sim_min_range_m']))
-        # sim/capture_session.py binds config sections to these local names; sim/lidar_returns.py takes them as arguments.
+        # sim/acquisition/session.py binds config sections to these local names; sim/acquisition/lidar/returns.py takes them as arguments.
         capture = {'cfg': resolved, 'cap': resolved['capture'], 'cap_lidar': resolved['capture']['lidar'],
                    'lidar_cfg': lidar, 'scene_cfg': resolved['scene']}
         returns = {'capture_lidar': resolved['capture']['lidar'], 'lidar': lidar,
@@ -326,8 +332,8 @@ class SourceContractTests(unittest.TestCase):
             return unknown
 
         for name, tree in sources():
-            bindings = aliases | (scene if name.startswith('sim/scene/') else capture if name == 'sim/capture_session.py'
-                                  else returns if name == 'sim/lidar_returns.py'
+            bindings = aliases | (scene if name in scene_modules else capture if name == 'sim/acquisition/session.py'
+                                  else returns if name == 'sim/acquisition/lidar/returns.py'
                                   else {'cfg': resolved} if name == 'tools/audit_scene.py' else {})
             for node in ast.walk(tree):
                 if isinstance(node, ast.Subscript):

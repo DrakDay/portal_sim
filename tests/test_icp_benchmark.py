@@ -25,7 +25,7 @@ from evaluation.icp_benchmark import (
 from portal_core import LIDAR_DTYPE, Run
 from portal_core.config import load_config, load_experiment_yaml
 from portal_core.runs.writer import RunWriter
-from sim.geometry import rotmat_rpy_deg
+from sim.scene_builder.authoring.geometry import rotmat_rpy_deg
 
 ROOT = Path(__file__).resolve().parents[1]
 CFG = load_config(environ={})

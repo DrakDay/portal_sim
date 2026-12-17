@@ -10,7 +10,7 @@ from .sensors import SensorType
 
 @dataclass(frozen=True)
 class ScenePaths:
-    """USD prim path conventions, resolved only by sim/usd_paths.py."""
+    """USD prim path conventions, resolved only by sim/scene_builder/authoring/prim_paths.py."""
 
     world: str
     lights: str

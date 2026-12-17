@@ -10,8 +10,8 @@ sys.path.insert(0, str(ROOT))
 
 from evaluation import render_latency as rl  # noqa: E402
 from portal_core.config import load_config  # noqa: E402
-from sim.capture_plan import PassPlan, drive_pass  # noqa: E402
-from sim.render_latency import latency_from_events, latency_window_check, render_state_time  # noqa: E402
+from sim.acquisition.plan import PassPlan, drive_pass  # noqa: E402
+from sim.acquisition.render_latency import latency_from_events, latency_window_check, render_state_time  # noqa: E402
 
 DT = 1 / 60
 
@@ -182,7 +182,7 @@ class ProbeCamerasAcrossPasses(unittest.TestCase):
         x.AddScaleOp(self.UsdGeom.XformOp.PrecisionDouble).Set(self.Gf.Vec3d(1, 1, 1))
 
     def test_repeated_passes_leave_nothing_and_keep_the_pose(self):
-        from sim.render_latency import place_probe_cameras, remove_probe_cameras
+        from sim.acquisition.render_latency import place_probe_cameras, remove_probe_cameras
         for _ in range(3):
             place_probe_cameras(self.stage, self.paths, self.m, self.src, 320, 240, self.wrapper_reset)
             for path in self.paths.values():
@@ -194,13 +194,13 @@ class ProbeCamerasAcrossPasses(unittest.TestCase):
             self.assertEqual(self.stage.GetRootLayer().GetPrimAtPath('/World/RenderLatencyProbe'), None)
 
     def test_stale_root_layer_opinions_fail_loudly(self):
-        from sim.render_latency import place_probe_cameras
+        from sim.acquisition.render_latency import place_probe_cameras
         self.stage.OverridePrim('/World/RenderLatencyProbe')     # an earlier probe's ops left on the root layer
         with self.assertRaisesRegex(RuntimeError, 'already on the stage'):
             place_probe_cameras(self.stage, self.paths, self.m, self.src, 320, 240, self.wrapper_reset)
 
     def test_off_pose_camera_is_rejected_and_removed(self):
-        from sim.render_latency import place_probe_cameras
+        from sim.acquisition.render_latency import place_probe_cameras
 
         def shift(r, path):
             prim = self.stage.GetPrimAtPath(path)
