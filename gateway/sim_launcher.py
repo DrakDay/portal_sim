@@ -19,7 +19,7 @@ from collections import deque
 from datetime import datetime
 from pathlib import Path
 
-from sim.live_options import launch_schema, validate_options  # noqa: F401  (Isaac-free CLI contract)
+from portal_core.simulator_cli import validate_launch_options
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +55,7 @@ class SimLauncher:
         return (['cmd', '/c', *cmd] if os.name == 'nt' else cmd)
 
     def start(self, options) -> dict:
-        flags, norm = validate_options(options, self.load_config)
+        flags, norm = validate_launch_options(options, self.load_config)
         with self.lock:
             if self.proc is not None and self.proc.poll() is None:
                 raise RuntimeError('the simulator is already running; stop it first')

@@ -23,7 +23,8 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from portal_core.config import load_config  # noqa: E402
-from synth.thermal_batch import defect_arg, plan_batch  # noqa: E402
+from portal_core.simulator_cli import format_defect  # noqa: E402
+from synth.thermal_batch import plan_batch  # noqa: E402
 
 
 def kill_tree(pid: int) -> None:
@@ -37,7 +38,7 @@ def run_pass(entry: dict, out: Path, rgb: str, timeout_s: float, log_dir: Path) 
     before = {p.name for p in out.glob('pass_*')}
     cmd = [sys.executable, str(ROOT / 'sim' / 'capture.py'), '--output-root', str(out), '--rgb', rgb]
     if entry['defect'] is not None:
-        cmd += ['--defect', defect_arg(entry['defect'])]
+        cmd += ['--defect', format_defect(entry['defect'])]
     env = dict(os.environ, PORTAL_SIM_SEED=str(entry['seed']))
     log = log_dir / f"batch_{entry['index']:03d}.log"
     t0 = time.monotonic()
@@ -92,7 +93,7 @@ def main(argv=None) -> int:
             continue
         e.update(run_pass(e, out, a.rgb, a.timeout_s, log_dir))
         plan_path.write_text(json.dumps(plan, indent=1), encoding='utf-8')
-        print(f"[batch] {e['index']:02d} {e['scenario']:11s} {e['defect'] and defect_arg(e['defect'])} seed {e['seed']} "
+        print(f"[batch] {e['index']:02d} {e['scenario']:11s} {e['defect'] and format_defect(e['defect'])} seed {e['seed']} "
               f"-> {e['pass_id']} ({'ok' if e['recorded'] else 'FAILED'}, {e['wall_s']} s)", flush=True)
     failed = [e['index'] for e in entries if not e.get('recorded')]
     print(f'[batch] done: {len(entries) - len(failed)} recorded, failed {failed}', flush=True)

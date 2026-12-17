@@ -18,7 +18,7 @@ SCRIPT_ENTRYPOINTS = {'tools/validate_cart.py'}
 # Importable without Isaac Sim / pxr; checked by actually importing them.
 PURE_MODULES = ('sim.geometry', 'sim.usd_paths', 'sim.runtime', 'sim.asset_signatures', 'sim.lidar_settings',
                 'sim.room_proxy', 'sim.scene', 'sim.scene.context', 'sim.scene.placement',
-                'sim.scene.cart_sources', 'sim.capture_plan', 'sim.live_options', 'sim.lidar_returns', 'sim.render_latency',
+                'sim.scene.cart_sources', 'sim.capture_plan', 'portal_core.simulator_cli', 'sim.lidar_returns', 'sim.render_latency',
                 'portal_core.calibration.pinhole', 'portal_core.calibration.presentation', 'portal_core.sensors.rgb',
                 'portal_core.sensors.instruments', 'portal_core.live.control', 'portal_core.live.metrics',
                 'gateway', 'gateway.state', 'gateway.hub', 'gateway.app', 'gateway.server', 'gateway.sources',

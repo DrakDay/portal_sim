@@ -27,8 +27,3 @@ def plan_batch(batch: dict, faults: dict, seed: int) -> list[dict]:
     for k, e in enumerate(out):
         e.update(index=k, seed=int(seed) + 1 + k)
     return out
-
-
-def defect_arg(defect: dict) -> str:
-    """sim/capture.py --defect TYPE:AXLE:SIDE:DELTA_C."""
-    return f"{defect['type']}:{defect['axle']}:{defect['side']}:{defect['delta_c']:g}"

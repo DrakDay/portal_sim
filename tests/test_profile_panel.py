@@ -235,19 +235,19 @@ class GatewayProfileEvents(unittest.TestCase):
 
 class LaunchOption(unittest.TestCase):
     def test_profile_option(self):
-        from sim.capture import config_overrides, parse_args
-        from sim.live_options import launch_schema, validate_options
+        from portal_core.simulator_cli import config_overrides, launch_schema, validate_launch_options
+        from sim.capture import parse_args
 
         def loader(**kw):
             return load_config(environ={}, **kw)
         self.assertFalse(launch_schema(CFG)['profile']['default'])
         on = load_config(environ={}, overrides={'runtime': {'profiling': {'enabled': True}}})
         self.assertTrue(launch_schema(on)['profile']['default'])
-        flags, norm = validate_options(dict(profile=True), loader)
+        flags, norm = validate_launch_options(dict(profile=True), loader)
         self.assertEqual((flags, norm['profile']), (['--profile'], True))
-        self.assertEqual(validate_options(dict(profile=False), loader)[0], [])
+        self.assertEqual(validate_launch_options(dict(profile=False), loader)[0], [])
         with self.assertRaises(ValueError):
-            validate_options(dict(profile='yes'), loader)
+            validate_launch_options(dict(profile='yes'), loader)
         self.assertEqual(config_overrides(parse_args(flags))['runtime'], {'profiling': {'enabled': True}})
 
     def test_launcher_environment_and_exit_hook(self):

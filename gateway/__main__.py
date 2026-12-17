@@ -346,7 +346,8 @@ def main(argv=None) -> int:
     gateway.set_source_factory(make_source)
     if viewer.sim_launch.enabled:
         from portal_core.live.control import ControlClient
-        from .sim_launcher import SimLauncher, launch_schema
+        from portal_core.simulator_cli import launch_schema
+        from .sim_launcher import SimLauncher
 
         def shutdown_sim():
             client = ControlClient(live.host, live.control_port, connect_timeout_s=live.connect_attempt_timeout_s)

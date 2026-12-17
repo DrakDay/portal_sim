@@ -106,7 +106,8 @@ class StepsMotion(unittest.TestCase):
 class CaptureOverrides(unittest.TestCase):
     def test_cli_switches_and_live_namespace(self):
         import argparse
-        from sim.capture import config_overrides, parse_args
+        from portal_core.simulator_cli import config_overrides
+        from sim.capture import parse_args
         o = config_overrides(parse_args(['--motion', 'steps', '--render-latency', 'off', '--rgb', 'off']))
         self.assertEqual(o['capture'], {'rgb_enabled': False, 'render_latency': {'enabled': False},
                                         'pass': {'motion': {'profile': 'steps'}}})

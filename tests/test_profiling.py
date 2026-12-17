@@ -476,7 +476,7 @@ class SimProfiling(unittest.TestCase):
     def test_profile_flag_maps_to_runtime_override(self):
         import argparse
 
-        from sim.capture import config_overrides
+        from portal_core.simulator_cli import config_overrides
         ns = argparse.Namespace(empty=False, gpu_device=None, output_root=None, lidar_bodies=None, profile=True)
         self.assertEqual(config_overrides(ns), {'runtime': {'profiling': {'enabled': True}}})
         ns.profile = False

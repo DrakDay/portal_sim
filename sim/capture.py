@@ -43,39 +43,6 @@ def parse_args(argv=None) -> argparse.Namespace:
     return args
 
 
-def parse_defect(text: str) -> dict:
-    """TYPE:AXLE:SIDE:DELTA_C -> capture.pass.defects item (validated by the config loader)."""
-    parts = text.split(':')
-    if len(parts) != 4:
-        raise SystemExit(f'--defect {text!r}: expected TYPE:AXLE:SIDE:DELTA_C')
-    return dict(type=parts[0], axle=int(parts[1]), side=parts[2], delta_c=float(parts[3]))
-
-
-def config_overrides(args: argparse.Namespace) -> dict:
-    runtime = {k: v for k, v in dict(gpu_device=args.gpu_device, output_root=args.output_root).items() if v is not None}
-    if getattr(args, 'profile', False):
-        runtime['profiling'] = {'enabled': True}
-    overrides = {'runtime': runtime} if runtime else {}
-    capture = {}
-    if args.empty:
-        capture['pass'] = {'cart_present': False}
-    if getattr(args, 'rgb', None) is not None:
-        capture['rgb_enabled'] = args.rgb == 'on'
-    if getattr(args, 'render_latency', None) is not None:
-        capture['render_latency'] = {'enabled': args.render_latency == 'on'}
-    if getattr(args, 'defect', None):
-        capture.setdefault('pass', {})['defects'] = [parse_defect(d) for d in args.defect]
-    if getattr(args, 'speed', None) is not None:
-        capture.setdefault('pass', {})['speed_mps'] = float(args.speed)
-    if getattr(args, 'motion', None) is not None:
-        capture.setdefault('pass', {})['motion'] = {'profile': args.motion}
-    if args.lidar_bodies is not None:
-        capture['lidar'] = {'lidar_bodies': args.lidar_bodies}
-    if capture:
-        overrides['capture'] = capture
-    return overrides
-
-
 def main(argv=None) -> int:
     args = parse_args(argv)
     if str(ROOT) not in sys.path:
@@ -83,6 +50,7 @@ def main(argv=None) -> int:
     # Configuration and output locations are validated before Isaac Sim starts.
     from portal_core import profiling
     from portal_core.config import load_config
+    from portal_core.simulator_cli import config_overrides
     from sim import runtime
 
     config = load_config(overrides=config_overrides(args))

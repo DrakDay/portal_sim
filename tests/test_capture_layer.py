@@ -392,11 +392,12 @@ class LidarBodiesStep(unittest.TestCase):
         self.assertTrue(any(p.startswith(OTHER_BODY['left']) for p in new_paths))
 
     def test_capture_cli_overrides(self):
+        from portal_core.simulator_cli import config_overrides
         from sim import capture
-        self.assertEqual(capture.config_overrides(capture.parse_args(['--empty', '--lidar-bodies', 'all_lidar_bodies'])),
+        self.assertEqual(config_overrides(capture.parse_args(['--empty', '--lidar-bodies', 'all_lidar_bodies'])),
                          {'capture': {'pass': {'cart_present': False}, 'lidar': {'lidar_bodies': 'all_lidar_bodies'}}})
-        self.assertEqual(capture.config_overrides(capture.parse_args([])), {})
-        cfg = load_config(environ={}, overrides=capture.config_overrides(capture.parse_args(['--lidar-bodies', 'all_lidar_bodies'])))
+        self.assertEqual(config_overrides(capture.parse_args([])), {})
+        cfg = load_config(environ={}, overrides=config_overrides(capture.parse_args(['--lidar-bodies', 'all_lidar_bodies'])))
         self.assertEqual(cfg.capture.lidar.lidar_bodies, 'all_lidar_bodies')
 
     def test_each_lidar_sees_other_lidars_never_itself(self):

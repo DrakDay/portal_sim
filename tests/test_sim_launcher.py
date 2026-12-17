@@ -11,9 +11,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from gateway.sim_launcher import EXITED, STARTING, RUNNING, SimLauncher, launch_schema, validate_options  # noqa: E402
+from gateway.sim_launcher import EXITED, STARTING, RUNNING, SimLauncher  # noqa: E402
 from portal_core.config import load_config  # noqa: E402
-from sim.capture import config_overrides, parse_args  # noqa: E402
+from portal_core.simulator_cli import config_overrides, launch_schema, validate_launch_options  # noqa: E402
+from sim.capture import parse_args  # noqa: E402
 
 CFG = load_config(environ={})
 
@@ -50,14 +51,14 @@ class ValidationTests(unittest.TestCase):
         self.assertEqual(s['defects']['axles'], list(d['temperatures']['batch']['axles']))
 
     def test_valid_options_become_whitelisted_flags(self):
-        flags, norm = validate_options(dict(empty=False, speed_mps=0.3, rgb=False,
+        flags, norm = validate_launch_options(dict(empty=False, speed_mps=0.3, rgb=False,
                                             defects=[dict(type='hot_bearing', axle=1, side='left', delta_c=40)]), cfg_loader)
         self.assertEqual(flags, ['--speed', '0.3', '--rgb', 'off', '--defect', 'hot_bearing:1:left:40'])
         self.assertEqual(norm['defects'][0]['delta_c'], 40.0)
-        self.assertEqual(validate_options({}, cfg_loader)[0], [])
+        self.assertEqual(validate_launch_options({}, cfg_loader)[0], [])
 
     def test_the_same_flags_parse_in_the_simulator(self):
-        flags, _ = validate_options(dict(empty=True, speed_mps=0.2,
+        flags, _ = validate_launch_options(dict(empty=True, speed_mps=0.2,
                                          defects=[dict(type='hot_wheel', axle=2, side='right', delta_c=20.0)]), cfg_loader)
         ov = config_overrides(parse_args(flags))
         self.assertEqual(ov['capture']['pass'], dict(cart_present=False, speed_mps=0.2,
@@ -71,7 +72,7 @@ class ValidationTests(unittest.TestCase):
                dict(defects=[dict(type='squeak', axle=1, side='left', delta_c=30)])]
         for opt in bad:
             with self.assertRaises(ValueError, msg=opt):
-                validate_options(opt, cfg_loader)
+                validate_launch_options(opt, cfg_loader)
 
 
 class LauncherTests(unittest.TestCase):

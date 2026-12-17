@@ -40,12 +40,10 @@ def main(argv=None) -> int:
         sys.path.insert(0, str(ROOT))
     from portal_core import profiling
     from portal_core.config import load_config
+    from portal_core.simulator_cli import config_overrides
     from sim import runtime
-    from sim.capture import config_overrides
 
-    config = load_config(overrides=config_overrides(argparse.Namespace(
-        empty=args.empty, gpu_device=args.gpu_device, output_root=args.output_root, lidar_bodies=None,
-        defect=args.defect, speed=args.speed, rgb=args.rgb, profile=args.profile)))
+    config = load_config(overrides=config_overrides(args))
     scene = Path(args.scene) if args.scene else ROOT / config.scene.output
     if not scene.is_file():
         raise FileNotFoundError(f'scene not found: {scene}')
