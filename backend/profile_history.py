@@ -1,6 +1,6 @@
 """Saved profiler sessions for the viewer's 性能 page history (2026-12-16, user: B2). Read-only on
 runtime.profiling.output_dir: lists sessions and their passes, and serves one pass's statistics, the comparison of two
-passes and the merged trace, all computed by portal_core/profile_analysis (the viewer only draws them).
+passes and the merged trace, all computed by portal_core/profiling/analysis.py (the viewer only draws them).
 
 Session names are validated (profiling.SESSION_NAME) and resolved strictly inside the profiles directory. Loaded
 sessions are cached by their chunk files' names, sizes and modification times, so a session still being recorded is

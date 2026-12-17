@@ -11,12 +11,9 @@ from pathlib import Path
 
 import numpy as np
 from scipy.ndimage import gaussian_filter, label
-if __package__:
-    from sim.scene_builder.environment.signatures import room_proxy_signature, room_proxy_source
-    from sim.scene_builder.authoring.prim_paths import is_splat_type
-else:
-    from asset_signatures import room_proxy_signature, room_proxy_source
-    from usd_paths import is_splat_type
+
+from sim.scene_builder.authoring.prim_paths import is_splat_type
+from sim.scene_builder.environment.signatures import room_proxy_signature, room_proxy_source
 
 
 def surface_nets(field: np.ndarray, iso: float, origin: np.ndarray, voxel: float):
@@ -67,7 +64,7 @@ def surface_nets(field: np.ndarray, iso: float, origin: np.ndarray, voxel: float
 
 
 def build(root: Path, lab: dict, *, resources=None, signature_lab: dict | None = None) -> dict:
-    """lab: resolved paths for file IO; signature_lab: YAML paths for the cache tag (see gs_edit.ensure_derived)."""
+    """lab: resolved paths for file IO; signature_lab: YAML paths for the cache tag (see gaussians.ensure_derived)."""
     from pxr import Gf, Sdf, Usd, UsdGeom, Vt
     sig_lab = lab if signature_lab is None else signature_lab
     cfg = lab['lidar_room_proxy']

@@ -69,12 +69,7 @@ class SideEffectFreeImportTests(unittest.TestCase):
             if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant):
                 return True                                    # docstring
             if isinstance(stmt, ast.If):
-                test = ast.unparse(stmt.test)
-                if test == "__name__ == '__main__'":
-                    return True
-                if test == '__package__':                       # dual package / path imports
-                    return all(isinstance(s, (ast.Import, ast.ImportFrom)) for s in stmt.body + stmt.orelse)
-                return False
+                return ast.unparse(stmt.test) == "__name__ == '__main__'"
             if isinstance(stmt, (ast.Assign, ast.AnnAssign)):
                 calls = [n for n in ast.walk(stmt) if isinstance(n, ast.Call)]
                 names = {c.func.id if isinstance(c.func, ast.Name) else c.func.attr if isinstance(c.func, ast.Attribute) else ''

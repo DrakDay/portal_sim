@@ -8,7 +8,7 @@ The fusion pipeline calls the same functions whatever the backend; this module d
          ComputeBackend.active / .reason (logged once). Warp is not a hard dependency of fusion/.
 A GPU kernel is used for a call only when its input size reaches compute.gpu_min_points; below that the CPU path is
 faster on the measured desktop (launch and transfer overhead), see docs/SENSOR_FUSION.md "Performance budget".
-GPU kernels must return exactly what the NumPy path returns (tests/test_fusion_compute.py).
+GPU kernels must return exactly what the NumPy path returns (tests/unit/fusion/compute/test_warp_kernels.py).
 """
 from __future__ import annotations
 

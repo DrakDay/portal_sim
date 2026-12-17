@@ -4,7 +4,7 @@ Who may use it (docs/ENGINEERING_STANDARDS.md §4):
   - portal_core/runs/writer.py takes the truth file names from here (generation side, write only);
   - sim/ capture code uses the hit label constants when it labels returns;
   - evaluation/ and the allowlisted diagnostic tools/pointcloud_view.py read truth through it.
-fusion/, backend/ and the observation readers (runs/reader.py, live/) never import it; tests/test_boundaries.py checks that
+fusion/, backend/ and the observation readers (runs/reader.py, live/) never import it; tests/architecture/test_truth_isolation.py checks that
 importing them does not load this module.
 """
 from __future__ import annotations

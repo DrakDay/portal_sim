@@ -1,6 +1,6 @@
 """Write runs/<pass_id>/ (generation side: sim/capture.py, later the hardware recorder).
 
-The only module that writes truth/. Observation readers (run_io.Run, live.LiveSource) never open it. Truth file names
+The only module that writes truth/. Observation readers (runs.reader.Run, live.LiveSource) never open it. Truth file names
 come from portal_core/runs/truth.py, imported only inside the truth writers so that importing portal_core for observation
 (fusion, gateway) does not load the truth module.
 """

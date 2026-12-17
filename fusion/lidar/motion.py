@@ -37,7 +37,7 @@ class MotionEstimator:
         cc[l] = sum over the overlap of (a[i] - mean a)(b[i + l] - mean b), expanded into overlap sums
         S_ab - mean_b S_a - mean_a S_b + N mean_a mean_b. Binary occupancy profiles make S_ab, S_a, S_b and N exact
         integers, so the only rounding is the final float64 combination (the former per-lag float32 loop rounded in
-        every product; results agree to float32 precision, see tests/test_fusion_vectorised.py).
+        every product; results agree to float32 precision, see tests/regression/test_fusion_vectorised_equivalence.py).
         """
         A = np.asarray(a, np.float64)
         B = np.asarray(b, np.float64)

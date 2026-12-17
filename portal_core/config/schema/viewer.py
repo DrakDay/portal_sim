@@ -184,8 +184,8 @@ class ViewerProfilePanel:
     step_warn_p95_ms: Positive       # step p95 above this is highlighted
     latency_warn_p95_ms: Positive    # an end-to-end delay p95 above this is highlighted
     max_series_points: PositiveInt   # steps sent per snapshot for the chart (newest kept)
-    stack_colors: dict[str, HexColor]   # one colour per profile_live.STACK_KEYS part of an update
-    segment_colors: dict[str, HexColor]   # one colour per profile_live.SEGMENT_KEYS end-to-end delay segment
+    stack_colors: dict[str, HexColor]   # one colour per profiling.live_stats.STACK_KEYS part of an update
+    segment_colors: dict[str, HexColor]   # one colour per profiling.live_stats.SEGMENT_KEYS end-to-end delay segment
 
 
 @dataclass(frozen=True)

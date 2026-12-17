@@ -150,7 +150,7 @@ def step_rows(events: list[dict]) -> list[dict]:
 
 def step_series(rows: list[dict], t0_us: float) -> dict:
     """Per-update series for the viewer's history chart: end time (s after t0_us), duration, sim time and the
-    profile_live.STACK_KEYS parts of every non-flush update (same split as the live 性能 page)."""
+    live_stats.STACK_KEYS parts of every non-flush update (same split as the live 性能 page)."""
     from portal_core.profiling.live_stats import STACK_KEYS, step_stack
     rows = [r for r in rows if not r['flush']]
     stacks = [step_stack(r['dur_ms'], r['children']) for r in rows]

@@ -63,7 +63,7 @@ class Analysis(unittest.TestCase):
 
 
 class HistoryAnalysis(unittest.TestCase):
-    """B2 (2026-12-16): full-pass series and windowed trace from saved chunks (profile_analysis)."""
+    """Full-pass series and windowed trace from saved chunks."""
 
     def test_pass_detail_series_and_trace(self):
         from portal_core.profiling import analysis as pa

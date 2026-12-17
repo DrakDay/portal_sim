@@ -17,12 +17,9 @@ from pathlib import Path
 
 import numpy as np
 from pxr import Gf, Sdf, Usd, Vt
-if __package__:
-    from sim.scene_builder.environment.signatures import gaussian_signatures, gaussian_source
-    from sim.scene_builder.authoring.prim_paths import SPLAT_CHILD
-else:
-    from asset_signatures import gaussian_signatures, gaussian_source
-    from usd_paths import SPLAT_CHILD
+
+from sim.scene_builder.authoring.prim_paths import SPLAT_CHILD
+from sim.scene_builder.environment.signatures import gaussian_signatures, gaussian_source
 
 SH_C0 = 0.28209479177387814          # SH band-0 constant: DC colour = 0.5 + SH_C0 * coeff
 SH_ATTR = "radiance:sphericalHarmonicsCoefficients"

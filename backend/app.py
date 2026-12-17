@@ -47,7 +47,7 @@ def message_origin(msg: dict) -> dict | None:
 class Gateway:
     def __init__(self, source_kind: str, *, viewer_cfg, presets: dict, instruments: list[dict], fusion_factory=None,
                  free_camera: dict | None = None):
-        """free_camera: live_control.free_camera_limits(presentation.free_camera); None rejects 'camera'."""
+        """free_camera: portal_core.live.control.free_camera_limits(presentation.free_camera); None rejects 'camera'."""
         self.cfg, self.presets, self.instruments = viewer_cfg, presets, instruments
         self.free_camera = free_camera
         self.state = GatewayState(source_kind, instruments, viewer_cfg=viewer_cfg)

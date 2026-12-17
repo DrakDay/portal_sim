@@ -1,6 +1,6 @@
 // 性能 page helpers (2026-12-16): layout of the per-update stacked chart and display classification of the
 // statistics the simulator and the gateway computed (portal_core/profiling/live_stats.py). Nothing is measured or averaged
-// here: the numbers are drawn as received. Pure functions; tested under Node (tests/test_profile_panel.py).
+// here: the numbers are drawn as received. Pure functions; tested under Node (tests/unit/frontend/logic/test_perf_logic.py).
 'use strict';
 const PerfLogic = (() => {
   // Rounded-up axis maximum: 1, 2, 2.5 or 5 times a power of ten.

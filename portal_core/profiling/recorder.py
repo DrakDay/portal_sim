@@ -130,7 +130,7 @@ class Profiler:
         self.listener_errors = 0
 
     def add_listener(self, fn) -> None:
-        """fn(event tuple) is called on the recording thread after each event (portal_core/profile_live.LiveStats).
+        """fn(event tuple) is called on the recording thread after each event (portal_core/profiling/live_stats.py LiveStats).
         It must be cheap; an exception is counted (listener_errors) and never reaches the profiled code."""
         self.listeners = [*self.listeners, fn]
 

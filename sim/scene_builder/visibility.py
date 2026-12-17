@@ -25,7 +25,7 @@ def hide_for_camera(stage, roots):
 def exclude_from_light_shadows(stage, lights_root: str, excluded_paths) -> int:
     """Author scene lights' shadowLink exclusion targets explicitly without altering RTX LiDAR visibility.
 
-    Uses SetTargets() (including for an empty list) so stronger layers such as live_session.py's session layer
+    Uses SetTargets() (including for an empty list) so stronger layers such as the session layer of sim/liveview/session.py
     replace or clear baked root-layer exclusions when scene.shadow_excluded_paths is overridden.
     """
     root = stage.GetPrimAtPath(lights_root)

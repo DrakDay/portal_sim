@@ -42,7 +42,7 @@ function statCells(st, warnAt) {
 const perfKpi = (label, value, cls = '', title = '') =>
   `<div class="kpi ${cls}" title="${esc(title)}"><span>${label}</span><b class="mono">${value}</b></div>`;
 
-// ---- shared tables (inputs are the statistics computed by sim / gateway / profile_analysis)
+// ---- shared tables (inputs are the statistics computed by sim / gateway / portal_core/profiling/analysis.py)
 function stackTableHtml(stackMean) {
   const cfg = pp(), rows = PerfLogic.shares(stackMean, cfg.stack_keys);
   return '<tr><th>组成</th><th>平均 ms</th><th>占比</th></tr>' + rows.map(r =>
@@ -56,7 +56,7 @@ function latencyTableHtml(lat, emptyText) {
       `<tr title="${esc(n)}"><td>${esc(latencyLabel(n))}</td>${statCells(st, pp().latency_warn_p95_ms)}</tr>`).join('')
     : `<tr><td class="na">${emptyText}</td></tr>`;
 }
-// 端到端延迟（分段）: rows computed by the gateway / profile_analysis (profile_live.latency_segments); drawn only
+// 端到端延迟（分段）: rows computed by the gateway (portal_core/profiling/live_stats.py latency_segments); drawn only
 const PATH_INFO = {
   presentation: ['演示画面', '渲染 → 推给浏览器'], rgb: ['RGB 相机', '渲染 → 推给浏览器'], thermal: ['热像', '合成完成 → 推给浏览器'],
   fusion: ['融合结果', '扫描发布 → 推给浏览器'], fusion_cloud: ['融合点云', '扫描发布 → 推给浏览器'],
@@ -252,7 +252,7 @@ function renderLive(fresh, age) {
   $('perf-spans').innerHTML = spansTableHtml(rows);
 }
 
-// ---- 历史记录 (backend/profile_history.py over wip/data/profiles; statistics computed by profile_analysis)
+// ---- 历史记录 (backend/profile_history.py over wip/data/profiles; statistics computed by portal_core/profiling/analysis.py)
 async function histFetch(path) {
   const r = await fetch(path);
   const j = await r.json();
