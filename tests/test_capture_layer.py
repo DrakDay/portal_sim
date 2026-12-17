@@ -434,7 +434,8 @@ class PassPlanEquivalence(unittest.TestCase):
         cap = load_config(environ={}).as_dict()['capture']
         p = cap['pass']
         plan = PassPlan.from_config(cap)
-        duration_move = (p['x_end'] - p['x_start']) / p['speed_mps']
+        sign = 1.0 if p['x_end'] > p['x_start'] else -1.0
+        duration_move = abs(p['x_end'] - p['x_start']) / p['speed_mps']
         t_move0, t_move1 = p['warmup_s'], p['warmup_s'] + duration_move
         t_total = t_move1 + p['tail_s']
         dt = 1.0 / cap['timeline']['updates_hz']
@@ -443,13 +444,44 @@ class PassPlanEquivalence(unittest.TestCase):
         self.assertEqual(plan.n_updates, math.ceil(t_total / dt) + 3)
         times = np.linspace(-0.5, t_total + 0.5, 997)
         for t in times:
-            self.assertEqual(plan.cart_x(float(t)), p['x_start'] + p['speed_mps'] * min(max(float(t) - t_move0, 0.0), duration_move))
-        np.testing.assert_array_equal(plan.cart_x_array(times),
-                                      p['x_start'] + p['speed_mps'] * np.clip(np.asarray(times) - t_move0, 0.0, duration_move))
+            self.assertEqual(plan.cart_x(float(t)),
+                             p['x_start'] + sign * (p['speed_mps'] * min(max(float(t) - t_move0, 0.0), duration_move)))
+        np.testing.assert_array_equal(plan.cart_x_array(times), p['x_start'] + sign * (
+            p['speed_mps'] * np.clip(np.asarray(times) - t_move0, 0.0, duration_move)))
         period = 100_000_000
         for ts in range(0, int(9e9), period // 4):
             t0, t1 = ts * 1e-9, (ts + period) * 1e-9
             self.assertEqual(plan.in_window(ts, period), t0 >= t_move0 - 1e-9 and t1 <= t_total + 1e-9, ts)
+
+
+class PassPlanDirection(unittest.TestCase):
+    """2026-12-16: the cart may travel along -X (x_start > x_end); speed_mps stays a magnitude."""
+
+    def plan(self, x0, x1, motion='constant'):
+        return PassPlan(cart_present=True, speed_mps=0.25, x_start=x0, x_end=x1, warmup_s=1.0, tail_s=0.3,
+                        updates_hz=60.0, motion=motion, step_m=0.1)
+
+    def test_reverse_mirrors_forward(self):
+        fwd, rev = self.plan(-0.8, 0.8), self.plan(0.8, -0.8)
+        self.assertEqual((fwd.direction, rev.direction), (1.0, -1.0))
+        self.assertEqual((fwd.velocity_mps, rev.velocity_mps), (0.25, -0.25))
+        self.assertAlmostEqual(rev.duration_move, 6.4)
+        self.assertEqual((fwd.t_total, fwd.n_updates, fwd.window), (rev.t_total, rev.n_updates, rev.window))
+        times = np.linspace(-0.5, rev.t_total + 0.5, 503)
+        np.testing.assert_allclose(rev.cart_x_array(times), -fwd.cart_x_array(times), atol=1e-12)
+        self.assertEqual((rev.cart_x(0.0), rev.cart_x(rev.t_total)), (0.8, -0.8))
+        self.assertTrue(np.all(np.diff(rev.cart_x_array(times)) <= 0))
+
+    def test_reverse_steps_stay_on_grid_and_stop_at_end(self):
+        rev = self.plan(0.8, -0.8, motion='steps')
+        xs = rev.cart_x_array(np.linspace(0.0, rev.t_total, 2001))
+        np.testing.assert_allclose(np.round((0.8 - xs) / 0.1) * 0.1, 0.8 - xs, atol=1e-9)
+        self.assertAlmostEqual(float(xs.min()), -0.8)
+        self.assertTrue(np.all(np.diff(xs) <= 1e-12))
+
+    def test_config_rejects_zero_travel(self):
+        with self.assertRaisesRegex(Exception, 'capture.pass.x_end'):
+            load_config(environ={}, overrides={'capture': {'pass': {'x_start': 0.3, 'x_end': 0.3}}})
 
 
 class FakeTimeline:

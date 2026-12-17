@@ -74,9 +74,10 @@ display:
     coverage: false          # [CHOICE] 覆盖与垂直盲区线（默认关闭）
     sensor_markers: true     # [CHOICE] 传感器安装位标记与文字标签（默认开启）
   orbit_presets:             # [CHOICE 2026-12-15 新版查看器] 3D 融合视图的视角按钮（仅显示，不影响演示相机与融合）
-    # yaw：相机所在方向绕 Z 轴角度（0 = 从 +X 行进方向看回来，90 = 从 +Y 左侧看），pitch：仰角；目标点为融合跟踪框中心
-    - {name: oblique, label: 斜视, yaw_deg: -135.0, pitch_deg: 28.0, dist_m: 3.2}
-    - {name: top, label: 俯视, yaw_deg: -90.0, pitch_deg: 82.0, dist_m: 2.8}
+    # yaw：相机所在方向绕 Z 轴角度（0 = 从 +X 端看回来，90 = 从 +Y 左侧看），pitch：仰角；目标点为融合跟踪框中心
+    # [USER 2026-12-16] 斜视 / 俯视与演示相机 overview（presentation.yaml，eye 在 +X +Y 侧）同向：yaw 41° / 仰角 23° 即 overview 的 eye−target 方向
+    - {name: oblique, label: 斜视, yaw_deg: 41.0, pitch_deg: 23.0, dist_m: 3.2}
+    - {name: top, label: 俯视, yaw_deg: 90.0, pitch_deg: 82.0, dist_m: 2.8}
     - {name: left, label: 左侧, yaw_deg: 90.0, pitch_deg: 8.0, dist_m: 2.6}
     - {name: right, label: 右侧, yaw_deg: -90.0, pitch_deg: 8.0, dist_m: 2.6}
     - {name: front, label: 正面, yaw_deg: 0.0, pitch_deg: 12.0, dist_m: 2.8}

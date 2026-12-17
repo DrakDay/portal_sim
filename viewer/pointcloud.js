@@ -1,4 +1,4 @@
-// Minimal orbit point-cloud renderer on a 2D canvas (no external libraries). World axes: +X travel, +Y left, +Z up.
+// Minimal orbit point-cloud renderer on a 2D canvas (no external libraries). World axes: +X along track, +Y left, +Z up.
 // Used by the PiP 3D cart-frame cloud and the Sensors page detail view.
 'use strict';
 class PointCloudView {

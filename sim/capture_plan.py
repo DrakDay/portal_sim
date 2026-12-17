@@ -1,6 +1,7 @@
 """Single Pass timing plan (capture.yaml pass + timeline). Pure: no Isaac Sim or USD imports.
 
-Hold the cart at x_start for warmup_s, move at constant speed to x_end, keep capturing for tail_s. Scans are kept only
+Hold the cart at x_start for warmup_s, move at constant speed to x_end (either direction along X; speed_mps is the
+magnitude), keep capturing for tail_s. Scans are kept only
 when they lie completely inside [end of warm-up, end of tail].
 """
 from __future__ import annotations
@@ -38,8 +39,18 @@ class PassPlan:
                    motion=p['motion']['profile'], step_m=p['motion']['step_m'])
 
     @property
+    def direction(self) -> float:
+        """+1 when the cart travels along +X (x_end > x_start), -1 along -X; speed_mps is the magnitude."""
+        return 1.0 if self.x_end > self.x_start else -1.0
+
+    @property
+    def velocity_mps(self) -> float:
+        """Signed planned along-track velocity (portal +X positive)."""
+        return self.direction * self.speed_mps
+
+    @property
     def duration_move(self) -> float:
-        return (self.x_end - self.x_start) / self.speed_mps
+        return abs(self.x_end - self.x_start) / self.speed_mps
 
     @property
     def t_move0(self) -> float:
@@ -74,8 +85,8 @@ class PassPlan:
         """cart_x for an array of times (per-ray times of the 3DGS re-cast)."""
         moved = self.speed_mps * np.clip(np.asarray(t, dtype=np.float64) - self.t_move0, 0.0, self.duration_move)
         if self.motion == 'steps':
-            moved = np.minimum(np.floor(moved / self.step_m + 1e-9) * self.step_m, self.x_end - self.x_start)
-        return self.x_start + moved
+            moved = np.minimum(np.floor(moved / self.step_m + 1e-9) * self.step_m, abs(self.x_end - self.x_start))
+        return self.x_start + self.direction * moved
 
     def in_window(self, ts_ns: int, period_ns: int) -> bool:
         t0, t1 = ts_ns * 1e-9, (ts_ns + period_ns) * 1e-9

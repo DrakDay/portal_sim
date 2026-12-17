@@ -1,6 +1,6 @@
 """Build the lab rail-cart inspection portal scene -> assets/portal_scene.usd (+ .json sidecar).
 
-World frame = portal frame: origin = portal section x track centreline, z = 0 rail top, +X travel, +Y left.
+World frame = portal frame: origin = portal section x track centreline, z = 0 rail top, +X along track (cart travel direction: capture.pass x_start -> x_end), +Y left.
 Prim roots come from config/scene.yaml `paths` (defaults shown):
 
   /World/Lights                      dome + sun

@@ -80,7 +80,7 @@ class StepsMotion(unittest.TestCase):
         c, s = self.plan('constant'), self.plan('steps')
         t = np.arange(0, s.t_total, DT)
         xs, xc = s.cart_x_array(t), c.cart_x_array(t)
-        self.assertTrue(np.all(np.diff(xs) >= -1e-12))
+        self.assertTrue(np.all(s.direction * np.diff(xs) >= -1e-12))      # monotone along the travel direction
         moved = np.abs(np.round((xs - s.x_start) / s.step_m) * s.step_m - (xs - s.x_start))
         end = np.isclose(xs, s.x_end)
         self.assertTrue(np.all((moved < 1e-9) | end))

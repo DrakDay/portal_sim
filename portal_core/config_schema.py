@@ -398,7 +398,8 @@ class Defect:
 
 @dataclass(frozen=True)
 class PassMotion:
-    """constant: constant speed from x_start to x_end. steps (render-latency regression pass): the cart holds, then jumps
+    """constant: constant speed from x_start to x_end (either direction; speed_mps is the magnitude).
+    steps (render-latency regression pass): the cart holds, then jumps
     step_m every step_m / speed_mps (same mean speed and acquisition window)."""
 
     profile: Literal['constant', 'steps']

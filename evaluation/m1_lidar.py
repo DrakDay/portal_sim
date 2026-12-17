@@ -166,7 +166,8 @@ def fusion_section(cart_dir: Path, fusion_dir: Path, bbox: list, *, resources: R
     t0, t1 = plan['motion_window_s']
     margin = motion_margin_s
     v = np.array([r['v_est'] for r in res['scans'] if r['v_est'] is not None and t0 + margin <= r['t_start'] <= t1 - margin])
-    err = v - plan['speed_mps']
+    v_truth = plan['speed_mps'] * (1.0 if plan['x_end'] > plan['x_start'] else -1.0)   # signed, portal +X positive
+    err = v - v_truth
     c = np.load(fusion_dir / 'cart_cloud.npy')
     dims = cloud_dimensions(c, extent_percentiles)
     size = np.array([dims['length_m'], dims['width_m'], dims['height_m']]) if dims else np.zeros(3)
@@ -176,7 +177,7 @@ def fusion_section(cart_dir: Path, fusion_dir: Path, bbox: list, *, resources: R
                 periods_over_budget=s['periods_over_budget'], budget_ms=s['budget_ms'], latency_ms_p50=s['latency_ms_p50'],
                 latency_ms_p95=s['latency_ms_p95'], lidar_devices=s.get('lidar_devices'),
                 lidar_config_override=s.get('lidar_config_override'),
-                speed=dict(truth_mps=plan['speed_mps'], n=len(v),
+                speed=dict(truth_mps=v_truth, n=len(v),
                            mean_error_mps=round(float(err.mean()), 4) if err.size else None,
                            rmse_mps=round(float(np.sqrt((err ** 2).mean())), 4) if err.size else None,
                            max_abs_error_mps=round(float(np.abs(err).max()), 4) if err.size else None),

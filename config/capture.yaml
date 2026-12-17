@@ -6,8 +6,8 @@
 pass:
   cart_present: true         # false = 空轨对照（小车在会话层设为不可见；不可见物体 RTX LiDAR 无回波，2026-12-11 实测）
   speed_mps: 0.25            # [CHOICE 2026-12-11] 用户确认
-  x_start: -0.8              # [CHOICE] 车中心沿 +X 行程；可用行程约 1.6 m（PROJECT_SPEC）
-  x_end: 0.8
+  x_start: 0.8               # [USER 2026-12-16] 小车沿 −X 行进（从 +X 端进门架）；可用行程约 1.6 m（PROJECT_SPEC）
+  x_end: -0.8                # 方向 = sign(x_end − x_start)；speed_mps 只是大小。2026-12-16 之前的录制为沿 +X（−0.8 → 0.8）
   warmup_s: 1.0              # 车停在 x_start，背景加载稳定；期间及跨越边界的扫描丢弃，只计数
   tail_s: 0.3                # 到达 x_end 后继续采集，补完最后一圈扫描
   # [USER 2026-12-14, D9] injected faults of this pass (generation side; manifest plan.defects; temperatures.yaml faults).

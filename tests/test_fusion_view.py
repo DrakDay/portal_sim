@@ -20,6 +20,20 @@ ROOT = Path(__file__).resolve().parents[1]
 CFG = load_config(environ={})
 
 
+class OrbitPresetMatchesPresentation(unittest.TestCase):
+    """User 2026-12-16: the 3D fusion default view looks from the same side as the Isaac overview camera."""
+
+    def test_default_orbit_follows_overview_direction(self):
+        import math
+        orbit = CFG.viewer.display.orbit_presets[0]
+        ov = CFG.presentation.presets[CFG.presentation.default_preset]
+        d = np.asarray(ov.eye, float) - np.asarray(ov.target, float)
+        yaw = math.degrees(math.atan2(d[1], d[0]))
+        pitch = math.degrees(math.atan2(d[2], math.hypot(d[0], d[1])))
+        self.assertLess(abs((orbit.yaw_deg - yaw + 180.0) % 360.0 - 180.0), 3.0, (orbit.yaw_deg, yaw))
+        self.assertLess(abs(orbit.pitch_deg - pitch), 3.0, (orbit.pitch_deg, pitch))
+
+
 def run_node(script: str, *args: str):
     node = shutil.which('node')
     if node is None:
@@ -148,7 +162,7 @@ class FusionOverlayDataTests(unittest.TestCase):
             cart_dir = tdir / 'pass_fake'
             fdir = cart_dir / 'fusion_online_replay'
             fdir.mkdir(parents=True)
-            manifest = dict(pass_id='pass_fake', plan=dict(motion_window_s=[1.0, 7.0], speed_mps=0.25))
+            manifest = dict(pass_id='pass_fake', plan=dict(motion_window_s=[1.0, 7.0], speed_mps=0.25, x_start=-0.8, x_end=0.8))
             (cart_dir / 'manifest.json').write_text(json.dumps(manifest), encoding='utf-8')
             res_json = dict(summary=dict(mode='replay', pass_id='pass_fake', scans=1,
                                          per_period_ms_p95=10.0, per_period_ms_max=10.0,

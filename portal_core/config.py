@@ -424,6 +424,7 @@ def _validate(cfg: Config) -> None:
     cams = {i.id for i in s.instances if i.type in ('rgb', 'thermal')}
     _require(not rl.enabled or not cams or bool(set(rl.probe_cameras) & cams), 'capture.render_latency.probe_cameras',
              'none is a configured camera instrument (the probe copies the optics and pose of the first configured one)')
+    _require(c.pass_.x_start != c.pass_.x_end, 'capture.pass.x_end', 'must differ from x_start (travel direction = sign)')
     _require(c.pass_.motion.step_m <= abs(c.pass_.x_end - c.pass_.x_start), 'capture.pass.motion.step_m', 'larger than the travel')
     th = s.thermal
     if rl.enabled and th.render_mode == 'rtx_multitick' and any(i.type == 'thermal' for i in s.instances):
@@ -431,7 +432,6 @@ def _validate(cfg: Config) -> None:
         _require(period <= 2 and (period == 1 or rl.hold_updates % period), 'capture.render_latency.hold_updates',
                  f'thermal frames every {period} updates: the two probe changes must fall on different update phases '
                  '(odd hold_updates; periods above 2 need more probe changes)')
-    _require(c.pass_.x_start < c.pass_.x_end, 'capture.pass.x_end', 'must exceed x_start')
     array = s.acoustic.array_geometry
     _require(s.acoustic.channels == array.rows * array.cols, 'sensors.acoustic.channels', 'must equal rows × cols')
     live, gw = cfg.runtime.live, cfg.runtime.gateway

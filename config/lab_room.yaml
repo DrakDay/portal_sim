@@ -38,7 +38,7 @@ measured:                     # [SPLAT]
 
 registration:                 # 仿真门架坐标系（原点=门架中心线与轨道中心线交点，z=0 轨面）在房间坐标系中的位置
   origin_in_room: [0.008, -1.543, 0.317]   # [CHOICE] = (portal.x, track_center_y, rail_top_z)
-  yaw_deg: 0.0                # 房间轨道沿 X；仿真 +X 行进方向暂定与房间 +X 相同（真实行进方向未知）
+  yaw_deg: 0.0                # 房间轨道沿 X，门架 +X = 房间 +X。小车沿 −X 行进（用户 2026-12-16 确认，capture.pass x_start → x_end）
   cart_x_in_portal_frame: -0.661           # 房间里小车中心 x(-0.653) 减门架 x
 
 cart_display:                 # splat 小车（只用于显示），由 hollow_cart.boxes 选中的 Gaussian 提取

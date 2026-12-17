@@ -986,7 +986,7 @@ function drawGround(ctx, cam, rect) {
   const o = project(0, 0, z0);
   for (const [v, c] of [[[0.3, 0, 0], '#ef4444'], [[0, 0.3, 0], '#22c55e'], [[0, 0, 0.3], '#3b82f6']]) line(o, project(v[0], v[1], z0 + v[2]), c, 2);
   const tip = project(0.62, 0, z0);
-  if (o && tip) label(ctx, tip[0] + 4, tip[1], '+X 行进方向', { fg: '#fca5a5' });
+  if (o && tip) label(ctx, tip[0] + 4, tip[1], '+X', { fg: '#fca5a5' });
   ctx.restore();
 }
 

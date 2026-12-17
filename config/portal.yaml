@@ -1,5 +1,5 @@
 # Rail cart inspection portal — geometry (LAB TEST BED = ground truth)
-# 坐标：Z 向上，X 沿轨道（小车行进 +X），Y 横跨轨道，left = +Y；单位米。
+# 坐标：Z 向上，X 沿轨道（小车沿 −X 行进，2026-12-16 用户确认；见 capture.pass），Y 横跨轨道，left = +Y；单位米。
 #   原点 = 门架截面 与 轨道中心线 的交点，z = 0 为轨面（两轨平均）。
 #   与实验室房间（NuRec splat）的配准见 config/lab_room.yaml: registration。
 #

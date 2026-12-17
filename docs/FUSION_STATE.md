@@ -1,6 +1,6 @@
 # 项目状态与交接 | Rail Cart Inspection Portal
 
-2026-12-15 · 当前状态一页。只写“现在是什么、证据在哪、下一步做什么”。逐次会话的详细记录（命令、数字、评审轮次）按日期追加在 [FUSION_LOG.md](FUSION_LOG.md)；本页过期内容直接改写，不保留历史。需求见 [PROJECT_SPEC.md](PROJECT_SPEC.md)，设计与验收见 [SENSOR_FUSION.md](SENSOR_FUSION.md)，目录与边界见 [PROJECT_STRUCTURE.md](PROJECT_STRUCTURE.md)。
+2026-12-16 · 当前状态一页。只写“现在是什么、证据在哪、下一步做什么”。逐次会话的详细记录（命令、数字、评审轮次）按日期追加在 [FUSION_LOG.md](FUSION_LOG.md)；本页过期内容直接改写，不保留历史。需求见 [PROJECT_SPEC.md](PROJECT_SPEC.md)，设计与验收见 [SENSOR_FUSION.md](SENSOR_FUSION.md)，目录与边界见 [PROJECT_STRUCTURE.md](PROJECT_STRUCTURE.md)。
 
 证据类型标注：**合成** = 单元测试或合成数据；**回放** = 对录制 runs/ 的离线或网关回放；**仿真** = Isaac Sim 运行；**真机** = 尚无。
 
@@ -29,7 +29,10 @@
 | pass_0007 | 双 LiDAR + 3 RGB，原始时间戳 | 历史对比 |
 | pass_0008 | 双 LiDAR，渲染状态时间 | M1 参考 |
 | pass_0009 | 双 LiDAR + 3 RGB，渲染状态时间 | M2 参考 |
-| pass_0010 | 双 LiDAR + 3 RGB + 2 热像，`hot_bearing` 第 1 轴左侧 +40 °C | M3/M4 参考（唯一一遍热像录制） |
+| pass_0010 | 双 LiDAR + 3 RGB + 2 热像，`hot_bearing` 第 1 轴左侧 +40 °C | M3/M4 参考（沿 +X） |
+| pass_0019 | 同 pass_0010 配置（live 录制），**沿 −X** | 新方向参考 |
+
+pass_0019 之前的录制（含 live 的 pass_0011–0018）小车都是**沿 +X** 行进（−0.8 → 0.8）。2026-12-16 起默认改为沿 −X（0.8 → −0.8），新录制与旧录制方向相反；融合按带符号速度处理，旧录制照常回放。空轨 pass_0004 没有小车，作为背景两种方向都可用。
 
 ## 阻塞与待用户决定
 
@@ -72,13 +75,15 @@
 
 运行 Isaac（`sim\scene.py`、`sim\capture.py`、`sim\live.py`、`tools\thermal_batch.py`）须用户事先批准。
 
-## 最近一次交接（2026-12-15，分支 `feat/m4-thermal-alerts`）
+## 最近一次交接（2026-12-16，分支 `feat/m4-thermal-alerts`）
 
-**追加修复（未提交）**：实时仿真 reset 后，第二遍起所有 pass 都在预热阶段失败，探针看不到小车。原因是 RTX 相机包装器把 xform op 写到了根层，探针关闭后这些 op 残留下来，下一遍探针相机的位姿被叠加了两次。修复在 `sim/render_latency.py`：探针的全部 authoring 都放进 session layer，开始前检查有无残留，挂接后校验位姿。新增测试 `tests/test_render_latency.py` `ProbeCamerasAcrossPasses`，全套 408 OK（7 跳过）。用户从界面启动的仿真跑出了 pass_0011，这一遍完成，每台 LiDAR 67 圈，说明界面启动和第一遍实时采集可以工作（仿真）；修复后的多遍运行**未验证**：重启后的 pass_0015 完成，但 reset 之后的第二遍还没跑。同一批改动还包括：顶栏「■ 停止仿真」；仿真画面闪烁修复（只画已经解码好的帧）；自由视角命令 `camera`，在「仿真画面全屏」里用鼠标旋转、平移、缩放 Isaac 演示相机（`presentation.free_camera`，新测试 `tests/test_free_camera.py`）。全套 416 OK（7 跳过）。自由视角在 Isaac 中的交互**未验证**，需要重启网关和仿真。详见 FUSION_LOG 2026-12-15（续）。
+**行进方向改为 −X（已提交并快进合并到本地 `main`，未推送）**：用户确认真实小车沿 −X 行进。门架坐标系与所有测量几何不变，车体朝向不变（部件名、车轴编号、left/right 照旧），只把 `capture.pass` 改为 x_start 0.8 → x_end −0.8。`sim/capture_plan.py` 加 `direction` / `velocity_mps`，时长取绝对值，位置按方向推进（含 steps 运动）；`portal_core/config.py` 校验改为 x_start ≠ x_end；`evaluation/m1_lidar.py` 速度真值带符号；演示预设 `cart_follow` 沿 X 镜像，仍在车后方；查看器坐标轴标签改为“+X”（行进方向箭头本来就由融合 v_est 的符号决定）。新测试 `tests/test_capture_layer.py` `PassPlanDirection`。全套 419 OK（7 跳过）。**已验证（仿真 + 回放）**：用户批准后从网关启动 live，`hot_bearing:1:left:40`，pass_0019 x 0.8 → −0.8 完成，渲染延迟探针 2 / 1 / 2 次更新，每台 LiDAR 67 圈；`tools/run_fusion.py` 回放 v ≈ −0.25 m/s，告警 `bearing_overheat @ axle_1_left`（1.00，证据 lidar_left、thermal_left、thermal_right），TP 1 / FP 0 / FN 0，RGB 着色覆盖 87 %、热像覆盖 43 %。之后用户在同一 live 进程内继续跑到 epoch 7（pass_0023，shutdown ack），reset 后多遍可运行，各遍清单未逐一核对；该进程收到 shutdown 后 20 s 未退出，已强制结束，原因未查。另：3D 融合视图「斜视 / 俯视」预设改为与演示 overview 同向（`config/viewer.yaml`，测试 `OrbitPresetMatchesPresentation`，420 OK），画面未目视确认。详见 FUSION_LOG 2026-12-16。
+
+**上一批（已提交 `8563110`，未推送）**：实时仿真 reset 后，第二遍起所有 pass 都在预热阶段失败，探针看不到小车。原因是 RTX 相机包装器把 xform op 写到了根层，探针关闭后这些 op 残留下来，下一遍探针相机的位姿被叠加了两次。修复在 `sim/render_latency.py`：探针的全部 authoring 都放进 session layer，开始前检查有无残留，挂接后校验位姿。新增测试 `tests/test_render_latency.py` `ProbeCamerasAcrossPasses`，全套 408 OK（7 跳过）。用户从界面启动的仿真跑出了 pass_0011，这一遍完成，每台 LiDAR 67 圈，说明界面启动和第一遍实时采集可以工作（仿真）；修复后的多遍运行**未验证**：重启后的 pass_0015 完成，但 reset 之后的第二遍还没跑。同一批改动还包括：顶栏「■ 停止仿真」；仿真画面闪烁修复（只画已经解码好的帧）；自由视角命令 `camera`，在「仿真画面全屏」里用鼠标旋转、平移、缩放 Isaac 演示相机（`presentation.free_camera`，新测试 `tests/test_free_camera.py`）。全套 416 OK（7 跳过）。自由视角在 Isaac 中的交互**未验证**，需要重启网关和仿真。详见 FUSION_LOG 2026-12-15（续）。
 
 以下为提交 `979824a`（已推送到 `origin/feat/m4-thermal-alerts`）的内容：
 
 - **做了什么**：M4 热像决策最小闭环；查看器重做（含界面内切换实时 / 回放、界面内配置并启动实时仿真、实时模式 3D 主视图 + 演示画面小窗、传感器全屏 + 属性面板、扫描点数滑块）；回放跳转与预取；1-DoF 运动鲁棒性评估；文档过期内容修正，本页瘦身（旧内容移至 FUSION_LOG.md）；清理已合并分支与 worktree（只剩 `main`）。
 - **改动路径**：`fusion/decision.py`（新）、`fusion/online.py`（每圈结果加 `alert`、`alert_diagnostics`、`scan_accumulated`）、`gateway/fusion_worker.py`（转发 `alert`）、`gateway/sources.py`（`seek`、预取、`discover_runs`、实时链路可关闭）、`gateway/app.py`（`switch_source`、`list_runs`）、`gateway/server.py`（`/api/runs`、`/api/source`、`/api/sim`）、`gateway/sim_launcher.py`（新）、`sim/live_options.py`（新，启动选项契约）、`sim/live.py` / `sim/capture.py`（`--speed`，live 加 `--rgb`）、`gateway/__main__.py`（数据源工厂）、`portal_core/live_control.py`（回放专用命令 `seek`）、`portal_core/config_schema.py`、`config/fusion.yaml`（`decision`）、`config/evaluation.yaml`（`alert_accuracy`）、`config/viewer.yaml`（`replay`、`display.orbit_presets`）、`tools/run_fusion.py`（写 `alert.json`）、`evaluation/alert_accuracy.py`、`evaluation/motion_robustness.py`（新）、`viewer/index.html`、`viewer/app.js`、`viewer/style.css`（重写；`fusion_logic.js`、`projection.js`、`acquisition.js`、`pointcloud.js` 未改）、新测试 `tests/test_m4_alerts.py`、`tests/test_replay_seek.py`、`tests/test_motion_robustness.py`、`tests/test_source_switch.py`、`tests/test_sim_launcher.py`，`tests/test_live_viewer.py` 一处首页断言改为检查脚本标签（界面不再有英文“Overview”）。
 - **结果**：单元测试 405 OK（7 跳过）。pass_0010 回放告警正确（见上表）。查看器在无头 Chrome 中对 pass_0010 网关回放截图检查：告警卡片、点击聚焦热点、温度着色、时间轴跳转、传感器九宫格（3 RGB 画面、2 LiDAR 点云、2 热像、2 声学“未采集”）均正常显示；界面内切到实时（无仿真时显示启动方法）再切回 pass_0009 / pass_0010 正常。实时模式（`sim/live.py`）连上仿真后的新查看器、以及从界面启动 Isaac 的整条路径**未验证**（需 Isaac；启动器只用假进程测过）。
-- **下一步**：先在界面上重启仿真，验证连续多遍（跑完 → 重置 → 再跑）；再经用户批准后重录 batch2（`tools/thermal_batch.py`），对 22 遍跑 `tools/run_fusion.py` 与 `evaluation/alert_accuracy.py`，得到告警层的 P/R/F1 和健康遍虚警数。
+- **下一步**：在同一 live 进程里验证连续多遍（跑完 → 重置 → 再跑）；再经用户批准后重录 batch2（现在会是沿 −X）（`tools/thermal_batch.py`），对 22 遍跑 `tools/run_fusion.py` 与 `evaluation/alert_accuracy.py`，得到告警层的 P/R/F1 和健康遍虚警数。

@@ -82,7 +82,7 @@ V5 将原 V4 的 CLAUDE.md 正文移至本文件，沿用 V4 的 Single Pass 决
 
 ## 坐标系与单位
 
-世界坐标等于门架坐标。+X 沿轨道行进，Y 横跨轨道，Z 向上，单位米。原点在门架截面与轨道中心线交点，轨面 z = 0。left 在 +Y，right 在 −Y。时间统一用 sim time（秒，float64），每路均有时间戳。
+世界坐标等于门架坐标。+X 沿轨道，Y 横跨轨道，Z 向上，单位米。小车沿 −X 行进（2026-12-16 用户确认真实行进方向；`capture.pass` x_start 0.8 → x_end −0.8，车体朝向不变）；此前的录制为沿 +X。原点在门架截面与轨道中心线交点，轨面 z = 0。left 在 +Y，right 在 −Y。时间统一用 sim time（秒，float64），每路均有时间戳。
 
 - `portal/rgb_top`、`portal/rgb_left`、`portal/rgb_right`
 - `portal/lidar_left`、`portal/lidar_right`
