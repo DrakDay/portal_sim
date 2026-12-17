@@ -13,6 +13,7 @@ from portal_core.config.errors import ConfigError, require
 from portal_core.config.model import Config
 from portal_core.config.resources import is_under, resolve_path
 from portal_core.config.schema.cart_model import MaterialName
+from portal_core.config.schema.robot import POLICY_TRAINED_HZ
 from portal_core.config.schema.runtime import ISAAC_PYTHON_SERVER_PORT
 from portal_core.config.schema.sensors import SUPPORTED_MOUNTS, SensorsConfig
 from portal_core.profiling.live_stats import SEGMENT_KEYS, STACK_KEYS
@@ -406,11 +407,17 @@ def _validate_robot(cfg: Config) -> None:
             'must exceed arrive_tolerance_m, otherwise refining never starts')
     require(r.mission.mission_timeout_s > r.mission.arrive_timeout_s * len(r.waypoints),
             'robot.mission.mission_timeout_s', 'must exceed arrive_timeout_s times the number of waypoints')
-    # The gait needs a few hundred Hz; 60 Hz x substeps must land there.
+    # The bundled policy was trained at 500 Hz (physx_env.yaml dt = 0.002, measured 2026-12-17). 500 does not
+    # divide the 60 Hz timeline, so the rate is necessarily approximate; keep it within 10 % of what the policy
+    # expects, and record the deviation rather than let it drift silently.
     rate = cfg.capture.timeline.updates_hz * r.physics.substeps_per_update
     require(not r.physics.enabled or rate >= 200.0, 'robot.physics.substeps_per_update',
             f'{cfg.capture.timeline.updates_hz} Hz x {r.physics.substeps_per_update} = {rate} Hz is below the '
             '200 Hz an RL quadruped gait needs')
+    require(not r.physics.enabled or abs(rate - POLICY_TRAINED_HZ) / POLICY_TRAINED_HZ <= 0.10,
+            'robot.physics.substeps_per_update',
+            f'{cfg.capture.timeline.updates_hz} Hz x {r.physics.substeps_per_update} = {rate} Hz deviates more '
+            f'than 10 % from the {POLICY_TRAINED_HZ:.0f} Hz the bundled policy was trained at')
     ob_ids = [o.id for o in r.scenario.obstacles]
     require(len(set(ob_ids)) == len(ob_ids), 'robot.scenario.obstacles', f'duplicate obstacle id in {ob_ids}')
     for obstacle in r.scenario.obstacles:

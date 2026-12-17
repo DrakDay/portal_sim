@@ -19,7 +19,7 @@
 | V2 Fusion Lab（A/B） | 未开始 | |
 | V3 多模态分析工作区 | 未开始 | 查看器现有两页：融合视图（含告警）与传感器 |
 | M5 / V4 鲁棒性与实验 | 未开始 | 1-DoF 运动模型的合成鲁棒性特性已量化，见“已知限制” |
-| R 巡检机器狗（Spot） | **部分** 2026-12-17：R0–R2 完成 | 告警后走到巡检点拍 4K RGB + 512 线热像再回 dock。R0 配置契约、R1 任务状态机、R2 物理碰撞 mesh 已完成（合成 + 离线几何实测）。`robot.enabled` 默认 **false**，九路仪器与既有录制不受影响。R3 PhysX 接入、R4 PTZ 载荷、R5 任务 epoch、R6 带 dock 重录空轨基准、R7 查看器图层未开始 |
+| R 巡检机器狗（Spot） | **部分** 2026-12-17：R0–R3 完成 | 告警后走到巡检点拍 4K RGB + 512 线热像再回 dock。R0 配置契约、R1 任务状态机、R2 物理碰撞 mesh、R3 PhysX 接线（场景 480 Hz、房间静态碰撞体、机器人关节体就位）已完成（合成 + 离线几何实测，**尚未实跑步态**）。`robot.enabled` 默认 **false**，九路仪器与既有录制不受影响。R4 PTZ 载荷、R5 任务 epoch（含策略 runner）、R6 带 dock 重录空轨基准、R7 查看器图层未开始 |
 
 ## 参考录制（共享 `E:/work/portal_sim/runs`，只读）
 
@@ -42,6 +42,7 @@ pass_0019 之前的录制（含 live 的 pass_0011–0018）小车都是**沿 +X
 2. **D2 温度表**仍为占位值。确认后须按 `tests/unit/fusion/thermal/test_hotspots.py`（`ApparentRise`）中的关系重算 `fusion.thermal.hotspot.apparent_rise_c`，并复核 `fusion.decision.score.full_excess_c`。
 3. RGB 镜头型号与畸变、声学相机型号与阵列几何、通过包络运动容差仍未定。
 4. 时间线 60 Hz 与 RGB 23 Hz 不成整数倍（69 Hz 可整除，但会改变 LiDAR 步长），需用户决定。
+4b. **机器狗步态在 480 Hz 下是否稳定尚未验证（2026-12-17）**：策略训练于 500 Hz，本项目按用户决定跑 480 Hz（60 Hz × 8 子步），步长长 4%。官方例子在 500 Hz 下走完 538 点不跌倒，但**本项目场景下一次都没实跑过**。要等 R5 策略 runner 接上才能判断；若 4% 偏差导致步态不稳，备选是机器狗任务改用独立 50 Hz epoch（恰好 10 个 0.002 子步，与训练完全一致），代价是同一时间轴上出现两种步长、采集层要改。
 5. **颜色 / 热像评估的参考资产分两代（2026-12-17 重新冻结小车之后）**：`evaluation/colour_accuracy.py` 与 `thermal_accuracy.py` 会核对导出的小车参考与录制的 `cart_asset_sha16` 是否同源。小车重新冻结后该哈希由 `761ebe05c40cb282` 变为 `74dee68fb50b6e86`，**2026-12-17 之前的所有录制（含 pass_0031）**要做颜色 / 热像评估时，参考必须从旧资产导出（`git show 826a883:assets/cart/rail_cart.usd`）。两代资产的几何逐行相同、28 个贴图逐字节相同，拦住的只是哈希校验；校验未放宽。此后的新录制用当前资产导出的参考即可。
 
 ## 已知限制（如实对外说明）
@@ -78,7 +79,7 @@ pass_0019 之前的录制（含 live 的 pass_0011–0018）小车都是**沿 +X
 ## 常用命令（PowerShell，仓库根目录）
 
 ```powershell
-& "$env:ISAAC_SIM_DIR\python.bat" -m unittest discover -s tests                     # 非 Isaac 单元测试（518 项，7 跳过）
+& "$env:ISAAC_SIM_DIR\python.bat" -m unittest discover -s tests                     # 非 Isaac 单元测试（529 项，7 跳过）
 & "$env:ISAAC_SIM_DIR\python.bat" -m unittest discover -s tests/unit/fusion -t .    # 只跑一个目录（子目录需要 -t .）
 & "$env:ISAAC_SIM_DIR\python.bat" -m backend --replay pass_0010 --background pass_0004  # 回放 + 查看器 http://127.0.0.1:8780/
 & "$env:ISAAC_SIM_DIR\python.bat" tools\run_fusion.py --replay pass_0010 --rate 0 --background pass_0004 --output-root wip/data/m4
@@ -90,7 +91,26 @@ pass_0019 之前的录制（含 live 的 pass_0011–0018）小车都是**沿 +X
 
 运行 Isaac（`sim\scene.py`、`sim\capture.py`、`sim\live.py`、`tools\thermal_batch.py`）须用户事先批准。
 
-## 最近一次交接（2026-12-17，本地 `main`，R0–R2；未推送）
+## 最近一次交接（2026-12-17，本地 `main`，R3；未推送）
+
+**PhysX 接线：物理场景、房间静态碰撞体、机器人关节体。** 这是项目里唯一的物理——小车是运动学的，九路仪器只观测。
+
+- **物理速率（需用户已决定）**：策略 env config 实测要求 `dt = 0.002`（**500 Hz**）、decimation 10（策略本身 50 Hz）。500 Hz **除不尽** 60 Hz 时间轴（需 8.333 子步）。用户 2026-12-17 选 **8 子步 = 480 Hz**：时间轴与九路仪器全不动，物理步长比训练时长 **4%**。该偏差由校验锁在 ±10% 内，并由 `tests/unit/portal_core/config/test_robot_physics_rate.py` 钉死（读取厂商 YAML，换策略资产即失败）。我 R0 填的 6 子步（360 Hz）是拍脑袋，已废。
+- **新增** `sim/scene_builder/robot/physics_stage.py`：`/World/PhysicsScene`（480 Hz、重力 9.81、CCD、TGS）；房间碰撞 mesh 加静态碰撞 API（3 个 mesh、9 105 面、`approximation=none`、无刚体）；机器人在 dock 处引用资产，关节体 16 关节、13 碰撞体。
+- **R2 遗留问题已查清：Spot 碰撞体是完整的，13/13。** 我之前报的 `colliders: 0` 是**检查方式错误**，连错三次才定位：
+  - 用 `stage.Traverse()` 数 → 0（默认遍历不进 `purpose=guide`）；
+  - 看到原型是 `SpecifierOver`，推断「引用 over 合成不出东西」→ **错**，prim stack 显示引用确实解析了，且 visuals 用同样方式引用、画面正常；
+  - 真正原因：每个 `collisions` 作用域内部引用根级 `/Flattened_Prototype_N`，而原型是 `over` 规格，其 `mesh_0` **没有定义性意见**。后果是**按路径查得到、按子节点枚举查不到**——`GetChildren`、`GetAllChildren`、乃至 `Usd.PrimRange(root, Usd.PrimAllPrimsPredicate)` 全返回空，但 `/World/Robot/body/fl_foot/collisions/mesh_0` 是有效的 Sphere 且带 `CollisionAPI`。PhysX 按路径解析，所以官方例子能走。
+  - 另外实测：reference / payload / sublayer **三种合成弧全都**枚举不到碰撞体，不是「引用方式选错了」。
+  - 代码据此改成按路径查（`robot_collider_paths()` 从资产 layer 读），并把「枚举查不到」**反向钉死**成测试：哪天 USD 让枚举生效，该测试会失败并提示复查文档，而不是让警告悄悄过期。
+- **测试**：全套 **529 项通过、7 跳过**（R2 后 518）。新增物理舞台 6 项、速率契约 5 项。
+- **顺带修 `tests/fixtures/usd.py`**：新增 `load_physx_schema()`。`PhysxSchema` 不在 `omni.usd.libs` 里（单独扩展），且厂商 `plugInfo.json` 的 `LibraryPath` 写的是 Kit 布局下的 `../../libusd.dll`，在 extscache 里不存在——需要改写该路径后注册并**显式 `plugin.Load()`**（Kit 外不会惰性加载）。还有一条顺序约束已写进 docstring：**必须在进程内任何代码碰 `UsdPhysics` 之前调用**，否则 schema 注册表已由 UsdPhysics 初始化，再注册 PhysX schema 就无效。
+
+**下一步**：R4 PTZ 载荷（4K RGB + 640×512 热像 render product，热像走现有 `synth/thermal.py`）。R5 任务 epoch 含策略 runner（`policy_decimation` 随它一起加回）、R6 带 dock 重录空轨基准、R7 查看器图层。
+
+**R3 未做的事（重要）**：**步态一次都还没在本项目场景里实跑过。** 480 Hz 下步态是否稳定、13 个碰撞体与 9 105 面房间碰撞体的接触表现如何，都要等 R5 的策略 runner 接上才能验证。在那之前「物理能用」只是接线正确，不是结论。
+
+## 上一次交接（2026-12-17，本地 `main`，R0–R2；未推送）
 
 **巡检机器狗（Boston Dynamics Spot）：配置契约、任务状态机、物理碰撞 mesh。** 用户 2026-12-17 要求：告警后机器狗走到两个巡检点各拍一组 4K RGB + 512 线热像，再回充电桩；两个位置要可配置。用户明确必须跑物理（后期要换真传感器、要验证路径可行性与成像位姿），并选定碰撞 mesh「与 3DGS 同源不同参」、「四面墙也算障碍」。
 

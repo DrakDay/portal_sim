@@ -23,6 +23,11 @@ from .field_types import Bounds, Nonnegative, Positive, PositiveInt
 Vec3 = tuple[float, float, float]
 Yaw = Annotated[float, Bounds(-180.0, 180.0)]
 
+# Physics rate the bundled Spot policy was trained at: assets/robot/spot_policies/physx_env.yaml `dt: 0.002`
+# (read 2026-12-17). It does not divide the 60 Hz project timeline, so the configured rate is necessarily
+# approximate and validation bounds how far it may stray. Replacing the policy artefact means re-reading this.
+POLICY_TRAINED_HZ = 500.0
+
 
 @dataclass(frozen=True)
 class PtzPose:
@@ -127,9 +132,22 @@ class PhysicsConfig:
     between runs (user accepted 2026-12-17), so every image records the pose actually reached."""
 
     enabled: bool = True
-    # The RL policy needs a few hundred Hz; with timeline.updates_hz = 60, 6 substeps give 360 Hz.
-    substeps_per_update: PositiveInt = 6
+    # The bundled policy's env config asks for physics dt = 0.002 s (500 Hz) with decimation 10, so the policy
+    # itself is evaluated at 50 Hz (assets/robot/spot_policies/physx_env.yaml, read 2026-12-17). 500 Hz does not
+    # divide the 60 Hz project timeline (8.333 substeps), so the user chose 8 substeps = 480 Hz: the timeline and
+    # every instrument stay as they are, and the physics step is 4 % longer than the policy was trained with.
+    # Whether the gait tolerates that is a measured question, not an assumption -- see FUSION_STATE.
+    substeps_per_update: PositiveInt = 8
     policy: str = 'assets/robot/spot_policies/physx_policy.onnx'
+    # The policy's evaluation period (physics dt x decimation, 50 Hz for the bundled artefact) is read by the
+    # runner that queries the network; it arrives with that runner in R5 rather than sitting here unconsumed.
+    # Standard gravity. Here rather than in portal.yaml: it is a property of the simulation, not of the measured
+    # portal, and nothing else in the project simulates dynamics.
+    gravity_m_s2: Positive = 9.81
+    # Continuous collision detection: a foot moving fast relative to its own size can tunnel through a thin
+    # collider in one step. The room floor is a 0.10 m slab, so this is cheap insurance rather than a necessity.
+    enable_ccd: bool = True
+    solver: Literal['TGS', 'PGS'] = 'TGS'
     collision_mesh: CollisionMesh = CollisionMesh()
 
 

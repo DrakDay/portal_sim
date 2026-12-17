@@ -11,6 +11,7 @@ from sim.scene_builder.cart.build import build_cart
 from sim.scene_builder.environment import collision_mesh, gaussians, lidar_proxy
 from sim.scene_builder.environment.stage import add_collision_mesh, add_lidar_proxy, build_environment, build_lights
 from sim.scene_builder.portal.frame import build_portal_frame
+from sim.scene_builder.robot import physics_stage
 from sim.scene_builder.portal.instruments import build_sensors
 from sim.scene_builder.presentation_camera import define_camera
 from sim.scene_builder.track import build_ground_and_rails
@@ -52,9 +53,18 @@ def build(ctx):
         build_environment(stage, ctx)
     if room_proxy is not None:
         add_lidar_proxy(stage, ctx)
+    robot_info = None
     if colliders is not None:
         add_collision_mesh(stage, ctx)
-        print(f"[robot] collision mesh: {colliders['triangles']} triangles {colliders['triangles_by_group']}")
+        # Physics exists only for the robot: the physics scene, the room colliders and the articulation.
+        physics_dt = physics_stage.build_physics_scene(stage, ctx)
+        collider_faces = physics_stage.add_collision_apis(stage, ctx)
+        robot_info = dict(physics_stage.add_robot(stage, ctx), physics_dt=physics_dt,
+                          collision_mesh=colliders, collider_faces=collider_faces)
+        print(f"[robot] collision mesh: {colliders['triangles']} triangles {colliders['triangles_by_group']}; "
+              f"physics {1 / physics_dt:.0f} Hz ({ctx.robot['physics']['substeps_per_update']} substeps); "
+              f"robot {robot_info['colliders']} colliders {robot_info['collider_types']}, "
+              f"{robot_info['joints']} joints")
     hidden = hide_for_camera(stage, ctx.scene["camera_hidden_paths"])
     shadow_lights = exclude_from_light_shadows(stage, ctx.paths.lights, ctx.scene["shadow_excluded_paths"])
     print(f"[scene] camera-hidden (LiDAR/collision only) Gprims: {hidden}; shadow-link excluded on {shadow_lights} lights")
@@ -71,7 +81,7 @@ def build(ctx):
     print(f"\n[scene] saved {display_path(ctx.out, ctx.root)}  (single-pass mesh cart + GS laboratory)")
     return stage, dict(architecture=ctx.scene["architecture"], sensors=sensor_info, clearance=report, gs=gs_summary,
                        arch=arch, cart=dict(mode=cart_mode, asset=ctx.portal["cart"]["asset"]),
-                       collision_mesh=colliders)
+                       robot=robot_info)
 
 
 def run(app, ctx, *, preview: bool, preview_scale: float, rt_subframes: int, warmup_updates: int):

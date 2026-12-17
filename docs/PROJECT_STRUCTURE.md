@@ -63,6 +63,7 @@ portal_sim/
 │  │  ├─ environment/                gaussians.py (3DGS edits), lidar_proxy.py (LiDAR-only room mesh),
 │  │  │                              collision_mesh.py (robot physics colliders), signatures.py, stage.py
 │  │  ├─ portal/                     frame.py, placement.py (pure), instruments.py
+│  │  ├─ robot/                      physics_stage.py: the project's only PhysX setup (scene, colliders, robot)
 │  │  └─ cart/                       build.py, refinement.py, frozen_asset.py (drift signature)
 │  ├─ acquisition/                   one Single Pass
 │  │  ├─ plan.py  session.py  render_latency.py  rgb.py  thermal.py

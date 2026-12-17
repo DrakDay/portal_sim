@@ -44,6 +44,7 @@ paths:
   lidar_proxy: /World/LidarProxy
   robot: /World/Robot                   # 巡检机器狗（config/robot.yaml；robot.enabled=false 时不建该 prim）
   collision: /World/Collision           # 机器狗物理碰撞体（robot.physics.collision_mesh；对相机与 LiDAR 都隐藏）
+  physics_scene: /World/PhysicsScene    # 唯一的 PhysicsScene（仅机器狗用物理；小车是运动学的）
 
 # 仅用于显示的颜色（displayColor，无物理含义）。小车颜色也写入冻结资产，改动需 --rebuild-cart。
 display_colors:
