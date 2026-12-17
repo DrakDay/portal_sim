@@ -41,7 +41,6 @@ pass_0019 之前的录制（含 live 的 pass_0011–0018）小车都是**沿 +X
 1. **batch2 丢失（2026-12-15）**：清理 37 个过期 worktree 时，某个 worktree 被忽略的 `wip/m3eval/batch2`（22 遍 Isaac 录制与 `m3_t6_t7_report.md`）被一并删除，不可恢复。批量由基础种子与配置完全决定，可用 `tools/thermal_batch.py` 原样重录（需 Isaac，约 30 分钟，需用户批准）。重录前 M4 的 P/R/F1 只有 pass_0010 一遍。
 2. **D2 温度表**仍为占位值。确认后须按 `tests/unit/fusion/thermal/test_hotspots.py`（`ApparentRise`）中的关系重算 `fusion.thermal.hotspot.apparent_rise_c`，并复核 `fusion.decision.score.full_excess_c`。
 3. RGB 镜头型号与畸变、声学相机型号与阵列几何、通过包络运动容差仍未定。
-3b. **机器狗巡检点的「上下」对应关系待用户确认（2026-12-17）**：用户手绘草图把两个巡检点画在小车**下方**，直接对应到仿真坐标是 −Y；但实测房间 −Y 侧紧贴墙、没有地面（可站空间几乎全在 +Y）。现按 +Y 实现，`validation.py` 也拒绝 −Y 的巡检点。若草图的「下方」确实指实验室里的另一侧，需要重新确认配准朝向，`config/robot.yaml` 的 waypoints 与 dock 都要改。
 4. 时间线 60 Hz 与 RGB 23 Hz 不成整数倍（69 Hz 可整除，但会改变 LiDAR 步长），需用户决定。
 5. **颜色 / 热像评估的参考资产分两代（2026-12-17 重新冻结小车之后）**：`evaluation/colour_accuracy.py` 与 `thermal_accuracy.py` 会核对导出的小车参考与录制的 `cart_asset_sha16` 是否同源。小车重新冻结后该哈希由 `761ebe05c40cb282` 变为 `74dee68fb50b6e86`，**2026-12-17 之前的所有录制（含 pass_0031）**要做颜色 / 热像评估时，参考必须从旧资产导出（`git show 826a883:assets/cart/rail_cart.usd`）。两代资产的几何逐行相同、28 个贴图逐字节相同，拦住的只是哈希校验；校验未放宽。此后的新录制用当前资产导出的参考即可。
 

@@ -384,7 +384,9 @@ def _validate_robot(cfg: Config) -> None:
         # Standing inside the cart corridor would put the robot's returns into the fused cart cloud.
         require(abs(y) - half_w > corridor_y, f'{name}.position_xyz_m',
                 f'|y| - body/2 must exceed the fusion corridor {corridor_y:.3f} m, so the robot is not fused as cart')
-        # The scanned room lies on +Y of the track; -Y is a wall (wip/explore/room_bounds.py, 2026-12-17).
+        # The scanned room lies on +Y of the track; -Y is a wall about 2 cm away (wip/explore/room_bounds.py,
+        # 2026-12-17). The user confirmed the same day that "below the cart" in the sketch means the side away
+        # from the wall, which is +Y: the sketch and the measurement agree.
         require(y > 0, f'{name}.position_xyz_m',
                 'must be on +Y: the measured room has no floor on -Y of the track')
 
