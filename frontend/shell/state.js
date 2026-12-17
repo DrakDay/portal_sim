@@ -1,0 +1,243 @@
+// Shared state of the viewer (S), labels, configuration helpers, render scheduling, decoded payload caches,
+// stream subscriptions and control requests. Loaded first: every other script reads S and calls schedule().
+'use strict';
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = (v, d = 2, u = '') => (v === null || v === undefined || Number.isNaN(+v)) ? '—' : `${(+v).toFixed(d)}${u}`;
+const fmtInt = v => (v === null || v === undefined) ? '—' : Number(v).toLocaleString();
+
+// Display labels of contract enum values (unknown values are shown as they are).
+const KIND_LABEL = { lidar: 'LiDAR', rgb: 'RGB 相机', thermal: '热像仪', acoustic: '声学相机', presentation: '演示相机' };
+const DEFECT_LABEL = { bearing_overheat: '轴承过热', wheel_overheat: '车轮过热' };
+const COMPONENT_LABEL = { bearing: '轴承', wheel: '车轮', axle: '车轴', body: '车体' };
+const SIM_STATE_LABEL = { idle: '空闲', running: '运行中', paused: '已暂停', completed: '已完成', stopped: '已停止' };
+const DEV_STATE = {
+  ok: ['ok', '正常'], completed: ['ok', '已完成'], paused: ['idle', '已暂停'], idle: ['idle', '空闲'],
+  stale: ['warn', '过期'], 'no data': ['err', '无数据'], 'not captured': ['off', '未采集'],
+};
+const sideLabel = s => (s === 'left' ? '左侧' : s === 'right' ? '右侧' : s);
+function locationLabel(loc) {
+  const m = /^axle_(\d+)_(left|right)$/.exec(loc || '');
+  return m ? `第 ${m[1]} 轴 · ${sideLabel(m[2])}` : (loc || '—');
+}
+function partLabel(part) {
+  const m = /^([a-z]+)_(\d+)_(left|right)$/.exec(part || '');
+  return m ? `${COMPONENT_LABEL[m[1]] || m[1]} · 第 ${m[2]} 轴 · ${sideLabel(m[3])}` : (part || '未关联部件');
+}
+
+const S = {
+  cfg: null, disp: null, clientId: null, lastSubSig: null,
+  acqKey: null, epoch: null, generation: null, pass_id: null,
+  status: null, meta: null, health: null, fusion: null, cloud: null, frame: null,
+  instrumentFrames: {}, scans: {}, removedBg: {}, browser: null,
+  conn: false, pending: false,
+  page: 'fusion', viewMode: 'fusion',
+  layers: FusionLogic.createLayerState(),
+  thermalLive: false,
+  orbit: null, followCart: true, preset: null, pipOn: true, runs: null,
+  sensorFocus: false, focusScanMode: 'device', scanPointBudget: null, sim: null, simPanelOpen: false, simDraft: null,
+  hits: [], focus: null,
+  alertOnsets: {},
+  selected: null, cursor: null,
+  dec: { scans: {}, bg: {}, cloud: null, grids: {} },
+  images: {},
+  profile: null, profileAt: 0,                                    // 性能 page: last 'profile' event, as received
+  perfMode: 'live',                                               // 性能 page: 实时 | 历史记录
+  hist: { list: null, loading: false, error: null, sel: null, detail: null, range: null, compare: null, compareKey: '' },
+};
+
+// ---------------------------------------------------------------- config helpers
+const instruments = type => ((S.cfg && S.cfg.instruments) || []).filter(i => !type || i.type === type);
+const instrument = id => instruments().find(i => i.id === id) || null;
+function lidarIds() {
+  const ids = new Set(instruments('lidar').map(i => i.id));
+  for (const [k, d] of Object.entries((S.meta && S.meta.devices) || {})) if (d.kind === 'lidar') ids.add(k);
+  return [...ids].sort();
+}
+function lidarHex(id) {
+  const pal = S.disp ? S.disp.colors.lidar_palette : ['#38bdf8'];
+  return pal[Math.max(0, lidarIds().indexOf(id)) % pal.length];
+}
+function deviceHex(id) {
+  const inst = instrument(id);
+  const kind = inst ? inst.type : (S.health && S.health.devices[id] && S.health.devices[id].kind);
+  if (!S.disp) return '#94a3b8';
+  if (kind === 'lidar') return lidarHex(id);
+  return S.disp.colors[kind] || S.disp.colors.presentation;
+}
+const health = id => (S.health && S.health.devices && S.health.devices[id]) || null;
+function devState(id) {
+  const h = health(id);
+  if (!h) return ['off', '无状态'];
+  return DEV_STATE[h.state] || ['idle', h.state];
+}
+const hasPresentation = () => Boolean(S.meta && S.meta.streams && S.meta.streams.presentation);
+const isReplay = () => Boolean(S.cfg && S.cfg.source === 'replay');
+const simState = () => (S.status && S.status.state) || 'idle';
+const seeking = () => S.status && S.status.seeking !== null && S.status.seeking !== undefined;
+
+// ---------------------------------------------------------------- render scheduling
+const dirty = new Set();
+let raf = 0;
+function schedule(...parts) {
+  for (const p of parts) dirty.add(p);
+  if (!raf) raf = requestAnimationFrame(flush);
+}
+function flush() {
+  raf = 0;
+  const d = new Set(dirty); dirty.clear();
+  if (d.has('top')) renderTop();
+  if (d.has('timeline')) renderTimeline();
+  if (S.page === 'fusion') {
+    if (d.has('side')) renderSide();
+    if (d.has('stage')) renderStage();
+  } else if (S.page === 'perf') {
+    if (d.has('perf')) renderPerf();
+  } else if (d.has('sensors')) {
+    renderSensors();
+  }
+}
+const scheduleAll = () => schedule('top', 'timeline', 'side', 'stage', 'sensors', 'perf');
+
+// ---------------------------------------------------------------- decoded payload caches
+function b64ToU8(b64) {
+  if (!b64) return new Uint8Array(0);
+  const bin = atob(b64), u8 = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+  return u8;
+}
+function b64ToF32(b64) {
+  if (!b64) return new Float32Array(0);
+  const bin = atob(b64), buf = new ArrayBuffer(bin.length), u8 = new Uint8Array(buf);
+  for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+  return new Float32Array(buf);
+}
+function decodedScan(stream, s) {
+  const key = `${s.t_start}:${s.shown}`;
+  const c = S.dec.scans[stream];
+  if (c && c.key === key) return c;
+  return (S.dec.scans[stream] = { key, xyz: b64ToF32(s.xyz_b64), range: s.range_b64 ? b64ToF32(s.range_b64) : null,
+                                   intensity: s.intensity_b64 ? b64ToF32(s.intensity_b64) : null });
+}
+function decodedBg(stream, b) {
+  const key = `${b.t_end}:${b.shown}`;
+  const c = S.dec.bg[stream];
+  if (c && c.key === key) return c;
+  return (S.dec.bg[stream] = { key, xyz: b64ToF32(b.xyz_b64) });
+}
+function decodedCloud(c) {
+  if (!c || !c.xyz_b64) return null;
+  if (S.dec.cloud && S.dec.cloud.ref === c) return S.dec.cloud;
+  const th = c.thermal && c.thermal.temperature_b64 ? c.thermal : null;
+  S.dec.cloud = {
+    ref: c, key: `${c.t_end}:${c.shown}:${(c.rgb_b64 || '').slice(0, 12)}:${th ? th.temperature_b64.slice(0, 12) : ''}`,
+    xyz: b64ToF32(c.xyz_b64), src: b64ToF32(c.source_b64),
+    rgb: c.rgb_b64 ? b64ToU8(c.rgb_b64) : null, coloured: c.coloured_b64 ? b64ToU8(c.coloured_b64) : null,
+    range: c.range_b64 ? b64ToF32(c.range_b64) : null,
+    thermal: th ? { temperature: b64ToF32(th.temperature_b64), observed: th.observed_b64 ? b64ToU8(th.observed_b64) : null } : null,
+  };
+  return S.dec.cloud;
+}
+function decodedGrid(stream, f) {
+  if (!f || !f.radiometric) return null;
+  const c = S.dec.grids[stream];
+  if (c && c.ref === f) return c.grid;
+  const grid = FusionLogic.decodeRadiometricGrid(f.radiometric);
+  S.dec.grids[stream] = { ref: f, grid };
+  return grid;
+}
+function frameImage(stream) {
+  const f = S.instrumentFrames[stream];
+  if (!f || !Acq.isCurrent(S, f) || !f.jpeg_b64) return null;
+  const c = S.images[stream];
+  if (c && c.frame === f) return c.img.complete && c.img.naturalWidth ? c.img : null;
+  const img = new Image();
+  img.onload = () => { if (S.images[stream] && S.images[stream].img === img) schedule('stage', 'sensors'); };
+  img.src = 'data:image/jpeg;base64,' + f.jpeg_b64;
+  S.images[stream] = { frame: f, img };
+  return null;
+}
+
+// ---------------------------------------------------------------- per-browser stream subscriptions
+function subscriptions() {
+  // 性能 page: the fusion page's streams, so the measured browser delivery matches normal use
+  const fusionPage = S.page === 'fusion' || S.page === 'perf';
+  const rgb = new Set(), th = new Set();
+  if (fusionPage && S.viewMode === 'fusion') {
+    for (const [id, l] of Object.entries(S.layers.rgb_cameras || {})) if (l && l.on) rgb.add(id);
+  }
+  if (!fusionPage) {
+    for (const i of instruments('rgb')) rgb.add(i.id);
+    for (const i of instruments('thermal')) th.add(i.id);
+  }
+  return {
+    presentation: (fusionPage && (S.viewMode === 'sim' || (S.pipOn && !isReplay()))) || (!fusionPage && S.selected === 'presentation'),
+    scans: fusionPage ? Boolean(S.layers.lidar_scan.on) : true,
+    rgb_streams: [...rgb].sort(), thermal_streams: [...th].sort(),
+  };
+}
+async function postDisplay(patch) {
+  try {
+    const r = await fetch('/api/display', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch) });
+    const d = await r.json();
+    if (d && !d.ok) showAck(`显示设置被拒绝：${d.error}`, true);
+  } catch (_) { /* display hints are best effort; fusion is unaffected */ }
+}
+function syncSubscriptions(force = false) {
+  if (!S.clientId) return;
+  const subs = subscriptions();
+  const sig = JSON.stringify(subs);
+  if (!force && sig === S.lastSubSig) return;
+  S.lastSubSig = sig;
+  postDisplay({ client_id: S.clientId, subscriptions: subs }).then(refreshLatest);
+}
+// After a subscription change the gateway sends newer samples only; the latest ones (e.g. while paused) come from a
+// snapshot, merged for the current acquisition only.
+async function refreshLatest() {
+  try {
+    const s = await (await fetch('/api/snapshot')).json();
+    if (!Acq.isCurrent(S, s)) return;
+    for (const f of Object.values(s.frames || {})) {
+      const cur = S.instrumentFrames[f.stream];
+      if (f.instrument && Acq.isCurrent(S, f) && (!cur || !cur.jpeg_b64 || (f.seq ?? 0) >= (cur.seq ?? 0))) S.instrumentFrames[f.stream] = f;
+    }
+    if (s.frame && Acq.isCurrent(S, s.frame) && s.frame.jpeg_b64) S.frame = s.frame;
+    for (const [k, sc] of Object.entries(s.scans || {})) if (Acq.isCurrent(S, sc) && !S.scans[k]) S.scans[k] = sc;
+    scheduleAll();
+  } catch (_) { /* best effort */ }
+}
+
+// ---------------------------------------------------------------- controls
+let ackTimer = 0;
+function showAck(text, isErr = false) {
+  const el = $('ack');
+  el.hidden = false; el.textContent = text; el.className = 'ack' + (isErr ? ' err' : '');
+  clearTimeout(ackTimer);
+  ackTimer = setTimeout(() => { el.hidden = true; }, isErr ? 8000 : 2500);
+}
+async function send(cmd, args = {}) {
+  if (S.pending) return;
+  S.pending = true; schedule('top');
+  try {
+    const r = await fetch('/api/control', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cmd, args }) });
+    const a = await r.json();
+    if (a.ok) { if (a.state && S.status) S.status.state = a.state; showAck('✓ 已确认'); }
+    else showAck(`✗ ${a.error || '被拒绝'}`, true);
+  } catch (e) {
+    showAck(`✗ ${e}`, true);
+  } finally {
+    S.pending = false; schedule('top', 'timeline');
+  }
+}
+function playAction() {
+  const st = simState();
+  if (seeking()) return null;
+  if (st === 'running') return ['pause', '⏸ 暂停'];
+  if (st === 'paused') return ['resume', '▶ 继续'];
+  if (st === 'idle' || st === 'completed') return ['start', st === 'completed' ? '▶ 重新开始' : '▶ 开始'];
+  return null;
+}
+$('btn-play').addEventListener('click', () => { const a = playAction(); if (a) send(a[0]); });
+$('btn-reset').addEventListener('click', () => send('reset'));
+$('speed').addEventListener('change', e => send('speed', { rate: e.target.value === 'max' ? null : +e.target.value }));
+$('sim-presets').addEventListener('change', e => send('view', { preset: e.target.value }));

@@ -87,7 +87,7 @@ class RgbContracts(unittest.TestCase):
                     self.assertGreater(depth, 0)
                     self.assertTrue(0 <= u <= prm['resolution'][0], (p.id, point, u))
                     self.assertTrue(0 <= v <= prm['resolution'][1], (p.id, point, v))
-                script = ("const L=require('./viewer/fusion_logic.js');const a=JSON.parse(process.argv[1]);"
+                script = ("const L=require('./frontend/logic/fusion_logic.js');const a=JSON.parse(process.argv[1]);"
                           "const layers=L.createLayerState();L.syncRgbLayers(layers,a.rgbIds,0.85);"
                           "console.log(JSON.stringify({mode:L.resolveViewMode({currentMode:a.camId,source:'live',userChoseMode:true}).mode,"
                           "hasLayer:Boolean(layers.rgb_cameras[a.camId])}));")
@@ -174,7 +174,7 @@ class RgbContracts(unittest.TestCase):
         np.testing.assert_allclose(expected[0], [1224, 1024, .669])
         self.assertLess(expected[1][1], 1024)  # image up is world +X
         self.assertLess(expected[2][0], 1224)  # image right is world -Y
-        script = "const p=require('./viewer/projection.js'); const a=JSON.parse(process.argv[1]); console.log(JSON.stringify(a.points.map(x=>p.projectPoint(x,a.cam))));"
+        script = "const p=require('./frontend/logic/projection.js'); const a=JSON.parse(process.argv[1]); console.log(JSON.stringify(a.points.map(x=>p.projectPoint(x,a.cam))));"
         result = subprocess.run(['node', '-e', script, json.dumps(dict(cam=cam, points=cases))],
                                 cwd=ROOT, capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -388,7 +388,7 @@ class LensDistortionModel(unittest.TestCase):
         for x, y in ((.4, -.3), (-.6, .2), (0.0, 0.0)):
             xd, yd = distort_normalized(x, y, NONZERO)
             np.testing.assert_allclose(undistort_normalized(xd, yd, NONZERO), (x, y), atol=1e-12)
-        script = ("const p=require('./viewer/projection.js'); const a=JSON.parse(process.argv[1]); "
+        script = ("const p=require('./frontend/logic/projection.js'); const a=JSON.parse(process.argv[1]); "
                   "console.log(JSON.stringify(a.points.map(x=>p.projectPoint(x,a.cam))));")
         result = subprocess.run(['node', '-e', script, json.dumps(dict(cam=cam, points=pts))],
                                 cwd=ROOT, capture_output=True, text=True, timeout=10)

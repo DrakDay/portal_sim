@@ -676,7 +676,7 @@ const behind = P.projectPoint([10, 0, 0], {
 const corners = P.sensorFrustumCorners([0, 0.79, 0.34], [0, 0, -90], 90, 60, 0.7);
 console.log(JSON.stringify({ out, rect, behind, cornersLen: corners.length }));
 """
-        res = run_node(script, str(ROOT / 'viewer' / 'projection.js'), json.dumps(dict(cams=cams, pts=test_pts)))
+        res = run_node(script, str(ROOT / 'frontend' / 'logic' / 'projection.js'), json.dumps(dict(cams=cams, pts=test_pts)))
         for name, exp_list in expected.items():
             for exp, got in zip(exp_list, res['out'][name]):
                 if exp is None:
@@ -714,7 +714,7 @@ const det = (
 );
 console.log(JSON.stringify({ orb, eye3d: p.eye, target3d: p.target, right3d: p.right, det, projOv, proj3d }));
 """
-        r = run_node(script, str(ROOT / 'viewer' / 'projection.js'), json.dumps(ov))
+        r = run_node(script, str(ROOT / 'frontend' / 'logic' / 'projection.js'), json.dumps(ov))
         np.testing.assert_allclose(r['eye3d'], ov['pose']['eye'], atol=1e-9)
         np.testing.assert_allclose(r['target3d'], ov['pose']['target'], atol=1e-9)
         np.testing.assert_allclose(r['right3d'], ov['pose']['right'], atol=1e-9)
@@ -754,7 +754,7 @@ console.log(JSON.stringify({
   coverageDefaultOn: layers.coverage.on,
 }));
 """
-        r = run_node(script, str(ROOT / 'viewer' / 'projection.js'), str(ROOT / 'viewer' / 'fusion_logic.js'))
+        r = run_node(script, str(ROOT / 'frontend' / 'logic' / 'projection.js'), str(ROOT / 'frontend' / 'logic' / 'fusion_logic.js'))
         self.assertAlmostEqual(r['h45'], 1.0, places=9)
         self.assertAlmostEqual(r['rLow45'], 1.0, places=9)
         self.assertAlmostEqual(r['rLow45Min'], 1.0, places=9)
@@ -798,7 +798,7 @@ const mat = P.solveAffineTriangle([0, 0], [100, 0], [0, 80], [20, 30], [70, 55],
 const degen = P.solveAffineTriangle([0, 0], [10, 0], [20, 0], [0, 0], [5, 5], [10, 10]);
 console.log(JSON.stringify({ rebuiltPose: rebuilt.pose, gZero, gDist, roundZero, roundDist, raysDist, mat, degen }));
 """
-        r = run_node(script, str(ROOT / 'viewer' / 'projection.js'),
+        r = run_node(script, str(ROOT / 'frontend' / 'logic' / 'projection.js'),
                      json.dumps(dict(origin=origin, rpy=rpy, camZero=cam_zero, camDist=cam_dist,
                                      depthM=depth_m, subdiv=subdiv)))
         for k in ('eye', 'forward', 'right', 'up'):
@@ -866,7 +866,7 @@ const idle = L.computeTimeAlignment({
 });
 console.log(JSON.stringify({ ok, warn, stale, pausedStale, missFrame, fusionOk, fusionMissScans, idle }));
 """
-        r = run_node(script, str(ROOT / 'viewer' / 'fusion_logic.js'))
+        r = run_node(script, str(ROOT / 'frontend' / 'logic' / 'fusion_logic.js'))
         self.assertEqual((r['ok']['status'], r['ok']['offsetMs']), ('ok', 17))
         self.assertEqual(r['warn']['status'], 'warn')
         self.assertEqual(r['stale']['status'], 'stale')
@@ -894,7 +894,7 @@ const pip = {
 };
 console.log(JSON.stringify({ modes: L.VIEW_MODES, replayAuto, replayUserOverride, replayWithPres, liveMode, liveUserFusion, invalidRgb, invalidPure, pip }));
 """
-        r = run_node(script, str(ROOT / 'viewer' / 'fusion_logic.js'))
+        r = run_node(script, str(ROOT / 'frontend' / 'logic' / 'fusion_logic.js'))
         self.assertEqual(r['modes'], ['sim', 'fusion'])
         self.assertEqual((r['replayAuto']['mode'], r['replayAuto']['autoSwitched']), ('fusion', True))
         self.assertIsNotNone(r['replayAuto']['notice'])
@@ -923,7 +923,7 @@ const cAfter = L.resolveViewMode({ currentMode: 'fusion', userChoseMode: false, 
 
 console.log(JSON.stringify({ aBefore, aAfter, bBefore, bAfter, cAfter }));
 """
-        r = run_node(script, str(ROOT / 'viewer' / 'fusion_logic.js'))
+        r = run_node(script, str(ROOT / 'frontend' / 'logic' / 'fusion_logic.js'))
         self.assertEqual((r['aBefore']['mode'], r['aBefore']['autoSwitched'], r['aBefore']['notice']), ('sim', False, None))
         self.assertEqual((r['aAfter']['mode'], r['aAfter']['autoSwitched']), ('fusion', True))
         self.assertIsNotNone(r['aAfter']['notice'])
@@ -969,7 +969,7 @@ const pausedOldFrame = L.evaluateRgbLayerStatus({
 });
 console.log(JSON.stringify({ rgbLayers: layers.rgb_cameras, ok, missingNoFrame, missingStaleEpoch, notCaptured, staleFrame, pausedOldFrame }));
 """
-        r = run_node(script, str(ROOT / 'viewer' / 'fusion_logic.js'))
+        r = run_node(script, str(ROOT / 'frontend' / 'logic' / 'fusion_logic.js'))
         self.assertEqual(set(r['rgbLayers'].keys()), {'rgb_top', 'rgb_left'})
         self.assertEqual(r['rgbLayers']['rgb_top'], dict(on=False, opacity=0.0))   # frustum textures default OFF (2026-12-14)
         self.assertEqual(r['rgbLayers']['rgb_left'], dict(on=False, opacity=0.85))
@@ -1001,7 +1001,7 @@ badOv.display.uncoloured.opacity = 1.5;
 const badOvRes = L.validateDisplayConfig(badOv);
 console.log(JSON.stringify({ okRes: okRes.ok, noDisp, partialRes, badOvRes }));
 """
-        r = run_node(script, str(ROOT / 'viewer' / 'fusion_logic.js'), json.dumps(cc))
+        r = run_node(script, str(ROOT / 'frontend' / 'logic' / 'fusion_logic.js'), json.dumps(cc))
         self.assertTrue(r['okRes'])
         self.assertFalse(r['noDisp']['ok'])
         self.assertIn('display', r['noDisp']['missing'])
@@ -1045,7 +1045,7 @@ console.log(JSON.stringify({
   plannedAutoExpandedOnData: L.isPlannedGroupCollapsed(healthWithThermal, false),
 }));
 """
-        r = run_node(script, str(ROOT / 'viewer' / 'fusion_logic.js'))
+        r = run_node(script, str(ROOT / 'frontend' / 'logic' / 'fusion_logic.js'))
         self.assertTrue(r['removed_bg_on'])
         self.assertFalse(r['thermal_on'])
         self.assertEqual(r['scan_opacity'], 1.0)
@@ -1111,7 +1111,7 @@ const rgbLeftReenabled = {
 };
 console.log(JSON.stringify({ defaults, flipped, perDevice, rgbOffBoth, rgbMixed, rgbLeftReenabled }));
 """
-        r = run_node(script, str(ROOT / 'viewer' / 'fusion_logic.js'), json.dumps(cc['display']['overlays']))
+        r = run_node(script, str(ROOT / 'frontend' / 'logic' / 'fusion_logic.js'), json.dumps(cc['display']['overlays']))
         self.assertEqual(r['defaults'], dict(lidar_fov=False, rgb_frustum_outlines=False, coverage=False, sensor_markers=True))
         self.assertEqual(r['flipped'], dict(lidar_fov=True, rgb_frustum_outlines=True, coverage=True, sensor_markers=False))
         self.assertEqual(r['perDevice'], dict(lidarFovLeft=False, lidarFovRight=True, markerTop=False, markerLeft=True, coverageLeftOff=False))
@@ -1132,7 +1132,7 @@ const customDisp = Object.assign({}, disp, { uncoloured: { color: '#1e293b', opa
 const customUnc = L.resolveFusedPointStyle(customDisp, 0.80, false);
 console.log(JSON.stringify({ colSt, uncSt, customUnc }));
 """
-        r = run_node(script, str(ROOT / 'viewer' / 'fusion_logic.js'), json.dumps(cc['display']))
+        r = run_node(script, str(ROOT / 'frontend' / 'logic' / 'fusion_logic.js'), json.dumps(cc['display']))
         self.assertAlmostEqual(r['colSt']['alpha'], 0.90, places=6)
         self.assertIsNone(r['colSt']['color'])
         self.assertEqual(r['uncSt']['color'], cc['display']['uncoloured']['color'])
@@ -1330,7 +1330,7 @@ const sensLidar = L.computeStreamSubscriptions({ page: 'sensors', viewMode: 'fus
 const sensRgb = L.computeStreamSubscriptions({ page: 'sensors', viewMode: 'fusion', selectedDevice: 'rgb_left', selectedKind: 'rgb', layers });
 console.log(JSON.stringify({ simDef, fusDef, fusOneRgb, simWithRgbOn, sensPres, sensLidar, sensRgb }));
 """
-        r = run_node(script, str(ROOT / 'viewer' / 'fusion_logic.js'))
+        r = run_node(script, str(ROOT / 'frontend' / 'logic' / 'fusion_logic.js'))
         self.assertEqual(r['simDef'], dict(presentation=True, scans=False, rgb_streams=[]))
         self.assertEqual(r['fusDef'], dict(presentation=False, scans=False, rgb_streams=[]))
         self.assertEqual(r['fusOneRgb'], dict(presentation=False, scans=True, rgb_streams=['rgb_top']))

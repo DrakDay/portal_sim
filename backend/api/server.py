@@ -1,6 +1,7 @@
-"""Local HTTP server (stdlib): viewer files, JSON API and a server-sent event stream. Loopback only.
+"""Local HTTP server (stdlib): frontend files, JSON API and a server-sent event stream. Loopback only.
 
-  GET  /                      viewer/index.html (and /viewer/<file> static files)
+  GET  /                      frontend/index.html
+  GET  /frontend/<file>       static frontend files (/viewer/<file> is the former prefix, kept as an alias)
   GET  /api/config            instruments, presets, speed choices, source kind
   GET  /api/snapshot          current state (reconnecting browsers start from here)
   GET  /api/events            text/event-stream: meta, status, health, scan, frame, fusion, fusion_cloud, ack, connection
@@ -27,11 +28,12 @@ from portal_core.profiling.live_stats import SEGMENT_PREFIX, segment_samples
 
 logger = logging.getLogger(__name__)
 MAX_BODY = 1 << 16
+STATIC_PREFIXES = ('/frontend/', '/viewer/')        # the second is the former name of the frontend directory
 
 
-def make_server(gateway, host: str, port: int, viewer_dir: Path, client_config: dict, *, keepalive_s: float):
+def make_server(gateway, host: str, port: int, frontend_dir: Path, client_config: dict, *, keepalive_s: float):
     check_loopback(host, port, 'gateway')
-    viewer_dir = Path(viewer_dir).resolve()
+    frontend_dir = Path(frontend_dir).resolve()
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = 'HTTP/1.1'
@@ -76,8 +78,8 @@ def make_server(gateway, host: str, port: int, viewer_dir: Path, client_config: 
                 self._json(400, dict(error=f'{type(exc).__name__}: {exc}'))
 
         def _static(self, rel: str) -> None:
-            path = (viewer_dir / rel).resolve()
-            if not path.is_file() or not path.is_relative_to(viewer_dir):
+            path = (frontend_dir / rel).resolve()
+            if not path.is_file() or not path.is_relative_to(frontend_dir):
                 self._json(404, dict(error='not found'))
                 return
             data = path.read_bytes()
@@ -97,8 +99,8 @@ def make_server(gateway, host: str, port: int, viewer_dir: Path, client_config: 
                 self._profiles(route, parse_qs(urlsplit(self.path).query))
             elif route in ('/', '/index.html'):
                 self._static('index.html')
-            elif route.startswith('/viewer/'):
-                self._static(route[len('/viewer/'):])
+            elif route.startswith(STATIC_PREFIXES):
+                self._static(route.split('/', 2)[2])
             elif route == '/api/config':
                 self._json(200, getattr(gateway, 'client_config', None) or client_config)
             elif route == '/api/sim':

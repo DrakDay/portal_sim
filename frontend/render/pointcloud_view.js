@@ -1,5 +1,5 @@
 // Minimal orbit point-cloud renderer on a 2D canvas (no external libraries). World axes: +X along track, +Y left, +Z up.
-// Used by the PiP 3D cart-frame cloud and the Sensors page detail view.
+// Used by the LiDAR tiles and the full-screen LiDAR view of the sensors page.
 'use strict';
 class PointCloudView {
   constructor(canvas, opts = {}) {
@@ -95,40 +95,4 @@ class PointCloudView {
       }
     }
   }
-}
-function b64ToU8(b64) {
-  if (!b64) return new Uint8Array(0);
-  const bin = atob(b64), u8 = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
-  return u8;
-}
-function b64ToF32(b64) {
-  if (!b64) return new Float32Array(0);
-  const bin = atob(b64), buf = new ArrayBuffer(bin.length), u8 = new Uint8Array(buf);
-  for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
-  return new Float32Array(buf);
-}
-function b64ToU16(b64) {
-  if (!b64) return new Uint16Array(0);
-  const bin = atob(b64), buf = new ArrayBuffer(bin.length), u8 = new Uint8Array(buf);
-  for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
-  return new Uint16Array(buf);
-}
-function f16BitsToNumber(bits) {
-  const sign = (bits & 0x8000) ? -1 : 1;
-  const exp = (bits >> 10) & 0x1f;
-  const frac = bits & 0x03ff;
-  if (exp === 0) return frac === 0 ? sign * 0 : sign * Math.pow(2, -14) * (frac / 1024);
-  if (exp === 31) return frac === 0 ? sign * Infinity : NaN;
-  return sign * Math.pow(2, exp - 15) * (1 + frac / 1024);
-}
-function b64ToF16(b64) {
-  if (!b64) return new Float32Array(0);
-  const u8 = b64ToU8(b64);
-  const n = Math.floor(u8.length / 2);
-  const out = new Float32Array(n);
-  for (let i = 0; i < n; i++) {
-    out[i] = f16BitsToNumber(u8[2 * i] | (u8[2 * i + 1] << 8));
-  }
-  return out;
 }

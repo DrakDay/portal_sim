@@ -277,7 +277,7 @@ class ViewerPerfLogic(unittest.TestCase):
     def run_js(self, body: str):
         from test_fusion_view import run_node
         script = ("const P = require(process.argv[1]);\n" + body)
-        return run_node(script, str(ROOT / 'viewer' / 'perf_logic.js'))
+        return run_node(script, str(ROOT / 'frontend' / 'logic' / 'perf_logic.js'))
 
     def test_layout_and_classification(self):
         out = self.run_js(r"""
@@ -392,7 +392,7 @@ class History(unittest.TestCase):
         with socket.socket() as sk:
             sk.bind(('127.0.0.1', 0))
             port = sk.getsockname()[1]
-        server = make_server(g, '127.0.0.1', port, ROOT / 'viewer', {}, keepalive_s=0.05)
+        server = make_server(g, '127.0.0.1', port, ROOT / 'frontend', {}, keepalive_s=0.05)
         threading.Thread(target=server.serve_forever, kwargs=dict(poll_interval=0.05), daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
@@ -432,7 +432,7 @@ console.log(JSON.stringify({
   pan: P.panRange([2, 4], 100, 0, 10), panl: P.panRange([2, 4], -1, 0, 10),
   ticks: P.ticks(0, 60, 8), small: P.ticks(1.0, 1.5, 5),
 }));
-""", str(ROOT / 'viewer' / 'perf_logic.js'))
+""", str(ROOT / 'frontend' / 'logic' / 'perf_logic.js'))
         self.assertEqual([b['i'] for b in r['bars']], [0, 1])               # the update ending at 10 s is outside
         self.assertAlmostEqual(r['bars'][0]['x'], 90.0)
         self.assertAlmostEqual(r['bars'][0]['w'], 10.0)
@@ -448,13 +448,14 @@ console.log(JSON.stringify({
 
 class ViewerPageWiring(unittest.TestCase):
     def test_page_and_option_exist(self):
-        html = (ROOT / 'viewer' / 'index.html').read_text(encoding='utf-8')
-        for needle in ('data-page="perf"', 'id="page-perf"', 'id="perf-chart"', 'id="opt-profile"', '/viewer/perf_logic.js',
+        html = (ROOT / 'frontend' / 'index.html').read_text(encoding='utf-8')
+        for needle in ('data-page="perf"', 'id="page-perf"', 'id="perf-chart"', 'id="opt-profile"',
+                       '/frontend/logic/perf_logic.js', '/frontend/pages/perf_page.js',
                        'id="perf-mode"', 'id="hist-list"', 'id="hist-chart"', 'id="hist-compare"', 'id="hist-trace"'):
             self.assertIn(needle, html)
-        js = (ROOT / 'viewer' / 'app.js').read_text(encoding='utf-8')
-        self.assertIn("on('profile'", js)
-        css = (ROOT / 'viewer' / 'style.css').read_text(encoding='utf-8')
+        self.assertIn("on('profile'", (ROOT / 'frontend' / 'app.js').read_text(encoding='utf-8'))   # the event is wired
+        js = (ROOT / 'frontend' / 'pages' / 'perf_page.js').read_text(encoding='utf-8')            # the page that shows it
+        css = (ROOT / 'frontend' / 'style.css').read_text(encoding='utf-8')
         # both charts must be sized by their wrapper: a canvas sized by its device-pixel backing store grows on every
         # redraw on a scaled display (user report 2026-12-16, history chart covering the tables)
         self.assertRegex(css, r'#perf-chart,\s*#hist-chart\s*\{[^}]*position:\s*absolute[^}]*width:\s*100%[^}]*height:\s*100%')

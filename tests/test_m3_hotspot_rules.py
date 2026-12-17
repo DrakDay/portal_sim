@@ -115,7 +115,7 @@ const a = L.formatHotspotLabel(h);
 const b = L.formatHotspotLabel(Object.assign({}, h, {part_candidates: undefined}));
 console.log(JSON.stringify({a, b}));
 """
-        p = subprocess.run([node, '-e', script, str(ROOT / 'viewer' / 'fusion_logic.js')], capture_output=True, text=True,
+        p = subprocess.run([node, '-e', script, str(ROOT / 'frontend' / 'logic' / 'fusion_logic.js')], capture_output=True, text=True,
                            encoding='utf-8', check=True)
         r = json.loads(p.stdout)
         self.assertEqual(r['a']['candidates'], ['wheel_1_left'])

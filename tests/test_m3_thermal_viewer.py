@@ -264,7 +264,7 @@ const cssNan = P.colorByTemperature(NaN, 15, 80, 'iron');
 const grad = P.ironPaletteGradientCss();
 console.log(JSON.stringify({ none, rgbs, lums, nanRes, infRes, badRange, badPal, css, cssNan, grad }));
 """
-        r = run_node(script, str(ROOT / 'viewer' / 'projection.js'), json.dumps(stops))
+        r = run_node(script, str(ROOT / 'frontend' / 'logic' / 'projection.js'), json.dumps(stops))
         self.assertIsNone(r['none'])
         # Same table as the preview JPEG (Python colourise): one config source, compared value by value
         temps = np.array([[0, 15, 25, 40, 55, 70, 80, 120]], float)
@@ -321,7 +321,7 @@ console.log(JSON.stringify({
   spVals: Array.from(spDec.data).map(v => Number.isNaN(v) ? 'NaN' : (v === Infinity ? 'Inf' : v)),
 }));
 """
-        r = run_node(script, str(ROOT / 'viewer' / 'fusion_logic.js'),
+        r = run_node(script, str(ROOT / 'frontend' / 'logic' / 'fusion_logic.js'),
                      stdin_data=json.dumps(dict(grid=grid, spB64=special_b64)))
         self.assertEqual((r['w'], r['h']), (160, 120))
         self.assertTrue(r['sHot']['valid'])
@@ -440,7 +440,7 @@ console.log(JSON.stringify({
   stMeasured, stUnobs, thInfo, lbl0, lbl1, lblMean, subSim, subFus, subSens,
 }));
 """
-        r = run_node(script, str(ROOT / 'viewer' / 'fusion_logic.js'), json.dumps(cc), json.dumps(cloud))
+        r = run_node(script, str(ROOT / 'frontend' / 'logic' / 'fusion_logic.js'), json.dumps(cc), json.dumps(cloud))
         self.assertTrue(r['validOk'])
         self.assertIn('display.thermal.hotspot_color', r['badMissing'])
         self.assertEqual(r['plannedBefore'], dict(planned=True, on=False))

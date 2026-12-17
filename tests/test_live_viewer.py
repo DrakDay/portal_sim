@@ -486,7 +486,7 @@ class GatewayEndToEndTests(unittest.TestCase):
 
         g = Gateway('live', viewer_cfg=CFG.viewer, presets=PRESETS, instruments=instruments(), fusion_factory=Fusion)
         link = LiveLink(settings, g.on_message, g.on_connection, ack_timeout_s=2)
-        server = make_server(g, '127.0.0.1', gw_port, ROOT / 'viewer', dict(source='live'), keepalive_s=0.2)
+        server = make_server(g, '127.0.0.1', gw_port, ROOT / 'frontend', dict(source='live'), keepalive_s=0.2)
         threading.Thread(target=server.serve_forever, kwargs=dict(poll_interval=0.05), daemon=True).start()
         self.addCleanup(lambda: (server.shutdown(), server.server_close(), g.close()))
         g.start(link)
@@ -526,10 +526,16 @@ class GatewayEndToEndTests(unittest.TestCase):
             urllib.request.urlopen(bad, timeout=5)
         self.assertEqual(cm.exception.code, 400)
         with urllib.request.urlopen(base + '/', timeout=5) as r:      # the viewer page (2026-12-15 redesign: no
-            self.assertIn(b'<script src="/viewer/app.js">', r.read())    # English UI text to look for)
-        for path in ('/viewer/../portal_core/config/loader.py', '/viewer/..%2F..%2Fconfig%2Fruntime.yaml'):
-            with self.assertRaises(urllib.error.HTTPError):
-                urllib.request.urlopen(base + path, timeout=5)
+            self.assertIn(b'<script src="/frontend/app.js">', r.read())  # English UI text to look for)
+        with urllib.request.urlopen(base + '/frontend/app.js', timeout=5) as r:
+            entry = r.read()
+        self.assertEqual(entry, (ROOT / 'frontend' / 'app.js').read_bytes())
+        with urllib.request.urlopen(base + '/viewer/app.js', timeout=5) as r:   # former static prefix, kept as an alias
+            self.assertEqual(r.read(), entry)
+        for prefix in ('/frontend', '/viewer'):                       # neither prefix reaches outside the frontend directory
+            for path in (f'{prefix}/../portal_core/config/loader.py', f'{prefix}/..%2F..%2Fconfig%2Fruntime.yaml'):
+                with self.assertRaises(urllib.error.HTTPError):
+                    urllib.request.urlopen(base + path, timeout=5)
         b2.close()
 
 
@@ -727,7 +733,7 @@ class AtomicSubscribeTests(unittest.TestCase):
         g.on_message(scan_msg('lidar_right', 0.0, 1000.0))
         g.on_message(scan_msg('lidar_left', 0.0, 1000.0))
         port = free_port()
-        server = make_server(g, '127.0.0.1', port, ROOT / 'viewer', dict(source='live'), keepalive_s=0.2)
+        server = make_server(g, '127.0.0.1', port, ROOT / 'frontend', dict(source='live'), keepalive_s=0.2)
         threading.Thread(target=server.serve_forever, kwargs=dict(poll_interval=0.05), daemon=True).start()
         self.addCleanup(lambda: (server.shutdown(), server.server_close()))
         started = threading.Event()
@@ -799,7 +805,7 @@ S.frame = { generation: 'g1', epoch: 1, jpeg_b64: 'BBBB' };        // a late fra
 out.push([Acq.frameSrc(S), Acq.isCurrent(S, S.frame), Acq.isCurrent(S, { generation: 'g0', epoch: 2 })]);
 console.log(JSON.stringify(out));
 """
-        proc = subprocess.run([node, '-e', script, str(ROOT / 'viewer' / 'acquisition.js')], capture_output=True, text=True,
+        proc = subprocess.run([node, '-e', script, str(ROOT / 'frontend' / 'logic' / 'acquisition.js')], capture_output=True, text=True,
                               timeout=60)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         first, after_reset, late = json.loads(proc.stdout)

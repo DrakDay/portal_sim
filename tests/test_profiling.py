@@ -345,7 +345,7 @@ class GatewayProfiling(unittest.TestCase):
         with socket.socket() as s:
             s.bind(('127.0.0.1', 0))
             port = s.getsockname()[1]
-        server = make_server(g, '127.0.0.1', port, ROOT / 'viewer', {}, keepalive_s=0.05)
+        server = make_server(g, '127.0.0.1', port, ROOT / 'frontend', {}, keepalive_s=0.05)
         t = threading.Thread(target=server.serve_forever, kwargs=dict(poll_interval=0.05), daemon=True)
         t.start()
         self.addCleanup(server.server_close)

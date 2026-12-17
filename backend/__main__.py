@@ -33,7 +33,7 @@ from portal_core.profiling import live_stats
 from portal_core.simulator_cli import launch_schema
 
 ROOT = Path(__file__).resolve().parents[1]
-FRONTEND_DIR = ROOT / 'viewer'
+FRONTEND_DIR = ROOT / 'frontend'
 PROCESS = 'gateway'             # this process in profiler sessions and logs (a recorded name: saved sessions use it)
 
 

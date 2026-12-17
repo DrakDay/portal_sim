@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>轨道小车检测门架</title>
-  <link rel="stylesheet" href="/viewer/style.css">
+  <link rel="stylesheet" href="/frontend/style.css">
 </head>
 <body>
 <div id="app">
@@ -250,11 +250,19 @@
   </footer>
 </div>
 
-<script src="/viewer/projection.js"></script>
-<script src="/viewer/fusion_logic.js"></script>
-<script src="/viewer/acquisition.js"></script>
-<script src="/viewer/pointcloud.js"></script>
-<script src="/viewer/perf_logic.js"></script>
-<script src="/viewer/app.js"></script>
+<!-- Classic scripts sharing one global scope, in dependency order: pure logic, renderers, shell, pages, entry. -->
+<script src="/frontend/logic/projection.js"></script>
+<script src="/frontend/logic/fusion_logic.js"></script>
+<script src="/frontend/logic/acquisition.js"></script>
+<script src="/frontend/logic/perf_logic.js"></script>
+<script src="/frontend/render/pointcloud_view.js"></script>
+<script src="/frontend/shell/state.js"></script>
+<script src="/frontend/shell/navigation.js"></script>
+<script src="/frontend/shell/sim_launch.js"></script>
+<script src="/frontend/pages/fusion_page.js"></script>
+<script src="/frontend/render/stage3d.js"></script>
+<script src="/frontend/pages/sensors_page.js"></script>
+<script src="/frontend/pages/perf_page.js"></script>
+<script src="/frontend/app.js"></script>
 </body>
 </html>

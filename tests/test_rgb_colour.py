@@ -356,7 +356,7 @@ class LayeringBoundaryTests(unittest.TestCase):
     def test_viewer_samples_no_pixels_and_computes_no_colour(self):
         forbidden = re.compile(r'getImageData|zbuffer|depthBuffer|max_frame_offset|occlusion_tolerance|v_est\s*\*')
         offenders = []
-        for path in sorted((ROOT / 'viewer').glob('*.js')):
+        for path in sorted((ROOT / 'frontend').rglob('*.js')):
             for i, line in enumerate(path.read_text(encoding='utf-8').splitlines(), 1):
                 if forbidden.search(line):
                     offenders.append(f'{path.name}:{i}: {line.strip()[:80]}')
@@ -378,7 +378,7 @@ const infos = {
 };
 console.log(JSON.stringify({ def, range, kept, modes: L.FUSED_COLOR_MODES, infos }));
 """
-        r = run_node(script, str(ROOT / 'viewer' / 'fusion_logic.js'))
+        r = run_node(script, str(ROOT / 'frontend' / 'logic' / 'fusion_logic.js'))
         self.assertEqual((r['def']['accum']['on'], r['def']['accum']['colorMode'], r['def']['scan']), (True, 'rgb', False))
         self.assertEqual(r['def']['rgb'], {'rgb_top': dict(on=False, opacity=0.85), 'rgb_left': dict(on=False, opacity=0.85)})
         self.assertEqual((r['range'], r['kept'], r['modes']), ('range', 'range', ['rgb', 'thermal', 'device', 'range']))

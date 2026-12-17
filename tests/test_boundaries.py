@@ -143,7 +143,7 @@ class GatewayBoundaryTests(unittest.TestCase):
     def test_gateway_and_viewer_never_name_truth_or_the_python_server(self):
         """backend/ reads observations only (ENGINEERING_STANDARDS §4); the frontend talks only to the backend."""
         offenders = []
-        for p in sorted((ROOT / 'backend').rglob('*.py')) + sorted((ROOT / 'viewer').rglob('*')):
+        for p in sorted((ROOT / 'backend').rglob('*.py')) + sorted((ROOT / 'frontend').rglob('*')):
             if not p.is_file() or '__pycache__' in p.parts:
                 continue
             text = p.read_text(encoding='utf-8')
@@ -156,7 +156,7 @@ class GatewayBoundaryTests(unittest.TestCase):
         self.assertEqual(offenders, [])
 
     def test_viewer_has_no_external_resources(self):
-        for p in sorted((ROOT / 'viewer').rglob('*')):
+        for p in sorted((ROOT / 'frontend').rglob('*')):
             if p.is_file():
                 text = p.read_text(encoding='utf-8')
                 self.assertNotRegex(text, r'(src|href)=["\']https?://', p.name)
@@ -175,7 +175,7 @@ class GatewayBoundaryTests(unittest.TestCase):
                     offenders.append(f'{p.relative_to(ROOT).as_posix()}: defines {node.name}')
                 if isinstance(node, ast.Attribute) and node.attr == 'percentile':
                     offenders.append(f'{p.relative_to(ROOT).as_posix()}: calls .percentile()')
-        for p in sorted((ROOT / 'viewer').rglob('*.js')):
+        for p in sorted((ROOT / 'frontend').rglob('*.js')):
             text = p.read_text(encoding='utf-8')
             for needle in ('cloud_dimensions', 'cart_bbox_portal', '_display_displacement', 'percentile'):
                 if needle in text:
