@@ -6,6 +6,8 @@ import math
 
 import numpy as np
 
+from . import profiling
+
 
 class FrameSchedule:
     """Select at most one real acquisition per cadence slot in [start, end).
@@ -113,8 +115,12 @@ class PngSink:
                 self.failures.append((stream, writer.frame_index[stream][-1]['file'], exc))
             return
         t0 = time.perf_counter()
+        prof = profiling.get()
+        t0_ns = prof.now_ns()
         self.slots.acquire()
         self.wait_s += time.perf_counter() - t0
+        if prof.enabled:
+            prof.interval('rgb.png_backpressure', t0_ns, cat='sim', stream=stream)
         try:
             future = writer.write_rgb_frame(stream, rgb, entry, compress_level=compress_level, executor=self.executor)
         except BaseException:
@@ -181,7 +187,8 @@ class JpegPublisher:
 
     def _publish(self, rgb: np.ndarray, entry: dict) -> None:
         try:
-            jpeg = encode_jpeg(rgb, self.quality)
+            with profiling.get().span('rgb.jpeg_encode', cat='sim', stream=entry.get('stream')):
+                jpeg = encode_jpeg(rgb, self.quality)
             self.publisher.publish_frame(dict(entry, jpeg_bytes=len(jpeg)), jpeg)
             self.published += 1
         except Exception as exc:  # noqa: BLE001 - live display only; recorded data are unaffected

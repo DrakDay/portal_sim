@@ -19,6 +19,7 @@ import numpy as np
 import omni.replicator.core as rep
 from isaacsim.core.simulation_manager import SimulationManager
 
+from portal_core import profiling
 from portal_core.camera import instrument_camera_calibration
 from portal_core.image_stream import DeliveryGate, FrameSchedule
 from portal_core.thermal import ENCODING, KIND, live_frame, preview_every, thermal_camera_parameters
@@ -161,6 +162,9 @@ class ThermalCapture:
             c['outside_pass'] += 1
             return
         t0 = time.perf_counter()
+        prof = profiling.get()
+        span = prof.span('thermal.callback', cat='sim', stream=stream)
+        span.__enter__()
         try:
             data = ids.numpy() if hasattr(ids, 'numpy') else (None if ids is None else np.asarray(ids))
             to_sim_t = SimulationManager._simulation_manager_interface.get_simulation_time_at_time
@@ -177,8 +181,11 @@ class ThermalCapture:
             frame = np.array(data, copy=True)
             id_to_path = {int(k): str(v) for k, v in dict(labels).items()}
             t1 = time.perf_counter()
+            t1_ns = prof.now_ns()
             ch['slots'].acquire()                                 # back-pressure: the loop waits, never drops
             self.time_s['wait'] += time.perf_counter() - t1
+            if prof.enabled:
+                prof.interval('thermal.backpressure', t1_ns, cat='sim', stream=stream)
             future = ch['pool'].submit(self._process, stream, ch, frame, id_to_path, entry)
             future.add_done_callback(lambda _f, s=ch['slots']: s.release())
             ch['futures'].append(future)
@@ -186,19 +193,24 @@ class ThermalCapture:
             self.failure = exc
             _log().exception('thermal %s: frame handling failed', stream)
         finally:
+            span.__exit__(None, None, None)
             self.time_s['callback'] += time.perf_counter() - t0
 
     def _process(self, stream: str, ch: dict, ids: np.ndarray, id_to_path: dict, entry: dict) -> None:
+        prof = profiling.get()
         t0 = time.perf_counter()
-        f = ch['synth'].frame(ids, id_to_path, entry['seq'])
+        with prof.span('thermal.synth', cat='sim', stream=stream):
+            f = ch['synth'].frame(ids, id_to_path, entry['seq'])
         self.time_s['synth'] += time.perf_counter() - t0
-        self.writer_ref_or_live().write_thermal_frame(stream, f.raw, entry)
-        self.writer_ref_or_live().write_thermal_mask(stream, entry['sim_t'], f.mask)
+        with prof.span('thermal.write', cat='sim', stream=stream):
+            self.writer_ref_or_live().write_thermal_frame(stream, f.raw, entry)
+            self.writer_ref_or_live().write_thermal_mask(stream, entry['sim_t'], f.mask)
         if self.publisher is not None and entry['seq'] % ch['preview_every'] == 0:
-            pv = self.th['preview']
-            live_entry, jpeg = live_frame(entry, f.observed_c, ch['calibration'], pv, time.time(),
-                                          self.th['palettes'][pv['palette']])
-            self.publisher.publish_frame(live_entry, jpeg)
+            with prof.span('thermal.preview', cat='sim', stream=stream):
+                pv = self.th['preview']
+                live_entry, jpeg = live_frame(entry, f.observed_c, ch['calibration'], pv, time.time(),
+                                              self.th['palettes'][pv['palette']])
+                self.publisher.publish_frame(live_entry, jpeg)
             ch['counters']['previews'] += 1
 
     def writer_ref_or_live(self):

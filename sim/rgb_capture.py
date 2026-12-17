@@ -18,6 +18,7 @@ from pxr import Gf, Sdf, Usd, UsdGeom
 
 from portal_core.camera import (distortion_is_zero, instrument_camera_calibration, rgb_acquisition_parameters,
                                 rgb_device_record)
+from portal_core import profiling
 from portal_core.image_stream import DeliveryGate, FrameSchedule, JpegPublisher, PngSink
 
 
@@ -159,7 +160,8 @@ class RgbCapture:
             return
         t0 = time.perf_counter()
         try:
-            self._accept(stream, channel, c, ref, data)
+            with profiling.get().span('rgb.callback', cat='sim', stream=stream):
+                self._accept(stream, channel, c, ref, data)
         except BaseException as exc:  # noqa: BLE001 - surfaced by check() on the simulation loop
             self.failure = exc
             _log().exception('RGB %s: frame handling failed', stream)

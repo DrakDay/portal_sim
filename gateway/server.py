@@ -8,6 +8,7 @@
   POST /api/control           {"cmd": ..., "args": {...}} -> the simulator's (or replay's) acknowledgement
   POST /api/source            {"kind": "live"} | {"kind": "replay", "pass": ...}: switch the data source
   GET  /api/sim, POST /api/sim  live simulator process: launch options, status; {"action": "start"|"stop"}
+  GET  /api/profiles[/detail|/compare|/trace]  saved profiler sessions (性能 page history; read-only)
 There is no route to the simulator's python_server or to any recorded file other than through the observation reader.
 """
 from __future__ import annotations
@@ -15,10 +16,14 @@ from __future__ import annotations
 import json
 import logging
 import mimetypes
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
+from portal_core import profiling
 from portal_core.live import check_loopback
+from portal_core.profile_live import SEGMENT_PREFIX, segment_samples
 
 logger = logging.getLogger(__name__)
 MAX_BODY = 1 << 16
@@ -34,14 +39,41 @@ def make_server(gateway, host: str, port: int, viewer_dir: Path, client_config: 
         def log_message(self, fmt, *args):            # route through logging, quietly
             logger.debug('%s ' + fmt, self.address_string(), *args)
 
-        def _json(self, code: int, obj) -> None:
+        def _json(self, code: int, obj, headers: dict | None = None) -> None:
             data = json.dumps(obj).encode()
             self.send_response(code)
             self.send_header('Content-Type', 'application/json; charset=utf-8')
             self.send_header('Content-Length', str(len(data)))
             self.send_header('Cache-Control', 'no-store')
+            for k, v in (headers or {}).items():
+                self.send_header(k, v)
             self.end_headers()
             self.wfile.write(data)
+
+        def _profiles(self, route: str, query: dict) -> None:
+            """Saved profiler sessions (gateway/profile_history.py); read-only."""
+            hist = getattr(gateway, 'profile_history', None)
+            if hist is None:
+                self._json(404, dict(error='profile history is not available in this gateway'))
+                return
+            q = {k: v[-1] for k, v in query.items()}
+            try:
+                if route == '/api/profiles':
+                    self._json(200, hist.list())
+                elif route == '/api/profiles/detail':
+                    self._json(200, hist.detail(q['session'], q.get('pass') or None))
+                elif route == '/api/profiles/compare':
+                    self._json(200, hist.compare(q['a'], q.get('a_pass') or None, q['b'], q.get('b_pass') or None))
+                elif route == '/api/profiles/trace':
+                    name = f"{q['session']}{'_' + q['pass'] if q.get('pass') else ''}.trace.json"
+                    self._json(200, hist.trace(q['session'], q.get('pass') or None),
+                               headers={'Content-Disposition': f'attachment; filename="{name}"'})
+                else:
+                    self._json(404, dict(error='not found'))
+            except FileNotFoundError as exc:
+                self._json(404, dict(error=str(exc)))
+            except (KeyError, ValueError) as exc:
+                self._json(400, dict(error=f'{type(exc).__name__}: {exc}'))
 
         def _static(self, rel: str) -> None:
             path = (viewer_dir / rel).resolve()
@@ -61,7 +93,9 @@ def make_server(gateway, host: str, port: int, viewer_dir: Path, client_config: 
 
         def do_GET(self):
             route = self.path.split('?', 1)[0]
-            if route in ('/', '/index.html'):
+            if route == '/api/profiles' or route.startswith('/api/profiles/'):
+                self._profiles(route, parse_qs(urlsplit(self.path).query))
+            elif route in ('/', '/index.html'):
                 self._static('index.html')
             elif route.startswith('/viewer/'):
                 self._static(route[len('/viewer/'):])
@@ -115,13 +149,27 @@ def make_server(gateway, host: str, port: int, viewer_dir: Path, client_config: 
                 self.wfile.write(b'event: snapshot\ndata: ' + json.dumps(snapshot).encode() + b'\n\n')
                 self.wfile.flush()
                 while True:
-                    item = client.get(keepalive_s)
+                    item = client.get_entry(keepalive_s)
                     if item is None:
                         self.wfile.write(b': keepalive\n\n')
-                    else:
-                        event, payload = item
-                        self.wfile.write(f'event: {event}\ndata: '.encode() + json.dumps(payload).encode() + b'\n\n')
-                    self.wfile.flush()
+                        self.wfile.flush()
+                        continue
+                    event, payload, header = item
+                    prof = profiling.get()
+                    with prof.span(f'sse.write.{event}', cat='gateway') as span:
+                        data = f'event: {event}\ndata: '.encode() + json.dumps(payload).encode() + b'\n\n'
+                        self.wfile.write(data)
+                        self.wfile.flush()
+                        span.set(bytes=len(data))
+                    if prof.enabled:
+                        if 't_push_ns' in header:
+                            prof.interval(f'sse.queue.{event}', header['t_push_ns'], cat='gateway')
+                        if 'origin' in header:
+                            o, now = header['origin'], time.time()
+                            prof.latency_since_wall(o['name'], o['start'], now)
+                            if o['path'] is not None:
+                                for seg, ms in segment_samples(o['path'], o, now).items():
+                                    prof.latency(f"{SEGMENT_PREFIX}{o['path']}.{seg}", ms)
             except (BrokenPipeError, ConnectionError, OSError):
                 pass
             finally:

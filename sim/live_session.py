@@ -29,7 +29,7 @@ import omni.replicator.core as rep
 import omni.timeline
 from pxr import Gf, Usd, UsdGeom
 
-from portal_core import LivePublisher, RunWriter
+from portal_core import LivePublisher, RunWriter, profile_live, profiling
 from portal_core.camera import (FREE_VIEW, all_presentation_presets_calibration, free_presentation_camera_calibration,
                                 presentation_camera_calibration)
 from portal_core.config import Config, display_path
@@ -100,7 +100,8 @@ class FrameEncoder:
                 rgba, entry = self.q.popleft()
             t0 = time.perf_counter()
             buf = io.BytesIO()
-            self.Image.fromarray(np.ascontiguousarray(rgba[..., :3])).save(buf, 'JPEG', quality=self.quality)
+            with profiling.get().span('presentation.jpeg', cat='sim'):
+                self.Image.fromarray(np.ascontiguousarray(rgba[..., :3])).save(buf, 'JPEG', quality=self.quality)
             ms = (time.perf_counter() - t0) * 1e3
             self.encode_ms.append(ms)
             self.encoded += 1
@@ -133,6 +134,11 @@ class LiveSession:
         self.frames_rendered = 0
         self.pass_ = None                                    # per-pass bookkeeping while a pass exists
         self.last_status_wall = 0.0
+        # 性能 page (viewer.profile_panel): rolling statistics of this process's profiler, only while profiling
+        self.profile_session = profiling.current_session()
+        live = profile_live.attach(self.profile_session, self.viewer.profile_panel)
+        self.profile_snapshots = (profile_live.ThrottledSnapshot(live, self.viewer.profile_panel.publish_hz)
+                                  if live is not None else None)
 
     # ---- setup ---------------------------------------------------------------------------------------------------
     def setup(self) -> None:
@@ -239,16 +245,18 @@ class LiveSession:
     def _grab_frame(self, playing: bool = False) -> None:
         """playing: the frame follows a timeline update, so it shows the state of render_latency get_data updates
         earlier (render-state time); still renders (timeline not advancing) show the current state."""
-        data = np.asarray(self.rgb.get_data())
-        if data.ndim != 3 or not data.size:
-            return                                         # renderer not ready yet: missing, never substituted
-        self.frame_seq += 1
-        self.frames_rendered += 1
-        self.encoder.submit(data.copy(), dict(epoch=self.epoch, generation=self.generation, pass_id=self.pass_id, seq=self.frame_seq,
-                                              sim_t=self._presentation_t(playing), preset=self._view_name(), state=self.state,
-                                              width=int(data.shape[1]), height=int(data.shape[0]),
-                                              camera=self._presentation_camera(),
-                                              rendered_wall=time.time()))
+        with profiling.get().span('presentation.grab', cat='sim'):
+            data = np.asarray(self.rgb.get_data())
+            if data.ndim != 3 or not data.size:
+                return                                     # renderer not ready yet: missing, never substituted
+            self.frame_seq += 1
+            self.frames_rendered += 1
+            self.encoder.submit(data.copy(), dict(epoch=self.epoch, generation=self.generation, pass_id=self.pass_id,
+                                                  seq=self.frame_seq, sim_t=self._presentation_t(playing),
+                                                  preset=self._view_name(), state=self.state,
+                                                  width=int(data.shape[1]), height=int(data.shape[0]),
+                                                  camera=self._presentation_camera(),
+                                                  rendered_wall=time.time()))
 
     def _presentation_t(self, playing: bool) -> float | None:
         t = self._sim_t()
@@ -263,10 +271,20 @@ class LiveSession:
         updates: renderer updates (default presentation.live.still_updates; fewer while the viewer drags the view)."""
         if self.timeline.is_playing():
             self.timeline.pause()
-        sim_runtime.update(self.app, updates or self.pc['live']['still_updates'])
-        self._grab_frame()
+        n = updates or self.pc['live']['still_updates']
+        with profiling.get().span('still_render', cat='sim', updates=n):
+            sim_runtime.update(self.app, n)
+            self._grab_frame()
 
     def status(self) -> dict:
+        st = self._status()
+        if self.profile_snapshots is not None:
+            snap = self.profile_snapshots.maybe()            # refreshed at profile_panel.publish_hz; the gateway keeps the latest
+            if snap is not None:
+                st['profile'] = dict(snap, process='sim', session=self.profile_session.session, pass_id=self.pass_id)
+        return st
+
+    def _status(self) -> dict:
         p = self.pass_
         return dict(state=self.state, epoch=self.epoch, generation=self.generation, pass_id=self.pass_id, sim_t=self._sim_t(),
                     rtf_measured=self.rtf.value(), rtf_window_s=self.rtf.span_s(), requested_rate=self.pacer.rate,
@@ -283,7 +301,8 @@ class LiveSession:
         now = time.perf_counter()
         if force or now - self.last_status_wall >= 1.0 / self.viewer.status_hz:
             self.last_status_wall = now
-            self.publisher.publish_status(self.status())
+            with profiling.get().span('status.publish', cat='sim'):
+                self.publisher.publish_status(self.status())
 
     # ---- passes --------------------------------------------------------------------------------------------------
     def _start_pass(self) -> None:
@@ -329,22 +348,29 @@ class LiveSession:
         self.rtf.reset()
         self.pacer.reanchor()
         self.timeline.play()
+        profiling.get().mark('pass_start', cat='sim', pass_id=self.pass_id, epoch=self.epoch, mode='live')
         print(f'[live] epoch {self.epoch}: {self.pass_id} started, origin {origin * 1e-9:.3f} s timeline', flush=True)
 
     def _step(self) -> None:
         """One timeline update of the running pass."""
-        p, plan = self.pass_, self.plan
+        with profiling.get().span('step', cat='sim') as span:
+            self._step_body(span)
+
+    def _step_body(self, span) -> None:
+        p, plan, prof = self.pass_, self.plan, profiling.get()
         if p['updates'] < p['n_updates']:
-            t_next = self._sim_t() + plan.dt
-            x = plan.cart_x(t_next)
-            if self.cap.probe is not None:
-                x += self.cap.probe.offset(p['updates'])
-                self.cap._probe_step = (p['updates'], float(self.timeline.get_current_time()) + plan.dt)
-            self._set_pose(x)
+            with prof.span('pose', cat='sim'):
+                t_next = self._sim_t() + plan.dt
+                x = plan.cart_x(t_next)
+                if self.cap.probe is not None:
+                    x += self.cap.probe.offset(p['updates'])
+                    self.cap._probe_step = (p['updates'], float(self.timeline.get_current_time()) + plan.dt)
+                self._set_pose(x)
         t0 = time.perf_counter()
         self.cap.timed_update(self.app.update)
         p['wall_active'] += time.perf_counter() - t0
         sim_t = self._sim_t()
+        span.set(sim_t=sim_t)
         if p['updates'] < p['n_updates']:
             p['traj'].append((sim_t, self.cart_x))
             p['updates'] += 1
@@ -359,8 +385,11 @@ class LiveSession:
     def _finish_pass(self, end_reason: str) -> tuple[Path, str | None]:
         """Write runs/<pass_id>/ (complete or partial) and leave the timeline paused. Never raises: on a failure the
         pass directory gets an INCOMPLETE.json marker (or a manifest with completed=false) and the error is returned."""
+        prof = profiling.get()
+        prof.mark('pass_end', cat='sim', pass_id=self.pass_id, epoch=self.epoch, end_reason=end_reason)
         try:
-            return self._write_pass(end_reason)
+            with prof.span('pass.write', cat='sim', pass_id=self.pass_id):
+                return self._write_pass(end_reason)
         except Exception as exc:  # noqa: BLE001 - the simulator loop and the control channel must survive
             error = f'{type(exc).__name__}: {exc}'
             _log().exception('[live] %s: writing the pass failed', self.pass_id)
@@ -372,6 +401,10 @@ class LiveSession:
                         _log().exception('[live] %s: %s stop after a failed pass', self.pass_id, name)
             marker = self.pass_['writer'].mark_incomplete(error, epoch=self.epoch, end_reason=end_reason)
             return marker, error
+        finally:
+            session = profiling.current_session()
+            if session is not None:
+                session.flush()                      # the pass's trace is on disk as soon as the pass is written
 
     def _write_pass(self, end_reason: str) -> tuple[Path, str | None]:
         cap, p = self.cap, self.pass_
@@ -468,6 +501,12 @@ class LiveSession:
         return applied
 
     def _handle(self, requests) -> None:
+        if not requests:
+            return
+        with profiling.get().span('control', cat='sim', requests=len(requests)):
+            self._handle_requests(requests)
+
+    def _handle_requests(self, requests) -> None:
         sp = self.viewer.speed
         for req in requests:
             try:
@@ -525,7 +564,9 @@ class LiveSession:
                         continue
                     delay = self.pacer.delay(self._sim_t(), time.perf_counter())
                     if delay > 0:
-                        self._handle(self.control.wait(delay))
+                        with profiling.get().span('pace_wait', cat='sim'):
+                            requests = self.control.wait(delay)
+                        self._handle(requests)
                     self._publish_status()
                 else:
                     self._handle(self.control.wait(1.0 / self.viewer.status_hz))

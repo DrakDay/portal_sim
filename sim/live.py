@@ -27,6 +27,9 @@ def parse_args(argv=None) -> argparse.Namespace:
                     help='inject a thermal fault in every pass (capture.pass.defects), e.g. hot_bearing:1:left:40')
     ap.add_argument('--speed', type=float, metavar='MPS', help='override capture.pass.speed_mps (cart speed, m/s)')
     ap.add_argument('--rgb', choices=['on', 'off'], help='override capture.rgb_enabled (off = no RGB instruments)')
+    ap.add_argument('--profile', action='store_true',
+                    help='record a timeline profile (runtime.profiling, default off; also on when the gateway that launched '
+                         'this simulator profiles; report: tools/profile_report.py)')
     args, _ = ap.parse_known_args(argv)
     return args
 
@@ -35,13 +38,14 @@ def main(argv=None) -> int:
     args = parse_args(argv)
     if str(ROOT) not in sys.path:
         sys.path.insert(0, str(ROOT))
+    from portal_core import profiling
     from portal_core.config import load_config
     from sim import runtime
     from sim.capture import config_overrides
 
     config = load_config(overrides=config_overrides(argparse.Namespace(
         empty=args.empty, gpu_device=args.gpu_device, output_root=args.output_root, lidar_bodies=None,
-        defect=args.defect, speed=args.speed, rgb=args.rgb)))
+        defect=args.defect, speed=args.speed, rgb=args.rgb, profile=args.profile)))
     scene = Path(args.scene) if args.scene else ROOT / config.scene.output
     if not scene.is_file():
         raise FileNotFoundError(f'scene not found: {scene}')
@@ -49,7 +53,12 @@ def main(argv=None) -> int:
 
     def body():
         from sim.live_session import LiveSession            # needs Kit: import after the app has started
-        LiveSession(app, config, ROOT, scene).run()
+        profile = profiling.start_from_config('sim', config)
+        try:
+            LiveSession(app, config, ROOT, scene).run()
+        finally:
+            if profile is not None:                         # before app.close(), which ends the process
+                profile.close()
 
     return runtime.run_and_close(app, body)
 

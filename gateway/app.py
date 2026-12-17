@@ -12,6 +12,7 @@ import logging
 import threading
 import time
 
+from portal_core import profile_live, profiling
 from portal_core.live import acquisition
 from portal_core.live_control import BROWSER_COMMANDS, CommandRejected, ack, parse_command
 
@@ -19,6 +20,27 @@ from .hub import BrowserHub
 from .state import LIVE, REPLAY, GatewayState
 
 logger = logging.getLogger(__name__)
+
+
+def message_origin(msg: dict) -> dict | None:
+    """Where a message's end-to-end delays start (profiling): tag (cumulative delay names '<tag>_to_gateway' /
+    '<tag>_to_sse'), the wall stamps start / published / received, and paths {browser event: segment path}
+    (profile_live.LATENCY_PATHS). Scans and status start at their publish time, frames at their render time (rgb,
+    presentation) or synthesis (thermal)."""
+    kind = msg.get('type')
+    pub, rec = msg.get('published_wall'), msg.get('received_wall')
+    if kind in ('scan', 'status'):
+        if pub is None:
+            return None
+        return dict(tag=f'{kind}.publish', start=pub, published=pub, received=rec, paths={kind: kind})
+    if kind == 'frame':
+        entry = msg.get('entry') or {}
+        start = entry.get('rendered_wall', pub)
+        label = (entry.get('kind') or 'rgb') if entry.get('instrument') else 'presentation'
+        if start is None:
+            return None
+        return dict(tag=f'frame.{label}.render', start=start, published=pub, received=rec, paths={'frame': label})
+    return None
 
 
 class Gateway:
@@ -34,6 +56,7 @@ class Gateway:
         self._source_token = 0                        # callbacks of a replaced source are ignored
         self._switch_lock = threading.Lock()
         self.launcher = None                           # gateway/sim_launcher.SimLauncher (viewer.sim_launch)
+        self.profile_history = None                    # gateway/profile_history.ProfileHistory (性能 page history)
         self.launch_schema: dict | None = None
         self.hub = BrowserHub(viewer_cfg.browser.queues)
         self.lock = threading.RLock()
@@ -41,18 +64,39 @@ class Gateway:
         self.removed_bg_requested = False
         self.fusion = fusion_factory(self._on_fusion) if fusion_factory is not None and viewer_cfg.fusion.enabled else None
         self.counts = dict(scans=0, frames=0, status=0, meta=0, control=0)
+        self.profile_panel = viewer_cfg.profile_panel
+        self.sim_profile: tuple[dict, float] | None = None    # latest simulator profile snapshot, monotonic receive time
+        self._last_profile_pub = None
         self._health_thread = threading.Thread(target=self._health_loop, daemon=True, name='health')
         self._stopped = False
 
-    def _publish(self, events) -> None:
-        """Caller holds self.lock."""
+    def _publish(self, events, origin: dict | None = None) -> None:
+        """Caller holds self.lock. origin: message_origin() stamps for the profiler's end-to-end delays."""
         if events:
-            self.hub.broadcast(events)
+            self.hub.broadcast(events, origin)
 
     # ---- inbound ---------------------------------------------------------------------------------------------------
     def on_message(self, msg: dict) -> None:
+        prof = profiling.get()
+        if not prof.enabled:
+            self._on_message(msg, None)
+            return
+        kind, t_wait = msg['type'], prof.now_ns()
+        origin = message_origin(msg)
+        if origin is not None:
+            tag = origin['tag']
+            prof.latency_since_wall(f'{tag}_to_gateway', origin['start'], msg.get('received_wall'))
+            if kind == 'frame':               # render -> gateway includes encoding; publish -> gateway is transport only
+                prof.latency_since_wall(f"{tag.rsplit('.', 1)[0]}.publish_to_gateway", msg.get('published_wall'),
+                                        msg.get('received_wall'))
+        with prof.span(f'gw.message.{kind}', cat='gateway'):
+            self._on_message(msg, origin, t_wait)
+
+    def _on_message(self, msg: dict, origin: tuple | None, t_wait: int | None = None) -> None:
         kind = msg['type']
         with self.lock:
+            if t_wait is not None:
+                profiling.get().interval('gw.lock_wait', t_wait, cat='gateway', kind=kind)
             if kind == 'meta':
                 self.counts['meta'] += 1
                 acq = msg.get('acq') or acquisition(msg.get('generation'), msg.get('epoch'))
@@ -76,10 +120,13 @@ class Gateway:
                     self.fusion.submit_frame(msg, msg.get('acq'))   # current instrument frames always feed fusion
             elif kind == 'status':
                 self.counts['status'] += 1
+                block = msg['status'].pop('profile', None)       # 性能 page data travels in 'profile' events only
+                if isinstance(block, dict):
+                    self.sim_profile = (block, time.monotonic())
                 events = self.state.on_status(msg['status'])
             else:
                 return
-            self._publish(events)
+            self._publish(events, origin)
 
     def on_connection(self, connected: bool, reason: str | None) -> None:
         if connected and self.launcher is not None and self.state.source == LIVE:
@@ -90,8 +137,12 @@ class Gateway:
                 self._publish(self.state.on_connection(connected, reason))
 
     def _on_fusion(self, result: dict, cloud: dict | None, acq: dict) -> None:
+        wall = result.pop('_origin_wall', None) if result is not None else None     # profiling only (FusionWorker)
+        received = result.pop('_received_wall', None) if result is not None else None
+        origin = None if wall is None else dict(tag='fusion.scan_publish', start=wall, published=wall, received=received,
+                                                paths={'fusion': 'fusion', 'fusion_cloud': 'fusion_cloud'})
         with self.lock:                                       # obsolete results are rejected under the state lock
-            self._publish(self.state.on_fusion(result, cloud, acq))
+            self._publish(self.state.on_fusion(result, cloud, acq), origin)
 
     # ---- browser ---------------------------------------------------------------------------------------------------
     def subscribe(self):
@@ -252,6 +303,45 @@ class Gateway:
                 health = self.state.health()
                 health['gateway'] = self.stats()
                 self._publish([('health', health)])
+            prof = profiling.get()
+            if prof.enabled:
+                st = health['gateway']
+                prof.counter('gateway.queues', dict(browsers=st['browsers']['browsers'],
+                                                    fusion_backlog=(st['fusion'] or {}).get('backlog', 0)), cat='gateway')
+            self.maybe_publish_profile()
+
+    # ---- 性能 page (viewer.profile_panel) -------------------------------------------------------------------------
+    def profile_payload(self, now: float | None = None) -> dict | None:
+        """'profile' event: the gateway's own rolling statistics and the simulator's latest snapshot (relayed as
+        received), or None when neither process is profiling."""
+        now = time.monotonic() if now is None else now
+        session = profiling.current_session()
+        live = profile_live.attach(session, self.profile_panel)
+        sim = self.sim_profile
+        if sim is not None and now - sim[1] > self.profile_panel.window_s + self.profile_panel.stale_after_s:
+            sim = None                                       # older than any update it describes
+        if live is None and sim is None:
+            return None
+        gw = None
+        if live is not None:
+            gw = dict(live.snapshot(), process='gateway')
+            gw['segments'] = profile_live.latency_segments(gw['latency'])     # 端到端延迟 rows (computed here)
+        return dict(recording=session is not None, session=None if session is None else session.session,
+                    output=None if session is None else str(session.dir), window_s=self.profile_panel.window_s,
+                    wall=time.time(), gateway=gw,
+                    sim=None if sim is None else dict(sim[0], received_age_s=round(now - sim[1], 3)))
+
+    def maybe_publish_profile(self, now: float | None = None) -> bool:
+        now = time.monotonic() if now is None else now
+        if self._last_profile_pub is not None and now - self._last_profile_pub < 1.0 / self.profile_panel.publish_hz:
+            return False
+        payload = self.profile_payload(now)
+        if payload is None:
+            return False
+        self._last_profile_pub = now
+        with self.lock:
+            self._publish([('profile', payload)])
+        return True
 
     def start(self, source) -> None:
         self.source = source
@@ -326,8 +416,11 @@ class Gateway:
     def sim_status(self) -> dict:
         if self.launcher is None:
             return dict(enabled=False)
+        session = profiling.current_session()
         return dict(enabled=True, schema=self.launch_schema, process=self.launcher.status(),
-                    sim_connected=self.state.sim_connected if self.state.source == LIVE else None)
+                    sim_connected=self.state.sim_connected if self.state.source == LIVE else None,
+                    profiling=dict(recording=session is not None, session=None if session is None else session.session,
+                                   output=None if session is None else str(session.dir)))
 
     def sim_action(self, body) -> tuple[int, dict]:
         """POST /api/sim {"action": "start", "options": {...}} | {"action": "stop"}."""

@@ -30,10 +30,13 @@ class SimLauncher:
     """One simulator child process at a time; status for /api/sim."""
 
     def __init__(self, *, root: Path, log_dir: Path, settings, load_config, on_started=None, shutdown=None,
-                 environ=None, popen=subprocess.Popen):
+                 environ=None, popen=subprocess.Popen, env_for=None, on_exit=None):
+        """env_for(normalised options) -> full environment of the simulator process, or None to inherit (profiling:
+        the gateway's session, or profiling explicitly off). on_exit() runs after the simulator process ended."""
         self.root, self.log_dir, self.settings = Path(root), Path(log_dir), settings
         self.load_config, self.on_started, self.shutdown = load_config, on_started, shutdown
         self.environ = os.environ if environ is None else environ
+        self.env_for, self.on_exit = env_for, on_exit
         self.popen = popen
         self.lock = threading.Lock()
         self.proc = None
@@ -61,6 +64,9 @@ class SimLauncher:
             self.log_path = self.log_dir / f"live_{datetime.now().strftime('%Y%m%d_%H%M%S')}.log"
             log = open(self.log_path, 'w', encoding='utf-8')
             kw = dict(creationflags=subprocess.CREATE_NEW_PROCESS_GROUP) if os.name == 'nt' else dict(start_new_session=True)
+            env = self.env_for(norm) if self.env_for is not None else None
+            if env is not None:
+                kw['env'] = env
             self.proc = self.popen(cmd, cwd=str(self.root), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                    stdin=subprocess.DEVNULL, text=True, encoding='utf-8', errors='replace', **kw)
             self.state, self.exit_code, self.error = STARTING, None, None
@@ -86,6 +92,11 @@ class SimLauncher:
             if proc is self.proc:
                 self.state, self.exit_code = EXITED, code
         logger.info('simulator exited with code %s', code)
+        if self.on_exit is not None:
+            try:
+                self.on_exit()
+            except Exception:  # noqa: BLE001 - bookkeeping after the child ended must not kill the log thread
+                logger.exception('simulator exit hook failed')
 
     def mark_connected(self) -> None:
         """The gateway saw the simulator's live channel: the launched process is up."""

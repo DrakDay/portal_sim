@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import math
 
-OPTION_KEYS = frozenset({'empty', 'speed_mps', 'rgb', 'defects'})
+OPTION_KEYS = frozenset({'empty', 'speed_mps', 'rgb', 'defects', 'profile'})
 
 
 def launch_schema(cfg) -> dict:
@@ -19,6 +19,7 @@ def launch_schema(cfg) -> dict:
         speed_mps=dict(default=float(d['capture']['pass']['speed_mps'])),
         rgb=dict(default=bool(d['capture']['rgb_enabled'])),
         empty=dict(default=not bool(d['capture']['pass']['cart_present'])),
+        profile=dict(default=bool(cfg.runtime.profiling.enabled)),     # 性能记录 (runtime.profiling; gateway --profile)
         defects=dict(types={k: dict(delta_c=list(v['delta_c'])) for k, v in temps['faults'].items()},
                      axles=list(temps['batch']['axles']), sides=list(temps['batch']['sides']),
                      default=list(d['capture']['pass']['defects'])),
@@ -54,6 +55,12 @@ def validate_options(options, load_config) -> tuple[list[str], dict]:
         norm['rgb'] = options['rgb']
         flags += ['--rgb', 'on' if options['rgb'] else 'off']
         capture['rgb_enabled'] = options['rgb']
+    if options.get('profile') is not None:
+        if not isinstance(options['profile'], bool):
+            raise ValueError('profile: expected true or false')
+        norm['profile'] = options['profile']
+        if options['profile']:
+            flags.append('--profile')
     defects = options.get('defects') or []
     if not isinstance(defects, list):
         raise ValueError('defects: expected a list')

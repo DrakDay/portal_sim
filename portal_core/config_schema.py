@@ -1204,6 +1204,24 @@ class GatewayRuntime:
 
 
 @dataclass(frozen=True)
+class ProfilingConfig:
+    """Opt-in timeline profiler (portal_core/profiling.py; user 2026-12-16: default off, output under wip/).
+
+    Each profiled process (sim, gateway) writes Chrome-trace chunks to <output_dir>/<session>/; tools/profile_report.py
+    merges them. Enable with --profile on sim/capture.py, sim/live.py, python -m gateway, or PORTAL_SIM_PROFILING_ENABLED=1.
+    Overhead and sampling rates are measured at runtime and recorded in the trace, never assumed."""
+
+    enabled: bool = False
+    session: str | None = None                  # None = start time of the process (YYYYmmdd_HHMMSS); gateway passes its own to the simulator it launches
+    output_dir: str = 'wip/data/profiles'       # [CHOICE 2026-12-16 user] derived output under wip/, never runs/
+    capacity_events: PositiveInt = 200_000      # in-memory ring per process between flushes; oldest dropped and counted when full
+    flush_interval_s: Positive = 10.0           # periodic chunk write (a killed process loses at most this much)
+    gpu_sample_hz: Nonnegative = 2.0            # nvidia-smi memory/utilisation samples; 0 = off
+    gpu_command: str = 'nvidia-smi'
+    process_sample_hz: Nonnegative = 2.0        # own CPU % / RSS via psutil when installed; 0 = off
+
+
+@dataclass(frozen=True)
 class RuntimeConfig:
     """Paths are relative to the checkout unless absolute. Seed controls capture noise."""
 
@@ -1215,6 +1233,7 @@ class RuntimeConfig:
     seed: Unsigned = 42
     live: LiveConfig = LiveConfig()
     gateway: GatewayRuntime = GatewayRuntime()
+    profiling: ProfilingConfig = ProfilingConfig()
 
 
 @dataclass(frozen=True)
@@ -1384,6 +1403,21 @@ class ViewerDisplay:
 
 
 @dataclass(frozen=True)
+class ViewerProfilePanel:
+    """性能 page (2026-12-16): rolling-window profiler statistics computed by the simulator and the gateway
+    (portal_core/profile_live.py) and only drawn by the viewer. Requires a profiling session (runtime.profiling)."""
+
+    window_s: Positive               # statistics and the per-update chart cover the last window_s of wall time
+    publish_hz: Positive             # simulator snapshot refresh (in status) and gateway 'profile' event rate
+    stale_after_s: Positive          # no 'profile' event for this long: the page shows the data as stale / not recording
+    step_warn_p95_ms: Positive       # step p95 above this is highlighted
+    latency_warn_p95_ms: Positive    # an end-to-end delay p95 above this is highlighted
+    max_series_points: PositiveInt   # steps sent per snapshot for the chart (newest kept)
+    stack_colors: dict[str, HexColor]   # one colour per profile_live.STACK_KEYS part of an update
+    segment_colors: dict[str, HexColor]   # one colour per profile_live.SEGMENT_KEYS end-to-end delay segment
+
+
+@dataclass(frozen=True)
 class ViewerConfig:
     """Live/replay viewer (gateway/, viewer/, sim/live_session.py). Rates are wall-clock unless named sim."""
 
@@ -1398,6 +1432,7 @@ class ViewerConfig:
     replay: ViewerReplay
     sim_launch: ViewerSimLaunch
     display: ViewerDisplay
+    profile_panel: ViewerProfilePanel
 
 
 @dataclass(frozen=True)

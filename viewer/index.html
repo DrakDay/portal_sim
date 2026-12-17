@@ -24,6 +24,7 @@
     <nav class="tabs" aria-label="页面">
       <a href="#fusion" data-page="fusion" class="tab active">融合视图</a>
       <a href="#sensors" data-page="sensors" class="tab">传感器</a>
+      <a href="#perf" data-page="perf" class="tab">性能</a>
     </nav>
 
     <div class="transport">
@@ -82,6 +83,9 @@
             <div><input type="number" id="opt-speed" step="0.05" min="0.05"> m/s <span class="hint" id="opt-speed-hint"></span></div></div>
           <div class="form-row"><label>RGB 相机</label>
             <div class="seg" id="opt-rgb"><button data-v="on" class="active">开</button><button data-v="off">关（只有 LiDAR + 热像）</button></div></div>
+          <div class="form-row"><label>性能记录</label>
+            <div><div class="seg" id="opt-profile"><button data-v="off" class="active">关</button><button data-v="on">开（「性能」页实时查看）</button></div>
+              <span class="hint" id="opt-profile-hint"></span></div></div>
           <div class="form-row top"><label>故障注入</label>
             <div class="defects"><div id="opt-defects"></div><button class="btn small" id="opt-add-defect">+ 添加故障</button>
               <div class="hint">温升为真实温升；热像看到的表观温升要乘以发射率。温度表为占位值。</div></div></div>
@@ -158,6 +162,80 @@
     <aside class="side prop-panel" id="prop-panel"></aside>
   </main>
 
+  <!-- ============================ performance page ============================ -->
+  <main id="page-perf" class="page perf-page" hidden>
+    <div class="perf-head">
+      <div class="seg" id="perf-mode"><button data-m="live" class="active">实时</button><button data-m="history">历史记录</button></div>
+      <span class="perf-state" id="perf-state">—</span>
+      <span class="hint" id="perf-age"></span>
+      <code class="perf-cmd" id="perf-cmd" hidden></code>
+    </div>
+    <div class="perf-history" id="perf-history" hidden>
+      <aside class="panel perf-sessions">
+        <header class="panel-head"><h2>已保存的记录</h2><button class="btn small" id="hist-refresh" title="重新读取 wip/data/profiles">刷新</button></header>
+        <div class="hint" id="hist-root"></div>
+        <div id="hist-list" class="hist-list"></div>
+      </aside>
+      <section class="perf-hist-main">
+        <div class="perf-empty" id="hist-empty">在左侧选一遍过车（或一次记录）查看。</div>
+        <div class="perf-body" id="hist-body" hidden>
+          <div class="hist-head">
+            <h2 id="hist-title">—</h2>
+            <span class="hint" id="hist-sub"></span>
+            <label class="hint">对比 <select id="hist-compare" class="btn-select"></select></label>
+            <a class="btn small" id="hist-trace" download title="合并 trace，拖进 ui.perfetto.dev 或 edge://tracing 查看">下载 trace</a>
+          </div>
+          <div class="perf-kpis" id="hist-kpis"></div>
+          <section class="panel perf-chart-panel">
+            <header class="panel-head"><h2>每次仿真更新耗时（ms，按组成堆叠，宽度 = 墙钟时长；横轴为本遍开始后的秒数）</h2>
+              <span class="sub" id="hist-chart-sub"></span></header>
+            <div class="perf-chart-wrap" id="hist-chart-wrap">
+              <canvas id="hist-chart"></canvas>
+              <div class="perf-tip" id="hist-tip" hidden></div>
+              <div class="perf-chart-msg" id="hist-chart-msg" hidden></div>
+            </div>
+            <div class="perf-legend" id="hist-legend"></div>
+          </section>
+          <section class="panel" id="hist-compare-box" hidden><header class="panel-head"><h2>对比</h2><span class="sub" id="hist-compare-sub"></span></header>
+            <table class="perf-table mono" id="hist-compare-table"></table>
+            <div class="hist-more" id="hist-compare-more" hidden></div></section>
+          <div class="perf-grid">
+            <section class="panel"><header class="panel-head"><h2>每次更新的组成</h2><span class="sub" id="hist-stack-sub"></span></header>
+              <table class="perf-table mono" id="hist-stack"></table></section>
+            <section class="panel"><header class="panel-head"><h2>最慢的更新</h2><span class="sub">点击定位到图上</span></header>
+              <table class="perf-table mono clickable" id="hist-slowest"></table></section>
+            <section class="panel wide"><header class="panel-head"><h2>端到端延迟（分段）</h2><span class="sub">墙钟，同一台机器 · ms</span></header>
+              <div id="hist-latency"></div></section>
+            <section class="panel"><header class="panel-head"><h2>后台线程与网关</h2><span class="sub">每次调用</span></header>
+              <table class="perf-table mono" id="hist-spans"></table></section>
+          </div>
+        </div>
+      </section>
+    </div>
+    <div class="perf-empty" id="perf-empty" hidden></div>
+    <div class="perf-body" id="perf-body">
+      <div class="perf-kpis" id="perf-kpis"></div>
+      <section class="panel perf-chart-panel">
+        <header class="panel-head"><h2 id="perf-chart-title">每次更新耗时</h2><span class="sub" id="perf-chart-sub"></span></header>
+        <div class="perf-chart-wrap" id="perf-chart-wrap">
+          <canvas id="perf-chart"></canvas>
+          <div class="perf-tip" id="perf-tip" hidden></div>
+          <div class="perf-chart-msg" id="perf-chart-msg" hidden></div>
+        </div>
+        <div class="perf-legend" id="perf-legend"></div>
+      </section>
+      <div class="perf-grid">
+        <section class="panel"><header class="panel-head"><h2>每次更新的组成</h2><span class="sub" id="perf-stack-sub"></span></header>
+          <table class="perf-table mono" id="perf-stack"></table>
+          <div class="perf-slowest" id="perf-slowest"></div></section>
+        <section class="panel wide"><header class="panel-head"><h2>端到端延迟（分段）</h2><span class="sub">墙钟，同一台机器 · ms</span></header>
+          <div id="perf-latency"></div></section>
+        <section class="panel"><header class="panel-head"><h2>后台线程与网关</h2><span class="sub">每次调用</span></header>
+          <table class="perf-table mono" id="perf-spans"></table></section>
+      </div>
+    </div>
+  </main>
+
   <!-- ============================ timeline ============================ -->
   <footer class="timeline">
     <span class="tl-t mono" id="tl-start">0.00 s</span>
@@ -176,6 +254,7 @@
 <script src="/viewer/fusion_logic.js"></script>
 <script src="/viewer/acquisition.js"></script>
 <script src="/viewer/pointcloud.js"></script>
+<script src="/viewer/perf_logic.js"></script>
 <script src="/viewer/app.js"></script>
 </body>
 </html>

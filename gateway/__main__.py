@@ -3,12 +3,15 @@
   live:    python -m gateway --live [--background pass_0004]     (sim/live.py running or started later)
   replay:  python -m gateway --replay pass_0005 [--rate 1.0] [--background pass_0004]
 The viewer can switch between live and any recorded pass at runtime (POST /api/source); the flag picks the start.
+--profile records a timeline profile under runtime.profiling.output_dir (default off; tools/profile_report.py).
 Then open http://<runtime.gateway.host>:<runtime.gateway.port>/ in a browser on this machine.
 """
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import logging
+import os
 import sys
 from pathlib import Path
 
@@ -45,6 +48,7 @@ def build_client_config(app_cfg, *, source_kind: str, bg_pass: str | None, repla
     from portal_core.camera import (all_presentation_presets_calibration, camera_intrinsics, rgb_acquisition_parameters,
                                     rotmat_to_rpy_deg, sensor_parameters)
     from portal_core.config import load_scene_calibration
+    from portal_core.profile_live import SEGMENT_KEYS, STACK_KEYS
     from portal_core.live_control import free_camera_limits
     from portal_core.thermal import thermal_intrinsics
 
@@ -261,6 +265,12 @@ def build_client_config(app_cfg, *, source_kind: str, bg_pass: str | None, repla
         display=display_cfg,
         fusion=dict(enabled=viewer.fusion.enabled, background_pass=bg_pass),
         replay_pass=replay_pass,
+        profile_panel=dict(window_s=viewer.profile_panel.window_s, publish_hz=viewer.profile_panel.publish_hz,
+                           stale_after_s=viewer.profile_panel.stale_after_s,
+                           step_warn_p95_ms=viewer.profile_panel.step_warn_p95_ms,
+                           latency_warn_p95_ms=viewer.profile_panel.latency_warn_p95_ms,
+                           stack_keys=list(STACK_KEYS), stack_colors=dict(viewer.profile_panel.stack_colors),
+                           segment_keys=list(SEGMENT_KEYS), segment_colors=dict(viewer.profile_panel.segment_colors)),
     )
 
 
@@ -273,10 +283,13 @@ def main(argv=None) -> int:
     ap.add_argument('--background', help='empty-track pass for fusion background removal (overrides viewer.fusion.background_pass)')
     ap.add_argument('--no-fusion', action='store_true', help='do not run online fusion in the gateway')
     ap.add_argument('--port', type=int, help='override runtime.gateway.port')
+    ap.add_argument('--profile', action='store_true',
+                    help='record a timeline profile (runtime.profiling; the simulator launched from the viewer joins the '
+                         'same session); report: tools/profile_report.py')
     a = ap.parse_args(argv)
     if str(ROOT) not in sys.path:
         sys.path.insert(0, str(ROOT))
-    from portal_core import Run
+    from portal_core import Run, profile_live, profiling
     from portal_core.config import load_config
     from portal_core.live_control import free_camera_limits
     from .app import Gateway
@@ -289,8 +302,12 @@ def main(argv=None) -> int:
         overrides['runtime'] = {'gateway': {'port': a.port}}
     if a.no_fusion:
         overrides['viewer'] = {'fusion': {'enabled': False}}
+    if a.profile:
+        overrides.setdefault('runtime', {})['profiling'] = {'enabled': True}
     app_cfg = load_config(overrides=overrides or None)
+    profile = profiling.start_from_config('gateway', app_cfg)
     viewer, live, gw = app_cfg.viewer, app_cfg.runtime.live, app_cfg.runtime.gateway
+    profile_live.attach(profile, viewer.profile_panel)
     if a.rate is not None and a.rate not in viewer.speed.choices:
         ap.error(f'--rate must be one of {list(viewer.speed.choices)}')
     bg_pass = a.background or viewer.fusion.background_pass
@@ -340,11 +357,38 @@ def main(argv=None) -> int:
             if gateway.state.source != LIVE:
                 gateway.switch_source(dict(kind=LIVE))
 
+        launch_profile: list = []                 # gateway session started for a launch (性能记录), closed when the sim exits
+
+        def sim_environment(options):
+            """性能记录 on: this gateway profiles (starting a session now if it does not yet) and the simulator joins the
+            same session; off: the simulator does not profile, whatever the gateway's environment says."""
+            if not options.get('profile'):
+                return dict(os.environ, PORTAL_SIM_PROFILING_ENABLED='0')
+            session = profiling.current_session()
+            if session is None:
+                settings = dataclasses.replace(app_cfg.runtime.profiling, enabled=True)
+                session = profiling.start('gateway', settings, app_cfg.resources.writable(settings.output_dir))
+                profile_live.attach(session, viewer.profile_panel)
+                launch_profile.append(session)
+            return profiling.child_environment(os.environ, session)
+
+        def sim_exited():
+            while launch_profile:
+                launch_profile.pop().close()
+
         gateway.launcher = SimLauncher(root=ROOT, log_dir=app_cfg.resources.writable(app_cfg.resources.output / 'sim_live_logs'),
                                        settings=viewer.sim_launch, load_config=load_config, on_started=to_live,
-                                       shutdown=shutdown_sim)
+                                       shutdown=shutdown_sim, env_for=sim_environment, on_exit=sim_exited)
         gateway.launch_schema = launch_schema(app_cfg)
     gateway.set_run_lister(lambda: discover_runs(app_cfg.resources.runs))
+    from .profile_history import ProfileHistory
+
+    def recording_session():
+        s = profiling.current_session()
+        return None if s is None else s.session
+
+    gateway.profile_history = ProfileHistory(app_cfg.resources.writable(app_cfg.runtime.profiling.output_dir),
+                                             current_session=recording_session)
     on_message, on_connection = gateway.bound_callbacks()
     source, client_config = make_source(source_kind, a.replay, on_message, on_connection)
     gateway.client_config, gateway.replay_pass = client_config, a.replay
@@ -363,6 +407,8 @@ def main(argv=None) -> int:
     finally:
         server.server_close()
         gateway.close()
+        if profile is not None:
+            profile.close()
     return 0
 
 

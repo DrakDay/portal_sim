@@ -13,6 +13,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from portal_core import profiling
+
 EXTRA_UPDATES = 3          # updates past the plan so the last scan in the window is delivered
 FLUSH_UPDATES = 3          # updates after the loop that flush writers without advancing the plan by much
 WINDOW_TOLERANCE_S = 1e-9
@@ -134,14 +136,19 @@ def drive_pass(plan: PassPlan, timeline, update: Callable[[], None], set_cart_x:
         timeline.play()
         played = True
         wall0 = clock()
+        prof = profiling.get()
         for _ in range(plan.n_updates):
-            t_next = float(timeline.get_current_time()) + plan.dt      # the update renders the next timeline step
-            x = plan.cart_x(t_next)
-            actual = set_cart_x(x)              # may return the pose actually set (e.g. a warm-up latency probe offset)
-            update()
-            traj.append((float(timeline.get_current_time()), x if actual is None else float(actual)))
+            with prof.span('step', cat='sim') as step:           # profiler: one span per timeline update
+                t_next = float(timeline.get_current_time()) + plan.dt      # the update renders the next timeline step
+                x = plan.cart_x(t_next)
+                actual = set_cart_x(x)          # may return the pose actually set (e.g. a warm-up latency probe offset)
+                update()
+                t_after = float(timeline.get_current_time())
+                step.set(sim_t=t_after)
+            traj.append((t_after, x if actual is None else float(actual)))
         for _ in range(FLUSH_UPDATES):          # flush writers without advancing past the plan by much
-            update()
+            with prof.span('step', cat='sim', flush=True):
+                update()
     finally:
         try:
             if played:

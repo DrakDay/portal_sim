@@ -17,6 +17,7 @@ import time
 import numpy as np
 
 from fusion.online import OnlineLidarFusion
+from portal_core import profiling
 from portal_core.thermal import decode_thermal_layer, encode_thermal_layer
 
 from .state import downsample_stride, encode_f32, encode_u8
@@ -55,14 +56,14 @@ class FusionWorker:
         self.thread.start()
 
     def new_epoch(self, meta: dict, acq: dict) -> None:
-        self.q.put(('meta', meta, acq))
+        self.q.put(('meta', meta, acq, profiling.get().now_ns()))
 
     def submit(self, scan: dict, acq: dict) -> None:
-        self.q.put(('scan', scan, acq))
+        self.q.put(('scan', scan, acq, profiling.get().now_ns()))
 
     def submit_frame(self, frame: dict, acq: dict) -> None:
         """Instrument RGB frame of the current acquisition (entry with sim_t and recorded camera, JPEG bytes)."""
-        self.q.put(('frame', frame, acq))
+        self.q.put(('frame', frame, acq, profiling.get().now_ns()))
 
     def backlog(self) -> int:
         return self.q.qsize()
@@ -80,18 +81,24 @@ class FusionWorker:
                 continue
             if item is _STOP:
                 return
-            kind, data, acq = item
+            kind, data, acq, t_submit = item
+            prof = profiling.get()
+            if prof.enabled:
+                prof.interval(f'fusion.queue_wait.{kind}', t_submit, cat='fusion')
+                prof.counter('fusion.backlog', dict(items=self.q.qsize()), cat='fusion')
             try:
                 if kind == 'meta':
-                    self._close_fusion()                  # pending colour of the old acquisition is dropped, counted
-                    self.acq, self.processed, self._last_r, self._last_cloud_wall = acq, 0, None, None
-                    if data.get('pass_id') and data.get('devices'):
-                        self.fusion = OnlineLidarFusion(data, self.lidar_cfg, self.fusion_cfg, self.portal_cfg, self.background,
-                                                        compute_device=self.compute_device)
+                    with prof.span('fusion.new_epoch', cat='fusion'):
+                        self._close_fusion()                  # pending colour of the old acquisition is dropped, counted
+                        self.acq, self.processed, self._last_r, self._last_cloud_wall = acq, 0, None, None
+                        if data.get('pass_id') and data.get('devices'):
+                            self.fusion = OnlineLidarFusion(data, self.lidar_cfg, self.fusion_cfg, self.portal_cfg,
+                                                            self.background, compute_device=self.compute_device)
                 elif kind == 'frame':
                     if self.fusion is not None and acq == self.acq and hasattr(self.fusion, 'add_frame'):
                         try:
-                            self.fusion.add_frame(data['entry']['stream'], data['entry'], jpeg=data.get('jpeg'))
+                            with prof.span('fusion.add_frame', cat='fusion', stream=data['entry']['stream']):
+                                self.fusion.add_frame(data['entry']['stream'], data['entry'], jpeg=data.get('jpeg'))
                         except Exception:  # noqa: BLE001 - bad RGB frame must not disrupt scan processing
                             logger.warning('fusion add_frame failed; ignoring frame', exc_info=True)
                 elif self.fusion is not None and acq == self.acq:
@@ -105,7 +112,8 @@ class FusionWorker:
         try:
             if self.fusion is None or self._last_r is None or not self.fusion.drain_colour():
                 return
-            cloud, _ = self._cloud(self._last_r)
+            with profiling.get().span('fusion.cloud', cat='fusion', idle=True):
+                cloud, _ = self._cloud(self._last_r)
             self.late_clouds += 1
             self.on_result(None, cloud, self.acq)
         except Exception:  # noqa: BLE001 - keep serving
@@ -169,7 +177,10 @@ class FusionWorker:
             return dict(available=False, error=f'{type(exc).__name__}: {exc}')
 
     def _process(self, scan: dict, acq: dict) -> None:
-        r = self.fusion.process(scan)
+        prof = profiling.get()
+        with prof.span('fusion.process', cat='fusion', stream=scan.get('stream')) as span:
+            r = self.fusion.process(scan)
+            span.set(points=r.get('points'), foreground=r.get('foreground'))
         self._last_r = r
         t_extra0 = time.perf_counter()
         self.processed += 1
@@ -183,7 +194,8 @@ class FusionWorker:
         )
         if due_cloud:
             self._last_cloud_wall = now_mono
-            cloud, bbox = self._cloud(r)
+            with prof.span('fusion.cloud', cat='fusion'):
+                cloud, bbox = self._cloud(r)
         removed_bg = None
         want_bg = True if self._want_removed_bg is None else bool(self._want_removed_bg())
         if want_bg and self.background is not None and hasattr(self.fusion, 'last_removed_background'):
@@ -209,6 +221,10 @@ class FusionWorker:
                       processed=self.processed, backlog=self.backlog(), background=self.background is not None)
         if 'thermal_hotspots' in r:
             result['thermal_hotspots'] = r['thermal_hotspots']
+        if prof.enabled and pub_wall is not None:
+            prof.latency_since_wall('scan.publish_to_fusion_result', pub_wall)
+            result['_origin_wall'] = pub_wall            # popped by Gateway._on_fusion (end-to-end delay to the browser)
+            result['_received_wall'] = scan.get('received_wall')
         self.on_result(result, cloud, acq)
 
     def close(self):

@@ -37,6 +37,8 @@ def parse_args(argv=None) -> argparse.Namespace:
     ap.add_argument('--speed', type=float, metavar='MPS', help='override capture.pass.speed_mps (cart speed, m/s)')
     ap.add_argument('--motion', choices=['constant', 'steps'],
                     help='override capture.pass.motion.profile (steps: render-state time check, tools/check_render_latency.py)')
+    ap.add_argument('--profile', action='store_true',
+                    help='record a timeline profile (runtime.profiling, default off; report: tools/profile_report.py)')
     args, _ = ap.parse_known_args(argv)
     return args
 
@@ -51,6 +53,8 @@ def parse_defect(text: str) -> dict:
 
 def config_overrides(args: argparse.Namespace) -> dict:
     runtime = {k: v for k, v in dict(gpu_device=args.gpu_device, output_root=args.output_root).items() if v is not None}
+    if getattr(args, 'profile', False):
+        runtime['profiling'] = {'enabled': True}
     overrides = {'runtime': runtime} if runtime else {}
     capture = {}
     if args.empty:
@@ -77,6 +81,7 @@ def main(argv=None) -> int:
     if str(ROOT) not in sys.path:
         sys.path.insert(0, str(ROOT))
     # Configuration and output locations are validated before Isaac Sim starts.
+    from portal_core import profiling
     from portal_core.config import load_config
     from sim import runtime
 
@@ -85,7 +90,12 @@ def main(argv=None) -> int:
 
     def body():
         from sim.capture_session import CaptureSession      # needs Kit: import after the app has started
-        CaptureSession(app, config, ROOT, live=args.live).run()
+        profile = profiling.start_from_config('sim', config)
+        try:
+            CaptureSession(app, config, ROOT, live=args.live).run()
+        finally:
+            if profile is not None:                         # before app.close(), which ends the process
+                profile.close()
 
     return runtime.run_and_close(app, body)
 

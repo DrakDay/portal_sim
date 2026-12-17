@@ -38,6 +38,30 @@ sim_launch:
   stop_timeout_s: 30.0       # [CHOICE] 发送 shutdown 后等待退出的时间，超时结束进程树（写出本遍数据可能需数秒）
   log_tail_lines: 40         # [CHOICE] 查看器里显示的仿真输出行数
 
+profile_panel:
+  # [USER 2026-12-16] 查看器「性能」页：仿真与网关按 profiler 记录算最近 window_s 秒的统计，查看器只负责画。
+  # 需要开启性能记录（启动面板「性能记录」或网关 --profile，runtime.profiling）
+  window_s: 5.0              # [USER 2026-12-16] 统计窗口（墙钟秒）
+  publish_hz: 1.0            # [CHOICE] 仿真快照刷新与网关 profile 事件频率
+  stale_after_s: 3.0         # [CHOICE] 超过此时长没有 profile 事件即标为未在记录 / 过期
+  step_warn_p95_ms: 250.0    # [CHOICE] 每次更新 p95 超过此值高亮（临时值，按需调整）
+  latency_warn_p95_ms: 200.0 # [CHOICE] 端到端延迟 p95 超过此值高亮（临时值，按需调整）
+  max_series_points: 600     # [CHOICE] 每个快照最多带的更新数（曲线用，保留最新）
+  stack_colors:              # [CHOICE] 每次更新的组成（portal_core/profile_live.py STACK_KEYS），堆叠图颜色
+    render: '#38bdf8'        # 渲染与引擎 = app_update 减去写入回调
+    lidar.callback: '#fb923c'
+    rgb.callback: '#818cf8'
+    thermal.callback: '#e879f9'
+    capture_check: '#2dd4bf'
+    pose: '#facc15'
+    presentation.grab: '#f59e0b'
+    other: '#64748b'         # 每步中没有 span 覆盖的时间
+  segment_colors:            # [USER 2026-12-16] 端到端延迟分段显示（profile_live.SEGMENT_KEYS）
+    sim: '#fb923c'           # 仿真内（编码 / 预览）
+    transport: '#38bdf8'     # 传输（仿真 → 网关）
+    gateway: '#2dd4bf'       # 网关内（排队、融合、处理）
+    push: '#c084fc'          # 推送（网关 → 浏览器连接）
+
 fusion:
   enabled: true              # 网关内运行在线双 LiDAR 融合（fusion/online.py，参数见 fusion.yaml）
   background_pass: null      # 空轨对照 pass（runs_root 下的目录名），用于静态背景去除；null = 不去背景。命令行 --background 覆盖

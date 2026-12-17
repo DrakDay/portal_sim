@@ -20,7 +20,7 @@ from isaacsim.sensors.experimental.rtx import (Lidar, LidarSensor, parse_generic
                                                parse_stable_id_map_data)
 from pxr import Gf, Usd, UsdGeom
 
-from portal_core import LIDAR_DTYPE, LivePublisher, RunWriter
+from portal_core import LIDAR_DTYPE, LivePublisher, RunWriter, profiling
 from portal_core.config import Config, display_path
 from portal_core.truth import UNMAPPED_HIT
 from sim import runtime as sim_runtime
@@ -46,7 +46,8 @@ class ScanWriter(rep.Writer):
     def write(self, data):
         t0 = time.perf_counter()
         try:
-            self._handle(data)
+            with profiling.get().span('lidar.callback', cat='sim', side=self.side):
+                self._handle(data)
         finally:
             if self.session is not None:
                 self.session.step_time['lidar_callback_s'] += time.perf_counter() - t0
@@ -130,18 +131,25 @@ class CaptureSession:
         on the scan worker (capture.lidar.processing_queue; same order, so the same points and random numbers)."""
         in_window = self.plan.in_window(sc['ts_ns'], self.period_ns)
         returns, publisher, period_ns, ids = self.returns, self.publisher, self.period_ns, dict(stable_ids)
+        prof = profiling.get()
+        t_submit = prof.now_ns()
+        queued = self.scan_worker is not None and self.scan_worker.thread is not None
 
         def task():
+            if queued and prof.enabled:
+                prof.interval('lidar.queue_wait', t_submit, cat='sim', side=side)
             if in_window:
                 t0 = time.perf_counter()
-                sc['final'] = returns(sc, side, ids)                  # once; reused when writing files
+                with prof.span('lidar.returns', cat='sim', side=side):
+                    sc['final'] = returns(sc, side, ids)              # once; reused when writing files
                 self.step_time['lidar_returns_s'] += time.perf_counter() - t0
                 self.step_time['lidar_scans'] += 1
             if publisher is not None and 'final' in sc:
                 pts = sc['final'][0]
                 t_start = sc['ts_ns'] * 1e-9 - sc.get('render_latency_s', 0.0)   # render-state time
-                publisher.publish_scan(f'lidar_{side}', dict(t_start=t_start, t_end=t_start + period_ns * 1e-9,
-                                                             ts_ns=sc['ts_ns'], points=int(len(pts))), pts)
+                with prof.span('lidar.publish', cat='sim', side=side):
+                    publisher.publish_scan(f'lidar_{side}', dict(t_start=t_start, t_end=t_start + period_ns * 1e-9,
+                                                                 ts_ns=sc['ts_ns'], points=int(len(pts))), pts)
         if self.scan_worker is None:
             task()
         else:
@@ -315,11 +323,12 @@ class CaptureSession:
 
             def set_cart_x(x: float) -> float:
                 t0 = time.perf_counter()
-                k = next(updates)
-                x_set = x + (self.probe.offset(k) if self.probe is not None else 0.0)
-                self._probe_step = (k, float(omni.timeline.get_timeline_interface().get_current_time()) + plan.dt)
-                with Usd.EditContext(stage, session_layer):
-                    tr.Set(Gf.Vec3d(x_set, 0, 0))
+                with profiling.get().span('pose', cat='sim'):
+                    k = next(updates)
+                    x_set = x + (self.probe.offset(k) if self.probe is not None else 0.0)
+                    self._probe_step = (k, float(omni.timeline.get_timeline_interface().get_current_time()) + plan.dt)
+                    with Usd.EditContext(stage, session_layer):
+                        tr.Set(Gf.Vec3d(x_set, 0, 0))
                 self.step_time['pose_s'] += time.perf_counter() - t0
                 return x_set
 
@@ -341,8 +350,10 @@ class CaptureSession:
                     finally:
                         if thermal is not None:
                             thermal.stop()
+            profiling.get().mark('pass_start', cat='sim', pass_id=writer.pass_id, mode='dataset')
             result = drive_pass(plan, omni.timeline.get_timeline_interface(), update, set_cart_x,
                                 before_close=before_close, **live)
+            profiling.get().mark('pass_end', cat='sim', pass_id=writer.pass_id, end_reason='completed')
             wall = result.wall_s
             if self.probe is not None:
                 raise RuntimeError('render latency probe did not finish')
@@ -357,6 +368,9 @@ class CaptureSession:
             if rgb_errors:
                 manifest['capture_diagnostics'].update(completed=False, rgb_errors=rgb_errors)
             path = writer.finish(manifest)
+            session = profiling.current_session()
+            if session is not None:
+                session.flush()                  # this pass's trace is complete on disk as soon as the pass is
         except BaseException as exc:
             if path is None:                     # the pass could not be written: leave a marker, then fail
                 writer.mark_incomplete(f'{type(exc).__name__}: {exc}', end_reason='error')
@@ -426,16 +440,18 @@ class CaptureSession:
 
     def timed_update(self, app_update) -> None:
         """One timeline update plus the RGB acquisition it produced; wall time split for the RTF analysis."""
-        st, clock = self.step_time, time.perf_counter
+        st, clock, prof = self.step_time, time.perf_counter, profiling.get()
         t0 = clock()
-        app_update()
+        with prof.span('app_update', cat='sim'):
+            app_update()
         t1 = clock()
-        if self.rgb_capture is not None:
-            self.rgb_capture.check()             # frames were handled by the writer callbacks inside app.update()
-        if self.thermal_capture is not None:
-            self.thermal_capture.check()
-        self.probe_after_update(float(omni.timeline.get_timeline_interface().get_current_time()),
-                                self.origin_ns * 1e-9 + self.plan.window[0])
+        with prof.span('capture_check', cat='sim'):
+            if self.rgb_capture is not None:
+                self.rgb_capture.check()         # frames were handled by the writer callbacks inside app.update()
+            if self.thermal_capture is not None:
+                self.thermal_capture.check()
+            self.probe_after_update(float(omni.timeline.get_timeline_interface().get_current_time()),
+                                    self.origin_ns * 1e-9 + self.plan.window[0])
         st['updates'] += 1
         st['app_update_s'] += t1 - t0
         st['max_update_s'] = max(st['max_update_s'], t1 - t0)

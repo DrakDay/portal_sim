@@ -190,9 +190,40 @@ def _merge(base: dict, overlay: dict) -> dict:
     return result
 
 
+_ENV_TRUE, _ENV_FALSE = frozenset({'1', 'true', 'yes', 'on'}), frozenset({'0', 'false', 'no', 'off'})
+
+
+def _env_scalar_type(annotation):
+    """Scalar type an environment string converts to: Annotated and Optional are unwrapped (str | None -> str)."""
+    while True:
+        origin, args = get_origin(annotation), get_args(annotation)
+        if origin is Annotated:
+            annotation = args[0]
+        elif origin in (types.UnionType, Union):
+            choices = [a for a in args if a is not type(None)]
+            if len(choices) != 1:
+                raise TypeError(f'no environment conversion for {annotation}')
+            annotation = choices[0]
+        else:
+            return annotation
+
+
+def _env_value(raw: str, annotation):
+    target = _env_scalar_type(annotation)
+    if target is bool:                     # bool('0') is True: parse the usual spellings strictly
+        low = raw.strip().lower()
+        if low in _ENV_TRUE:
+            return True
+        if low in _ENV_FALSE:
+            return False
+        raise ValueError(raw)
+    return target(raw)
+
+
 def _env_runtime(environ: Mapping[str, str]) -> dict:
     def collect(defaults, prefix: str, path: str) -> dict:
         result = {}
+        hints = get_type_hints(type(defaults), include_extras=True)
         for f in fields(defaults):
             name = f.name
             v = getattr(defaults, name)
@@ -203,7 +234,7 @@ def _env_runtime(environ: Mapping[str, str]) -> dict:
                     result[name] = overrides
             elif env_name in environ:
                 try:
-                    result[name] = type(v)(environ[env_name])
+                    result[name] = _env_value(environ[env_name], hints[name])
                 except ValueError as exc:
                     raise ConfigError(f'{path}.{name}: invalid {env_name} value') from exc
         return result
@@ -457,6 +488,11 @@ def _validate(cfg: Config) -> None:
     _require(vb.points_per_scan_step <= vb.max_points_per_scan_cap,
              'viewer.browser.points_per_scan_step',
              f'must not exceed max_points_per_scan_cap ({vb.max_points_per_scan_cap})')
+    from portal_core.profile_live import SEGMENT_KEYS, STACK_KEYS
+    _require(set(cfg.viewer.profile_panel.stack_colors) == set(STACK_KEYS), 'viewer.profile_panel.stack_colors',
+             f'expected exactly the update parts {list(STACK_KEYS)}')
+    _require(set(cfg.viewer.profile_panel.segment_colors) == set(SEGMENT_KEYS), 'viewer.profile_panel.segment_colors',
+             f'expected exactly the delay segments {list(SEGMENT_KEYS)}')
     _require(bool(cfg.cart_validation.views), 'cart_validation.views', 'expected at least one view')
     for key, views in (('presentation.presets', cfg.presentation.presets), ('cart_validation.views', cfg.cart_validation.views)):
         for name, view in views.items():

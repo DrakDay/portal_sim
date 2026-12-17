@@ -3,11 +3,19 @@ or vanished browser loses its own oldest previews, counted, and never slows acqu
 from __future__ import annotations
 
 import threading
+import time
 
+from portal_core import profiling
 from portal_core.live import SubscriberQueue
 
 # Events not listed in browser.queues (meta, health, connection, ack) are small and always delivered.
 QUEUED_KINDS = ('scan', 'frame', 'fusion', 'status')
+
+
+def sse_latency_name(event: str, tag: str) -> str:
+    """Profiler name of the delay from a simulator stamp (tag, e.g. 'scan.publish') to this event's SSE write:
+    '<tag>_to_sse' for the event the tag names, '<tag>_to_sse.<event>' for other events derived from the same message."""
+    return f'{tag}_to_sse' if event == tag.split('.', 1)[0] else f'{tag}_to_sse.{event}'
 
 
 class BrowserClient:
@@ -59,7 +67,10 @@ class BrowserClient:
                 return bool(self._subs['presentation'])
             return True
 
-    def push(self, event: str, payload: dict) -> None:
+    def push(self, event: str, payload: dict, origin: dict | None = None) -> None:
+        """origin: Gateway.message_origin() stamps this event descends from (profiling only): the SSE writer records
+        the cumulative delay '<tag>_to_sse[.<event>]', the time the event waited in this queue and, for the events in
+        origin['paths'], the segments 'seg.<path>.*' (profile_live.segment_samples)."""
         kind = 'fusion' if event == 'fusion_cloud' else event
         # Scans are latest-wins per stream so one busy stream never evicts another stream's only pending sample;
         # fusion results are latest-wins overall ('fusion') so a slow browser never receives an older stream's pose out of order.
@@ -82,19 +93,31 @@ class BrowserClient:
                             return
                 elif not self._subs['presentation']:
                     return
-            self.q.push(dict(type=kind if kind in self.q.limits else 'other', event=event), payload,
-                        key=key if kind in self.q.limits else None)
+            header = dict(type=kind if kind in self.q.limits else 'other', event=event)
+            prof = profiling.get()
+            if prof.enabled:
+                header['t_push_ns'] = prof.now_ns()
+                if origin is not None:
+                    header['origin'] = dict(name=sse_latency_name(event, origin['tag']), path=origin['paths'].get(event),
+                                            start=origin['start'], published=origin.get('published'),
+                                            received=origin.get('received'), queued=time.time())
+            self.q.push(header, payload, key=key if kind in self.q.limits else None)
             self.cv.notify()
 
     def get(self, timeout_s: float):
         """Next (event, payload), or None after timeout_s (keepalive)."""
+        item = self.get_entry(timeout_s)
+        return None if item is None else item[:2]
+
+    def get_entry(self, timeout_s: float):
+        """Next (event, payload, header), or None after timeout_s; header carries the profiling stamps, if any."""
         with self.cv:
             if not len(self.q) and not self.closed:
                 self.cv.wait(timeout_s)
             if not len(self.q):
                 return None
             header, payload = self.q.pop()
-            return header['event'], payload
+            return header['event'], payload, header
 
     @property
     def dropped(self) -> dict:
@@ -151,12 +174,12 @@ class BrowserHub:
         probe = dict(stream=stream, instrument=instrument, kind=kind)
         return any(c.wants('frame', probe) for c in clients)
 
-    def broadcast(self, events) -> None:
+    def broadcast(self, events, origin: tuple | None = None) -> None:
         with self.lock:
             clients = list(self.clients)
         for event, payload in events:
             for c in clients:
-                c.push(event, payload)
+                c.push(event, payload, origin)
 
     def stats(self) -> dict:
         with self.lock:

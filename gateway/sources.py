@@ -13,7 +13,7 @@ import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
-from portal_core import Run
+from portal_core import Run, profiling
 from portal_core.live import LiveSource, acquisition
 from portal_core.live_control import (IDLE, PASS_COMPLETE, REPLAY_COMMANDS, RUNNING, CommandRejected, ControlClient, Pacer,
                                       ack, next_state)
@@ -236,7 +236,8 @@ class ReplaySource:
                             continue
                 is_rgb = stream in self.run.rgb_streams
                 is_thermal = stream in self.thermal_preview
-                data = self._prepared_data(epoch, index)
+                with profiling.get().span('replay.prepare_wait', cat='replay', stream=stream):
+                    data = self._prepared_data(epoch, index)
                 now = time.time()
                 if is_thermal:
                     th_entry, data = data
