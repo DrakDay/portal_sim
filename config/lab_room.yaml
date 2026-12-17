@@ -42,13 +42,13 @@ registration:                 # 仿真门架坐标系（原点=门架中心线�
   cart_x_in_portal_frame: -0.661           # 房间里小车中心 x(-0.653) 减门架 x
 
 cart_display:                 # splat 小车（只用于显示），由 hollow_cart.boxes 选中的 Gaussian 提取
-  output: assets/lab/projectroom_gs_cart_only.usdc       # 由 sim/gs_edit.py 生成（scene.py 自动检查是否过期）
+  output: assets/lab/projectroom_gs_cart_only.usdc       # 由 sim/scene_builder/environment/gaussians.py 生成（scene.py 自动检查是否过期）
   # 局部坐标原点 = 代理小车 Xform 原点在房间中的位置
   #   = registration.origin_in_room + [cart_x_in_portal_frame, 0, 0] = (-0.653, -1.543, 0.317)
 
 hollow_cart:                  # [CHOICE] 挖空小车用的包围盒（房间坐标），由 measured.cart 外扩 margin 得到
   margin: 0.03
-  output: assets/lab/projectroom_gs_cart_removed.usdc    # 由 sim/gs_edit.py 生成
+  output: assets/lab/projectroom_gs_cart_removed.usdc    # 由 sim/scene_builder/environment/gaussians.py 生成
   boxes:
     - {name: above_rails, min: [-1.052, -2.024, 0.334], max: [-0.254, -1.050, 0.700]}   # z_min = 较高轨面 + 1 cm
     - {name: wheel_contact, min: [-1.052, -2.024, 0.200], max: [-0.254, -1.050, 0.334],

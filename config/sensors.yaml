@@ -29,7 +29,7 @@ side_mount:
 
 # 已配置的仪器（2026-12-12 P2 审计 B1）：每台一项，数量与顺序都来自这里（场景构建、标定检查、审计）。
 #   id    = USD prim 名：<scene.paths.sensors>/<id>；frame = frame_id，须为 <frames.prefix>/<id>
-#   type  = 下方同名参数块（rgb / thermal / lidar / acoustic）；sim/scene/sensors.py 按类型注册构建器
+#   type  = 下方同名参数块（rgb / thermal / lidar / acoustic）；sim/scene_builder/portal/instruments.py 按类型注册构建器
 #   mount = beam_underside（横梁底面，C 口）| post_inner_face（立柱内侧面，需 side）
 #   presentation 相机不是仪器，见 config/presentation.yaml
 instances:
@@ -121,7 +121,7 @@ thermal:                    # FLIR A70 Image Streaming, 95° lens
     range_c: [15.0, 80.0]   # [PLACEHOLDER, to be confirmed by user] fixed colour range, deg C
     jpeg_quality: 80
     grid: [160, 120]        # [CHOICE] radiometric float16 grid sent with each preview frame (cursor deg C readout)
-  # Display colour scales (single source: preview JPEG in sim/ and gateway replay, viewer colour bar and point colours
+  # Display colour scales (single source: preview JPEG in sim/ and backend replay, frontend colour bar and point colours
   # via /api/config). Stops [t, R, G, B], t from 0 to 1 strictly increasing. Display only, never inverted to deg C.
   palettes:
     iron: [[0.00, 0, 0, 10], [0.15, 32, 8, 76], [0.32, 106, 13, 131], [0.50, 184, 36, 107], [0.68, 232, 93, 34],

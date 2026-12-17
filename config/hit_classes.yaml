@@ -1,4 +1,4 @@
-# LiDAR 真值命中类别（runs/<pass>/truth/lidar_hit_prims.json 的 prim 路径 → 类别），由 portal_core/truth.py 解析。
+# LiDAR 真值命中类别（runs/<pass>/truth/lidar_hit_prims.json 的 prim 路径 → 类别），由 portal_core/runs/truth.py 解析。
 # 只给 evaluation/m1_lidar.py（报告）和 tools/pointcloud_view.py（诊断着色）用；融合不读取。
 # 2026-12-12 P3（审计 B5）：取代两处各自的前缀表，取值与 P3 之前两张表的结果逐点一致。
 #

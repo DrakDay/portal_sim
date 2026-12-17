@@ -1,6 +1,6 @@
 # M3 thermal synthesis: per-part temperatures and emissivities (GENERATION SIDE ONLY).
-# Read by synth/ and sim/ (thermal capture) and by evaluation/; fusion/ and gateway/ must never read this file
-# (tests/test_boundaries.py). Every value below is a [PLACEHOLDER, to be confirmed by user] (decision D2, 2026-12-14).
+# Read by synth/ and sim/ (thermal capture) and by evaluation/; fusion/ and backend/ must never read this file
+# (tests/architecture/test_truth_isolation.py). Every value below is a [PLACEHOLDER, to be confirmed by user] (decision D2, 2026-12-14).
 #
 # Apparent temperature model (SENSOR_FUSION "M3 thermal contract"): broadband
 #   T_app^4 = emissivity * T_part^4 + (1 - emissivity) * T_reflected^4     (kelvin; T_reflected = ambient_c)

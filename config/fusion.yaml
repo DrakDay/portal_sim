@@ -1,5 +1,5 @@
 # 融合参数（fusion/ 读取；不依赖 Isaac Sim）。M1：双 LiDAR 在线处理。
-# 计算后端（fusion/compute.py）：同一份融合代码，numpy = 全部 CPU NumPy（参考实现）；gpu = 有 GPU 核的阶段走 NVIDIA Warp
+# 计算后端（fusion/compute/dispatch.py）：同一份融合代码，numpy = 全部 CPU NumPy（参考实现）；gpu = 有 GPU 核的阶段走 NVIDIA Warp
 # （设备取 runtime.gpu_device），Warp 不可用时回退 numpy 并在结果 compute 字段说明。GPU 结果须与 numpy 逐位一致。
 compute:
   backend: numpy                 # [CHOICE] numpy | gpu；部署目标 Jetson Orin/Thor 上的取舍待实机测量
@@ -32,7 +32,7 @@ lidar_online:
   extent_percentiles: [0.5, 99.5]  # [CHOICE] 车体累积点云稳健外包分位点（剔除孤立泄漏体素；在线融合与 M1 评估共用）
   latency_budget_s: 0.1            # A 方案：每圈（两台 LiDAR）处理须在一个扫描周期内完成
 
-# 数据级 RGB→LiDAR 着色（fusion/rgb_colour.py；用户决定 2026-12-14：融合视图默认显示彩色 3D 小车）。
+# 数据级 RGB→LiDAR 着色（fusion/rgb/colouring.py；用户决定 2026-12-14：融合视图默认显示彩色 3D 小车）。
 # 每圈 LiDAR 取各 RGB 相机时间最近帧，用融合估计车速做运动补偿后按记录的内参/外参/畸变投影取色，
 # 深度缓冲判遮挡；无相机看到的点保持未着色并标记，不插值、不编造。颜色按小车坐标系体素累积（accumulation：平均或稳健中位数）。
 rgb_colour:
@@ -84,7 +84,7 @@ thermal:
     # [DERIVED 2026-12-14 from the PLACEHOLDER fault spec, D2] apparent rise over the median of observed cart voxels.
     # The smallest configured fault must be detectable: min over faults of emissivity(part) x min delta_c (true) =
     # hot_wheel 0.85 x 15.0 = 12.75 deg C (hot_bearing 0.90 x 20.0 = 18.0); 12.0 leaves 0.75 deg C for NETD and blur.
-    # tests/test_m3_hotspot_rules.py checks this relation against config/temperatures.yaml; recheck when D2 values change.
+    # tests/unit/fusion/thermal/test_hotspots.py checks this relation against config/temperatures.yaml; recheck when D2 values change.
     apparent_rise_c: 12.0
     statistic: p90               # [CHOICE] per-voxel statistic compared with the thresholds
     # [CHOICE 2026-12-14, batch2 evidence] leak fragments (wrong-surface observations of a hot part) were 1-10 voxels

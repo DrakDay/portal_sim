@@ -28,7 +28,7 @@ dome_light_intensity: 600.0
 sun_light_intensity: 300.0
 sun_light_rpy_deg: [0.0, 50.0, 30.0]
 
-# USD prim 路径约定：只由 sim/usd_paths.py 解析，sim/ 与 Isaac 侧工具不得再写 "/World/..." 字面量。
+# USD prim 路径约定：只由 sim/scene_builder/authoring/prim_paths.py 解析，sim/ 与 Isaac 侧工具不得再写 "/World/..." 字面量。
 # 改动这些值会改变场景、采集 manifest 与 truth 中的 prim 路径（数据契约），需同步旧数据的读取方。
 paths:
   world: /World

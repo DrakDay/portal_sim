@@ -1,4 +1,4 @@
-# Live / replay Web Viewer (V1, 2026-12-12)：gateway/、viewer/ 与 sim/live_session.py 读取。
+# Live / replay Web Viewer (V1, 2026-12-12)：backend/、frontend/ 与 sim/liveview/session.py 读取。
 # 端口与监听地址是机器相关的运行时键，在 runtime.yaml（runtime.live、runtime.gateway）。
 # 除注明“仿真”外，速率与时间窗均为墙钟秒。取值为 V1 初始选择（[CHOICE]），未经验收，可调。
 
@@ -47,7 +47,7 @@ profile_panel:
   step_warn_p95_ms: 250.0    # [CHOICE] 每次更新 p95 超过此值高亮（临时值，按需调整）
   latency_warn_p95_ms: 200.0 # [CHOICE] 端到端延迟 p95 超过此值高亮（临时值，按需调整）
   max_series_points: 600     # [CHOICE] 每个快照最多带的更新数（曲线用，保留最新）
-  stack_colors:              # [CHOICE] 每次更新的组成（portal_core/profile_live.py STACK_KEYS），堆叠图颜色
+  stack_colors:              # [CHOICE] 每次更新的组成（portal_core/profiling/live_stats.py STACK_KEYS），堆叠图颜色
     render: '#38bdf8'        # 渲染与引擎 = app_update 减去写入回调
     lidar.callback: '#fb923c'
     rgb.callback: '#818cf8'
