@@ -72,10 +72,10 @@ def audit(app_config, out: Path) -> None:
         if a and a.Get():
             require(Path(a.Get().resolvedPath).exists(), f'{p.GetPath()}: standalone asset texture does not resolve: {a.Get()}')
     manifest = read_json(source_dir / 'manifest.json')
-    gaussians = lab['source']['gaussians']
-    source = gaussians.sha256(source_dir / gaussians)
-    recorded = manifest['files'][gaussians]['sha256']
-    require(source == recorded, f'{source_dir / gaussians}: sha256 {source} differs from manifest {recorded}')
+    splat_file = lab['source']['gaussians']
+    source = gaussians.sha256(source_dir / splat_file)
+    recorded = manifest['files'][splat_file]['sha256']
+    require(source == recorded, f'{source_dir / splat_file}: sha256 {source} differs from manifest {recorded}')
     frames = [str(p.GetAttribute('portal_sim:frame_id').Get()) for p in stage.Traverse() if p.HasAttribute('portal_sim:frame_id')]
     configured = [i['frame'] for i in cfg['sensors']['instances']]
     require(sorted(frames) == sorted(configured), f'sensor frames {sorted(frames)}, expected sensors.instances {sorted(configured)}')
