@@ -1,0 +1,66 @@
+# Inspection robot (quadruped) — dock, inspection waypoints, PTZ payload, physics and scenarios.
+# Schema: portal_core/config/schema/robot.py. Coordinates are the portal frame (config/portal.yaml): +X along the
+# track, +Y left, +Z up, metres, z = 0 at the rail top. Floor is z = portal.ground_z = -0.317.
+#
+# 2026-12-17 用户决定：告警后机器狗离开 dock、走到各巡检点、各拍一组 4K RGB + 512 线热像、回 dock。
+# 巡检点位置可配置（见 waypoints），后期按仿真结果调整。
+
+enabled: false              # [CHOICE] 默认关闭；为 false 时九路仪器与既有录制完全不受影响
+
+asset: assets/robot/spot/spot.usd   # [THIRD-PARTY] NVIDIA Isaac 资产库的 Boston Dynamics Spot（licence 由用户补充）
+body_size_xyz_m: [1.10, 0.50, 0.70] # [DATASHEET 近似] 仅用于间隙检查，非精确外形
+
+# 充电桩：任务的起点与终点。放在 +Y 侧、车厢走廊外。
+# 走廊裁剪范围 |y| <= 0.507 m（fusion corridor），dock 在 y = 1.20 远在其外，所以狗不会被当成小车点。
+# dock 放在 −X 侧：小车停在 x_end = −0.8，两个轴（间距 0.533 m）都在门架的 −X 侧，
+# 所以整条巡检路线不必穿过门架（见文件末 allow_portal_transit）。
+dock:
+  position_xyz_m: [-1.60, 1.20, -0.317]
+  yaw_deg: 0.0
+
+# 巡检点。[PLACEHOLDER 用户草图 2026-12-17] 只是大概位置，用户明确说后期要调。
+# 为什么都在 +Y 侧：实测房间代理在门架坐标下 y = -0.02 .. 6.35 m，−Y 侧紧贴墙、没有站人的地方
+# （wip/explore/room_bounds.py，2026-12-17）。草图上画在小车下方的两个点对应到仿真里只能放 +Y。
+# 小车停在 x_end = −0.8（capture.pass），车架长 0.587 m、轴距 0.533 m，所以两个轴大致在
+# x = −1.07 和 −0.53。两个巡检点对着这两个轴，都在门架 −X 侧，路线不穿门架。
+waypoints:
+  - id: wp_1                      # 第 1 轴（车尾侧），朝 −Y 看向侧架与车轮
+    position_xyz_m: [-1.07, 1.05, -0.317]
+    yaw_deg: -90.0
+    ptz: {pan_deg: 0.0, tilt_deg: -15.0, zoom: 2.0}
+  - id: wp_2                      # 第 2 轴
+    position_xyz_m: [-0.53, 1.05, -0.317]
+    yaw_deg: -90.0
+    ptz: {pan_deg: 0.0, tilt_deg: -12.0, zoom: 2.0}
+
+mission:
+  speed_mps: 1.0            # [PLACEHOLDER] 命令速度；实际由步态策略达成
+  settle_s: 1.5             # 拍照前静止，减少机身晃动进入画面
+  # [MEASURED 2026-12-17] 官方 spot_standalone 例子实测步态定位误差 0.62 m / 27°（走完 11 个 waypoint
+  # 回到原点时的偏差）。所以容差必须按 RL 步态的真实精度设，不能按轨道机构的精度设。
+  arrive_tolerance_m: 0.35
+  arrive_yaw_tolerance_deg: 20.0
+  refine_enabled: true      # 进入 refine_within_m 后降速精调，用时间换更准的拍照位姿
+  refine_within_m: 0.8
+  refine_speed_mps: 0.3
+  arrive_timeout_s: 30.0    # 走不到就放弃该点、记录原因、继续下一个；绝不卡死仿真
+  mission_timeout_s: 300.0
+  return_to_dock: true
+  trigger: on_alert         # on_alert = 过车告警后自动派出；manual = 只从界面触发；off = 不派出
+
+physics:
+  enabled: true             # [USER 2026-12-17] 必须跑物理：要验证路径可行性与真实拍照位姿
+  substeps_per_update: 6    # [PLACEHOLDER] 60 Hz × 6 = 360 Hz；R3 实测步态稳定性后确定
+  policy: assets/robot/spot_policies/physx_policy.onnx
+
+# 场景条件。[USER 2026-12-17] 仿真要可配置，以便比较不同条件下机器人的表现。
+# null = 沿用 scene.yaml / mission 的值，所以一个场景只写它改变的东西。
+scenario:
+  dome_light_intensity: null    # 改光照会同时影响 RGB 外观与热像看到的场景
+  sun_light_intensity: null
+  obstacles: []                 # [{id, position_xyz_m, size_xyz_m}] 挡住路径，测可达性
+  speed_scale: 1.0              # 整体快慢；越快拍照时位姿越差
+
+# 穿越门架（内宽 1.716 m）风险：机身约 0.5 m + 步态误差约 0.6 m，会撞立柱。
+# 路径跨越门架平面时默认拒绝，必须显式打开。
+allow_portal_transit: false

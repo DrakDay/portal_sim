@@ -44,6 +44,7 @@ class ScenePaths:
     cart_component: str
     environment: str
     lidar_proxy: str
+    robot: str
 
     @classmethod
     def from_config(cls, paths: Mapping) -> ScenePaths:

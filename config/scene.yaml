@@ -42,6 +42,7 @@ paths:
   cart_component: /World/Cart/test      # 冻结小车资产的根 prim；场景在同一路径引用它（历史路径，组件绑定依赖它）
   environment: /World/Environment
   lidar_proxy: /World/LidarProxy
+  robot: /World/Robot                   # 巡检机器狗（config/robot.yaml；robot.enabled=false 时不建该 prim）
 
 # 仅用于显示的颜色（displayColor，无物理含义）。小车颜色也写入冻结资产，改动需 --rebuild-cart。
 display_colors:

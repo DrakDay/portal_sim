@@ -20,3 +20,6 @@ __pycache__/
 
 # Run logs and generated reports (local evidence, not versioned)
 /reports/
+
+# NVIDIA CUDA microcode dropped in the repo root by Isaac Sim / PhysX runs
+ucode.elf

@@ -23,6 +23,7 @@ class ScenePaths:
     cart_component: str
     environment: str
     lidar_proxy: str
+    robot: str
 
 
 @dataclass(frozen=True)

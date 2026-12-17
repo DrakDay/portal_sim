@@ -40,6 +40,7 @@ def validate(cfg: Config) -> None:
     _validate_cart_model(cfg)
     _validate_lab_edits(cfg)
     _validate_lidar_returns(cfg)
+    _validate_robot(cfg)
     _validate_asset_paths(cfg)
 
 
@@ -348,3 +349,68 @@ def _validate_scene_paths(cfg: Config) -> None:
             require(_under_prim(path, paths.world), key, f'{path!r} must be under {paths.world}')
     missing = {i.type for i in cfg.sensors.instances} - set(cfg.scene.display_colors.sensor)
     require(not missing, 'scene.display_colors.sensor', f'missing colours for {sorted(missing)}')
+
+
+def _validate_robot(cfg: Config) -> None:
+    """Inspection robot: waypoints inside the room, clear of the fusion corridor, and no accidental portal transit.
+
+    The robot walks on a dynamically simulated gait, so every pose is approximate; these rules reject a geometry
+    that cannot work at all, not an imprecise one. Bounds come from the measured room, not from assumptions.
+    """
+    r = cfg.robot
+    if not r.enabled:
+        return
+    p = cfg.portal
+    floor_z = p.ground_z
+    # The usable floor is the LiDAR room proxy's extent in the portal frame (lab_room.measured, registration).
+    # -Y is a wall right next to the track, so a waypoint there is a configuration error, not a tight fit.
+    reg = cfg.lab_room.registration.origin_in_room
+    rail_x = cfg.lab_room.measured.usable_rail_x
+    require(bool(r.waypoints), 'robot.waypoints', 'at least one waypoint is required while robot.enabled')
+    ids = [w.id for w in r.waypoints]
+    require(len(set(ids)) == len(ids), 'robot.waypoints', f'duplicate waypoint id in {ids}')
+    require(any(w.capture for w in r.waypoints), 'robot.waypoints', 'at least one waypoint must have capture: true')
+
+    half_w = r.body_size_xyz_m[1] / 2
+    corridor_y = p.cart.width_y / 2 + p.envelope.lateral_tolerance
+    posts = p.portal.post_inner_y
+    for name, pos, yaw in [('robot.dock', r.dock.position_xyz_m, r.dock.yaw_deg)] + \
+                          [(f'robot.waypoints.{w.id}', w.position_xyz_m, w.yaw_deg) for w in r.waypoints]:
+        x, y, z = pos
+        require(abs(z - floor_z) < 1e-6, f'{name}.position_xyz_m',
+                f'z must be the floor {floor_z} (portal.ground_z), got {z}')
+        # Standing inside the cart corridor would put the robot's returns into the fused cart cloud.
+        require(abs(y) - half_w > corridor_y, f'{name}.position_xyz_m',
+                f'|y| - body/2 must exceed the fusion corridor {corridor_y:.3f} m, so the robot is not fused as cart')
+        # The scanned room lies on +Y of the track; -Y is a wall (wip/explore/room_bounds.py, 2026-12-17).
+        require(y > 0, f'{name}.position_xyz_m',
+                'must be on +Y: the measured room has no floor on -Y of the track')
+
+    # A straight dock->waypoint->dock route that crosses the portal plane (x = 0) squeezes a ~0.5 m body with a
+    # ~0.6 m gait error between posts 1.716 m apart.
+    route = [r.dock.position_xyz_m] + [w.position_xyz_m for w in r.waypoints] + \
+            ([r.dock.position_xyz_m] if r.mission.return_to_dock else [])
+    crosses = any((a[0] > 0) != (b[0] > 0) for a, b in zip(route, route[1:]))
+    inner = min(posts.left, -posts.right)
+    require(r.allow_portal_transit or not crosses, 'robot.allow_portal_transit',
+            f'the route crosses the portal plane (inner width {inner * 2:.3f} m, body {r.body_size_xyz_m[1]} m, '
+            f'gait error ~0.6 m): set it deliberately or keep every waypoint on one side of x = 0')
+
+    require(r.mission.refine_speed_mps <= r.mission.speed_mps, 'robot.mission.refine_speed_mps',
+            'the refining approach must not be faster than the travel speed')
+    require(r.mission.refine_within_m > r.mission.arrive_tolerance_m, 'robot.mission.refine_within_m',
+            'must exceed arrive_tolerance_m, otherwise refining never starts')
+    require(r.mission.mission_timeout_s > r.mission.arrive_timeout_s * len(r.waypoints),
+            'robot.mission.mission_timeout_s', 'must exceed arrive_timeout_s times the number of waypoints')
+    # The gait needs a few hundred Hz; 60 Hz x substeps must land there.
+    rate = cfg.capture.timeline.updates_hz * r.physics.substeps_per_update
+    require(not r.physics.enabled or rate >= 200.0, 'robot.physics.substeps_per_update',
+            f'{cfg.capture.timeline.updates_hz} Hz x {r.physics.substeps_per_update} = {rate} Hz is below the '
+            '200 Hz an RL quadruped gait needs')
+    for obstacle in r.scenario.obstacles:
+        require(all(s > 0 for s in obstacle.size_xyz_m), f'robot.scenario.obstacles.{obstacle.id}.size_xyz_m',
+                'every side must be positive')
+    # Travel beyond the scanned rails has no measured floor under it.
+    for w in r.waypoints:
+        require(rail_x[0] - 1.5 <= w.position_xyz_m[0] - reg[0] <= rail_x[1] + 1.5,
+                f'robot.waypoints.{w.id}.position_xyz_m', 'x lies far outside the scanned room')

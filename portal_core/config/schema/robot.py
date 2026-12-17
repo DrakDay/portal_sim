@@ -1,0 +1,133 @@
+"""config/robot.yaml: the inspection robot (quadruped), its dock, inspection waypoints, PTZ payload and scenarios.
+
+The robot is not one of the nine portal instruments: it is an actuator that reacts to an alert, walks to configured
+inspection waypoints, captures a PTZ image pair at each and returns to its dock. Its mission runs as its own
+acquisition epoch after a cart pass, never inside one.
+
+Measured reality the defaults respect (do not "fix" these without re-measuring):
+  * The usable floor is almost entirely on +Y. The LiDAR room proxy spans y = -0.02 .. 6.35 m in the portal frame,
+    so the -Y side is a wall right next to the track and holds no waypoint.
+  * The portal is 1.716 m wide inside (posts at y = +0.833 / -0.883). Spot is about 0.5 m wide and its RL gait
+    lands within ~0.6 m of a commanded pose (measured on the bundled example, 2026-12-17), so a path through the
+    portal is not safe by default; `allow_portal_transit` has to be set deliberately.
+  * Floor is z = portal.ground_z = -0.317 m relative to the rail top.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Annotated, Literal
+
+from .field_types import Bounds, Nonnegative, Positive, PositiveInt
+
+
+Vec3 = tuple[float, float, float]
+Yaw = Annotated[float, Bounds(-180.0, 180.0)]
+
+
+@dataclass(frozen=True)
+class PtzPose:
+    """Pan/tilt/zoom of the payload head at an inspection waypoint, relative to the robot body."""
+
+    pan_deg: Annotated[float, Bounds(-180.0, 180.0)] = 0.0
+    tilt_deg: Annotated[float, Bounds(-90.0, 90.0)] = 0.0   # negative = down, towards the cart
+    zoom: Annotated[float, Bounds(1.0, 30.0)] = 1.0         # optical zoom factor of the RGB head
+
+
+@dataclass(frozen=True)
+class Waypoint:
+    """One inspection stop: where to stand, which way to face, where to point the head.
+
+    position_xyz_m is the body centre on the floor in the portal frame. Approximate by nature: the gait cannot hit
+    it exactly, so `mission.arrive_tolerance_m` decides when the robot counts as arrived and the pose actually
+    reached is what gets recorded with each image.
+    """
+
+    id: Annotated[str, 'identifier']
+    position_xyz_m: Vec3
+    yaw_deg: Yaw = 0.0
+    ptz: PtzPose = PtzPose()
+    capture: bool = True            # false = a via point the robot only passes through
+
+
+@dataclass(frozen=True)
+class Dock:
+    """Charging dock: where the robot waits, and where every mission begins and ends."""
+
+    position_xyz_m: Vec3
+    yaw_deg: Yaw = 0.0
+
+
+@dataclass(frozen=True)
+class MissionConfig:
+    """How the robot executes a mission. Tolerances are sized for an RL gait, not for a rail-guided actuator."""
+
+    speed_mps: Positive = 1.0
+    settle_s: Nonnegative = 1.5             # hold still before capturing, to limit body sway in the image
+    # Measured gait accuracy was 0.62 m / 27 deg over the bundled example's course (2026-12-17), so a tight
+    # tolerance would never be met. Approach ends when the body centre is within this radius.
+    arrive_tolerance_m: Positive = 0.35
+    arrive_yaw_tolerance_deg: Positive = 20.0
+    # Optional slow final approach once inside `refine_within_m`, to trade time for a closer pose.
+    refine_enabled: bool = True
+    refine_within_m: Positive = 0.8
+    refine_speed_mps: Positive = 0.3
+    # A waypoint the robot cannot reach in time is abandoned, recorded with the reason, and the mission continues
+    # to the next one; it never blocks the simulation.
+    arrive_timeout_s: Positive = 30.0
+    mission_timeout_s: Positive = 300.0
+    return_to_dock: bool = True
+    trigger: Literal['on_alert', 'manual', 'off'] = 'on_alert'
+
+
+@dataclass(frozen=True)
+class PhysicsConfig:
+    """PhysX settings for the quadruped. The gait is dynamically simulated: results are not bit-reproducible
+    between runs (user accepted 2026-12-17), so every image records the pose actually reached."""
+
+    enabled: bool = True
+    # The RL policy needs a few hundred Hz; with timeline.updates_hz = 60, 6 substeps give 360 Hz.
+    substeps_per_update: PositiveInt = 6
+    policy: str = 'assets/robot/spot_policies/physx_policy.onnx'
+
+
+@dataclass(frozen=True)
+class Obstacle:
+    """A box placed in the scene to block a path, for reachability scenarios."""
+
+    id: Annotated[str, 'identifier']
+    position_xyz_m: Vec3
+    size_xyz_m: Vec3
+
+
+@dataclass(frozen=True)
+class ScenarioConfig:
+    """Conditions to vary between runs (user 2026-12-17: the point of the simulation is comparing robot results
+    across scenarios). None = inherit the scene / mission value, so a scenario states only what it changes."""
+
+    # Lighting changes both the RGB appearance and, through the rendered scene, what the thermal head sees.
+    dome_light_intensity: Nonnegative | None = None
+    sun_light_intensity: Nonnegative | None = None
+    # Path blocking: reachability under obstruction.
+    obstacles: tuple[Obstacle, ...] = ()
+    # Gait stress: faster commands make the pose at capture time worse.
+    speed_scale: Positive = 1.0
+
+
+@dataclass(frozen=True)
+class RobotConfig:
+    """Inspection robot (sim/scene_builder/robot/, portal_core/robot/). Off by default: the nine portal
+    instruments and every existing recording are unaffected while `enabled` is false."""
+
+    enabled: bool = False
+    # Third-party asset (NVIDIA Isaac asset library, Boston Dynamics Spot). Licence noted by the user.
+    asset: str = 'assets/robot/spot/spot.usd'
+    # The prim paths are scene.paths.robot / robot_dock, like every other prim path in the project.
+    body_size_xyz_m: Vec3 = (1.10, 0.50, 0.70)   # [DATASHEET approx] footprint used for clearance checks
+    dock: Dock = Dock(position_xyz_m=(1.60, 1.20, -0.317), yaw_deg=180.0)
+    waypoints: tuple[Waypoint, ...] = ()
+    mission: MissionConfig = MissionConfig()
+    physics: PhysicsConfig = PhysicsConfig()
+    scenario: ScenarioConfig = ScenarioConfig()
+    # Walking between the portal posts (1.716 m inside) with a ~0.5 m body and ~0.6 m gait error risks a collision,
+    # so a path that crosses the portal plane is rejected unless this is set deliberately.
+    allow_portal_transit: bool = False
