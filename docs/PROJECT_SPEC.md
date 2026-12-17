@@ -22,6 +22,10 @@ V5 将原 V4 的 CLAUDE.md 正文移至本文件，沿用 V4 的 Single Pass 决
 | [SENSOR_FUSION.md](SENSOR_FUSION.md) | 怎么实现，各模块如何协作，怎样验收？ |
 | [FUSION_STATE.md](FUSION_STATE.md) | 哪些已经验证，还有哪些问题，下一步做什么？ |
 | [PROJECT_STRUCTURE.md](PROJECT_STRUCTURE.md) | 各阶段代码放在哪个目录，模块间的依赖边界，按什么顺序实现？ |
+| [ENGINEERING_STANDARDS.md](ENGINEERING_STANDARDS.md) | 写代码、配置和测试必须遵守哪些规则，有哪些自动检查？ |
+| [DEVELOPER_GUIDE.md](DEVELOPER_GUIDE.md) | 系统怎样工作，代码从哪里读起，怎样调试和扩展？（英文，面向新加入的工程师） |
+| [../README.md](../README.md) | 项目是什么，怎样运行？（英文） |
+| [FUSION_LOG.md](FUSION_LOG.md) | 每次会话具体做了什么？（只追加的历史记录） |
 
 实际运行参数由仓库 YAML 提供。本文保留决策及测量依据。发现配置和记录不一致时先核对来源。更新硬件参数时同步相关配置和依据；进度变化只记录在状态文件中。
 
@@ -49,7 +53,7 @@ V5 将原 V4 的 CLAUDE.md 正文移至本文件，沿用 V4 的 Single Pass 决
 
 ## 几何依据
 
-参考文档为 `docs/Inspection_Portal_Architecture_Generic.docx`（物理布局、几何、网络带宽、安装方案）。
+参考文档为 `docs/Inspection_Portal_Architecture_Generic.docx`（物理布局、几何、网络带宽、安装方案）。该文件未纳入版本控制，2026-12-17 核对时工作区中也不存在，需要时向项目负责人索取。
 
 **几何以实验室测试台实测为准（2026-12-11 决定）**。实验室轨道、拱形门架和转向架小车是真实模型。实测来自同事的 3DGS 重建 `assets/source/projectroom/`，尺度已用吊顶板校验，误差约 0.1%。房间坐标与配准见 `config/lab_room.yaml`，门架坐标见 `config/portal.yaml`。文档与实测冲突时用实测，在 YAML 注释里保留文档值。未实测的参数按文档或标记占位，仍有冲突时问用户。
 
@@ -153,18 +157,18 @@ A70 和 64 通道阵列较大，按原高度直接替换会重叠。两侧声学
 ### 场景组合
 
 - **保留静态实验室**。从 `assets/lab/projectroom_gs_cart_removed.usdc` 派生可复现背景。检查原停车位置残留的深色踏面、阴影和漂浮点。轨道、拱形门架和传感器外壳的实测 Mesh 只用于 LiDAR、遮挡和间隙检查，对相机隐藏（`primvars:hideForCamera`，列表在 portal.yaml `scene.camera_hidden_paths`）；画面中的钢轨和门架由 GS 显示。背景只清理旧传感器 Gaussian（2026-12-11 用户决定）。**LiDAR 不使用 GS 回波**（2026-12-11 用户选方案 1）：GS 对 RTX LiDAR 可见，但同一光束逐圈深度随机跳动（静止场景 |dr| 中位 3.3 cm、p90 54 cm），且无法只对 LiDAR 隐藏。改由清理后的 GS 生成 LiDAR 专用房间代理 mesh（/World/LidarProxy，对相机隐藏，lab_room.yaml lidar_room_proxy），采集时把打在 GS 上的回波沿原光线对代理 mesh、钢轨、门架、外壳和小车重新求交。保留原始采集和选择参数。
-- **唯一小车**。2026-12-11 定型并冻结为 `assets/cart/rail_cart.usd`（portal.yaml `cart.asset`），场景直接引用、构建时不再生成。改车时编辑 config/cart_model.yaml 或 sim/cart_refinement.py 后运行 `scene.py --rebuild-cart` 覆盖该资产；缺陷用每次运行的 USD override 叠加，不改冻结资产。以 config/cart_model.yaml 和既有网格为起点，使用 body、wheel、axle、bearing 标签，轨道为 rail。生成外观、检测、伪热像、声源、部件真值和包络时共用同一组变换及部件 ID。原车 `assets/lab/projectroom_gs_cart_only.usdc` 仅供离线参考，禁止挂入正式采集场景。
+- **唯一小车**。2026-12-11 定型并冻结为 `assets/cart/rail_cart.usd`（portal.yaml `cart.asset`），场景直接引用、构建时不再生成。改车时编辑 config/cart_model.yaml 或 sim/scene_builder/cart/refinement.py 后运行 `scene.py --rebuild-cart` 覆盖该资产；缺陷用每次运行的 USD override 叠加，不改冻结资产。以 config/cart_model.yaml 和既有网格为起点，使用 body、wheel、axle、bearing 标签，轨道为 rail。生成外观、检测、伪热像、声源、部件真值和包络时共用同一组变换及部件 ID。原车 `assets/lab/projectroom_gs_cart_only.usdc` 仅供离线参考，禁止挂入正式采集场景。
 - **外观复刻**。历史平均轮廓 IoU 约 0.88，不能代表材质相似度。优先把实心侧架改成开口三角桁架，补齐轮缘、深色踏面、车轴、轴承座、横梁和电子盒。保持实测轮径、轴距、车宽和车高。采用多视角参考投影、UV 贴图和 PBR 材质，还原红色轮漆、金属、橡胶与磨损，避免把固定阴影、高光或背景烘焙进基础色。
 - **外观验收**。固定内外参、车位、曝光、裁剪范围，比较顶部、左右、斜前后和近景。保留未参与贴图的验证视角。输出参考、渲染、轮廓差异、颜色误差和遮挡说明。缺失的踏面用实物照片或测量补充。原 3DGS 缺口不应复制到结构件。细则见架构文档第 3 节。
 
 ### 运行与资源
 - 小车用 kinematic 匀速穿过，初始 0.5 m/s，不做动力学仿真。建模门架、侧柱与顶梁以检查遮挡和包络。
 - 用 `& "$env:ISAAC_SIM_DIR\python.bat" sim\scene.py` 生成 assets/portal_scene.usd。加 --rebuild-gs 强制重新生成 splat，加 --rebuild-cart 按 cart_model.yaml 重新生成并覆盖冻结小车，加 --no-preview 跳过预览。assets/portal_scene.json 记录配置哈希、版本、间隙报告和预览检查。
-- sim/gs_edit.py 输出至 assets/lab/，不改源文件。旁边 JSON 记录源 sha256 和选择参数，配置变化自动重新生成。
+- sim/scene_builder/environment/gaussians.py 输出至 assets/lab/，不改源文件。旁边 JSON 记录源 sha256 和选择参数，配置变化自动重新生成。
 - `/World/Environment` 按 config/lab_room.yaml 的 registration 放置静态房间并保留 ReferenceCameras。`/World/Cart` 改 translate x 移动。优先复用原 test 网格子树，旧 display 小车不激活。保留旧路径映射，避免破坏部件绑定。
 - `/World/Portal/sensors/<name>` 属性 `portal_sim:frame_id` 记录 frame。body 为外壳占位，RGB 与 thermal 另有朝 body +X 的 camera。
 - 旧 render_pass 仅用于历史资产兼容。构建时一次选定混合场景，不使用 overlay 采集。原 `/World/Room` 的 room_box 可用于离线对照或必要的局部补洞，避免与 3DGS 整屋叠放。不得假定 3DGS 对 LiDAR 不可见。
-- `/World/Presentation/camera` 读取 config/presentation.yaml 和 sim/presentation.py。preview/final_scene/ 输出同一场景的 RGB、热像检查及演示预览。检查黑帧、类别、背景残影和两侧点云。
+- `/World/Presentation/camera` 读取 config/presentation.yaml 和 sim/scene_builder/presentation_camera.py。preview/final_scene/ 输出同一场景的 RGB、热像检查及演示预览。检查黑帧、类别、背景残影和两侧点云。
 
 ## 安装几何验证
 
@@ -190,7 +194,7 @@ runs/pass_XXXX/
 
 ## Isaac Sim 6.2 既往经验
 
-2026-12-11 曾按要求仅保留 scene.py 相关内容，旧采集、实时仿真和查看工具已删除。新版 Viewer 和 Fusion Lab 已纳入目标，需按阶段重新实现。以下是项目既往观察，需在实际环境复验。
+2026-12-11 曾按要求仅保留 scene.py 相关内容，旧采集、实时仿真和查看工具已删除。此后采集（M1–M3）、实时仿真和查看器（V1）已按阶段重新实现，现状见 [FUSION_STATE.md](FUSION_STATE.md)。以下是项目既往观察，需在实际环境复验。
 
 - USD 需要 startTimeCode < endTimeCode，否则时间轴单帧循环，LiDAR 不出数据。scene.py 已设置。
 - RTX LiDAR 用 Writer 收 GenericModelOutput，使用 simulation_app.update() 推进。rep.orchestrator.step(delta_time=dt) 下 writer 曾无输出，之后每次 update() 曾推进 2 个 dt。

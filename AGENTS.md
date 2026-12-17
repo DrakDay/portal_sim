@@ -26,6 +26,8 @@ All coding agents (Claude Code, Codex, Antigravity/Gemini, and others) use this 
 | Architecture, interfaces, experiment design or acceptance criteria | docs/SENSOR_FUSION.md |
 | Repository layout, module boundaries, stage order and version-control policy | docs/PROJECT_STRUCTURE.md |
 | Engineering standards and agent roles | docs/ENGINEERING_STANDARDS.md |
+| How the system works for a new developer: data flow, entry points, design decisions, debugging, extension | docs/DEVELOPER_GUIDE.md |
+| What the project is, requirements and how to run it | README.md |
 | Current implementation status, evidence, blockers and next action (one page, rewritten in place) | docs/FUSION_STATE.md |
 | Dated session details: commands, numbers, review rounds (append only) | docs/FUSION_LOG.md |
 | Shared workflow or document routing | AGENTS.md |
