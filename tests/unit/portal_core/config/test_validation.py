@@ -1,0 +1,256 @@
+"""portal_core/config: typed validation of each configuration section (schema/ and validation.py)."""
+from __future__ import annotations
+
+import copy
+import re
+import shutil
+import tempfile
+import unittest
+from dataclasses import asdict
+from pathlib import Path
+
+from portal_core.config import ConfigError, load_config
+from portal_core.config.schema.runtime import ISAAC_PYTHON_SERVER_PORT
+from portal_core.profiling import live_stats as pl
+from sim.scene_builder.authoring.prim_paths import ScenePaths
+from tests.fixtures.repository import CFG, ROOT
+
+
+class CaptureConfigValidation(unittest.TestCase):
+    def expect(self, overrides, pattern):
+        with self.assertRaisesRegex(ConfigError, pattern):
+            load_config(environ={}, overrides=overrides)
+
+    def test_rejects_invalid_return_processing_and_hit_classes(self):
+        self.expect({'capture': {'lidar': {'return_processing': ['range_noise', 'range_noise']}}},
+                    r'capture\.lidar\.return_processing: duplicate step')
+        self.expect({'capture': {'lidar': {'return_processing': ['self_exclusion']}}}, r'capture\.lidar\.return_processing')
+        self.expect({'capture': {'lidar': {'validation_rays': 0}}}, r'capture\.lidar\.validation_rays')
+        self.expect({'hit_classes': {'prefixed': [{'label': 'cart', 'scene_path': 'wagon', 'viewer': 'cart'}]}},
+                    r'hit_classes\.prefixed\.0\.scene_path: unknown scene path')
+        self.expect({'hit_classes': {'other': {'label': 'other', 'viewer': 'missing'}}}, r'hit_classes\.other\.viewer')
+        self.expect({'hit_classes': {'other': {'label': 'cart', 'viewer': 'other prim'}}}, r'hit_classes: duplicate label')
+        self.expect({'hit_classes': {'unmapped': {'label': '3DGS (not replaced)', 'viewer': 'cart'}}},
+                    r'hit_classes\.viewer_palette: first entry')
+        # The gs_returns setting must be applied and recorded.
+        self.expect({'capture': {'lidar': {'return_processing': ['range_noise']}}},
+                    r'capture\.lidar\.return_processing: must include gs_returns')
+        # The body step is always configured, after gs_returns; only non-LiDAR types in other_sensor_bodies.
+        self.expect({'capture': {'lidar': {'return_processing': ['gs_returns', 'range_noise']}}},
+                    r'capture\.lidar\.return_processing: must include lidar_bodies')
+        self.expect({'capture': {'lidar': {'return_processing': ['lidar_bodies', 'gs_returns', 'range_noise']}}},
+                    r'lidar_bodies after gs_returns and before range_noise')
+        self.expect({'capture': {'lidar': {'return_processing': ['gs_returns', 'range_noise', 'lidar_bodies']}}},
+                    r'capture\.lidar\.return_processing: steps must keep the order')
+        self.expect({'hit_classes': {'prefixed': [{'label': 'cart', 'scene_path': 'cart', 'viewer': 'cart', 'sensor_child': 'body'}]}},
+                    r'hit_classes\.prefixed\.0\.sensor_child: needs sensor_type')
+        self.expect({'capture': {'lidar': {'lidar_bodies': 'none'}}}, r'capture\.lidar\.lidar_bodies')
+        self.expect({'capture': {'lidar': {'other_sensor_bodies': ['lidar']}}}, r'capture\.lidar\.other_sensor_bodies')
+        self.expect({'capture': {'lidar': {'other_sensor_bodies': ['rgb', 'rgb']}}}, r'other_sensor_bodies: duplicate type')
+        # Cart metrics need a cart class; old recordings need every prefix in the legacy convention.
+        self.expect({'hit_classes': {'prefixed': [{'label': 'rails', 'scene_path': 'rails', 'viewer': 'rail proxy'}]}},
+                    r"hit_classes\.prefixed: needs a class with scene_path 'cart'")
+        self.expect({'hit_classes': {'prefixed': [{'label': 'cart', 'scene_path': 'cart', 'viewer': 'cart'},
+                                                  {'label': 'room', 'scene_path': 'environment', 'viewer': 'other prim'}]}},
+                    r"hit_classes\.legacy_scene_paths: missing 'environment'")
+        self.expect({'hit_classes': {'legacy_scene_paths': {'wagon': '/World/Wagon'}}}, r'hit_classes\.legacy_scene_paths\.wagon')
+
+    def test_config_rejects_zero_travel(self):
+        with self.assertRaisesRegex(Exception, 'capture.pass.x_end'):
+            load_config(environ={}, overrides={'capture': {'pass': {'x_start': 0.3, 'x_end': 0.3}}})
+
+
+class SceneConfigValidationTests(unittest.TestCase):
+    def setUp(self):
+        self.instances = copy.deepcopy(load_config(environ={}).as_dict()['sensors']['instances'])
+
+    def expect(self, overrides, message):
+        with self.assertRaisesRegex(ConfigError, message):
+            load_config(environ={}, overrides=overrides)
+
+    def test_instance_rules(self):
+        bad_frame = copy.deepcopy(self.instances)
+        bad_frame[1]['frame'] = 'portal/lidar_x'
+        self.expect({'sensors': {'instances': bad_frame}}, r'sensors\.instances\.1\.frame: expected portal/rgb_left')
+        duplicate = self.instances + [dict(self.instances[0])]
+        self.expect({'sensors': {'instances': duplicate}}, 'duplicate instrument id')
+        no_side = copy.deepcopy(self.instances)
+        del no_side[3]['side']
+        self.expect({'sensors': {'instances': no_side}}, r'sensors\.instances\.3\.side: required')
+        self.expect({'sensors': {'instances': []}}, r'sensors\.instances: expected at least one item')
+        unknown = copy.deepcopy(self.instances)
+        unknown[0]['type'] = 'radar'
+        self.expect({'sensors': {'instances': unknown}}, r'sensors\.instances\.0\.type: expected one of')
+        rgb_on_post = copy.deepcopy(self.instances)
+        rgb_on_post[0].update(mount='post_inner_face', side='left')
+        self.expect({'sensors': {'instances': rgb_on_post}},
+                    r"sensors\.instances\.1: same type, mount and side as sensors\.instances\.0")
+        thermal_on_beam = copy.deepcopy(self.instances)
+        thermal_on_beam[5].update(mount='beam_underside', side=None)
+        self.expect({'sensors': {'instances': thermal_on_beam}},
+                    r"sensors\.instances\.5\.mount: beam_underside cannot place type 'thermal'")
+        same_pose = self.instances + [dict(self.instances[1], id='lidar_spare', frame='portal/lidar_spare')]
+        self.expect({'sensors': {'instances': same_pose}}, r'sensors\.instances\.9: same type, mount and side as sensors\.instances\.1')
+        no_rgb = [i for i in self.instances if i['type'] != 'rgb']
+        self.assertEqual(len(load_config(environ={}, overrides={'sensors': {'instances': no_rgb}}).sensors.instances), 6)
+        no_lidar = [i for i in self.instances if i['type'] != 'lidar']
+        self.expect({'sensors': {'instances': no_lidar}}, 'capture.lidar.sides: expected unique configured LiDAR sides')
+
+    def test_path_rules(self):
+        self.expect({'scene': {'paths': {'cart': '/Elsewhere/Cart'}}}, r'scene\.paths\.cart: must be under /World')
+        for component in ('/World/Other/test', '/World/Cart/nested/test'):
+            self.expect({'scene': {'paths': {'cart_component': component}}},
+                        r'scene\.paths\.cart_component: must be a direct child of scene\.paths\.cart')
+        renamed = load_config(environ={}, overrides={'scene': {'paths': {'cart_component': '/World/Cart/mesh'}}})
+        self.assertEqual(ScenePaths.from_config(renamed.as_dict()['scene']['paths']).cart_component_name, 'mesh')
+        self.expect({'scene': {'paths': {'lights': 'World/Lights'}}}, r'scene\.paths\.lights: invalid USD prim path')
+        self.expect({'scene': {'camera_hidden_paths': ['/Other/Rails']}}, r"scene\.camera_hidden_paths: '/Other/Rails' must be under")
+        self.expect({'scene': {'shadow_excluded_paths': ['/Other/LidarProxy']}}, r"scene\.shadow_excluded_paths: '/Other/LidarProxy' must be under")
+        self.expect({'scene': {'shadow_excluded_paths': ['World/LidarProxy']}}, r"scene\.shadow_excluded_paths: invalid USD prim path")
+        self.assertEqual(load_config(environ={}, overrides={'scene': {'shadow_excluded_paths': []}}).scene.shadow_excluded_paths, ())
+        with tempfile.TemporaryDirectory() as tmp:          # overrides merge mappings, so remove the key in a copy
+            shutil.copytree(ROOT / 'config', Path(tmp) / 'config')
+            scene = load_config(tmp, environ={}).files['scene']
+            text = scene.read_text(encoding='utf-8')
+            scene.write_text('\n'.join(l for l in text.splitlines() if not l.strip().startswith('acoustic:')), encoding='utf-8')
+            with self.assertRaisesRegex(ConfigError, r"scene\.display_colors\.sensor: missing colours for \['acoustic'\]"):
+                load_config(tmp, environ={})
+
+
+class LiveConfigTests(unittest.TestCase):
+    def test_ports_distinct_and_never_the_python_server(self):
+        for key in ('port', 'control_port'):
+            with self.assertRaisesRegex(ConfigError, 'reserved'):
+                load_config(environ={}, overrides={'runtime': {'live': {key: ISAAC_PYTHON_SERVER_PORT}}})
+        with self.assertRaisesRegex(ConfigError, 'reserved'):
+            load_config(environ={}, overrides={'runtime': {'gateway': {'port': ISAAC_PYTHON_SERVER_PORT}}})
+        with self.assertRaisesRegex(ConfigError, 'must differ'):
+            load_config(environ={}, overrides={'runtime': {'gateway': {'port': CFG.runtime.live.port}}})
+        with self.assertRaisesRegex(ConfigError, 'expected one of'):
+            load_config(environ={}, overrides={'runtime': {'gateway': {'host': '0.0.0.0'}}})
+
+    def test_rates_and_budgets_come_from_config(self):
+        self.assertGreater(CFG.presentation.live.rate_hz, 0)
+        self.assertEqual(tuple(CFG.presentation.resolution), tuple(CFG.as_dict()['presentation']['resolution']))
+        with self.assertRaisesRegex(ConfigError, 'viewer.speed.choices'):
+            load_config(environ={}, overrides={'viewer': {'speed': {'choices': [1.0, 0.5]}}})
+
+
+class SensorConfigValidation(unittest.TestCase):
+    """A wrong sensor setting is rejected with the full key path."""
+
+    def test_thermal_validation_names_the_key(self):
+        bad = {
+            'distortion vs fov': ({'sensors': {'thermal': {'distortion': {'k1': 0.0}}}}, 'sensors.thermal.distortion'),
+            'grid': ({'sensors': {'thermal': {'preview': {'grid': [150, 120]}}}}, 'sensors.thermal.preview.grid'),
+            'preview rate': ({'sensors': {'thermal': {'preview': {'rate_hz': 40}}}}, 'sensors.thermal.preview.rate_hz'),
+            'range': ({'sensors': {'thermal': {'preview': {'range_c': [80.0, 15.0]}}}}, 'sensors.thermal.preview.range_c'),
+            'render mode': ({'sensors': {'thermal': {'render_mode': 'sometimes'}}}, 'sensors.thermal.render_mode'),
+            'emissivity': ({'temperatures': {'background': {'emissivity': 1.5}}}, 'temperatures.background.emissivity'),
+            'catch-all': ({'temperatures': {'cart_parts': [{'name': 'bearing', 'match': ['bearing_*'], 'normal_c': 35.0,
+                                                            'emissivity': 0.9}]}}, 'temperatures.cart_parts.0.match'),
+            'scene path': ({'temperatures': {'static_parts': [{'name': 'x', 'scene_path': 'nope', 'normal_c': 20.0,
+                                                               'emissivity': 0.9}]}}, 'temperatures.static_parts.0.scene_path'),
+            'defect type': ({'capture': {'pass': {'defects': [{'type': 'hot_axle', 'axle': 1, 'side': 'left', 'delta_c': 30.0}]}}},
+                            'capture.pass.defects.0.type'),
+            'defect delta': ({'capture': {'pass': {'defects': [{'type': 'hot_bearing', 'axle': 1, 'side': 'left', 'delta_c': 90.0}]}}},
+                             'capture.pass.defects.0.delta_c'),
+            'defect axle': ({'capture': {'pass': {'defects': [{'type': 'hot_wheel', 'axle': 3, 'side': 'right', 'delta_c': 20.0}]}}},
+                            'capture.pass.defects.0.axle'),
+            'batch axle': ({'temperatures': {'batch': {'axles': [1, 5]}}}, 'temperatures.batch.axles.1'),
+            'part names': ({'fusion': {'thermal': {'nominal_parts': [{'name': 'a', 'xyz_m': [0, 0, 0], 'radius_m': 0.1},
+                                                                     {'name': 'a', 'xyz_m': [1, 0, 0], 'radius_m': 0.1}]}}},
+                           'fusion.thermal.nominal_parts'),
+        }
+        for name, (o, key) in bad.items():
+            with self.subTest(name), self.assertRaises(ConfigError) as ctx:
+                load_config(environ={}, overrides=o)
+            self.assertIn(key, str(ctx.exception))
+        ok = load_config(environ={}, overrides={'capture': {'pass': {'defects': [
+            {'type': 'hot_bearing', 'axle': 2, 'side': 'right', 'delta_c': 40.0}]}}})
+        self.assertEqual(asdict(ok.capture.pass_.defects[0]), dict(type='hot_bearing', axle=2, side='right', delta_c=40.0))
+
+    def test_rgb_resolution_and_rate_validation_names_the_key(self):
+        bad = {
+            'odd': ({'profiles': {'live': {'resolution': [1225, 1025]}}}, 'sensors.rgb.profiles.live.resolution'),
+            'aspect': ({'profiles': {'dataset': {'resolution': [1920, 1080]}}}, 'sensors.rgb.profiles.dataset.resolution'),
+            'above sensor': ({'profiles': {'dataset': {'resolution': [4896, 4096]}}}, 'sensors.rgb.profiles.dataset.resolution'),
+            'zero': ({'profiles': {'dataset': {'resolution': [0, 0]}}}, 'sensors.rgb.profiles.dataset.resolution'),
+            'camera': ({'camera_overrides': {'rgb_top': {'live': {'resolution': [1224, 1022]}}}},
+                       'sensors.rgb.camera_overrides.rgb_top.live.resolution'),
+            'unknown camera': ({'camera_overrides': {'lidar_left': {'live': {'fps': 10}}}},
+                               'sensors.rgb.camera_overrides.lidar_left'),
+            'fps above sensor': ({'camera_overrides': {'rgb_right': {'dataset': {'fps': 30}}}},
+                                 'sensors.rgb.camera_overrides.rgb_right.dataset.fps'),
+            'profile fps': ({'profiles': {'live': {'fps': 24}}}, 'sensors.rgb.profiles.live.fps'),
+            'sensor size': ({'sensor': {'size_mm': [7.2, 5.61]}}, 'sensors.rgb.sensor.size_mm.0'),
+            'image circle': ({'side_mount': {'lens': {'min_image_circle_mm': 8.0}}},
+                             'sensors.rgb.side_mount.lens.min_image_circle_mm'),
+        }
+        for name, (rgb, key) in bad.items():
+            with self.subTest(name), self.assertRaises(ConfigError) as ctx:
+                load_config(environ={}, overrides={'sensors': {'rgb': rgb}})
+            self.assertIn(key, str(ctx.exception))
+        ok = load_config(environ={}, overrides={'sensors': {'rgb': {'profiles': {'live': {'resolution': [612, 512]}}}}})
+        self.assertEqual(ok.sensors.rgb.profiles.live.resolution, (612, 512))
+
+    def test_rgb_profiles_and_exposure_validation(self):
+        cfg = load_config(environ={})
+        self.assertEqual(cfg.sensors.rgb.profiles.live.resolution, (1224, 1024))      # 2x2 binning
+        self.assertEqual(cfg.sensors.rgb.profiles.dataset.resolution, (2448, 2048))   # full sensor (user 2026-12-14)
+        with self.assertRaises(ConfigError):
+            load_config(environ={}, overrides={'sensors': {'rgb': {'exposure_s': 1}}})
+        with self.assertRaises(ConfigError):
+            load_config(environ={}, overrides={'sensors': {'rgb': {'jpeg_quality': 101}}})
+
+
+class EvaluationConfigValidation(unittest.TestCase):
+    """config/evaluation.yaml is typed like the other sections."""
+
+    def test_mistyped_yaml_key_reports_its_full_path(self):
+        evaluation_path = load_config(environ={}).files['evaluation'].relative_to(ROOT)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            shutil.copytree(ROOT / 'config', root / 'config')
+            path = root / evaluation_path
+            text = path.read_text(encoding='utf-8').replace('threshold_m:', 'threshhold_m:')
+            path.write_text(text, encoding='utf-8')
+            with self.assertRaisesRegex(ConfigError, r'^evaluation\.static_jitter\.threshhold_m: unknown key$') as error:
+                load_config(root, environ={})
+            self.assertIn(f'Base configuration: {path}', error.exception.__notes__)
+
+    def test_rejects_invalid_windows_thresholds_and_bins(self):
+        for settings, path in (
+            ({'static_jitter': {'pair_start_indices': [3, 2]}}, 'static_jitter.pair_start_indices'),
+            ({'static_jitter': {'threshold_m': -1}}, 'static_jitter.threshold_m'),
+            ({'cart_height_bins_m': [[-0.02, 0.1], [0.09, 0.2]]}, 'cart_height_bins_m'),
+            ({'near_field': {'range_edges_m': [0.5, 0.3]}}, 'near_field.range_edges_m'),
+            ({'motion_margin_s': -1}, 'motion_margin_s'),
+        ):
+            with self.subTest(path=path), self.assertRaisesRegex(ConfigError, '^' + re.escape(f'evaluation.{path}:')):
+                load_config(environ={}, overrides={'evaluation': settings})
+
+    def test_colour_threshold_validation(self):
+        for setting in ({'surface_max_distance_m':0}, {'gross_rgb_rmse':256},
+                        {'gross_chroma_angle_deg':91}, {'query_batch_size':0}, {'typo':1}):
+            with self.assertRaises(ConfigError):
+                load_config(environ={}, overrides={'evaluation': {'colour_accuracy':setting}})
+
+
+PANEL = CFG.viewer.profile_panel
+
+
+class ViewerConfigValidation(unittest.TestCase):
+    """config/viewer.yaml settings that are checked against other sections or code."""
+
+    def test_stack_colours_must_name_every_part(self):
+        self.assertEqual(set(PANEL.stack_colors), set(pl.STACK_KEYS))
+        with self.assertRaisesRegex(ConfigError, 'viewer.profile_panel.stack_colors'):
+            load_config(environ={}, overrides={'viewer': {'profile_panel': {'stack_colors': {'gpu_wait': '#000000'}}}})
+
+    def test_cloud_max_hz_config_default_and_validation(self):
+        self.assertEqual(CFG.viewer.fusion.cloud_max_hz, 1.0)
+        with self.assertRaises(ConfigError):
+            load_config(environ={}, overrides={'viewer': {'fusion': {'cloud_max_hz': 0}}})
+        with self.assertRaises(ConfigError):
+            load_config(environ={}, overrides={'viewer': {'fusion': {'cloud_max_hz': -2.0}}})

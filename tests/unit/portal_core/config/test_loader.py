@@ -1,0 +1,156 @@
+"""portal_core/config/loader.py: defaults, overlays, environment and command-line precedence, resource roots."""
+from __future__ import annotations
+
+import copy
+import json
+import re
+import shutil
+import tempfile
+import unittest
+from dataclasses import FrozenInstanceError
+from pathlib import Path
+
+from portal_core.calibration.scene_baseline import check_scene_calibration, load_scene_calibration
+from portal_core.config import ConfigError, load_config, load_experiment_yaml
+from portal_core.config.schema.runtime import ISAAC_PYTHON_SERVER_PORT
+from sim.acquisition.lidar.rtx_attributes import rtx_range_attributes
+from tests.fixtures.repository import ROOT
+
+
+class LoaderTests(unittest.TestCase):
+    def setUp(self):
+        tmp = self.enterContext(tempfile.TemporaryDirectory())
+        self.root = Path(tmp)
+        shutil.copytree(ROOT / 'config', self.root / 'config')
+
+    def test_defaults_are_typed_frozen_and_derived(self):
+        cfg = load_config(self.root, environ={})
+        resolved = cfg.as_dict()
+        self.assertEqual(resolved['runtime']['seed'], cfg.runtime.seed)
+        self.assertEqual(cfg.resources.runs, self.root / 'runs')
+        self.assertTrue(cfg.resources.local_runs)
+        self.assertEqual(resolved['cart_model']['wheel']['center_y'], cfg.portal.rail.gauge / 2)
+        simulator = resolved['sensors']['lidar']
+        self.assertNotIn('sim_attribute_overrides', simulator)
+        self.assertEqual(list(rtx_range_attributes(simulator['sim_min_range_m']).values()), [cfg.sensors.lidar.sim_min_range_m] * 2)
+        self.assertEqual(json.loads(json.dumps(resolved)), resolved)
+        with self.assertRaises(FrozenInstanceError):
+            cfg.runtime.seed = 2
+        with self.assertRaises(TypeError):
+            cfg.presentation.presets['other'] = None
+
+    def test_overlay_environment_and_cli_precedence(self):
+        (self.root / 'config' / 'runtime.yaml').write_text('seed: 17\n', encoding='utf-8')
+        envdir = self.root / 'config' / 'env'
+        envdir.mkdir()
+        (envdir / 'bench.yaml').write_text(
+            'runtime: {gpu_device: cuda:1, live: {port: 4567, drain_timeout_s: 2}}\n'
+            'fusion: {lidar_online: {background_voxel_m: 0.025}}\n', encoding='utf-8')
+        env = dict(PORTAL_SIM_ENV='bench', PORTAL_SIM_GPU_DEVICE='cuda:2', PORTAL_SIM_LIVE_PORT='4568',
+                   PORTAL_SIM_BASELINE='p0-independent-variable')
+        cfg = load_config(self.root, environ=env, overrides={'runtime': {'gpu_device': 'cpu'}})
+        self.assertEqual(cfg.runtime.gpu_device, 'cpu')
+        self.assertEqual(cfg.runtime.seed, 17)
+        self.assertEqual(cfg.runtime.live.port, 4568)
+        self.assertEqual(cfg.runtime.live.drain_timeout_s, 2.0)
+        self.assertEqual(cfg.fusion.lidar_online.background_voxel_m, 0.025)
+        self.assertIn('environment', cfg.hashes('runtime'))
+
+    def test_mistyped_yaml_key_names_full_path(self):
+        sensors = self.root / 'config' / 'sensors.yaml'
+        source = sensors.read_text(encoding='utf-8-sig')
+        sensors.write_text(source.replace('  min_range_m: 0.0', '  min_ragne_m: 0.0'), encoding='utf-8')
+        with self.assertRaisesRegex(ConfigError, r'^sensors\.lidar\.min_ragne_m: unknown key$') as err:
+            load_config(self.root, environ={})
+        print(f'Mistyped scratch key: {err.exception}', flush=True)
+
+    def test_missing_invalid_and_cross_file_errors(self):
+        for overrides, message in (
+            ({'scene': {'camera_hidden_paths': None}}, 'scene.camera_hidden_paths: expected a sequence'),
+            ({'scene': {'shadow_excluded_paths': None}}, 'scene.shadow_excluded_paths: expected a sequence'),
+            ({'portal': {'scene': {'output': 'x.usd'}}}, 'portal.scene: unknown key'),
+            ({'capture': {'pass': {'speed_mps': True}}}, 'capture.pass.speed_mps: expected a finite number'),
+            ({'capture': {'lidar': {'sides': ['left', 'left']}}}, 'capture.lidar.sides: expected unique'),
+            ({'sensors': {'lidar': {'rotation_hz': 20}}}, 'sensors.lidar.rotation_hz: does not match'),
+            ({'sensors': {'lidar': {'min_range_m': -1}}}, 'sensors.lidar.min_range_m: expected'),
+            ({'portal': {'rail': {'gauge': 0.8}}}, 'lab_room.measured.gauge_center_to_center: does not match'),
+            ({'runtime': {'live': {'host': '0.0.0.0'}}}, 'runtime.live.host: expected one of'),
+            ({'runtime': {'live': {'port': ISAAC_PYTHON_SERVER_PORT}}}, 'runtime.live.port: reserved'),
+        ):
+            with self.subTest(overrides=overrides), self.assertRaisesRegex(ConfigError, re.escape(message)):
+                load_config(self.root, environ={}, overrides=overrides)
+        sensors = self.root / 'config' / 'sensors.yaml'
+        lines = sensors.read_text(encoding='utf-8-sig').splitlines()
+        sensors.write_text('\n'.join(line for line in lines if not line.startswith('  min_range_m:')), encoding='utf-8')
+        with self.assertRaisesRegex(ConfigError, r'^sensors\.lidar\.min_range_m: missing$'):
+            load_config(self.root, environ={})
+
+    def test_protected_roots_and_asset_remapping(self):
+        env = dict(PORTAL_SIM_RUNS_ROOT='shared/recordings', PORTAL_SIM_OUTPUT_ROOT='session/results',
+                   PORTAL_SIM_LAB_ASSETS_ROOT='session/lab', PORTAL_SIM_SOURCE_SCAN_ROOT='shared/scans')
+        cfg = load_config(self.root, environ=env)
+        r = cfg.resources
+        self.assertEqual(r.run_input('runs/pass_0005'), r.runs / 'pass_0005')
+        self.assertEqual(r.run_input('pass_0005'), r.runs / 'pass_0005')
+        self.assertEqual(r.run_input('runs/archive/pass_0005'), r.runs / 'archive/pass_0005')
+        self.assertEqual(r.result_dir('pass_0005', 'evaluation_m1'), r.output / 'pass_0005/evaluation_m1')
+        self.assertEqual(cfg.as_dict()['lab_room']['source']['dir'], 'shared/scans/projectroom')
+        self.assertEqual(cfg.as_dict()['lab_room']['cart_display']['output'], 'session/lab/projectroom_gs_cart_only.usdc')
+        with self.assertRaisesRegex(ConfigError, 'overlaps the read-only runs root'):
+            r.writable(r.runs / 'pass_0005')
+        with self.assertRaisesRegex(ConfigError, 'overlaps the read-only source scan root'):
+            r.writable(r.source_scan / 'projectroom')
+        with self.assertRaisesRegex(ConfigError, 'invalid directory name'):
+            r.result_dir('../pass_0005')
+        with self.assertRaisesRegex(ConfigError, 'runtime.output_root: overlaps the read-only runs root'):
+            load_config(self.root, environ=env, overrides={'runtime': {'output_root': 'shared'}})
+
+    def test_resolved_roots_use_repo_relative_paths_when_possible(self):
+        runtime = load_config(self.root, environ={}).as_dict()['runtime']
+        self.assertEqual({k: runtime[k] for k in ('runs_root', 'output_root', 'lab_assets_root', 'source_scan_root')},
+                         dict(runs_root='runs', output_root='runs', lab_assets_root='assets/lab', source_scan_root='assets/source'))
+        external = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        cfg = load_config(self.root, environ={}, overrides={'runtime': {
+            'runs_root': str(self.root / 'recordings'), 'output_root': str(external),
+        }})
+        self.assertEqual(cfg.as_dict()['runtime']['runs_root'], 'recordings')
+        self.assertEqual(cfg.as_dict()['runtime']['output_root'], external.as_posix())
+
+    def test_calibration_required_and_checked_against_existing_scene_data(self):
+        baseline = load_scene_calibration(ROOT)
+        scene = json.loads((ROOT / 'assets' / 'portal_scene.json').read_text(encoding='utf-8'))
+        # The tracked scene asset must contain exactly the configured instruments (exact key set and values).
+        check_scene_calibration(scene['sensors'], baseline)
+        from sim.scene_builder.portal.placement import place_all, calibration_record
+        cfg = load_config(environ={}).as_dict()
+        check_scene_calibration({p.id: calibration_record(p) for p in place_all(cfg['portal'], cfg['sensors'])}, baseline)
+        (self.root / 'config' / 'scene_calibration.json').unlink()
+        with self.assertRaisesRegex(ConfigError, 'scene_calibration.json'):
+            load_scene_calibration(self.root)
+        shifted = copy.deepcopy(baseline)
+        shifted['lidar_left']['origin'][2] += 0.01
+        with self.assertRaisesRegex(ConfigError, r'scene\.sensors\.lidar_left\.origin: differs'):
+            check_scene_calibration(shifted, baseline)
+
+
+class EnvironmentParsing(unittest.TestCase):
+    def test_bool_and_optional_runtime_keys(self):
+        for raw, want in (('1', True), ('true', True), ('ON', True), ('0', False), ('false', False), ('off', False)):
+            self.assertIs(load_config(environ={'PORTAL_SIM_PROFILING_ENABLED': raw}).runtime.profiling.enabled, want, raw)
+        with self.assertRaisesRegex(ConfigError, 'runtime.profiling.enabled'):
+            load_config(environ={'PORTAL_SIM_PROFILING_ENABLED': 'maybe'})
+        self.assertEqual(load_config(environ={'PORTAL_SIM_PROFILING_SESSION': 'abc'}).runtime.profiling.session, 'abc')
+        self.assertEqual(load_config(environ={'PORTAL_SIM_LIVE_PORT': '9001'}).runtime.live.port, 9001)
+
+
+class ExperimentFiles(unittest.TestCase):
+    """experiments/*.yaml is read through the same loader."""
+
+    def test_experiment_yaml_loads_through_config_loader(self):
+        exp = load_experiment_yaml(ROOT / 'experiments' / 'icp_comparison.yaml')
+        names = [m['name'] for m in exp['methods']]
+        self.assertIn('ours_numpy', names)
+        self.assertIn('kiss_merged_v002_extdeskew', names)
+        self.assertIn('small_gicp_map_4t', names)
+        self.assertIn('small_plane_icp_map_4t', names)
+        self.assertGreaterEqual(len(exp['stress_cases']), 5)
