@@ -124,7 +124,7 @@ class OnlineAlertTests(unittest.TestCase):
         self.assertIn('abstained', r['alert_diagnostics'])
 
     def test_gateway_relays_fusion_alert_unchanged(self):
-        text = (ROOT / 'gateway' / 'fusion_worker.py').read_text(encoding='utf-8')
+        text = (ROOT / 'backend' / 'fusion_worker.py').read_text(encoding='utf-8')
         self.assertIn("alert=r.get('alert')", text)
         self.assertNotIn('alerts=[]', text)
         self.assertNotIn('decide(', text)

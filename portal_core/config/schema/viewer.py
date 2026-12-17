@@ -42,7 +42,7 @@ class ViewerFusion:
 
 @dataclass(frozen=True)
 class ViewerReplay:
-    """Gateway replay (gateway/sources.py ReplaySource): recorded items are prepared ahead on worker threads."""
+    """Gateway replay (backend/sources/replay.py ReplaySource): recorded items are prepared ahead on worker threads."""
 
     prepare_threads: PositiveInt     # PNG decode + display JPEG encode workers (PIL releases the GIL while coding)
     lookahead_items: PositiveInt     # recorded items (scans, frames) prepared ahead of delivery
@@ -50,7 +50,7 @@ class ViewerReplay:
 
 @dataclass(frozen=True)
 class ViewerSimLaunch:
-    """Starting / stopping sim/live.py from the viewer through the gateway (gateway/sim_launcher.py)."""
+    """Starting / stopping sim/live.py from the viewer through the gateway (backend/sim_launcher.py)."""
 
     enabled: bool
     stop_timeout_s: Positive         # after the shutdown command, end the process tree if it is still running
@@ -190,7 +190,7 @@ class ViewerProfilePanel:
 
 @dataclass(frozen=True)
 class ViewerConfig:
-    """Live/replay viewer (gateway/, viewer/, sim/liveview/session.py). Rates are wall-clock unless named sim."""
+    """Live/replay viewer (backend/, frontend/, sim/liveview/session.py). Rates are wall-clock unless named sim."""
 
     status_hz: Positive
     rtf_window_s: Positive

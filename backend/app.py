@@ -17,8 +17,8 @@ from portal_core import profiling
 from portal_core.live import acquisition
 from portal_core.live.control import BROWSER_COMMANDS, CommandRejected, ack, parse_command
 
-from .hub import BrowserHub
-from .state import LIVE, REPLAY, GatewayState
+from backend.api.hub import BrowserHub
+from backend.state import LIVE, REPLAY, GatewayState
 
 logger = logging.getLogger(__name__)
 
@@ -56,8 +56,8 @@ class Gateway:
         self._source_factory = None                   # (kind, pass, on_message, on_connection) -> (source, client_config)
         self._source_token = 0                        # callbacks of a replaced source are ignored
         self._switch_lock = threading.Lock()
-        self.launcher = None                           # gateway/sim_launcher.SimLauncher (viewer.sim_launch)
-        self.profile_history = None                    # gateway/profile_history.ProfileHistory (性能 page history)
+        self.launcher = None                           # backend/sim_launcher.py SimLauncher (viewer.sim_launch)
+        self.profile_history = None                    # backend/profile_history.py ProfileHistory (性能 page history)
         self.launch_schema: dict | None = None
         self.hub = BrowserHub(viewer_cfg.browser.queues)
         self.lock = threading.RLock()

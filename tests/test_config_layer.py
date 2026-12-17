@@ -38,7 +38,7 @@ LEGACY_HARNESS = {'tests/test_m1_regression.py', 'tests/test_pure_functions.py',
 
 
 def sources():
-    for package in ('portal_core', 'sim', 'synth', 'fusion', 'evaluation', 'gateway', 'tools', 'tests'):
+    for package in ('portal_core', 'sim', 'synth', 'fusion', 'evaluation', 'backend', 'gateway', 'tools', 'tests'):
         for path in sorted((ROOT / package).rglob('*.py')):     # includes the sim/scene_builder/ package
             relative = path.relative_to(ROOT).as_posix()
             if relative not in LEGACY_HARNESS and path != Path(__file__) and 'fixtures' not in path.parts:

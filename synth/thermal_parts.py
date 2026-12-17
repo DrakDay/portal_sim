@@ -1,6 +1,6 @@
 """Per-prim temperature and emissivity for thermal synthesis (config/temperatures.yaml + injected faults).
 
-Generation side only (truth): sim/ thermal capture and synth/ use it; fusion/ and gateway/ never import synth.
+Generation side only (truth): sim/ thermal capture and synth/ use it; fusion/ and backend/ never import synth.
 """
 from __future__ import annotations
 

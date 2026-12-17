@@ -1,4 +1,4 @@
-"""Opt-in timeline profiler shared by sim/ and gateway/ (runtime.profiling; default off). Pure stdlib, no Isaac.
+"""Opt-in timeline profiler shared by sim/ and backend/ (runtime.profiling; default off). Pure stdlib, no Isaac.
 
 One Profiler per process records
   * spans      named wall-time intervals (Chrome trace 'X'), nested per thread: `with prof.span('app_update'):`

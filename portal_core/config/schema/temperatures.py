@@ -47,7 +47,7 @@ class FaultBatch:
 
 @dataclass(frozen=True)
 class TemperaturesConfig:
-    """config/temperatures.yaml: generation-side thermal truth (fusion/ and gateway/ never read it)."""
+    """config/temperatures.yaml: generation-side thermal truth (fusion/ and backend/ never read it)."""
 
     ambient_c: float
     background: BackgroundTemperature

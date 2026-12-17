@@ -21,8 +21,9 @@ PURE_MODULES = ('sim.scene_builder.authoring.geometry', 'sim.scene_builder.autho
                 'sim.scene_builder.cart.frozen_asset', 'sim.acquisition.plan', 'portal_core.simulator_cli', 'sim.acquisition.lidar.returns', 'sim.acquisition.render_latency',
                 'portal_core.calibration.pinhole', 'portal_core.calibration.presentation', 'portal_core.sensors.rgb',
                 'portal_core.sensors.instruments', 'portal_core.live.control', 'portal_core.live.metrics',
-                'gateway', 'gateway.state', 'gateway.hub', 'gateway.app', 'gateway.server', 'gateway.sources',
-                'gateway.fusion_worker', 'gateway.sim_launcher', 'gateway.__main__')
+                'backend', 'backend.state', 'backend.api.hub', 'backend.app', 'backend.api.server', 'backend.sources.live',
+                'backend.sources.replay', 'backend.fusion_worker', 'backend.sim_launcher', 'backend.profile_history',
+                'backend.client_config', 'backend.__main__')
 GUARDED_ENTRYPOINTS = ('sim/scene.py', 'sim/capture.py', 'sim/live.py', 'tools/audit_scene.py', 'tools/open_scene.py')
 ISAAC_PREFIXES = ('isaacsim', 'omni', 'pxr', 'carb')
 # Module-level calls allowed in import-safe modules (pure constructors; getLogger only creates the module's logger,
@@ -41,8 +42,9 @@ OBSERVATION_MODULES = ('portal_core', 'portal_core.runs.reader', 'portal_core.li
                        'tools.run_fusion', 'portal_core.calibration.pinhole', 'portal_core.calibration.presentation',
                        'portal_core.sensors.rgb', 'portal_core.sensors.instruments', 'portal_core.sensors.thermal',
                        'portal_core.sensors.image_stream', 'portal_core.live.control', 'portal_core.live.metrics',
-                       'gateway.state', 'gateway.hub', 'gateway.app', 'gateway.server', 'gateway.sources',
-                       'gateway.fusion_worker', 'gateway.sim_launcher', 'gateway.__main__')
+                       'backend.state', 'backend.api.hub', 'backend.app', 'backend.api.server', 'backend.sources.live',
+                       'backend.sources.replay', 'backend.fusion_worker', 'backend.sim_launcher', 'backend.profile_history',
+                       'backend.client_config', 'backend.__main__')
 # Code allowed to import the truth module: the truth writer, capture-side labelling, evaluation, the allowlisted
 # diagnostic viewer.
 TRUTH_IMPORTERS = ('portal_core/runs/writer.py', 'sim/', 'evaluation/', 'tools/pointcloud_view.py')
@@ -139,9 +141,9 @@ class TruthIsolationTests(unittest.TestCase):
 
 class GatewayBoundaryTests(unittest.TestCase):
     def test_gateway_and_viewer_never_name_truth_or_the_python_server(self):
-        """gateway/ reads observations only (ENGINEERING_STANDARDS §4); viewer/ talks only to the gateway."""
+        """backend/ reads observations only (ENGINEERING_STANDARDS §4); the frontend talks only to the backend."""
         offenders = []
-        for p in sorted((ROOT / 'gateway').rglob('*.py')) + sorted((ROOT / 'viewer').rglob('*')):
+        for p in sorted((ROOT / 'backend').rglob('*.py')) + sorted((ROOT / 'viewer').rglob('*')):
             if not p.is_file() or '__pycache__' in p.parts:
                 continue
             text = p.read_text(encoding='utf-8')
@@ -149,7 +151,7 @@ class GatewayBoundaryTests(unittest.TestCase):
                 if needle in text:
                     offenders.append(f'{p.relative_to(ROOT).as_posix()}: {needle}')
             if p.suffix == '.py':
-                mods = imported_modules(ast.parse(text), 'gateway')
+                mods = imported_modules(ast.parse(text), 'backend')
                 offenders += [f'{p.name}: imports {m}' for m in mods if m.split('.')[0] in ISAAC_PREFIXES]
         self.assertEqual(offenders, [])
 
@@ -164,7 +166,7 @@ class GatewayBoundaryTests(unittest.TestCase):
         """All fusion quantities (v_est, robust L/W/H, portal bbox, window displacement) come from fusion/."""
         offenders = []
         forbidden_defs = {'cloud_dimensions', 'cart_bbox_portal', '_display_displacement'}
-        for p in sorted((ROOT / 'gateway').rglob('*.py')):
+        for p in sorted((ROOT / 'backend').rglob('*.py')):
             if '__pycache__' in p.parts:
                 continue
             tree = ast.parse(p.read_text(encoding='utf-8'))

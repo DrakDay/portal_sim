@@ -108,7 +108,7 @@ class PreviewCadence(unittest.TestCase):
 
     def test_gateway_health_counts_preview_stride(self):
         """MAJOR 3: preview seq 2, 4, ... is complete; a real gap is still counted."""
-        from gateway.state import GatewayState
+        from backend.state import GatewayState
         from portal_core.config import load_config
         st = GatewayState('live', [], viewer_cfg=load_config(environ={}).viewer)
         st.on_meta(preview_meta(), dict(generation='g', epoch=1))

@@ -20,7 +20,7 @@ from fusion.online import OnlineLidarFusion
 from portal_core import profiling
 from portal_core.sensors.thermal import decode_thermal_layer, encode_thermal_layer
 
-from .state import downsample_stride, encode_f32, encode_u8
+from backend.state import downsample_stride, encode_f32, encode_u8
 
 logger = logging.getLogger(__name__)
 _STOP = object()

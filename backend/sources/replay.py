@@ -1,82 +1,16 @@
-"""Message sources for the gateway: the live simulator, or a recorded pass replayed in the same message format.
-
-Both call on_message(msg) with dicts shaped like portal_core.live.LiveSource.iter_messages() and expose
-control(cmd, args) -> ack. The live source forwards control to the simulator and returns the simulator's own ack (the
-state change has happened). The replay source applies the same state machine to its own cursor.
-"""
+"""A recorded pass replayed in the live message format (seek, rate, prefetch), and discovery of recorded passes."""
 from __future__ import annotations
 
-import logging
-import socket
 import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
 from portal_core import Run, profiling
-from portal_core.live import LiveSource, acquisition
-from portal_core.live.control import (IDLE, PASS_COMPLETE, REPLAY_COMMANDS, RUNNING, CommandRejected, ControlClient,
-                                      Pacer, ack, next_state)
+from portal_core.live import acquisition
+from portal_core.live.control import CommandRejected, IDLE, PASS_COMPLETE, Pacer, RUNNING, ack, next_state
 from portal_core.live.metrics import RtfMeter
 from portal_core.sensors.thermal import live_frame, preview_every, preview_hz
-
-logger = logging.getLogger(__name__)
-
-
-class LiveLink:
-    """Subscribes to the simulator's live channel and reconnects whenever the simulator restarts."""
-
-    def __init__(self, live_cfg, on_message, on_connection, *, ack_timeout_s: float):
-        self.cfg, self.on_message, self.on_connection = live_cfg, on_message, on_connection
-        self.ack_timeout_s = ack_timeout_s
-        self.control_client = ControlClient(live_cfg.host, live_cfg.control_port, connect_timeout_s=live_cfg.connect_attempt_timeout_s)
-        self.stopped = False
-        self._src: LiveSource | None = None
-        self.thread = threading.Thread(target=self._run, daemon=True, name='live-link')
-
-    def start(self):
-        self.thread.start()
-
-    def _run(self):
-        while not self.stopped:
-            try:
-                src = LiveSource(self.cfg.host, self.cfg.port, connect_timeout_s=self.cfg.connect_timeout_s, settings=self.cfg)
-            except OSError as exc:
-                if self.stopped:
-                    return
-                self.on_connection(False, f'simulator live channel unavailable: {exc}')
-                time.sleep(self.cfg.connect_poll_s)
-                continue
-            if self.stopped:
-                src.sock.close()
-                return
-            self._src = src
-            self.on_connection(True, None)
-            self.on_message(dict(type='meta', meta=src.manifest, epoch=src.epoch, generation=src.generation,
-                                 acq=acquisition(src.generation, src.epoch), received_wall=time.time()))
-            reason = 'simulator closed the live channel'
-            try:
-                for msg in src.iter_messages():
-                    self.on_message(msg)
-            except (OSError, ValueError) as exc:
-                reason = f'live channel error: {exc}'
-            self.on_connection(False, reason)
-
-    def control(self, cmd: str, args: dict, request_id: str) -> dict:
-        if cmd in REPLAY_COMMANDS:                     # never forwarded: the simulator cannot jump in time
-            return dict(type='ack', id=request_id, cmd=cmd, ok=False, state=None, epoch=None, pass_id=None,
-                        error=f'{cmd} is only available when replaying a recorded pass', applied={})
-        return self.control_client.request(cmd, args, timeout_s=self.ack_timeout_s, request_id=request_id)
-
-    def close(self):
-        self.stopped = True
-        self.control_client.close()
-        src = self._src
-        if src is not None:                            # unblock the reader thread of the live channel
-            try:
-                src.sock.shutdown(socket.SHUT_RDWR)
-            except OSError:
-                pass
 
 
 class ReplaySource:
@@ -274,7 +208,6 @@ class ReplaySource:
             self.lock.notify_all()
         self._pool.shutdown(wait=False, cancel_futures=True)
         self.thread.join(2.0)
-
 
 
 def discover_runs(runs_root) -> list[dict]:

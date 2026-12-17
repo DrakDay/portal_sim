@@ -2,7 +2,7 @@
 
     & "$env:ISAAC_SIM_DIR\\python.bat" tools/thermal_batch.py --output <dir> [--rgb off] [--timeout-s 900] [--plan-only]
 
-The plan (synth/thermal_batch.py, temperatures.yaml batch/faults, base seed runtime.seed) is written to
+The plan (synth/thermal_fault_batch.py, temperatures.yaml batch/faults, base seed runtime.seed) is written to
 <dir>/batch_plan.json first; each entry gets the pass id it was recorded as, its runtime seed, wall time and exit
 code. Passes already recorded (manifest present) are skipped, so an interrupted batch continues where it stopped.
 The output directory must not be a configured runs root (batches are large; keep them out of shared runs/).
@@ -24,7 +24,7 @@ if str(ROOT) not in sys.path:
 
 from portal_core.config import load_config  # noqa: E402
 from portal_core.simulator_cli import format_defect  # noqa: E402
-from synth.thermal_batch import plan_batch  # noqa: E402
+from synth.thermal_fault_batch import plan_batch  # noqa: E402
 
 
 def kill_tree(pid: int) -> None:

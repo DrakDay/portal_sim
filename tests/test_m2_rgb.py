@@ -13,9 +13,9 @@ from portal_core.calibration.pinhole import instrument_camera_calibration, proje
 from portal_core.sensors.instruments import sensor_parameters
 from portal_core.config import load_config, ConfigError
 from portal_core.sensors.image_stream import FrameSchedule
-from gateway.hub import BrowserClient
-from gateway.sources import ReplaySource
-from gateway.state import GatewayState
+from backend.api.hub import BrowserClient
+from backend.sources.replay import ReplaySource
+from backend.state import GatewayState
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -45,7 +45,7 @@ class RgbContracts(unittest.TestCase):
     def test_side_mounts_coverage_and_browser_bases(self):
         from sim.scene_builder.portal.placement import place_all
         from sim.scene_builder.authoring.geometry import rotmat_rpy_deg
-        from gateway.__main__ import build_client_config
+        from backend.client_config import build_client_config
         cfg = load_config(environ={})
         data = cfg.as_dict()
         placements = place_all(data['portal'], data['sensors'])

@@ -1,6 +1,6 @@
 """M3 thermal contract (SENSOR_FUSION "M3 thermal contract"): radiometric encoding, intrinsics, message validators and
 part association. Pure (numpy + Pillow), no Isaac, no truth access: shared by sim/ (writer side), fusion/ (T4),
-gateway/ and viewer tests (T5).
+backend/ and the viewer tests.
 
 Units: temperatures in degrees Celsius (float), recorded pixels in kelvin steps (uint16), times in float64 pass-relative
 seconds, lengths in metres.

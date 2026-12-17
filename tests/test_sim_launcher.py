@@ -1,4 +1,4 @@
-"""Viewer-driven simulator launch (gateway/sim_launcher.py): option validation, fixed command line, stop. No Isaac."""
+"""Viewer-driven simulator launch (backend/sim_launcher.py): option validation, fixed command line, stop. No Isaac."""
 from __future__ import annotations
 
 import io
@@ -11,7 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from gateway.sim_launcher import EXITED, STARTING, RUNNING, SimLauncher  # noqa: E402
+from backend.sim_launcher import EXITED, STARTING, RUNNING, SimLauncher  # noqa: E402
 from portal_core.config import load_config  # noqa: E402
 from portal_core.simulator_cli import config_overrides, launch_schema, validate_launch_options  # noqa: E402
 from sim.capture import parse_args  # noqa: E402
@@ -132,7 +132,7 @@ class LauncherTests(unittest.TestCase):
             ln.start({})
 
     def test_gateway_routes(self):
-        from gateway.app import Gateway
+        from backend.app import Gateway
         g = Gateway('replay', viewer_cfg=CFG.viewer, presets={}, instruments=[])
         self.assertEqual(g.sim_action(dict(action='start'))[0], 409)          # launcher not configured
         g.launcher, g.launch_schema = self.make(FakeProc([])), launch_schema(CFG)

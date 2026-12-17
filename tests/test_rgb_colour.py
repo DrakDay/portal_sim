@@ -284,7 +284,7 @@ class ConfigAndOnlineIntegrationTests(unittest.TestCase):
 
 class GatewayRelayTests(unittest.TestCase):
     def test_worker_relays_frames_and_colour_without_computing(self):
-        import gateway.fusion_worker as fw
+        import backend.fusion_worker as fw
         from unittest.mock import patch
         seen, done = [], []
 
@@ -341,7 +341,7 @@ class LayeringBoundaryTests(unittest.TestCase):
 
     def test_gateway_uses_no_projection_or_colouring_math(self):
         offenders = []
-        for path in sorted((ROOT / 'gateway').glob('*.py')):
+        for path in sorted((ROOT / 'backend').rglob('*.py')):
             tree = ast.parse(path.read_text(encoding='utf-8'))
             names = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
             names |= {a.name for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) for a in n.names}
@@ -530,7 +530,7 @@ class ReviewRegressionTests(unittest.TestCase):
         from unittest.mock import patch
         from fusion.online import OnlineLidarFusion
         from portal_core import LIDAR_DTYPE
-        import gateway.fusion_worker as fw
+        import backend.fusion_worker as fw
 
         cfg_dict = load_config(environ={}).as_dict()
         lidar_cfg = cfg_dict['sensors']['lidar']
@@ -620,7 +620,7 @@ class ReviewRegressionTests(unittest.TestCase):
                 return dict(frame='portal', length_m=0.5, t=t, v_scan=v_scan)
 
         acq = dict(generation='g', epoch=1)
-        with (self.assertLogs('gateway.fusion_worker', level='WARNING'),
+        with (self.assertLogs('backend.fusion_worker', level='WARNING'),
               patch.object(fw, 'OnlineLidarFusion', FailingColourCloudFusion)):
             w = fw.FusionWorker(lidar_cfg, fusion_cfg, portal_cfg, None, cloud_every_scans=1,
                                 cloud_max_points=10, on_result=lambda r, c, a: done.append((r, c, a)))

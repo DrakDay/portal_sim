@@ -62,7 +62,7 @@ class LiveFrame(unittest.TestCase):
 
 class GatewayReplayThermal(unittest.TestCase):
     def test_thermal_frames_at_preview_rate_in_live_format(self):
-        from gateway.sources import ReplaySource
+        from backend.sources.replay import ReplaySource
         from portal_core.live.control import COMPLETED
         with tempfile.TemporaryDirectory() as tmp:
             run = thermal_run(tmp)
@@ -100,7 +100,7 @@ class ReplayFeedsThermal(unittest.TestCase):
 
 class ThermalLayerRelay(unittest.TestCase):
     def test_layer_is_strided_like_the_cloud(self):
-        from gateway.fusion_worker import FusionWorker
+        from backend.fusion_worker import FusionWorker
         n = 10
         rows = np.c_[np.arange(n * 3, dtype=np.float32).reshape(n, 3), np.zeros(n, np.float32)]
         temp = np.arange(n, dtype=np.float32)

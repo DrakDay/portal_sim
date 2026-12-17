@@ -87,7 +87,7 @@ class Major2StrandedColourTests(unittest.TestCase):
         self.assertEqual((col.pending_jobs, col.totals['coloured']), (0, 1))
 
     def test_gateway_publishes_final_cloud_after_last_scan_and_drops_on_reset(self):
-        import gateway.fusion_worker as fw
+        import backend.fusion_worker as fw
         published, state = [], dict(pending=0, drained=0, discarded=0)
 
         class FakeFusion:

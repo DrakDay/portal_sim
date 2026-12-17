@@ -181,7 +181,7 @@ class PanelConfig(unittest.TestCase):
 
 class GatewayProfileEvents(unittest.TestCase):
     def gateway(self):
-        from gateway.app import Gateway
+        from backend.app import Gateway
         from test_live_viewer import PRESETS, instruments
         return Gateway('live', viewer_cfg=CFG.viewer, presets=PRESETS, instruments=instruments())
 
@@ -221,7 +221,7 @@ class GatewayProfileEvents(unittest.TestCase):
             s = profiling.start_from_config('gateway', load_config(environ=env))
             try:
                 g = self.gateway()
-                pl.attach(s, PANEL)                           # gateway/__main__.py attaches when the session starts
+                pl.attach(s, PANEL)                           # backend/__main__.py attaches when the session starts
                 profiling.get().latency('scan.publish_to_gateway', 3.0)
                 payload = g.profile_payload()
                 self.assertTrue(payload['recording'])
@@ -339,7 +339,7 @@ class HistoryAnalysis(unittest.TestCase):
 
 class History(unittest.TestCase):
     def setUp(self):
-        from gateway.profile_history import ProfileHistory
+        from backend.profile_history import ProfileHistory
         from test_profiling import synthetic_session
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -384,8 +384,8 @@ class History(unittest.TestCase):
         import socket
         import threading
 
-        from gateway.app import Gateway
-        from gateway.server import make_server
+        from backend.app import Gateway
+        from backend.api.server import make_server
         from test_live_viewer import PRESETS, instruments
         g = Gateway('live', viewer_cfg=CFG.viewer, presets=PRESETS, instruments=instruments())
         g.profile_history = self.h

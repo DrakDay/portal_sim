@@ -1951,7 +1951,7 @@ function renderLive(fresh, age) {
   $('perf-spans').innerHTML = spansTableHtml(rows);
 }
 
-// ---- 历史记录 (gateway/profile_history.py over wip/data/profiles; statistics computed by profile_analysis)
+// ---- 历史记录 (backend/profile_history.py over wip/data/profiles; statistics computed by profile_analysis)
 async function histFetch(path) {
   const r = await fetch(path);
   const j = await r.json();

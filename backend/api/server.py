@@ -51,7 +51,7 @@ def make_server(gateway, host: str, port: int, viewer_dir: Path, client_config: 
             self.wfile.write(data)
 
         def _profiles(self, route: str, query: dict) -> None:
-            """Saved profiler sessions (gateway/profile_history.py); read-only."""
+            """Saved profiler sessions (backend/profile_history.py); read-only."""
             hist = getattr(gateway, 'profile_history', None)
             if hist is None:
                 self._json(404, dict(error='profile history is not available in this gateway'))

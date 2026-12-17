@@ -2,7 +2,7 @@
 
 Run (PowerShell, repository root):
   & "$env:ISAAC_SIM_DIR\\python.bat" sim\\live.py [--scene <usd>] [--empty]
-then start the gateway (python -m gateway --live) and open the viewer. Ports: runtime.live (port, control_port).
+then start the backend (python -m backend --live) and open the viewer. Ports: runtime.live (port, control_port).
 --scene opens another copy of the production stage read-only (e.g. a checkout whose derived lab assets live elsewhere);
 default is scene.output. Each pass writes runs/<pass_id>/ like sim/capture.py; presentation frames are live only.
 The process ends on the control command 'shutdown' (operator / test harness) or Ctrl+C.

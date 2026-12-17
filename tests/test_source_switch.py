@@ -10,8 +10,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from gateway.app import Gateway  # noqa: E402
-from gateway.sources import ReplaySource, discover_runs  # noqa: E402
+from backend.app import Gateway  # noqa: E402
+from backend.sources.replay import ReplaySource, discover_runs  # noqa: E402
 from tests.test_live_viewer import CFG, PRESETS, instruments, synthetic_run, wait_until  # noqa: E402
 
 

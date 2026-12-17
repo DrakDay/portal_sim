@@ -177,7 +177,7 @@ class FusionOverlayDataTests(unittest.TestCase):
                              [round(dims['length_m'], 3), round(dims['width_m'], 3), round(dims['height_m'], 3)])
 
     def test_scan_preview_includes_per_point_range_and_intensity(self):
-        from gateway.state import scan_preview
+        from backend.state import scan_preview
         pts = np.zeros(4, LIDAR_DTYPE)
         pts['x'] = [1.0, 0.0, 3.0, 0.0]
         pts['y'] = [0.0, 2.0, 4.0, 0.0]
@@ -190,7 +190,7 @@ class FusionOverlayDataTests(unittest.TestCase):
         np.testing.assert_allclose(intens, [0.1, 0.2, 0.3, 0.4], atol=1e-6)
 
     def test_client_config_and_display_schema_validation(self):
-        from gateway.__main__ import build_client_config
+        from backend.client_config import build_client_config
         cc = build_client_config(CFG, source_kind='live', bg_pass='pass_0004', replay_pass=None)
         self.assertEqual(len(cc['instruments']), len(CFG.sensors.instances))
         self.assertIn('display', cc)
@@ -258,7 +258,7 @@ class FusionOverlayDataTests(unittest.TestCase):
             lidar_fov=True, rgb_frustum_outlines=True, coverage=True, sensor_markers=False))
 
     def test_fusion_worker_removed_bg_exception_still_emits_result(self):
-        from gateway.fusion_worker import FusionWorker
+        from backend.fusion_worker import FusionWorker
 
         emitted = []
         worker = FusionWorker(CFG.as_dict()['sensors']['lidar'], CFG.as_dict()['fusion'],
@@ -287,7 +287,7 @@ class FusionOverlayDataTests(unittest.TestCase):
             worker.fusion = _StubFusion()
             acq = dict(generation='g1', epoch=1)
             worker.acq = acq
-            with self.assertLogs('gateway.fusion_worker', level='WARNING') as cm:
+            with self.assertLogs('backend.fusion_worker', level='WARNING') as cm:
                 worker._process(dict(stream='lidar_left'), acq)
             self.assertTrue(any('removed_bg display prep failed' in m for m in cm.output))
             self.assertEqual(len(emitted), 1)
@@ -303,8 +303,8 @@ class FusionOverlayDataTests(unittest.TestCase):
             worker.close()
 
     def test_fusion_worker_removed_bg_on_demand_and_requires_max_points(self):
-        from gateway.app import Gateway
-        from gateway.fusion_worker import FusionWorker
+        from backend.app import Gateway
+        from backend.fusion_worker import FusionWorker
 
         with self.assertRaisesRegex(ValueError, 'max_background_points'):
             FusionWorker(CFG.as_dict()['sensors']['lidar'], CFG.as_dict()['fusion'],
@@ -366,8 +366,8 @@ class FusionOverlayDataTests(unittest.TestCase):
         self.assertIn('unknown', body['error'])
 
     def test_scan_point_budget_validation_config_bounds_and_unbiased_rings(self):
-        from gateway.app import Gateway
-        from gateway.state import scan_preview
+        from backend.app import Gateway
+        from backend.state import scan_preview
 
         # Config cross-field bounds for viewer.browser point budget
         with self.assertRaisesRegex(ConfigError, 'max_points_per_scan'):
@@ -447,8 +447,8 @@ class FusionOverlayDataTests(unittest.TestCase):
         np.testing.assert_allclose(pre.last_removed_bg[0], [0.05, 0.25, 0.15], atol=1e-6)
 
     def test_replay_calibration_uses_manifest_not_working_tree(self):
-        from gateway.__main__ import build_client_config
-        from gateway.state import GatewayState
+        from backend.client_config import build_client_config
+        from backend.state import GatewayState
         from sim.scene_builder.authoring.geometry import rotmat_rpy_deg
 
         # Deliberately different pose from config/scene_calibration.json
@@ -559,7 +559,7 @@ class FusionOverlayDataTests(unittest.TestCase):
     def test_fusion_worker_preserves_bit_identical_online_fusion_estimates(self):
         from fusion.lidar.accumulation import cloud_dimensions
         from fusion.online import OnlineLidarFusion
-        from gateway.fusion_worker import FusionWorker
+        from backend.fusion_worker import FusionWorker
 
         cdict = CFG.as_dict()
         lidar_cfg = cdict['sensors']['lidar']
@@ -625,7 +625,7 @@ class FusionOverlayDataTests(unittest.TestCase):
         self.assertEqual(worker_dims, direct_dims)
 
     def test_browser_client_fusion_queue_keyed_globally_while_scans_stay_per_stream(self):
-        from gateway.hub import BrowserClient
+        from backend.api.hub import BrowserClient
 
         client = BrowserClient(dict(scan=4, frame=2, fusion=16, status=8))
         client.push('fusion', dict(stream='lidar_left', processed=10, displacement=1.20))
@@ -981,7 +981,7 @@ console.log(JSON.stringify({ rgbLayers: layers.rgb_cameras, ok, missingNoFrame, 
         self.assertEqual((r['pausedOldFrame']['state'], r['pausedOldFrame']['hasFrame']), ('paused_stale', True))
 
     def test_validate_display_config_fails_visibly_when_missing(self):
-        from gateway.__main__ import build_client_config
+        from backend.client_config import build_client_config
         cc = build_client_config(CFG, source_kind='live', bg_pass=None, replay_pass=None)
         script = r"""
 const L = require(process.argv[1]);
@@ -1056,7 +1056,7 @@ console.log(JSON.stringify({
         self.assertFalse(r['plannedAutoExpandedOnData'])
 
     def test_wireframe_overlay_toggles_defaults_per_device_and_sim_vs_fusion(self):
-        from gateway.__main__ import build_client_config
+        from backend.client_config import build_client_config
         cc = build_client_config(CFG, source_kind='live', bg_pass=None, replay_pass=None)
         script = r"""
 const L = require(process.argv[1]);
@@ -1121,7 +1121,7 @@ console.log(JSON.stringify({ defaults, flipped, perDevice, rgbOffBoth, rgbMixed,
         self.assertEqual(r['rgbLeftReenabled'], dict(fusionLeft=True, simLeft=True))
 
     def test_uncoloured_point_style_uses_config_and_stays_distinct(self):
-        from gateway.__main__ import build_client_config
+        from backend.client_config import build_client_config
         cc = build_client_config(CFG, source_kind='live', bg_pass=None, replay_pass=None)
         script = r"""
 const L = require(process.argv[1]);
@@ -1152,7 +1152,7 @@ console.log(JSON.stringify({ colSt, uncSt, customUnc }));
             load_config(environ={}, overrides={'viewer': {'fusion': {'cloud_max_hz': -2.0}}})
 
     def test_fusion_worker_cloud_max_hz_throttles_cloud_only_not_results(self):
-        from gateway.fusion_worker import FusionWorker
+        from backend.fusion_worker import FusionWorker
 
         class FakeFusion:
             def __init__(self):
@@ -1203,7 +1203,7 @@ console.log(JSON.stringify({ colSt, uncSt, customUnc }));
         self.assertTrue(all(r['v_est'] == 0.25 and r['bbox_portal'] is not None for r, _, _ in emitted))
 
     def test_gateway_per_client_subscriptions_validation_isolation_and_fusion_invariance(self):
-        from gateway.app import Gateway
+        from backend.app import Gateway
 
         class RecordingFusion:
             def __init__(self):

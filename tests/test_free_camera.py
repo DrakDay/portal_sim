@@ -80,7 +80,7 @@ class FreeViewCalibration(unittest.TestCase):
 
 class GatewayRelay(unittest.TestCase):
     def test_gateway_forwards_valid_camera_and_rejects_without_limits(self):
-        from gateway.app import Gateway
+        from backend.app import Gateway
         from tests.test_live_viewer import FakeSource, instruments
         src = FakeSource(dict(ok=True, state=PAUSED, epoch=1, pass_id='p'))
         g = Gateway('live', viewer_cfg=CFG.viewer, presets=P['presets'], instruments=instruments(), free_camera=LIM)
@@ -95,12 +95,12 @@ class GatewayRelay(unittest.TestCase):
         self.assertEqual(g2.control(dict(cmd='camera', args=OK))[0], 400)
 
     def test_client_config_carries_the_limits(self):
-        from gateway.__main__ import build_client_config
+        from backend.client_config import build_client_config
         cc = build_client_config(CFG, source_kind='live', bg_pass=None, replay_pass=None)
         self.assertEqual(cc['presentation']['free_camera']['distance_m_range'], list(LIM['distance_m_range']))
 
     def test_replay_has_no_presentation_camera(self):
-        from gateway.sources import ReplaySource
+        from backend.sources.replay import ReplaySource
         from tests.test_live_viewer import META, points
         with tempfile.TemporaryDirectory() as tmp:
             w = RunWriter(Path(tmp))

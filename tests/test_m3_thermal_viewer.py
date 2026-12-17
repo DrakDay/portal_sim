@@ -66,7 +66,7 @@ def make_synthetic_hotspot(**kw):
 
 class ThermalViewerConfigAndGatewayTests(unittest.TestCase):
     def test_viewer_thermal_display_config_defaults_and_validation(self):
-        from gateway.__main__ import build_client_config
+        from backend.client_config import build_client_config
 
         cc = build_client_config(CFG, source_kind='live', bg_pass=None, replay_pass=None)
         td = cc['display']['thermal']
@@ -116,7 +116,7 @@ class ThermalViewerConfigAndGatewayTests(unittest.TestCase):
         self.assertFalse(cc_custom['display']['thermal']['placeholder_temperatures'])
 
     def test_replay_client_config_reads_thermal_manifest_fields(self):
-        from gateway.__main__ import build_client_config
+        from backend.client_config import build_client_config
 
         manifest = {
             'pass_id': 'pass_th_replay',
@@ -150,7 +150,7 @@ class ThermalViewerConfigAndGatewayTests(unittest.TestCase):
         self.assertEqual(by_id['thermal_right']['calibration_source'], 'not_recorded')
 
     def test_gateway_thermal_frames_subscriptions_backfill_and_fusion_layer_relay(self):
-        from gateway.app import Gateway
+        from backend.app import Gateway
 
         gw = Gateway('live', viewer_cfg=CFG.viewer, presets={}, instruments=[
             dict(id=i.id, type=i.type, frame=i.frame) for i in CFG.sensors.instances
@@ -346,7 +346,7 @@ console.log(JSON.stringify({
         self.assertEqual(r['spVals'][6], 'NaN')
 
     def test_thermal_layer_promotion_config_defaults_placeholder_hotspots_and_subscriptions(self):
-        from gateway.__main__ import build_client_config
+        from backend.client_config import build_client_config
 
         cc = build_client_config(CFG, source_kind='live', bg_pass=None, replay_pass=None)
         n = 10

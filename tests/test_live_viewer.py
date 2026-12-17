@@ -311,7 +311,7 @@ def scan_msg(stream, t, wall, n=10, acq=A1):
 
 class GatewayStateTests(unittest.TestCase):
     def setUp(self):
-        from gateway.state import LIVE, GatewayState
+        from backend.state import LIVE, GatewayState
         self.clock = Clock()
         self.st = GatewayState(LIVE, instruments(), viewer_cfg=CFG.viewer, now=self.clock)
 
@@ -328,7 +328,7 @@ class GatewayStateTests(unittest.TestCase):
         self.assertEqual(self.st.on_scan(scan_msg('lidar_unknown', 0.0, 1000.0)), [])
 
     def test_downsampling_respects_budget(self):
-        from gateway.state import scan_preview
+        from backend.state import scan_preview
         p = scan_preview(points(20_001), None, 8000)
         self.assertEqual((p['points'], p['stride'], p['frame']), (20_001, 3, 'sensor'))
         self.assertLessEqual(p['shown'], 8000)
@@ -375,7 +375,7 @@ class GatewayStateTests(unittest.TestCase):
         self.assertIsNone(self.st.last_frame)
 
     def test_replay_without_presentation_shows_it_missing(self):
-        from gateway.state import REPLAY, GatewayState
+        from backend.state import REPLAY, GatewayState
         st = GatewayState(REPLAY, instruments(), viewer_cfg=CFG.viewer, now=self.clock)
         st.on_meta(dict(META, streams={'lidar_left': dict(kind='lidar')}), dict(generation='r', epoch=0))
         pres = st.health()['devices']['presentation']
@@ -401,7 +401,7 @@ class FakeSource:
 
 class GatewayControlTests(unittest.TestCase):
     def gateway(self, source):
-        from gateway.app import Gateway
+        from backend.app import Gateway
         g = Gateway('live', viewer_cfg=CFG.viewer, presets=PRESETS, instruments=instruments())
         g.source = source
         return g
@@ -453,9 +453,9 @@ class SSEReader:
 
 class GatewayEndToEndTests(unittest.TestCase):
     def test_browser_disconnect_does_not_lose_scans_and_control_round_trips(self):
-        from gateway.app import Gateway
-        from gateway.server import make_server
-        from gateway.sources import LiveLink
+        from backend.app import Gateway
+        from backend.api.server import make_server
+        from backend.sources.live import LiveLink
         live_port, ctl_port, gw_port = free_port(), free_port(), free_port()
         settings = live_settings(port=live_port, control_port=ctl_port)
         pub = LivePublisher('127.0.0.1', live_port, 64, settings=settings)
@@ -536,7 +536,7 @@ class GatewayEndToEndTests(unittest.TestCase):
 class FusionWorkerTests(unittest.TestCase):
     def test_every_scan_is_fused_and_epochs_reset(self):
         from fusion.lidar.accumulation import cloud_dimensions
-        from gateway.fusion_worker import FusionWorker
+        from backend.fusion_worker import FusionWorker
         cfg = CFG.as_dict()
         portal = dict(cart=dict(width_y=cfg['portal']['cart']['width_y'], height=cfg['portal']['cart']['height']),
                       envelope=cfg['portal']['envelope'])
@@ -560,7 +560,7 @@ class FusionWorkerTests(unittest.TestCase):
 # ---- replay through the same message format ---------------------------------------------------------------------------
 class ReplayTests(unittest.TestCase):
     def test_replay_controls_and_message_format(self):
-        from gateway.sources import ReplaySource
+        from backend.sources.replay import ReplaySource
         with tempfile.TemporaryDirectory() as tmp:
             w = RunWriter(Path(tmp))
             for k in range(5):
@@ -632,8 +632,8 @@ class ObsoleteFusionResultTests(unittest.TestCase):
     def test_result_finishing_after_reset_is_rejected(self):
         from unittest.mock import patch
 
-        import gateway.fusion_worker as fw
-        from gateway.app import Gateway
+        import backend.fusion_worker as fw
+        from backend.app import Gateway
         entered, release = threading.Event(), threading.Event()
 
         class BlockingFusion:                              # stands in for OnlineLidarFusion; blocks inside process()
@@ -675,7 +675,7 @@ class ReplayDeliveryOrderTests(unittest.TestCase):
     """Review 2: a scan being delivered when reset / pause is requested is delivered before the acknowledgement."""
 
     def run_case(self, cmd):
-        from gateway.sources import ReplaySource
+        from backend.sources.replay import ReplaySource
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         run = synthetic_run(tmp.name)
@@ -720,8 +720,8 @@ class AtomicSubscribeTests(unittest.TestCase):
     """Review 3: a reconnecting browser gets a snapshot plus exactly the later events (none replayed, none missed)."""
 
     def test_events_racing_a_reconnect_are_not_replayed_over_the_snapshot(self):
-        from gateway.app import Gateway
-        from gateway.server import make_server
+        from backend.app import Gateway
+        from backend.api.server import make_server
         g = Gateway('live', viewer_cfg=CFG.viewer, presets=PRESETS, instruments=instruments())
         g.on_message(dict(type='meta', meta=META, epoch=1, acq=A1))
         g.on_message(scan_msg('lidar_right', 0.0, 1000.0))
@@ -813,7 +813,7 @@ class LateEncodedFrameTests(unittest.TestCase):
     keeps its capture identity end to end and is rejected by the gateway before cache or health counters change."""
 
     def test_late_frame_keeps_capture_identity_and_is_rejected(self):
-        from gateway.app import Gateway
+        from backend.app import Gateway
         settings = live_settings()
         pub = LivePublisher('127.0.0.1', 0, 8, settings=settings)
         self.addCleanup(pub.close)

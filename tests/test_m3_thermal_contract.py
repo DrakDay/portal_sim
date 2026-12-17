@@ -189,7 +189,7 @@ class ThermalSynthesisParts(unittest.TestCase):
 class ThermalBoundaries(unittest.TestCase):
     def test_fusion_and_gateway_never_read_generation_temperatures(self):
         offenders = []
-        for d in ('fusion', 'gateway'):
+        for d in ('fusion', 'backend'):
             for p in sorted((ROOT / d).rglob('*.py')):
                 tree = ast.parse(p.read_text(encoding='utf-8-sig'))
                 for node in ast.walk(tree):

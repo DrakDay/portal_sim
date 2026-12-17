@@ -246,8 +246,8 @@ class GatewayProfiling(unittest.TestCase):
     def make_gateway(self):
         from unittest.mock import patch
 
-        import gateway.fusion_worker as fw
-        from gateway.app import Gateway
+        import backend.fusion_worker as fw
+        from backend.app import Gateway
         from test_live_viewer import CFG, PRESETS, instruments
 
         class FakeFusion:
@@ -336,7 +336,7 @@ class GatewayProfiling(unittest.TestCase):
         import http.client
         import socket
 
-        from gateway.server import make_server
+        from backend.api.server import make_server
         from test_live_viewer import CFG
         p = profiling.Profiler('gateway', capacity=10_000)
         prev = profiling.install(p)

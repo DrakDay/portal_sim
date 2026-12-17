@@ -11,7 +11,7 @@ sys.path.insert(0, str(ROOT))
 from evaluation import thermal_accuracy as ta  # noqa: E402
 from portal_core.config import load_config  # noqa: E402
 from portal_core.simulator_cli import format_defect  # noqa: E402
-from synth.thermal_batch import plan_batch  # noqa: E402
+from synth.thermal_fault_batch import plan_batch  # noqa: E402
 
 
 class BatchPlan(unittest.TestCase):

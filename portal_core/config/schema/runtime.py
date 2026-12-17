@@ -36,7 +36,7 @@ class LiveConfig:
 
 @dataclass(frozen=True)
 class GatewayRuntime:
-    """Local viewer gateway (gateway/): HTTP + server-sent events for the browser, loopback only."""
+    """Local viewer gateway (backend/): HTTP + server-sent events for the browser, loopback only."""
 
     host: Loopback = '127.0.0.1'
     port: Annotated[int, Bounds(1, 65535)] = 8780
@@ -47,7 +47,7 @@ class ProfilingConfig:
     """Opt-in timeline profiler (portal_core/profiling/recorder.py; user 2026-12-16: default off, output under wip/).
 
     Each profiled process (sim, gateway) writes Chrome-trace chunks to <output_dir>/<session>/; tools/profile_report.py
-    merges them. Enable with --profile on sim/capture.py, sim/live.py, python -m gateway, or PORTAL_SIM_PROFILING_ENABLED=1.
+    merges them. Enable with --profile on sim/capture.py, sim/live.py, python -m backend, or PORTAL_SIM_PROFILING_ENABLED=1.
     Overhead and sampling rates are measured at runtime and recorded in the trace, never assumed."""
 
     enabled: bool = False

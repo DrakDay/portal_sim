@@ -32,7 +32,7 @@ class SeekContractTests(unittest.TestCase):
                 parse_command(dict(id='a', cmd='seek', args=bad), **P, allowed=BROWSER_COMMANDS)
 
     def test_live_link_rejects_seek_without_contacting_the_simulator(self):
-        from gateway.sources import LiveLink
+        from backend.sources.live import LiveLink
 
         class NoClient:
             def request(self, *a, **k):
@@ -47,7 +47,7 @@ class SeekContractTests(unittest.TestCase):
 
 class ReplaySeekTests(unittest.TestCase):
     def test_seek_redelivers_up_to_target_in_a_new_epoch_then_holds(self):
-        from gateway.sources import ReplaySource
+        from backend.sources.replay import ReplaySource
         with tempfile.TemporaryDirectory() as tmp:
             run = synthetic_run(tmp, scans=6)                 # scans end at 0.1 .. 0.6 s, two streams
             msgs = []
@@ -69,7 +69,7 @@ class ReplaySeekTests(unittest.TestCase):
             self.assertEqual(len([m for m in msgs if m['type'] == 'scan' and m['acq']['epoch'] == 1]), 12)
 
     def test_seek_backwards_and_past_the_end(self):
-        from gateway.sources import ReplaySource
+        from backend.sources.replay import ReplaySource
         with tempfile.TemporaryDirectory() as tmp:
             run = synthetic_run(tmp, scans=4)
             msgs = []
@@ -89,7 +89,7 @@ class ReplaySeekTests(unittest.TestCase):
 class ReplayPrefetchTests(unittest.TestCase):
     def test_prefetch_delivers_the_same_messages_in_the_same_order(self):
         import numpy as np
-        from gateway.sources import ReplaySource
+        from backend.sources.replay import ReplaySource
 
         def replay(run, **kw):
             msgs = []
