@@ -17,8 +17,10 @@ def gaussian_source(root: Path, lab: dict) -> str:
 
 
 def room_proxy_source(root: Path, lab: dict) -> str:
-    """Cleaned splat as recorded in the room proxy tag (native separators, as the sidecars were written)."""
-    return str(_repo_path(root, lab['background_cleanup']['output']))
+    """Cleaned splat as recorded in the room proxy tag. POSIX separators since 2026-12-17: the tag is part of the
+    tracked sidecar, so it must not depend on the machine that wrote it. The change makes the recorded signature
+    differ once, and the proxy mesh is regenerated on the next scene build."""
+    return _repo_path(root, lab['background_cleanup']['output']).as_posix()
 
 
 def sidecar_boxes(boxes: list[dict]) -> list[dict]:

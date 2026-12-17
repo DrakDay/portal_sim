@@ -1,11 +1,14 @@
-"""sim/scene_builder/environment/signatures.py: signatures of the derived lab assets."""
+"""sim/scene_builder/environment/signatures.py: signatures of the derived lab assets.
+
+The recorded sidecars hold repository-relative POSIX paths since 2026-12-17, so these checks no longer have to
+reproduce the separators of the machine that wrote them.
+"""
 from __future__ import annotations
 
 import json
-import sys
 import tempfile
 import unittest
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 
 import numpy as np
 
@@ -33,9 +36,8 @@ class SidecarTests(unittest.TestCase):
                 sidecar = recorded(group)
                 self.assertEqual(gaussian[kind], {key: sidecar[key] for key in gaussian[kind]})
         proxy = recorded('lidar_room_proxy')
-        # The checked-in sidecar was created on Windows.
-        cleaned = str(PureWindowsPath(lab['background_cleanup']['output']))
-        signature, tag = room_proxy_signature(lab, cleaned, proxy['signature']['source_size'], proxy['signature']['source_mtime'])
+        signature, tag = room_proxy_signature(lab, room_proxy_source(ROOT, lab), proxy['signature']['source_size'],
+                                              proxy['signature']['source_mtime'])
         self.assertEqual(signature, proxy['signature'])
         self.assertEqual(tag, proxy['tag'])
 
@@ -57,8 +59,6 @@ class SidecarTests(unittest.TestCase):
             with self.subTest(kind=kind):
                 self.assertEqual(gaussian[kind], {key: recorded[group][key] for key in gaussian[kind]})
         proxy = recorded['lidar_room_proxy']
-        source = room_proxy_source(ROOT, lab)
-        if sys.platform != 'win32':   # the checked-in sidecar was created on Windows
-            source = str(PureWindowsPath(source))
-        _, tag = room_proxy_signature(lab, source, proxy['signature']['source_size'], proxy['signature']['source_mtime'])
+        _, tag = room_proxy_signature(lab, room_proxy_source(ROOT, lab), proxy['signature']['source_size'],
+                                      proxy['signature']['source_mtime'])
         self.assertEqual(tag, proxy['tag'])

@@ -35,7 +35,7 @@ def render(app, root, output, sensors, pc, scale, subframes, warmup, *, resource
         Image.fromarray(img).save(resources.writable(path) if resources else path)
         rows.append(dict(camera=name,frames=1,sim_time=[0,0],resolution=size,classes=fractions,
                          anomalies=['black frame'] if img.mean()<3 else [],
-                         png=str(path.relative_to(root) if path.is_relative_to(root) else path)))
+                         png=(path.relative_to(root) if path.is_relative_to(root) else path).as_posix()))
         print('[preview]',rows[-1],flush=True)
         rgb.detach(); sem.detach(); rp.destroy()
     print('LiDAR and acoustic: NOT CAPTURED. Thermal images are RGB/semantic checks, not temperature synthesis.')

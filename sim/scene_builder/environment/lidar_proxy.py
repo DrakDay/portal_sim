@@ -142,6 +142,6 @@ def build(root: Path, lab: dict, *, resources=None, signature_lab: dict | None =
     info = dict(tag=tag, signature=sig, splats_used=int(keep.sum()), grid=shape.tolist(), components_removed=int(small.sum()),
                 shell=[slo.round(3).tolist(), shi.round(3).tolist()],
                 vertices=int(len(verts)), triangles=int(len(tris)), bounds=[verts.min(0).round(3).tolist(), verts.max(0).round(3).tolist()])
-    side.write_text(json.dumps(info, indent=1), encoding='utf-8')
+    side.write_text(json.dumps(info, indent=1), encoding='utf-8', newline='\n')
     print(f"  lidar room proxy: built {(dst.relative_to(root) if dst.is_relative_to(root) else dst)} ({info['triangles']} triangles, {info['components_removed']} floaters removed)")
     return info

@@ -1,7 +1,7 @@
 {
- "tag": "c3a72a893d3ff5397061cdd656ff7f20b912ac181b84d4b6b756521b9fd45936",
+ "tag": "99cab5a512527a1aed2869eaaa30983feb3f4e31292035561a4cf2f76f50235d",
  "signature": {
-  "source": "assets\\lab\\projectroom_gs_cleaned.usdc",
+  "source": "assets/lab/projectroom_gs_cleaned.usdc",
   "source_size": 246750939,
   "source_mtime": 1797032873,
   "params": {
