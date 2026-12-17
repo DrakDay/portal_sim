@@ -41,7 +41,7 @@ pass_0019 之前的录制（含 live 的 pass_0011–0018）小车都是**沿 +X
 2. **D2 温度表**仍为占位值。确认后须按 `tests/unit/fusion/thermal/test_hotspots.py`（`ApparentRise`）中的关系重算 `fusion.thermal.hotspot.apparent_rise_c`，并复核 `fusion.decision.score.full_excess_c`。
 3. RGB 镜头型号与畸变、声学相机型号与阵列几何、通过包络运动容差仍未定。
 4. 时间线 60 Hz 与 RGB 23 Hz 不成整数倍（69 Hz 可整除，但会改变 LiDAR 步长），需用户决定。
-5. **颜色 / 热像评估的参考资产分两代（2026-12-17 重新冻结小车之后）**：`evaluation/colour_accuracy.py` 与 `thermal_accuracy.py` 会核对导出的小车参考与录制的 `cart_asset_sha16` 是否同源。小车重新冻结后哈希由 `761ebe05c40cb282` 变为 `c931418ecdde1be1`，**今天之前的所有录制（含 pass_0031）**要做颜色 / 热像评估时，参考必须从旧资产导出（`git show 826a883:assets/cart/rail_cart.usd`）。两代资产的几何逐行相同，拦住的只是哈希校验；校验未放宽。此后的新录制用当前资产导出的参考即可。
+5. **颜色 / 热像评估的参考资产分两代（2026-12-17 重新冻结小车之后）**：`evaluation/colour_accuracy.py` 与 `thermal_accuracy.py` 会核对导出的小车参考与录制的 `cart_asset_sha16` 是否同源。小车重新冻结后该哈希由 `761ebe05c40cb282` 变为 `74dee68fb50b6e86`，**2026-12-17 之前的所有录制（含 pass_0031）**要做颜色 / 热像评估时，参考必须从旧资产导出（`git show 826a883:assets/cart/rail_cart.usd`）。两代资产的几何逐行相同、28 个贴图逐字节相同，拦住的只是哈希校验；校验未放宽。此后的新录制用当前资产导出的参考即可。
 
 ## 已知限制（如实对外说明）
 
@@ -58,6 +58,7 @@ pass_0019 之前的录制（含 live 的 pass_0011–0018）小车都是**沿 +X
 
 仪器渲染设置要改的话需要用户决定。
 - `confidence`（分数）不是概率：为簇温度超出阈值的幅度除以 `decision.score.full_excess_c`，截断到 0–1。
+- **小车资产不是逐字节可复现的**（2026-12-17 实测）：输入完全相同的两次 `--rebuild-cart`，几何、材质与 28 个贴图逐字节一致，但 `rail_cart.usd` 的二进制编码不同（`c8a74bb524561d29` 与 `74dee68fb50b6e86`）。所以 `cart_asset_sha16` 标识的是**某个文件**，标识**内容**的是资产内的漂移签名 `portal_sim:cart_sources`。比对两次构建是否产出同一辆车，要导出文本或比对贴图，不能只比文件哈希。
 
 ## 待办（未开始的功能）
 
@@ -69,11 +70,7 @@ pass_0019 之前的录制（含 live 的 pass_0011–0018）小车都是**沿 +X
 | 项目 | 现状与影响 | 怎样解决 |
 |---|---|---|
 | **只在 Isaac 内运行的代码：已加冒烟测试，但仍无行为测试** | 2026-12-17 新增 `tests/architecture/test_module_imports.py`：把 `isaacsim`/`omni`/`carb`/`pxr`/`warp` 换成桩，在子进程里导入全部 23 个只能在 Isaac 内运行的模块；检查 10 个入口 `--help` 不启动 Isaac 就能应答；并把“局部变量遮蔽同名模块”的静态检查纳入测试（即当天那个 `audit_scene` 缺陷的类型）。23 条故意违规逐条被检出。**仍然没有的**：这些模块的行为测试——桩只能证明“我们自己的导入没断”，不能证明 Isaac API 用得对；`tools/validate_cart.py` 因为在导入时就启动 Isaac，被排除在冒烟测试之外。 | 把 `audit_scene` 的检查规则、`validate_cart` 的几何判定这类纯逻辑抽成函数做单测；`validate_cart.py` 顶层代码收进 `main()` 后即可纳入冒烟测试。真正的 Isaac 行为仍只能靠用户批准的实跑验证。 |
-| **`config/*.yaml` 注释里 13 处旧路径** | 注释写的还是目录重组前的文件名。不影响运行（注释不参与解析），但新人按注释找文件会找不到。之所以没改：配置文件的**字节**会写进每个录制的清单哈希，改注释会让新录制的 `config_sha16` 与既有录制不同，无法再按哈希判断"同一套配置"。 | 下一次因为别的原因必须改这些 YAML 时，顺带把注释一起更正；或者在用户同意"接受哈希断代"后单独改一次。小车三个生成文件（`refinement.py` 等）里的注释同理，但它们的字节还参与小车签名，改动需要再次 `--rebuild-cart`。 |
-| **跟踪的 sidecar 里有 Windows 反斜杠路径** | `assets/portal_scene.json`、`assets/lab/room_lidar_proxy.json` 里的路径写成 `assets\portal_scene.usd` 这类反斜杠形式，在非 Windows 机器上读起来不是合法路径。`sim/scene_builder/export.py` 写 sidecar 时还用了平台默认换行，所以 `assets/portal_scene.json` 在 Windows 上总是 CRLF，git 每次都提示要规范化。 | 写 sidecar 时统一 `as_posix()` 并显式 `newline='\n'`，然后重新生成这两个文件（需要一次场景构建）。 |
-| **`backend/api/server.py` 的 `make_server` 是 150 行闭包** | 路由、静态文件、SSE 写出都在一个函数里用闭包共享状态，是目前最长的后端函数，加路由时容易碰到不相关的部分。行为本身有测试覆盖。 | 把每个路由拆成独立函数、用一个小的路由表代替 if/elif 链；`Gateway` 已经是现成的状态容器，不需要闭包。 |
-| **两处 LF 归一 sha16、一处 sRGB 转换重复** | `sim/acquisition/session.py` 的 `sha16` 与 `sim/scene_builder/cart/frozen_asset.py` 的 `_sha16` 是同一个算法；sRGB 转换在小车生成文件和 `evaluation/colour_accuracy.py` 各有一份。 | 不能简单合并：这些函数算出的值已经写进录制清单和小车签名，移动文件会改变签名字节。要合并就得连同一次 `--rebuild-cart` 一起做。 |
-| **`tools/validate_cart.py` 在导入时执行** | 文件顶层直接解析参数并启动 Isaac，所以不能被导入做测试，架构测试对它单独开了例外。 | 把顶层代码收进 `main()`，例外随之删除。 |
+| **`tools/validate_cart.py` 在导入时执行** | 文件顶层直接解析参数并启动 Isaac，所以不能被导入做测试，架构测试与冒烟测试都对它单独开了例外。 | 把顶层代码收进 `main()`，两处例外随之删除，该脚本也就纳入冒烟测试。 |
 | **profiler 与 Replicator 的模块级可变状态** | `portal_core/profiling/recorder.py` 的当前 profiler、`sim/acquisition/render_latency.py` 与 `rgb.py`/`thermal.py` 的注册表都是模块级全局。 | 已核查：都是"每进程一个"的单例，Replicator 的写入器注册表也要求全局唯一，属于合理用法。保留，此处记录以免被当成疏漏。 |
 
 ## 常用命令（PowerShell，仓库根目录）
@@ -91,9 +88,9 @@ pass_0019 之前的录制（含 live 的 pass_0011–0018）小车都是**沿 +X
 
 运行 Isaac（`sim\scene.py`、`sim\capture.py`、`sim\live.py`、`tools\thermal_batch.py`）须用户事先批准。
 
-## 最近一次交接（2026-12-17，分支 `refactor/repo-restructure`，自 `main` `826a883`；未合并、未推送）
+## 最近一次交接（2026-12-17，分支 `refactor/repo-restructure` 自 `main` `826a883`，已快进合并到本地 `main` 并在其上收尾；未推送）
 
-**仓库重组与清理（用户 2026-12-16 / 17 要求；目标是行为不变）。**
+**仓库重组与清理，以及用户点名的技术债（用户 2026-12-16 / 17 要求；目标是行为不变）。**
 
 - **做了什么**：
   - 目录按领域重排：`sim/` 分成 `scene_builder/`（`authoring/`、`environment/`、`portal/`、`cart/`）、`acquisition/`（含 `lidar/`）、`liveview/`；`portal_core/` 分成 `config/`（含 `schema/`，每个 YAML 一个模块）、`runs/`、`sensors/`、`calibration/`、`live/`、`profiling/`；`fusion/` 分成 `lidar/`、`rgb/`、`thermal/`、`compute/`；`gateway/` 改名 `backend/`（`api/`、`sources/`），`viewer/` 改名 `frontend/`（`logic/`、`shell/`、`render/`、`pages/`）。三个仿真入口 `sim/scene.py`、`sim/capture.py`、`sim/live.py` 位置与参数不变。
@@ -102,14 +99,22 @@ pass_0019 之前的录制（含 live 的 pass_0011–0018）小车都是**沿 +X
   - 用例必要性核查（用户 2026-12-17）：逐用例行覆盖与语句相似度扫描，未发现复制粘贴式重复；去掉 7 个（3 个被递归架构规则取代的源码扫描、1 个源码文本比对改为行为测试、2 个只重复类型化 schema 约束的断言、1 个改写）。发现并修正：2 个扫描用的是不递归的 `glob('*.py')`，模块搬进子包后悄悄少扫了文件。
   - 文档：新增 `README.md`、`docs/DEVELOPER_GUIDE.md`（英文）；重写 `PROJECT_STRUCTURE.md`；`ENGINEERING_STANDARDS.md`、`SENSOR_FUSION.md`、`PROJECT_SPEC.md` 路径与过期表述更新。
 - **改动路径**：新旧路径对照表见 FUSION_LOG 2026-12-17；现行布局见 [PROJECT_STRUCTURE.md §2](PROJECT_STRUCTURE.md#2-layout)。静态路径 `/viewer/` 保留为 `/frontend/` 的别名（浏览器书签）；`python -m gateway` 兼容入口在 2026-12-17 按用户要求删除，命令统一为 `python -m backend`。未改名：类 `Gateway`、配置键 `runtime.gateway`、`config/viewer.yaml`、profiler 进程名 `gateway`、日志目录 `wip/data/gateway_logs`。`config/` 与 `assets/` 一个字节未改。
+- **收尾的六项（用户 2026-12-17 逐条确认）**：
+  1. **Isaac 侧冒烟测试**：新增 `tests/architecture/test_module_imports.py`，详见下文“技术债”表第一行。
+  2. **配置注释里的旧路径**：8 个文件 15 处改为现行路径。用户同意由此产生的哈希断代：`capture`、`fusion`、`hit_classes`、`lab_room`、`scene`、`sensors`、`temperatures`、`viewer` 八段的 `config_sha16` 与既有录制不同，数值与结构一字未动。
+  3. **跟踪 sidecar 的路径与换行**：`preview.py` 与 `signatures.room_proxy_source` 改用 `as_posix()`，三个 sidecar 写入端显式 `newline='\n'`；场景构建重新生成了 `portal_scene.json` 与房间代理（含 6 MB mesh）。测试里两处“复现 Windows 分隔符”的变通随之删除。
+  4. **`make_server` 拆分**：`ViewerServer` 持有网关、前端目录、浏览器配置与 keepalive，`ViewerHandler` 从 `self.server` 取；一个路由一个方法，`GET_ROUTES` / `POST_ROUTES` 两张表。模块内最长函数 150 → 24 行，`make_server` 本身 3 行；应答顺序未变（未知 POST 路径先 404 再读 body）。
+  5. **重复合并**：`portal_core/provenance.py`（`data_sha256` / `file_sha256(text=)` / `stream_sha256`）取代 5 处散落的哈希实现；`portal_core/colour.py` 的 sRGB 曲线取代小车烘焙与颜色评估里的两份。顺带消除一处隐患：小车资产哈希此前采集侧按 LF 归一、导出侧按原始字节各算一次，仅因资产里恰好没有 CRLF 字节对才一致，现在统一为原始字节。
+  6. **删除 `gateway/` 兼容目录**：`python -m gateway` 不再存在，命令统一为 `python -m backend`；`/viewer/` 静态别名保留（浏览器书签）。
 - **结果**：
-  - **合成**：单元测试 **485 OK（7 跳过：4 个 Warp/CUDA、2 个可选 ICP 包、1 个计时预算）**。基线 471 个用例中 464 个保留（122 个换了类名或方法名），7 个带理由移除，新增 21 个；全套执行到的产品代码行重组前后均为 7 360 行。18 条故意违规逐条被新架构规则检出。
+  - **合成**：单元测试 **489 OK（7 跳过：4 个 Warp/CUDA、2 个可选 ICP 包、1 个计时预算）**；重组阶段为 485 OK——基线 471 个用例中 464 个保留（122 个换了类名或方法名），7 个带理由移除，新增 21 个，全套执行到的产品代码行重组前后均为 7 360 行。23 条故意违规逐条被架构与冒烟规则检出。
   - **回放**：`tools/run_fusion.py` 对 pass_0019、pass_0010 的输出数组与基线逐位一致（仅计时字段不同）；`alert_accuracy`、`m1_lidar`、`motion_robustness`、`profile_report`、`pointcloud_view`、`check_render_latency` 的输出和浏览器配置 JSON 与基线一致；8790 回放后端的 API 响应一致，三页无头 Chrome 截图差异 ≤ 0.024 %（均在实测速率与计数处），控制台只有 favicon 404。
-  - **资产**：`assets/` 下 47 个文件的哈希、大小、修改时间与基线相同；不启动 Kit 的场景构建（只用 pxr，输出到 `wip/`）成功，与跟踪的场景只差引用前缀和代理说明里的一处路径。
+  - **资产**：重组阶段 `assets/` 下 47 个文件的哈希、大小、修改时间与基线完全相同；收尾阶段按用户批准重新冻结小车并重新生成 sidecar 与房间代理（见下）。不启动 Kit 的场景构建（只用 pxr，输出到 `wip/`）成功。
   - **仿真（用户批准的一次）**：从 8780 后端经 `/api/sim` 启动 `sim\live.py --defect hot_bearing:1:left:40`，97 s 后就绪，`start` 得到确认，**pass_0031** 完成（x 0.8 → −0.8，实测 RTF 0.128），经后端停止，退出码 0。每台 LiDAR 67 圈、每台 RGB 154 帧、每台热像 201 帧；渲染延迟探针 2 / 1 / 2 次更新；配置哈希、小车资产哈希与 pass_0019 相同。回放融合：v ≈ −0.2495 m/s，告警 `bearing_overheat @ axle_1_left`（1.00，证据 lidar_left、thermal_left、thermal_right），TP 1 / FP 0 / FN 0，RGB 着色覆盖 87.0 %、热像覆盖 43.8 %（pass_0019：87.3 %、43.5 %）。
-- **运行状态**：8780 后端已用新代码重启（`python -m backend --live --background pass_0004`，`kit.exe` PID 36092；日志 `wip/data/gateway_logs/gateway_20261217_005530.*.log`），仿真未运行。重构开始时停掉的是原 8780 网关（当时无仿真子进程）。
+- **运行状态**：8780 后端已用收尾后的代码重启（`python -m backend --live --background pass_0004`，`kit.exe` PID 10800；日志 `wip/data/gateway_logs/gateway_20261217_024332.*.log`）；`/`、`/frontend/app.js`、`/viewer/app.js`、`/api/config`、`/api/snapshot`、`/api/runs`、`/api/profiles` 均 200，未知路径 404，仿真未运行。重构开始时停掉的是原 8780 网关（当时无仿真子进程）。
 - **未验证**：带 Kit 的完整 `sim\scene.py`（预览渲染、派生 splat 重新生成）；离线单遍 `sim\capture.py`；Isaac 侧工具 `audit_scene`、`open_scene`、`validate_cart`、`thermal_batch`；GPU（Warp）融合核（4 个用例在本解释器跳过）；实时模式下的界面目视检查（冒烟只走了 API）。
 - **用户决定（2026-12-17，重构结束后）**：重新冻结小车、合并到本地 `main`、清理本地被忽略数据、不再引用缺失的参考 docx、删除已合并的旧分支。均已执行。
-- **重新冻结小车**：`sim\scene.py --rebuild-cart`（用户批准）。小车导出成文本后前后都是 2767 行，**唯一差别是三个生成文件的签名哈希**；几何、材质、UV 不变，28 个贴图与 `appearance.json` 逐字节相同；`assets/cart/rail_cart.usd` 哈希 `761ebe05c40cb282` → `c931418ecdde1be1`。场景构建不再告警漂移。`assets/portal_scene.usd` 516 行前后不变，内容只有 LiDAR 代理说明那一行改成了新模块名；另外四个配置哈希更新了——因为**跟踪的场景文件上次构建早于 2026-12-16 的配置改动**（行进方向、轨道预设、自由视角、热像与 profiler 设置），这次重建让场景与 `config/` 重新对齐。验证：`tools/audit_scene.py` 通过（61 网格、28 贴图绑定、无遗留 variant set）；`tools/validate_cart.py` 19 个对照视角轮廓 IoU 0.79–0.93（均值约 0.88，与 PROJECT_SPEC 记录一致）；七个场景相机预览无异常；全套单测 485 OK。
+- **重新冻结小车**：`sim\scene.py --rebuild-cart`（用户批准）。小车导出成文本后前后都是 2767 行，**唯一差别是三个生成文件的签名哈希**；几何、材质、UV 不变，28 个贴图与 `appearance.json` 逐字节相同；`assets/cart/rail_cart.usd` 哈希 `761ebe05c40cb282` → `74dee68fb50b6e86`（收尾阶段合并 sRGB 后又重建过，见下）。场景构建不再告警漂移。`assets/portal_scene.usd` 516 行前后不变，内容只有 LiDAR 代理说明那一行改成了新模块名；另外四个配置哈希更新了——因为**跟踪的场景文件上次构建早于 2026-12-16 的配置改动**（行进方向、轨道预设、自由视角、热像与 profiler 设置），这次重建让场景与 `config/` 重新对齐。验证：`tools/audit_scene.py` 通过（61 网格、28 贴图绑定、无遗留 variant set）；`tools/validate_cart.py` 19 个对照视角轮廓 IoU 0.79–0.93（均值约 0.88，与 PROJECT_SPEC 记录一致）；九个场景相机预览 `anomalies: []`；全套单测通过。收尾阶段把 sRGB 曲线移入 `portal_core/colour.py` 后又重建了一次：首次尝试有 1 个贴图的 1 个像素 1 个通道差 1，原因是共享函数把 USD 里 float32 的 splat 辐射升成了 float64；改为保留输入 dtype 后重建，**28 个贴图与重构前逐字节相同**。
 - **重构引入并已修复的缺陷**：`sim/gs_edit.py` 改名为 `sim/scene_builder/environment/gaussians.py` 后，`tools/audit_scene.py` 里的局部变量 `gaussians`（splat 文件名）遮蔽了同名模块，工具一运行就 `AttributeError`。单测全绿却没发现，因为 Isaac 侧工具没有任何测试——这正是“技术债”表里第一条所指的风险，已作为具体证据记入。修复：局部变量改名 `splat_file`；新增扫描器 `wip/explore/refactor/shadowed_imports.py`（当前树 0 问题，把缺陷放回去能检出）。
+- **收尾阶段的验证**：行为快照与重组后基线逐项对比，**唯一差异是 `hit_classes` 的配置哈希**（即第 2 项接受的断代），融合数组、告警评估、M1 报告、运动鲁棒性、profiler 报告、点云、渲染延迟、浏览器配置全部一致；8790 回放后端的 API 响应与基线逐项相等（`/api/runs` 的录制数 24 → 17 是清理与新增录制所致，两边都有的 16 条逐字节相同）。指标：超 80 行的函数 21 → 18，后端最长函数 150 → 24 行；无导入环、无跨层导入、无重复函数体、无未用导入、0 个未定义名字、0 处遮蔽导入。
 - **下一步**：回到 profiler 找出的实时卡顿来源（`lidar.returns`、`thermal.synth`、`app_update` 尖峰）；经用户批准后重录 batch2（现在会是沿 −X，且用新冻结的小车）。

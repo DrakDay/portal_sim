@@ -249,8 +249,9 @@ The only package that may import `portal_core.runs.truth` or open `truth/`.
 `__main__.py` wires the pieces. `app.Gateway` owns one source (`sources/live.LiveLink` or
 `sources/replay.ReplaySource`), `state.GatewayState` (pure: messages in, browser events and device health out),
 `fusion_worker.FusionWorker` (fusion on its own thread with an unbounded scan queue, so no browser can make fusion
-lose a scan) and `api/hub.BrowserHub` (one bounded queue per browser and event kind). `api/server.make_server`
-serves the frontend files, the JSON API and the event stream with the standard library. `client_config.py`
+lose a scan) and `api/hub.BrowserHub` (one bounded queue per browser and event kind). `api/server.py`
+serves the frontend files, the JSON API and the event stream with the standard library: one route is one
+method of `ViewerHandler`, listed in its `GET_ROUTES` / `POST_ROUTES`. `client_config.py`
 assembles what the browser needs before it draws; `sim_launcher.SimLauncher` starts and stops `sim/live.py`;
 `profile_history.py` serves saved profiler sessions. The backend relays and never computes a fusion quantity.
 
@@ -458,9 +459,11 @@ The current list with numbers is in FUSION_STATE "已知限制". In short:
   from the start of the pass.
 - All performance numbers are from a desktop workstation, not from the target embedded computer.
 - Isaac Sim renders with DLSS in performance mode by default; recorded RGB frames were made with it.
-- A scene build prints a drift warning for the frozen cart until it is rebuilt (PROJECT_STRUCTURE §3).
-- Comments in `config/*.yaml` still name some files by their paths before the restructure of 2026-12-17; the
-  configuration files were left byte-identical so that configuration hashes of new recordings match old ones.
+- The cart asset is not byte-reproducible: two builds from identical inputs give the same geometry and the same
+  textures but a different `.usd` encoding, so `cart_asset_sha16` identifies a file and the drift signature in
+  `portal_sim:cart_sources` identifies the content.
+- A colour or thermal evaluation of a recording made before 2026-12-17 needs a cart reference exported from the
+  asset of that day, because the recording carries the cart asset hash of the time (FUSION_STATE, blocker 5).
 
 ## 16. Glossary
 

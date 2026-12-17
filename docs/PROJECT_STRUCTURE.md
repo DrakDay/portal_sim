@@ -134,7 +134,7 @@ Ignored by git: `runs/` (recorded passes), `preview/`, `reports/`, `wip/` and `a
 
 The production scene references `assets/cart/rail_cart.usd` (`portal.yaml` `cart.asset`). `sim/scene.py` does not regenerate it. To change the cart: edit `config/cart_model.yaml` or `sim/scene_builder/cart/refinement.py`, run `sim\scene.py --rebuild-cart`, check `tools/validate_cart.py` output, then commit the regenerated `assets/cart/`. The asset stores the hashes of its inputs (`portal_sim:cart_sources`: `config/cart_model.yaml` and four generator files, under the names they had when the asset was frozen; `sim/scene_builder/cart/frozen_asset.py` maps those names to the current files); a normal build warns when they drift. Structural defects (PROJECT_SPEC "缺陷注入") are authored as per-run USD overrides on the referenced cart, never by editing the frozen asset.
 
-**Open after the restructure (2026-12-17):** three of the four generator files changed in their import lines only, so a scene build prints the drift warning until the cart is frozen again with `--rebuild-cart`. That needs Isaac Sim and the user's approval; see FUSION_STATE.
+The cart was frozen again on 2026-12-17, after the restructure moved three of the four generator files and the sRGB transfer function moved to `portal_core/colour.py`: the signature matches the current sources, and all 28 textures are byte-identical to the asset before the restructure. The `.usd` itself is not byte-reproducible between builds, so `cart_asset_sha16` identifies a file while `portal_sim:cart_sources` identifies the content.
 
 ## 4. Implementation order
 
