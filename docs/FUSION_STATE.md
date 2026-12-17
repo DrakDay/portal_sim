@@ -41,7 +41,7 @@ pass_0019 之前的录制（含 live 的 pass_0011–0018）小车都是**沿 +X
 2. **D2 温度表**仍为占位值。确认后须按 `tests/unit/fusion/thermal/test_hotspots.py`（`ApparentRise`）中的关系重算 `fusion.thermal.hotspot.apparent_rise_c`，并复核 `fusion.decision.score.full_excess_c`。
 3. RGB 镜头型号与畸变、声学相机型号与阵列几何、通过包络运动容差仍未定。
 4. 时间线 60 Hz 与 RGB 23 Hz 不成整数倍（69 Hz 可整除，但会改变 LiDAR 步长），需用户决定。
-5. **冻结小车的漂移告警（2026-12-17）**：目录重组后，小车四个生成文件中有三个只改了导入行（`wip/explore/refactor/prove_cart_sources.py` 证明去掉导入行后逐字节相同），但签名按文件字节计算，所以场景构建会如实告警 `cart sources [...] changed`。场景仍引用原冻结小车，功能不受影响（pass_0031 的 `cart_asset_sha16` 与 pass_0019 相同）。消除告警需要 `sim\scene.py --rebuild-cart`（需 Isaac；会改写 `assets/cart/`，新录制的 `cart_asset_sha16` 将与旧录制不同，颜色参考需重新导出；验证用 `tools\validate_cart.py`、`tools\audit_scene.py`）。**未经用户确认不执行。**
+5. **颜色 / 热像评估的参考资产分两代（2026-12-17 重新冻结小车之后）**：`evaluation/colour_accuracy.py` 与 `thermal_accuracy.py` 会核对导出的小车参考与录制的 `cart_asset_sha16` 是否同源。小车重新冻结后哈希由 `761ebe05c40cb282` 变为 `c931418ecdde1be1`，**今天之前的所有录制（含 pass_0031）**要做颜色 / 热像评估时，参考必须从旧资产导出（`git show 826a883:assets/cart/rail_cart.usd`）。两代资产的几何逐行相同，拦住的只是哈希校验；校验未放宽。此后的新录制用当前资产导出的参考即可。
 
 ## 已知限制（如实对外说明）
 
@@ -59,13 +59,22 @@ pass_0019 之前的录制（含 live 的 pass_0011–0018）小车都是**沿 +X
 仪器渲染设置要改的话需要用户决定。
 - `confidence`（分数）不是概率：为簇温度超出阈值的幅度除以 `decision.score.full_excess_c`，截断到 0–1。
 
-## 待办（未开始）
+## 待办（未开始的功能）
 
-- 跟踪的 sidecar 文件里有 Windows 反斜杠路径（`assets/portal_scene.json`、`assets/lab/room_lidar_proxy.json`），应改为 POSIX 写法并重新生成。
+- 回放单帧步进；Fusion Lab A/B 实验工作区；声学合成与波束形成（M4 剩余部分）；V3 多模态分析工作区。
 - 按各 RGB 相机自身帧率渲染（每圈约可省 30–40 ms，需改渲染调度，用户已延后）。
-- 回放单帧步进；Fusion Lab A/B；声学合成与波束形成（M4 剩余部分）。
-- `config/*.yaml` 的注释里有 13 处目录重组前的文件路径（为保持配置哈希不变，2026-12-17 未改）；小车三个生成文件内的注释同理。下次有意修改这些文件时一并更正。
-- 仅在 Isaac 内运行的代码没有单元测试（`sim/acquisition/session.py`、`rgb.py`、`thermal.py`、`lidar/raycast.py`、`sim/liveview/`、`sim/scene_builder/` 的大部分）；`tools/` 除 `run_fusion.py`、`pointcloud_view.py` 外没有测试。
+
+## 技术债（已知、可定位、暂不影响正确性）
+
+| 项目 | 现状与影响 | 怎样解决 |
+|---|---|---|
+| **只在 Isaac 内运行的代码没有自动测试** | `sim/acquisition/session.py`、`rgb.py`、`thermal.py`、`lidar/raycast.py`、`sim/liveview/`、`sim/scene_builder/` 的大部分、以及 `tools/` 里除 `run_fusion.py`、`pointcloud_view.py` 之外的脚本，都只能在 Isaac 里跑，没有任何自动检查。**2026-12-17 已经因此漏过一个真实缺陷**：目录重组把 `sim/gs_edit.py` 改名为 `…/gaussians.py` 后，`tools/audit_scene.py` 里的局部变量 `gaussians` 遮蔽了同名模块，工具一运行就 `AttributeError`，而全套单测照常通过。 | 短期：把这类脚本的纯逻辑部分抽出来做单测（`audit_scene` 的检查规则、`validate_cart` 的几何判定）。中期：加一个只做导入和参数解析的冒烟测试（不启动 Kit），能挡住改名、拼写和签名不匹配这类错误。已有的 `wip/explore/refactor/shadowed_imports.py` 可以挡住"局部变量遮蔽模块"这一类，但它不在仓库里、不在 CI 里。 |
+| **`config/*.yaml` 注释里 13 处旧路径** | 注释写的还是目录重组前的文件名。不影响运行（注释不参与解析），但新人按注释找文件会找不到。之所以没改：配置文件的**字节**会写进每个录制的清单哈希，改注释会让新录制的 `config_sha16` 与既有录制不同，无法再按哈希判断"同一套配置"。 | 下一次因为别的原因必须改这些 YAML 时，顺带把注释一起更正；或者在用户同意"接受哈希断代"后单独改一次。小车三个生成文件（`refinement.py` 等）里的注释同理，但它们的字节还参与小车签名，改动需要再次 `--rebuild-cart`。 |
+| **跟踪的 sidecar 里有 Windows 反斜杠路径** | `assets/portal_scene.json`、`assets/lab/room_lidar_proxy.json` 里的路径写成 `assets\portal_scene.usd` 这类反斜杠形式，在非 Windows 机器上读起来不是合法路径。`sim/scene_builder/export.py` 写 sidecar 时还用了平台默认换行，所以 `assets/portal_scene.json` 在 Windows 上总是 CRLF，git 每次都提示要规范化。 | 写 sidecar 时统一 `as_posix()` 并显式 `newline='\n'`，然后重新生成这两个文件（需要一次场景构建）。 |
+| **`backend/api/server.py` 的 `make_server` 是 150 行闭包** | 路由、静态文件、SSE 写出都在一个函数里用闭包共享状态，是目前最长的后端函数，加路由时容易碰到不相关的部分。行为本身有测试覆盖。 | 把每个路由拆成独立函数、用一个小的路由表代替 if/elif 链；`Gateway` 已经是现成的状态容器，不需要闭包。 |
+| **两处 LF 归一 sha16、一处 sRGB 转换重复** | `sim/acquisition/session.py` 的 `sha16` 与 `sim/scene_builder/cart/frozen_asset.py` 的 `_sha16` 是同一个算法；sRGB 转换在小车生成文件和 `evaluation/colour_accuracy.py` 各有一份。 | 不能简单合并：这些函数算出的值已经写进录制清单和小车签名，移动文件会改变签名字节。要合并就得连同一次 `--rebuild-cart` 一起做。 |
+| **`tools/validate_cart.py` 在导入时执行** | 文件顶层直接解析参数并启动 Isaac，所以不能被导入做测试，架构测试对它单独开了例外。 | 把顶层代码收进 `main()`，例外随之删除。 |
+| **profiler 与 Replicator 的模块级可变状态** | `portal_core/profiling/recorder.py` 的当前 profiler、`sim/acquisition/render_latency.py` 与 `rgb.py`/`thermal.py` 的注册表都是模块级全局。 | 已核查：都是"每进程一个"的单例，Replicator 的写入器注册表也要求全局唯一，属于合理用法。保留，此处记录以免被当成疏漏。 |
 
 ## 常用命令（PowerShell，仓库根目录）
 
