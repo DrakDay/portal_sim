@@ -47,3 +47,16 @@ def room_proxy_signature(lab: dict, source: str, source_size: int, source_mtime:
     signature = dict(source=source, source_size=source_size, source_mtime=source_mtime, params=cfg,
                      boxes={name: boxes[name] for name in cfg['exclude_boxes']}, registration=lab['registration'], version=2)
     return signature, hashlib.sha256(json.dumps(signature, sort_keys=True).encode()).hexdigest()
+
+
+def collision_mesh_signature(lab: dict, robot: dict, source: str, source_size: int, source_mtime: int,
+                             ground_z: float) -> tuple[dict, str]:
+    """Robot collision mesh. Depends on the splat source, the mesh parameters, the measured portal and registration
+    (the posts and beam are generated from them), ground_z (the floor plane) and the scenario obstacles."""
+    cfg = robot['physics']['collision_mesh']
+    boxes = {box['name']: box for box in sidecar_boxes(lab['background_cleanup']['restored_for_display'])}
+    signature = dict(source=source, source_size=source_size, source_mtime=source_mtime, params=cfg,
+                     boxes={name: boxes[name] for name in cfg['exclude_boxes']}, registration=lab['registration'],
+                     measured_portal=lab['measured']['portal'], ground_z=ground_z,
+                     obstacles=robot['scenario']['obstacles'], version=1)
+    return signature, hashlib.sha256(json.dumps(signature, sort_keys=True).encode()).hexdigest()

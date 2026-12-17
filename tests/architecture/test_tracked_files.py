@@ -15,14 +15,27 @@ class PortableTrackedAssets(unittest.TestCase):
     DRIVE = __import__('re').compile(rb'(?<![A-Za-z0-9])[A-Za-z]:[\\/]|(?:^|(?<=["\'\s=]))(?:\\\\){1,2}[A-Za-z0-9]'
                                      rb'|(?<![\w.])/(?:home|Users|mnt|tmp|var)/')
 
-    def tracked(self):
+    # Third-party assets taken as published: their own records are not ours to rewrite. The vendored Spot
+    # policies carry Isaac Lab *training* settings (terrain cache_dir, dataset_export_dir_path under /tmp), which
+    # play no part in loading the ONNX policy at inference. The rule is about paths this project writes.
+    VENDORED = ('assets/robot/spot_policies/',)
+
+    def tracked(self, *, include_vendored: bool = False):
         import subprocess
         try:
             out = subprocess.run(['git', 'ls-files', 'config', 'assets'], cwd=ROOT, capture_output=True, text=True,
                                  timeout=30, check=True).stdout.split()
         except (OSError, subprocess.SubprocessError):
             out = [str(p.relative_to(ROOT)) for d in ('config', 'assets') for p in (ROOT / d).rglob('*') if p.is_file()]
-        return [ROOT / f for f in out if Path(f).suffix.lower() in ('.json', '.yaml', '.yml', '.usda', '.usd', '.txt')]
+        files = [f for f in out if Path(f).suffix.lower() in ('.json', '.yaml', '.yml', '.usda', '.usd', '.txt')]
+        if not include_vendored:
+            files = [f for f in files if not any(Path(f).as_posix().startswith(v) for v in self.VENDORED)]
+        return [ROOT / f for f in files]
+
+    # Binary USD (crate) holds packed floats, so a byte-level path regex matches noise: 38 such matches in the
+    # tracked Spot asset, every one surrounded by unprintable bytes (2026-12-17). A match only means something
+    # when it sits in text, so in a crate file the asset paths are read through USD instead.
+    CRATE_MAGIC = b'PXR-USDC'
 
     def test_no_absolute_or_drive_letter_paths(self):
         files = self.tracked()
@@ -30,8 +43,49 @@ class PortableTrackedAssets(unittest.TestCase):
         offenders = []
         for path in files:
             data = path.read_bytes()
+            if data.startswith(self.CRATE_MAGIC):
+                continue                                    # checked by test_binary_usd_asset_paths_are_relative
             for m in self.DRIVE.finditer(data):
                 offenders.append(f'{path.relative_to(ROOT).as_posix()}@{m.start()}: {data[max(0, m.start() - 30):m.end() + 30]!r}')
+        self.assertEqual(offenders, [])
+
+    def test_vendored_exclusion_stays_narrow(self):
+        """The vendored exclusion must cover only third-party training metadata, and nothing this project writes.
+
+        Pinned so the exclusion cannot quietly grow: these are the only absolute paths it is allowed to hide, and
+        they are training-time scratch directories, never read when the ONNX policy is loaded for inference.
+        """
+        excluded = sorted(set(self.tracked(include_vendored=True)) - set(self.tracked()))
+        self.assertEqual([p.relative_to(ROOT).as_posix() for p in excluded],
+                         ['assets/robot/spot_policies/agent.yaml',
+                          'assets/robot/spot_policies/physx_env.yaml',
+                          'assets/robot/spot_policies/spot_env.yaml',
+                          'assets/robot/spot_policies/spot_physx_IO_descriptors.yaml'])
+        allowed = {b'/tmp/isaaclab/terrains', b'/tmp/isaaclab/logs'}
+        for path in excluded:
+            for m in self.DRIVE.finditer(path.read_bytes()):
+                line = path.read_bytes()[m.start():].split(b'\n', 1)[0].strip()
+                self.assertTrue(any(line.startswith(a) for a in allowed),
+                                f'{path.relative_to(ROOT).as_posix()}: unexpected absolute path {line!r}; the '
+                                'vendored exclusion covers Isaac Lab training scratch directories only')
+
+    def test_binary_usd_asset_paths_are_relative(self):
+        """Crate-encoded assets: every asset path they declare must resolve inside the repository."""
+        from tests.fixtures.usd import load_pxr
+        if load_pxr() is None:
+            self.skipTest('pxr unavailable')
+        from pxr import Sdf
+        # Vendored assets included: spot.usd is the crate file this check exists for.
+        crates = [p for p in self.tracked(include_vendored=True) if p.read_bytes().startswith(self.CRATE_MAGIC)]
+        self.assertTrue(crates, 'no crate-encoded tracked asset found')
+        offenders = []
+        for path in crates:
+            layer = Sdf.Layer.FindOrOpen(str(path))
+            self.assertIsNotNone(layer, path)
+            for asset in layer.GetCompositionAssetDependencies():
+                resolved = (path.parent / asset).resolve() if not Path(asset).is_absolute() else Path(asset)
+                if Path(asset).is_absolute() or not resolved.is_relative_to(ROOT):
+                    offenders.append(f'{path.relative_to(ROOT).as_posix()} -> {asset}')
         self.assertEqual(offenders, [])
 
     def test_scene_sidecar_references_and_roots_are_repository_relative(self):

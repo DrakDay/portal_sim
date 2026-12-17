@@ -10,7 +10,7 @@ from portal_core.config.schema.runtime import RuntimeConfig
 from sim.scene_builder.authoring.prim_paths import ScenePaths
 
 # Config sections recorded in the scene layer and sidecar (portal_sim:config_sha256).
-SCENE_CONFIG_SECTIONS = ('portal', 'scene', 'sensors', 'cart_model', 'lab_room', 'presentation')
+SCENE_CONFIG_SECTIONS = ('portal', 'scene', 'sensors', 'cart_model', 'lab_room', 'presentation', 'robot')
 
 
 @dataclass(frozen=True)
@@ -49,6 +49,10 @@ class SceneContext:
     @property
     def lab(self) -> dict:
         return self.cfg['lab_room']
+
+    @property
+    def robot(self) -> dict:
+        return self.cfg['robot']
 
     @property
     def colors(self) -> dict:

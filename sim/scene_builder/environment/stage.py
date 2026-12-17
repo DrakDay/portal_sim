@@ -36,3 +36,14 @@ def add_lidar_proxy(stage, ctx):
     prim = stage.DefinePrim(ctx.paths.lidar_proxy_room(), "Xform")
     prim.GetReferences().AddReference(ctx.rel(ctx.root / ctx.lab["lidar_room_proxy"]["output"]))
     prim.SetCustomDataByKey("portal_sim:note", "LiDAR-only room proxy from the cleaned 3DGS (sim/scene_builder/environment/lidar_proxy.py)")
+
+
+def add_collision_mesh(stage, ctx):
+    """Physics colliders for the robot (portal frame). Hidden from cameras via scene.camera_hidden_paths, and
+    excluded from LiDAR here: the LiDAR proxy already represents this geometry, so leaving both visible to the
+    sensors would return two echoes per ray. Collision APIs are applied at run time by the physics stage (R3)."""
+    prim = stage.DefinePrim(ctx.paths.collision_room(), "Xform")
+    prim.GetReferences().AddReference(ctx.rel(ctx.root / ctx.robot["physics"]["collision_mesh"]["output"]))
+    prim.SetCustomDataByKey("portal_sim:note",
+                            "Robot physics colliders from the cleaned 3DGS (sim/scene_builder/environment/collision_mesh.py); "
+                            "hidden from cameras and excluded from LiDAR")

@@ -19,6 +19,7 @@
 | V2 Fusion Lab（A/B） | 未开始 | |
 | V3 多模态分析工作区 | 未开始 | 查看器现有两页：融合视图（含告警）与传感器 |
 | M5 / V4 鲁棒性与实验 | 未开始 | 1-DoF 运动模型的合成鲁棒性特性已量化，见“已知限制” |
+| R 巡检机器狗（Spot） | **部分** 2026-12-17：R0–R2 完成 | 告警后走到巡检点拍 4K RGB + 512 线热像再回 dock。R0 配置契约、R1 任务状态机、R2 物理碰撞 mesh 已完成（合成 + 离线几何实测）。`robot.enabled` 默认 **false**，九路仪器与既有录制不受影响。R3 PhysX 接入、R4 PTZ 载荷、R5 任务 epoch、R6 带 dock 重录空轨基准、R7 查看器图层未开始 |
 
 ## 参考录制（共享 `E:/work/portal_sim/runs`，只读）
 
@@ -40,6 +41,7 @@ pass_0019 之前的录制（含 live 的 pass_0011–0018）小车都是**沿 +X
 1. **batch2 丢失（2026-12-15）**：清理 37 个过期 worktree 时，某个 worktree 被忽略的 `wip/m3eval/batch2`（22 遍 Isaac 录制与 `m3_t6_t7_report.md`）被一并删除，不可恢复。批量由基础种子与配置完全决定，可用 `tools/thermal_batch.py` 原样重录（需 Isaac，约 30 分钟，需用户批准）。重录前 M4 的 P/R/F1 只有 pass_0010 一遍。
 2. **D2 温度表**仍为占位值。确认后须按 `tests/unit/fusion/thermal/test_hotspots.py`（`ApparentRise`）中的关系重算 `fusion.thermal.hotspot.apparent_rise_c`，并复核 `fusion.decision.score.full_excess_c`。
 3. RGB 镜头型号与畸变、声学相机型号与阵列几何、通过包络运动容差仍未定。
+3b. **机器狗巡检点的「上下」对应关系待用户确认（2026-12-17）**：用户手绘草图把两个巡检点画在小车**下方**，直接对应到仿真坐标是 −Y；但实测房间 −Y 侧紧贴墙、没有地面（可站空间几乎全在 +Y）。现按 +Y 实现，`validation.py` 也拒绝 −Y 的巡检点。若草图的「下方」确实指实验室里的另一侧，需要重新确认配准朝向，`config/robot.yaml` 的 waypoints 与 dock 都要改。
 4. 时间线 60 Hz 与 RGB 23 Hz 不成整数倍（69 Hz 可整除，但会改变 LiDAR 步长），需用户决定。
 5. **颜色 / 热像评估的参考资产分两代（2026-12-17 重新冻结小车之后）**：`evaluation/colour_accuracy.py` 与 `thermal_accuracy.py` 会核对导出的小车参考与录制的 `cart_asset_sha16` 是否同源。小车重新冻结后该哈希由 `761ebe05c40cb282` 变为 `74dee68fb50b6e86`，**2026-12-17 之前的所有录制（含 pass_0031）**要做颜色 / 热像评估时，参考必须从旧资产导出（`git show 826a883:assets/cart/rail_cart.usd`）。两代资产的几何逐行相同、28 个贴图逐字节相同，拦住的只是哈希校验；校验未放宽。此后的新录制用当前资产导出的参考即可。
 
@@ -77,7 +79,7 @@ pass_0019 之前的录制（含 live 的 pass_0011–0018）小车都是**沿 +X
 ## 常用命令（PowerShell，仓库根目录）
 
 ```powershell
-& "$env:ISAAC_SIM_DIR\python.bat" -m unittest discover -s tests                     # 非 Isaac 单元测试（485 项，7 跳过）
+& "$env:ISAAC_SIM_DIR\python.bat" -m unittest discover -s tests                     # 非 Isaac 单元测试（518 项，7 跳过）
 & "$env:ISAAC_SIM_DIR\python.bat" -m unittest discover -s tests/unit/fusion -t .    # 只跑一个目录（子目录需要 -t .）
 & "$env:ISAAC_SIM_DIR\python.bat" -m backend --replay pass_0010 --background pass_0004  # 回放 + 查看器 http://127.0.0.1:8780/
 & "$env:ISAAC_SIM_DIR\python.bat" tools\run_fusion.py --replay pass_0010 --rate 0 --background pass_0004 --output-root wip/data/m4
@@ -89,7 +91,26 @@ pass_0019 之前的录制（含 live 的 pass_0011–0018）小车都是**沿 +X
 
 运行 Isaac（`sim\scene.py`、`sim\capture.py`、`sim\live.py`、`tools\thermal_batch.py`）须用户事先批准。
 
-## 最近一次交接（2026-12-17，分支 `refactor/repo-restructure` 自 `main` `826a883`，已快进合并到本地 `main` 并在其上收尾；未推送）
+## 最近一次交接（2026-12-17，本地 `main`，R0–R2；未推送）
+
+**巡检机器狗（Boston Dynamics Spot）：配置契约、任务状态机、物理碰撞 mesh。** 用户 2026-12-17 要求：告警后机器狗走到两个巡检点各拍一组 4K RGB + 512 线热像，再回充电桩；两个位置要可配置。用户明确必须跑物理（后期要换真传感器、要验证路径可行性与成像位姿），并选定碰撞 mesh「与 3DGS 同源不同参」、「四面墙也算障碍」。
+
+- **R0 配置契约**：`config/robot.yaml` + `portal_core/config/schema/robot.py` + `validation.py` 跨文件规则。加巡检点只改 YAML。
+- **R1 任务状态机**：`portal_core/robot/mission.py`。按**到达**推进（观测得到）、按**超时**放弃（有界），不是预先算好的轨迹——步态落点有误差，没有位姿时刻表可排。
+- **R2 物理碰撞 mesh**：`sim/scene_builder/environment/collision_mesh.py`，与 `lidar_proxy.py` 同源（同一份清理后 3DGS）但参数为接触优化。场景里挂在 `/World/Collision`，对相机与 LiDAR 都隐藏。
+- **测试**：全套 **518 项通过、7 跳过**（原 506）。新增 `tests/unit/sim/scene_builder/test_collision_mesh.py` 10 项；`config/robot.yaml` 的 11 条错误配置逐条被正确 key path 拦截。
+
+**实测结论（设计依据，不要凭草图改回去）**：
+
+- **巡检点 y 由实测可站空间解出，不是按草图估的**。轨道结构（轨道、枕木、道砟、旧传感器支架）在门架坐标下占 y ≈ −0.4 … +1.0、高到约 0.5 m。原先写的 y = 1.05 **狗站在轨道结构里**（最近几何仅 1.5 cm）。两个 x 都满足净空的最小值是 **y = 2.00**（净空 0.873 / 0.852 m，需要 0.773 m）。
+- **净空判据改过一次**：先前用「半个机身对角线 + 步态误差」= 0.954 m 过严——它假设机身可以任意朝向，而每个巡检点都是朝 −Y 的。按朝 −Y、含 20° 偏航容差算，机身朝轨道方向的半宽是 0.423 m，判据为 **0.773 m**。
+- **距离变远对成像影响很小**：y = 2.0 m 时到车侧斜距 1.59 m，2× 变焦 GSD 0.62 mm/px、画幅覆盖 1.52 m，装下整个轴还有余量（轴距 0.533 m）。
+- **降面数靠裁剪，不是靠加粗体素**：体素加粗会让等值面向外溢出约半个体素，把狗要站的空隙吃掉（0.12 m 体素时净空掉到 0.73 m，低于 0.773 m，**可达的点会被误判成挡住**）。裁到任务路线 ±2.0 m、地面以上 1.2 m 后，面数 **103 916 → 9 009**，三个位置净空一点没变。
+- **Spot 资产是二进制 crate（`PXR-USDC`）**：`tests/architecture/test_tracked_files.py` 原先按字节正则扫 `.usd`，在打包浮点里误报 38 处「盘符路径」（上下文可打印比例 0.37–0.47，全是二进制噪声）。已改为 crate 文件走 USD 接口核对资产引用（`test_binary_usd_asset_paths_are_relative`），并把 NVIDIA 策略 YAML 里真实存在的 `/tmp/isaaclab/...`（训练期 terrain 缓存与数据导出目录，推理不读）按**第三方按原样发布的记录**排除，同时加 `test_vendored_exclusion_stays_narrow` 钉死排除范围与允许的具体路径，防止例外悄悄扩大。
+
+**下一步**：R3 PhysX 接入（子步率、`/World/Robot`、确认 Spot 资产的 collider 是否在运行时从 `configuration/spot_robot_schema.usd` 合入——离线检查是 `colliders: 0`）。R4 PTZ 载荷、R5 任务 epoch、R6 带 dock 重录空轨基准（存 `runs/` 之外）、R7 查看器图层。
+
+## 上一次交接（2026-12-17，分支 `refactor/repo-restructure` 自 `main` `826a883`，已快进合并到本地 `main` 并在其上收尾；未推送）
 
 **仓库重组与清理，以及用户点名的技术债（用户 2026-12-16 / 17 要求；目标是行为不变）。**
 

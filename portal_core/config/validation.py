@@ -227,6 +227,8 @@ def _validate_asset_paths(cfg: Config) -> None:
         asset = getattr(lab, name)
         if asset is not None:
             cfg.resources.lab_path(asset.output, f'lab_room.{name}.output')
+    # The robot collision mesh is a derived lab asset too, written next to the room proxy.
+    cfg.resources.lab_path(cfg.robot.physics.collision_mesh.output, 'robot.physics.collision_mesh.output')
 
 
 def _validate_hit_classes(cfg: Config) -> None:
@@ -407,6 +409,8 @@ def _validate_robot(cfg: Config) -> None:
     require(not r.physics.enabled or rate >= 200.0, 'robot.physics.substeps_per_update',
             f'{cfg.capture.timeline.updates_hz} Hz x {r.physics.substeps_per_update} = {rate} Hz is below the '
             '200 Hz an RL quadruped gait needs')
+    ob_ids = [o.id for o in r.scenario.obstacles]
+    require(len(set(ob_ids)) == len(ob_ids), 'robot.scenario.obstacles', f'duplicate obstacle id in {ob_ids}')
     for obstacle in r.scenario.obstacles:
         require(all(s > 0 for s in obstacle.size_xyz_m), f'robot.scenario.obstacles.{obstacle.id}.size_xyz_m',
                 'every side must be positive')
@@ -414,3 +418,53 @@ def _validate_robot(cfg: Config) -> None:
     for w in r.waypoints:
         require(rail_x[0] - 1.5 <= w.position_xyz_m[0] - reg[0] <= rail_x[1] + 1.5,
                 f'robot.waypoints.{w.id}.position_xyz_m', 'x lies far outside the scanned room')
+    _validate_collision_mesh(cfg)
+
+
+def _validate_collision_mesh(cfg: Config) -> None:
+    """Robot contact geometry: generated from the cleaned 3DGS, so it needs the same inputs as the LiDAR proxy,
+    and it must stay coarser than the proxy (contact budget) without swallowing the robot's own standing room."""
+    r, lab = cfg.robot, cfg.lab_room
+    cm = r.physics.collision_mesh
+    if not (r.enabled and r.physics.enabled):
+        return
+    require(cfg.scene.room_splat, 'robot.physics.enabled',
+            'the collision mesh is generated from the cleaned 3DGS, which needs scene.room_splat')
+    require(set(cm.exclude_boxes) <= {b.name for b in lab.background_cleanup.restored_for_display},
+            'robot.physics.collision_mesh.exclude_boxes', 'unknown restored box')
+    # Contact geometry is deliberately coarser than the ray-intersection proxy; equal or finer means the
+    # contact-budget reason for a separate mesh has been lost.
+    if lab.lidar_room_proxy is not None:
+        require(cm.voxel_m > lab.lidar_room_proxy.voxel_m, 'robot.physics.collision_mesh.voxel_m',
+                f'must be coarser than the LiDAR proxy ({lab.lidar_room_proxy.voxel_m} m): contact geometry is '
+                'generated for a low triangle budget, not for surface detail')
+        require(cm.min_component_voxels >= lab.lidar_room_proxy.min_component_voxels,
+                'robot.physics.collision_mesh.min_component_voxels',
+                f'must be at least the LiDAR proxy value ({lab.lidar_room_proxy.min_component_voxels}): a smaller '
+                'component is scan noise, and as a collider it blocks the robot')
+    # The discarded floor band must not reach the robot's body: everything below it becomes a flat plane.
+    require(cm.floor_band_top_z < r.body_size_xyz_m[2], 'robot.physics.collision_mesh.floor_band_top_z',
+            f'must stay below the body height {r.body_size_xyz_m[2]} m, or the robot itself sits inside the '
+            'flattened floor band')
+    # The colliders answer for the same geometry as the LiDAR proxy, so they must be hidden from the cameras;
+    # leaving both visible to the sensors would also double every LiDAR echo.
+    require(cfg.scene.paths.collision in cfg.scene.camera_hidden_paths, 'scene.camera_hidden_paths',
+            f'must contain {cfg.scene.paths.collision} while the robot collision mesh is built')
+    # The crop must cover the route it is derived from, with room for the gait error on top of the stated margin.
+    require(cm.mission_area_margin_m > r.mission.arrive_tolerance_m, 'robot.physics.collision_mesh.mission_area_margin_m',
+            f'must exceed arrive_tolerance_m ({r.mission.arrive_tolerance_m} m), or the gait can leave the cropped area')
+    # Cropping below the robot removes the geometry it would walk into.
+    require(cm.ceiling_above_floor_m > r.body_size_xyz_m[2], 'robot.physics.collision_mesh.ceiling_above_floor_m',
+            f'must exceed the body height {r.body_size_xyz_m[2]} m, or geometry at body height is cropped away')
+    # The track bed stands about 0.12 m proud of the floor and reaches y ~= 1.14 (measured 2026-12-17); a waypoint
+    # too close to it has no standing room. Facing the cart, the body's extent toward the track is half its width
+    # swept by the yaw tolerance -- not half the diagonal, which would assume an arbitrary standing orientation.
+    sweep = math.radians(r.mission.arrive_yaw_tolerance_deg)
+    half_toward = 0.5 * (r.body_size_xyz_m[1] * math.cos(sweep) + r.body_size_xyz_m[0] * math.sin(sweep))
+    clearance = half_toward + r.mission.arrive_tolerance_m
+    corridor_y = cfg.portal.cart.width_y / 2 + cfg.portal.envelope.lateral_tolerance
+    for w in r.waypoints:
+        require(abs(w.position_xyz_m[1]) >= corridor_y + clearance, f'robot.waypoints.{w.id}.position_xyz_m',
+                f'|y| must be at least {corridor_y + clearance:.3f} m (corridor {corridor_y:.3f} + body half-extent '
+                f'{half_toward:.3f} + gait error {r.mission.arrive_tolerance_m}): closer leaves no standing room '
+                'beside the track bed')

@@ -60,7 +60,8 @@ portal_sim/
 │  │  ├─ build.py  context.py  export.py  checks.py  preview.py     the build: steps, inputs, export, checks, preview renders
 │  │  ├─ visibility.py  presentation_camera.py  track.py           camera/shadow visibility, audience camera, floor and rails
 │  │  ├─ authoring/                  prim_paths.py (/World/... convention), usd_prims.py, geometry.py
-│  │  ├─ environment/                gaussians.py (3DGS edits), lidar_proxy.py (LiDAR-only room mesh), signatures.py, stage.py
+│  │  ├─ environment/                gaussians.py (3DGS edits), lidar_proxy.py (LiDAR-only room mesh),
+│  │  │                              collision_mesh.py (robot physics colliders), signatures.py, stage.py
 │  │  ├─ portal/                     frame.py, placement.py (pure), instruments.py
 │  │  └─ cart/                       build.py, refinement.py, frozen_asset.py (drift signature)
 │  ├─ acquisition/                   one Single Pass
@@ -79,6 +80,7 @@ portal_sim/
 │  ├─ calibration/                   pinhole.py, presentation.py, scene_baseline.py
 │  ├─ live/                          channel.py, control.py, metrics.py
 │  ├─ profiling/                     recorder.py, analysis.py, live_stats.py
+│  ├─ robot/                         mission.py: inspection-robot mission plan and state machine (pure, no Isaac)
 │  └─ simulator_cli.py               command-line contract of sim/capture.py and sim/live.py
 │
 ├─ fusion/                           inference from observations

@@ -19,6 +19,7 @@ LIGHT_DOME, LIGHT_SUN = 'dome', 'sun'
 GROUND_FLOOR = 'floor'
 ENVIRONMENT_ROOM, ENVIRONMENT_CAMERAS = 'room', 'ReferenceCameras'
 LIDAR_PROXY_ROOM = 'room'
+COLLISION_ROOM = 'room'
 # tools/validate_cart.py builds its own offline stage under the world root.
 VALIDATION_MESH, VALIDATION_REFERENCE, VALIDATION_CAMERA = 'Mesh', 'Reference', 'Camera'
 
@@ -45,6 +46,7 @@ class ScenePaths:
     environment: str
     lidar_proxy: str
     robot: str
+    collision: str
 
     @classmethod
     def from_config(cls, paths: Mapping) -> ScenePaths:
@@ -69,6 +71,9 @@ class ScenePaths:
 
     def lidar_proxy_room(self) -> str:
         return child(self.lidar_proxy, LIDAR_PROXY_ROOM)
+
+    def collision_room(self) -> str:
+        return child(self.collision, COLLISION_ROOM)
 
     def environment_room(self) -> str:
         return child(self.environment, ENVIRONMENT_ROOM)

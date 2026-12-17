@@ -24,6 +24,7 @@ class ScenePaths:
     environment: str
     lidar_proxy: str
     robot: str
+    collision: str
 
 
 @dataclass(frozen=True)

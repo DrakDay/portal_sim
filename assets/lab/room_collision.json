@@ -1,0 +1,156 @@
+{
+ "tag": "5485a191b48f3a4d946db97bc4fed27e1a0591d07f74b3153772822a79a7fafa",
+ "signature": {
+  "source": "assets/lab/projectroom_gs_cleaned.usdc",
+  "source_size": 246750939,
+  "source_mtime": 1797032873,
+  "params": {
+   "output": "assets/lab/room_collision.usdc",
+   "voxel_m": 0.08,
+   "min_opacity": 0.2,
+   "max_scale_m": 0.2,
+   "smooth_sigma_voxels": 1.0,
+   "iso_density": 0.15,
+   "min_component_voxels": 800,
+   "floor_band_top_z": 0.12,
+   "floor_thickness_m": 0.1,
+   "walls": true,
+   "wall_thickness_m": 0.1,
+   "extent_percentiles": [
+    0.5,
+    99.5
+   ],
+   "mission_area_margin_m": 2.0,
+   "ceiling_above_floor_m": 1.2,
+   "exclude_boxes": [
+    "rail_left",
+    "rail_right",
+    "scanned_portal"
+   ]
+  },
+  "boxes": {
+   "rail_left": {
+    "name": "rail_left",
+    "min": [
+     -1.27,
+     -1.205,
+     0.185
+    ],
+    "max": [
+     1.35,
+     -1.075,
+     0.35
+    ]
+   },
+   "rail_right": {
+    "name": "rail_right",
+    "min": [
+     -1.27,
+     -2.015,
+     0.185
+    ],
+    "max": [
+     1.35,
+     -1.875,
+     0.35
+    ]
+   },
+   "scanned_portal": {
+    "name": "scanned_portal",
+    "min": [
+     -0.075,
+     -2.52,
+     0.0
+    ],
+    "max": [
+     0.095,
+     -0.6,
+     1.49
+    ]
+   }
+  },
+  "registration": {
+   "origin_in_room": [
+    0.008,
+    -1.543,
+    0.317
+   ],
+   "yaw_deg": 0.0,
+   "cart_x_in_portal_frame": -0.661
+  },
+  "measured_portal": {
+   "x": 0.008,
+   "pillar_inner_y": {
+    "plus_y": -0.71,
+    "minus_y": -2.426
+   },
+   "inner_width": 1.716,
+   "beam_underside_z": 1.401,
+   "beam_top_z": 1.45,
+   "arch_corner": {
+    "radius": 0.505,
+    "center_minus_y_side": [
+     -1.967,
+     0.917
+    ],
+    "meets_pillar_z": 1.128
+   },
+   "pillar_attachments": {
+    "inner_y": {
+     "plus_y": -0.815,
+     "minus_y": -2.311
+    },
+    "z": [
+     0.33,
+     0.66
+    ]
+   },
+   "center_device": {
+    "y": -1.529,
+    "bottom_z": 1.252
+   }
+  },
+  "ground_z": -0.317,
+  "obstacles": [],
+  "version": 1
+ },
+ "ground_z": -0.317,
+ "triangles_by_group": {
+  "floor_and_walls": 60,
+  "portal": 36,
+  "scan": 9009,
+  "scenario": 0
+ },
+ "vertices": 4715,
+ "triangles": 9105,
+ "bounds": [
+  [
+   -3.692,
+   -1.579,
+   -0.417
+  ],
+  [
+   3.748,
+   4.726,
+   2.6
+  ]
+ ],
+ "splats_used": 310441,
+ "components_removed": 3,
+ "grid": [
+  104,
+  88,
+  44
+ ],
+ "scan_triangles_before_crop": 103916,
+ "mission_area": [
+  [
+   -4.0,
+   -0.4
+  ],
+  [
+   1.47,
+   4.0
+  ]
+ ]
+}

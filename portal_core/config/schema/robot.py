@@ -80,6 +80,48 @@ class MissionConfig:
 
 
 @dataclass(frozen=True)
+class CollisionMesh:
+    """Contact geometry for the robot, generated from the same cleaned 3DGS as the LiDAR room proxy but with
+    contact-oriented parameters (sim/scene_builder/environment/collision_mesh.py).
+
+    Why not reuse the LiDAR proxy mesh directly (user asked 2026-12-17): a 3DGS has no surfaces at all, and the
+    proxy reconstructed from it is tuned for ray intersection. Reused as contact geometry it fails three ways --
+    the reconstructed floor has centimetre scan ripple, so a foot lands at a different height every step and the
+    flat-ground RL gait shakes or sinks; the triangle count is far above what per-step convex queries can carry;
+    and reconstruction noise (filled holes, glass, floaters) becomes a phantom obstacle, which would make
+    "the path is blocked" an artefact of the scan rather than a fact about the room.
+    """
+
+    output: str = 'assets/lab/room_collision.usdc'
+    # Coarser than the LiDAR proxy's 0.03 m: contact needs a low triangle budget, not surface detail.
+    voxel_m: Positive = 0.08
+    min_opacity: Annotated[float, Bounds(0.0, 1.0)] = 0.2
+    max_scale_m: Positive = 0.2
+    smooth_sigma_voxels: Nonnegative = 1.0
+    iso_density: Positive = 0.15
+    # Larger than the proxy's 300 voxels: a small blob is scan noise, and as a collider it blocks the robot.
+    min_component_voxels: PositiveInt = 800
+    # Everything within this height of ground_z is discarded and replaced by one flat plane.
+    floor_band_top_z: Positive = 0.12
+    floor_thickness_m: Positive = 0.10
+    # The four room walls as colliders. The -Y wall sits ~2 cm from the track, which is what keeps the robot on
+    # the +Y side in physics as well as in validation (user chose 2026-12-17).
+    walls: bool = True
+    wall_thickness_m: Positive = 0.10
+    # Robust room extent for the floor plane and walls, as percentiles of the splat distribution.
+    extent_percentiles: Annotated[tuple[Annotated[float, Bounds(0, 100)], Annotated[float, Bounds(0, 100)]],
+                                  'increasing'] = (0.5, 99.5)
+    # Scan colliders are kept only within this margin of the mission route and below `ceiling_above_floor_m`.
+    # This, not a coarser voxel, is what keeps the triangle count down: coarsening bleeds the iso-surface outward
+    # by about half a voxel and closes the gap the robot stands in (measured 2026-12-17), which would make a
+    # reachable waypoint read as blocked. Cropping drops geometry that can never be contacted instead.
+    mission_area_margin_m: Positive = 2.0
+    ceiling_above_floor_m: Positive = 1.2
+    # Regions with measured geometry: excluded from the scan mesh and rebuilt from the measurements instead.
+    exclude_boxes: tuple[str, ...] = ('rail_left', 'rail_right', 'scanned_portal')
+
+
+@dataclass(frozen=True)
 class PhysicsConfig:
     """PhysX settings for the quadruped. The gait is dynamically simulated: results are not bit-reproducible
     between runs (user accepted 2026-12-17), so every image records the pose actually reached."""
@@ -88,6 +130,7 @@ class PhysicsConfig:
     # The RL policy needs a few hundred Hz; with timeline.updates_hz = 60, 6 substeps give 360 Hz.
     substeps_per_update: PositiveInt = 6
     policy: str = 'assets/robot/spot_policies/physx_policy.onnx'
+    collision_mesh: CollisionMesh = CollisionMesh()
 
 
 @dataclass(frozen=True)

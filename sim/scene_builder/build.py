@@ -8,8 +8,8 @@ from portal_core.calibration.scene_baseline import check_scene_calibration
 from portal_core.config import display_path
 from sim.scene_builder import checks, export
 from sim.scene_builder.cart.build import build_cart
-from sim.scene_builder.environment import gaussians, lidar_proxy
-from sim.scene_builder.environment.stage import add_lidar_proxy, build_environment, build_lights
+from sim.scene_builder.environment import collision_mesh, gaussians, lidar_proxy
+from sim.scene_builder.environment.stage import add_collision_mesh, add_lidar_proxy, build_environment, build_lights
 from sim.scene_builder.portal.frame import build_portal_frame
 from sim.scene_builder.portal.instruments import build_sensors
 from sim.scene_builder.presentation_camera import define_camera
@@ -18,7 +18,8 @@ from sim.scene_builder.visibility import exclude_from_light_shadows, hide_for_ca
 
 
 def ensure_derived_assets(ctx):
-    """Derived splats and the LiDAR room proxy: reused when their sidecar signature matches, else rebuilt."""
+    """Derived splats, the LiDAR room proxy and the robot collision mesh: reused when their sidecar signature
+    matches, else rebuilt."""
     sc, lab = ctx.scene, ctx.lab
     print("[gs] derived splat files")
     gs_summary = (gaussians.ensure_derived(ctx.root, lab, force=ctx.rebuild_gs, resources=ctx.resources,
@@ -26,15 +27,19 @@ def ensure_derived_assets(ctx):
     room_proxy = None
     if sc["room_splat"] and lab["lidar_room_proxy"] is not None:
         room_proxy = lidar_proxy.build(ctx.root, lab, resources=ctx.resources, signature_lab=ctx.lab_yaml)
+    colliders = None
+    if sc["room_splat"] and ctx.robot["enabled"] and ctx.robot["physics"]["enabled"]:
+        colliders = collision_mesh.build(ctx.root, lab, ctx.robot, ctx.portal, resources=ctx.resources,
+                                         signature_lab=ctx.lab_yaml)
     for k in ("hollow_cart", "cart_display"):
         if not (ctx.root / lab[k]["output"]).exists():
             raise FileNotFoundError(ctx.root / lab[k]["output"])
-    return gs_summary, room_proxy
+    return gs_summary, room_proxy, colliders
 
 
 def build(ctx):
     """Compose and save the scene layer. Returns (stage, sidecar info)."""
-    gs_summary, room_proxy = ensure_derived_assets(ctx)
+    gs_summary, room_proxy, colliders = ensure_derived_assets(ctx)
     layer, stage = export.new_scene_stage(ctx)
 
     build_lights(stage, ctx)
@@ -47,6 +52,9 @@ def build(ctx):
         build_environment(stage, ctx)
     if room_proxy is not None:
         add_lidar_proxy(stage, ctx)
+    if colliders is not None:
+        add_collision_mesh(stage, ctx)
+        print(f"[robot] collision mesh: {colliders['triangles']} triangles {colliders['triangles_by_group']}")
     hidden = hide_for_camera(stage, ctx.scene["camera_hidden_paths"])
     shadow_lights = exclude_from_light_shadows(stage, ctx.paths.lights, ctx.scene["shadow_excluded_paths"])
     print(f"[scene] camera-hidden (LiDAR/collision only) Gprims: {hidden}; shadow-link excluded on {shadow_lights} lights")
@@ -62,7 +70,8 @@ def build(ctx):
     export.write_layer_metadata(ctx, layer, stage, cart_mode)
     print(f"\n[scene] saved {display_path(ctx.out, ctx.root)}  (single-pass mesh cart + GS laboratory)")
     return stage, dict(architecture=ctx.scene["architecture"], sensors=sensor_info, clearance=report, gs=gs_summary,
-                       arch=arch, cart=dict(mode=cart_mode, asset=ctx.portal["cart"]["asset"]))
+                       arch=arch, cart=dict(mode=cart_mode, asset=ctx.portal["cart"]["asset"]),
+                       collision_mesh=colliders)
 
 
 def run(app, ctx, *, preview: bool, preview_scale: float, rt_subframes: int, warmup_updates: int):
