@@ -1,0 +1,270 @@
+"""The inspection robot's mission as a phase of the live session. Needs Isaac Sim.
+
+R5's remaining item, done 2026-12-18. Until now the mission could only be driven by
+`wip/explore/run_mission.py`, a separate process whose images went straight to disk: the viewer never saw
+the robot, and nothing could dispatch it from the interface.
+
+Why a phase of the live session rather than an acquisition epoch of its own. A pass is nine instruments
+recording continuously against a plan window; a mission is a gait walking a route and taking two
+photographs, with no plan, no window and no instruments. Bending the pass abstraction around it would
+have bought nothing. Sharing the session instead keeps the one thing that matters -- one timeline, one
+stage, one physics scene -- so the robot walks through the same room the cart was just photographed in.
+
+Dispatch is manual, from the interface, and that is the design rather than a shortcut: the simulator
+sends its alerts out to the operator's AI agent, and the agent decides whether to send the robot (the
+user's architecture, 2026-12-18). A simulator that dispatched on its own alert would be deciding
+something that is not its to decide.
+"""
+from __future__ import annotations
+
+import logging
+import math
+import time
+from pathlib import Path
+
+logger = logging.getLogger(__name__)
+
+# What the viewer is told about the robot, published inside the session's status.
+STATUS_KEYS = ('active', 'phase', 'waypoint', 'position_xyz_m', 'yaw_deg', 'outcomes', 'captures',
+               'finished', 'failure', 'dispatched_reason')
+
+
+class MissionPhase:
+    """One dispatch of the robot: build the route, drive the gait, photograph, report.
+
+    Created per dispatch and discarded when it ends, so a second dispatch starts from a clean state
+    machine rather than inheriting the last one's outcomes.
+    """
+
+    def __init__(self, session, *, save: bool):
+        self.session = session
+        self.save = save
+        self.driver = None
+        self.runner = None
+        self.payload_info: dict = {}
+        self.capture = None
+        self.synthesizer = None
+        self.captures: dict[str, dict] = {}
+        self.failure: str | None = None
+        self.started_wall = time.time()
+        self.updates = 0
+
+    # ---------------------------------------------------------------- setup
+    def start(self) -> dict:
+        """Spawn the robot, plan the route and begin. Returns what the ack reports."""
+        s = self.session
+        cfg = s.config
+        d = cfg.as_dict()
+        robot = d['robot']
+        if not robot['enabled']:
+            raise RuntimeError('robot.enabled is false: nothing to dispatch (config/env/robot.yaml turns it on)')
+
+        from isaacsim.core.simulation_manager import SimulationManager
+        from isaacsim.core.simulation_manager.impl.isaac_events import IsaacEvents
+        from isaacsim.robot.policy.examples import RobotPolicyRunner, get_spot_spec
+
+        from portal_core.robot.mission import plan_mission
+        from sim.scene_builder.robot import capture as robot_capture
+        from sim.scene_builder.robot import payload
+        from sim.scene_builder.robot.mission_driver import MissionDriver
+
+        rp = robot['physics']
+        substeps = rp['substeps_per_update']
+        physics_dt = 1.0 / (d['capture']['timeline']['updates_hz'] * substeps)
+
+        # The route, from the same occupancy map the physics collides with. Without it the robot walks
+        # straight at each waypoint and into the track bed (measured 2026-12-18).
+        grid = None
+        if robot['mission']['route_planning']:
+            from pxr import Usd
+
+            from sim.scene_builder.robot import occupancy
+            room = Usd.Stage.Open(str(cfg.root / d['lab_room']['room_unified']['source']))
+            grid = occupancy.planning_grid(room, s.ctx_for_robot())
+        plan = plan_mission(cfg.robot, grid=grid)
+
+        # The policy runner authors the robot itself; the dock pose must go to its CONSTRUCTOR, because
+        # restart_from_default_state() restores the spawn-time default and discards a later set_world_poses
+        # (measured 2026-12-17). Spawn above the floor with the legs hanging, as its own env config does.
+        dock = robot['dock']
+        half_yaw = math.radians(dock['yaw_deg']) / 2.0
+        dx, dy, dz = dock['position_xyz_m']
+        self.runner = RobotPolicyRunner(get_spot_spec(), prim_path=s.paths.robot,
+                                        position=[dx, dy, dz + dock['spawn_height_m']],
+                                        orientation=[math.cos(half_yaw), 0.0, 0.0, math.sin(half_yaw)])
+        self.runner.spawn()
+        SimulationManager.set_physics_dt(physics_dt)
+
+        self.payload_info = payload.add_payload(s.stage, s.ctx_for_robot())
+        if self.payload_info:
+            self.capture = robot_capture.PayloadCapture(s.ctx_for_robot())
+            if d['sensors']['thermal'] and robot['ptz']['thermal']:
+                from synth.thermal import ThermalSynthesizer
+                self.synthesizer = ThermalSynthesizer(
+                    temperatures=d['temperatures'], scene_paths=d['scene']['paths'],
+                    thermal=d['sensors']['thermal'], seed=d['runtime']['seed'], stream='ptz_thermal',
+                    defects=d['capture']['pass']['defects'])
+
+        self.driver = MissionDriver(runner=self.runner, plan=plan, physics_dt=physics_dt, substeps=substeps)
+        # The policy must advance once per physics tick, from the physics callback: driving it from the
+        # session loop desynchronises its controller clock from PhysX and the robot does not walk
+        # (measured 2026-12-17).
+        self.callback_id = SimulationManager.register_callback(self.driver.on_physics_step,
+                                                               IsaacEvents.POST_PHYSICS_STEP)
+        self.driver.start()
+        transits = sum(1 for p in plan.phases if p.kind.value == 'transit')
+        logger.info('[live] mission dispatched: %d phases, %d route corners, save=%s',
+                    len(plan.phases), transits, self.save)
+        return dict(phases=len(plan.phases), route_corners=transits, save=self.save,
+                    waypoints=[w.id for w in cfg.robot.waypoints])
+
+    # ---------------------------------------------------------------- per update
+    def step(self) -> bool:
+        """One timeline update of the mission. Returns False when it is over.
+
+        Physics runs inside the session's own app.update(); this reads the pose out of it afterwards,
+        advances the state machine and takes a photograph when one is due.
+        """
+        if self.driver is None:
+            return False
+        self.updates += 1
+        if self.driver.failure is not None:
+            self.failure = self.driver.failure
+            logger.error('[live] mission: policy failed: %s', self.failure)
+            return False
+
+        sim_t = self.updates / self.session.plan.updates_hz
+        self.driver.observe(sim_t)
+        position, yaw = self.driver.pose()
+
+        # The payload follows the robot every update, not only at a capture: a camera that snaps into
+        # place only when photographing gives correct stills and a useless sequence, and in the viewer it
+        # looks detached from the robot. Aiming writes three Xform ops; only the render is expensive.
+        if self.payload_info:
+            from sim.scene_builder.robot import payload
+            phase = self.driver.state.phase
+            ptz = phase.ptz if (phase is not None and phase.waypoint_id) else (0.0, 0.0, 1.0)
+            payload.aim(self.session.stage, self.session.ctx_for_robot(), body_xyz=position,
+                        body_yaw_deg=yaw, pan_deg=ptz[0], tilt_deg=ptz[1], zoom=ptz[2])
+
+        taken = self.driver.take_capture()
+        if taken is not None and self.capture is not None:
+            self._photograph(taken, position, yaw)
+
+        if self.driver.finished:
+            return False
+        if time.time() - self.started_wall > self.session.config.robot.mission.mission_timeout_s:
+            self.failure = 'mission timeout'
+            logger.warning('[live] mission: timed out after %.0f s wall', time.time() - self.started_wall)
+            return False
+        return True
+
+    def _photograph(self, taken, position, yaw) -> None:
+        from portal_core.robot.aiming import compensated_pan
+        from sim.scene_builder.robot import payload
+
+        s = self.session
+        # Turn the gimbal by the heading the gait failed to hold. Measured over nine runs the yaw error
+        # ran 12.4 to 26.8 degrees against a 17.2 degree half-field at 2x zoom, so without this both
+        # frames miss the cart entirely.
+        pan, note = compensated_pan(configured_pan_deg=taken.ptz[0],
+                                    commanded_yaw_deg=taken.commanded_yaw_deg, achieved_yaw_deg=yaw,
+                                    limit_deg=s.config.robot.mission.arrive_yaw_tolerance_deg)
+        aimed = payload.aim(s.stage, s.ctx_for_robot(), body_xyz=position, body_yaw_deg=yaw,
+                            pan_deg=pan, tilt_deg=taken.ptz[1], zoom=taken.ptz[2])
+        aimed['aim'] = note
+        self.capture.settle(s.app)
+        out_dir = self._capture_dir(taken.waypoint_id)
+        try:
+            shots = self.capture.read(out_dir=out_dir, waypoint_id=taken.waypoint_id, pose=aimed,
+                                      synthesizer=self.synthesizer, seq=len(self.captures),
+                                      write=self.save)
+        except Exception as exc:  # noqa: BLE001 - a failed photograph must not end the session
+            logger.exception('[live] mission: capturing %s failed', taken.waypoint_id)
+            self.captures[taken.waypoint_id] = dict(error=f'{type(exc).__name__}: {exc}')
+            return
+        self.captures[taken.waypoint_id] = shots
+        self._publish_frames(taken.waypoint_id, shots)
+        logger.info('[live] mission: %s photographed (yaw error %+.1f deg, gimbal pan %+.1f)',
+                    taken.waypoint_id, note['yaw_error_deg'], pan)
+
+    def _capture_dir(self, waypoint_id: str) -> Path:
+        """Where full-resolution frames go. Only written when the dispatch asked to be saved."""
+        s = self.session
+        root = s.config.resources.output / (s.pass_id or 'mission') / 'robot'
+        return s.config.resources.writable(root / waypoint_id)
+
+    def _publish_frames(self, waypoint_id: str, shots: dict) -> None:
+        """Send each frame to the viewer as a reduced JPEG; the full-resolution PNG stays on disk.
+
+        4K per frame is far more than a browser panel needs, and the user asked for the thumbnail/disk
+        split explicitly (2026-12-18).
+        """
+        publisher = self.session.publisher
+        if publisher is None:
+            return
+        from sim.liveview.frame_encoder import encode_jpeg_preview
+
+        for key in ('rgb', 'thermal'):
+            shot = shots.get(key) or {}
+            image = shot.pop('_image', None)
+            if image is None:
+                continue
+            try:
+                jpeg, width, height = encode_jpeg_preview(image, self.session.jpeg_quality,
+                                                          self.session.robot_preview_width)
+            except Exception:  # noqa: BLE001 - a preview is display only
+                logger.exception('[live] mission: encoding the %s preview of %s failed', key, waypoint_id)
+                continue
+            publisher.publish_frame(dict(stream=f'ptz_{key}', instrument=False, robot=True,
+                                         waypoint_id=waypoint_id, pass_id=self.session.pass_id,
+                                         epoch=self.session.epoch, generation=self.session.generation,
+                                         width=width, height=height, saved=self.save,
+                                         resolution=shot.get('resolution'),
+                                         hfov_deg=shot.get('hfov_deg'),
+                                         rendered_wall=time.time()), jpeg)
+
+    # ---------------------------------------------------------------- reporting and teardown
+    def status(self) -> dict:
+        """The `mission` section of the session status, for the viewer's robot page."""
+        if self.driver is None:
+            return dict(active=False)
+        state = self.driver.state
+        phase = state.phase
+        try:
+            position, yaw = self.driver.pose()
+        except Exception:  # noqa: BLE001 - status must never break the loop
+            position, yaw = (0.0, 0.0, 0.0), 0.0
+        return dict(active=True, phase=state.kind.value,
+                    waypoint=phase.waypoint_id if phase is not None else None,
+                    position_xyz_m=[round(float(v), 4) for v in position], yaw_deg=round(float(yaw), 2),
+                    outcomes=dict(state.outcomes), finished=bool(state.finished), failure=self.failure,
+                    captures={k: {kk: vv for kk, vv in v.items() if kk != 'pose'}
+                              for k, v in self.captures.items()},
+                    saved=self.save)
+
+    def close(self) -> dict:
+        """Stop the robot and release what the dispatch created. Returns a summary for the ack."""
+        from isaacsim.core.simulation_manager import SimulationManager
+
+        summary = self.status()
+        if getattr(self, 'callback_id', None) is not None:
+            try:
+                SimulationManager.deregister_callback(self.callback_id)
+            except Exception:  # noqa: BLE001 - teardown must not end the session
+                logger.exception('[live] mission: deregistering the physics callback failed')
+            self.callback_id = None
+        if self.capture is not None:
+            try:
+                self.capture.close()
+            except Exception:  # noqa: BLE001
+                logger.exception('[live] mission: closing the payload capture failed')
+            self.capture = None
+        if self.runner is not None:
+            try:
+                self.runner.close()
+            except Exception:  # noqa: BLE001
+                logger.exception('[live] mission: closing the policy runner failed')
+            self.runner = None
+        self.driver = None
+        return summary

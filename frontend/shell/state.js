@@ -30,6 +30,9 @@ const S = {
   acqKey: null, epoch: null, generation: null, pass_id: null,
   status: null, meta: null, health: null, fusion: null, cloud: null, frame: null,
   instrumentFrames: {}, scans: {}, removedBg: {}, browser: null,
+  // Latest payload frame per robot camera (ptz_rgb / ptz_thermal). Kept apart from
+  // instrumentFrames: the robot is an actuator, not one of the nine.
+  robotFrames: {},
   conn: false, pending: false,
   page: 'fusion', viewMode: 'fusion',
   layers: FusionLogic.createLayerState(),
@@ -176,6 +179,8 @@ function subscriptions() {
     presentation: (fusionPage && (S.viewMode === 'sim' || (S.pipOn && !isReplay()))) || (!fusionPage && S.selected === 'presentation'),
     scans: fusionPage ? Boolean(S.layers.lidar_scan.on) : true,
     rgb_streams: [...rgb].sort(), thermal_streams: [...th].sort(),
+    // The robot's payload frames: two per mission, and only the robot page shows them.
+    robot: S.page === 'robot',
   };
 }
 async function postDisplay(patch) {

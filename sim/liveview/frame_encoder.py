@@ -54,3 +54,27 @@ class FrameEncoder:
             self.closed = True
             self.cv.notify()
         self.thread.join(2.0)
+
+
+def encode_jpeg_preview(image: np.ndarray, quality: int, max_width: int) -> tuple[bytes, int, int]:
+    """Reduce an image to at most `max_width` and encode it as JPEG. Returns (jpeg, width, height).
+
+    For the inspection robot's payload frames (2026-12-18). Its RGB camera is 4K, far more than a browser
+    panel needs, and the user asked for the split explicitly: a thumbnail to the viewer, the
+    full-resolution PNG on disk. Reduction is by an integer factor so it is a plain box average with no
+    resampling artefacts, and the browser gets pixels that line up with the stored frame.
+
+    Called on the simulation thread, which is acceptable because it happens twice per mission rather than
+    once per update like the presentation camera.
+    """
+    from PIL import Image
+
+    rgb = np.ascontiguousarray(image[..., :3])
+    height, width = rgb.shape[:2]
+    k = max(1, width // max(1, int(max_width)))
+    if k > 1:
+        h, w = (height // k) * k, (width // k) * k
+        rgb = rgb[:h, :w].reshape(h // k, k, w // k, k, 3).mean(axis=(1, 3)).astype(np.uint8)
+    buf = io.BytesIO()
+    Image.fromarray(rgb).save(buf, 'JPEG', quality=int(quality))
+    return buf.getvalue(), int(rgb.shape[1]), int(rgb.shape[0])

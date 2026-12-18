@@ -432,3 +432,8 @@ table.overview tr.row:hover td { background: var(--bg-3); }
                     color: var(--text-3); font-size: 11.5px; display: flex; flex-direction: column; gap: 6px; }
 .robot-view-empty code { font-size: 10.5px; }
 .hint.pad { padding: 10px; display: block; }
+/* Dispatch control on the robot page: the mission is sent by hand, because the simulator's alerts go to
+   the operator's AI agent and the agent decides (the user's architecture, 2026-12-18). */
+.robot-page .panel-head .btn { margin-left: auto; }
+.robot-page .panel-head .chk { display: flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--text-3); }
+.err { color: #f87171; }

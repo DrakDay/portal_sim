@@ -21,6 +21,26 @@ function robotCfg() {
   return (S.cfg && S.cfg.robot) || null;
 }
 
+// The live mission, published inside the session status while the robot is out. Absent or inactive
+// between dispatches, which is not an error: the robot sits at its dock until someone sends it.
+function robotLive() {
+  const m = S.status && S.status.mission;
+  return m && m.active ? m : null;
+}
+
+// Payload frames arrive as ordinary frame events on streams ptz_rgb / ptz_thermal, kept by the gateway
+// like any other camera's latest frame.
+function robotShot(stream) {
+  return (S.robotFrames && S.robotFrames[stream]) || null;
+}
+
+// Dispatch the robot from the interface. Manual by design: the simulator sends its alerts to the
+// operator's AI agent and the agent decides whether to send the robot (the user's architecture,
+// 2026-12-18), so the simulator never dispatches on its own alert.
+function dispatchRobot(save) {
+  send('mission', { save: !!save });
+}
+
 // ---------------------------------------------------------------- floor map
 // Portal frame: +X along the track (the cart's direction of travel), +Y left, metres. Drawn with +X to
 // the right and +Y UP, which is the overhead convention the waypoint picker and the layout export use.
@@ -91,9 +111,10 @@ function drawRobotMap() {
   }
 
   // --- the robot's live pose, when there is one ----------------------------------------------------
-  const live = S.robot && S.robot.pose;
-  if (live) {
-    drawRobotStance(ctx, toPx, s, live.position_xyz_m, live.yaw_deg, r, '#4ade80', '现在');
+  const live = robotLive();
+  if (live && live.position_xyz_m) {
+    drawRobotStance(ctx, toPx, s, live.position_xyz_m, live.yaw_deg, r, '#4ade80',
+                    live.phase || '现在');
   }
 
   // --- scale bar, so distances on the map are readable ---------------------------------------------
@@ -141,18 +162,17 @@ function renderRobotViews() {
     host.innerHTML = '<div class="hint pad">云台未启用</div>';
     return;
   }
-  const shots = (S.robot && S.robot.captures) || {};
   host.innerHTML = ROBOT_VIEWS.map(([key, title]) => {
-    const got = shots[key];
+    const got = robotShot(key);
     const res = key === 'ptz_rgb' ? r.ptz.rgb.resolution : r.ptz.thermal.resolution;
     const body = got && got.jpeg_b64
       ? `<img src="data:image/jpeg;base64,${got.jpeg_b64}" alt="${esc(title)}">`
       : `<div class="robot-view-empty">
-           <div>尚未接入</div>
-           <div class="hint">任务还不是 live epoch 的采集阶段；现在图像由
-             <code>wip/explore/run_mission.py</code> 直接写盘</div>
+           <div>尚无图像</div>
+           <div class="hint">机器狗派出并走到巡检点后，这里显示它拍的那一帧</div>
          </div>`;
-    const where = got && got.waypoint_id ? ` · ${esc(got.waypoint_id)}` : '';
+    const e = got && got.entry ? got.entry : null;
+    const where = e && e.waypoint_id ? ` · ${esc(e.waypoint_id)}${e.saved ? '' : ' · 未保存'}` : '';
     return `<figure class="robot-view">
       <figcaption>${esc(title)} <span class="hint">${res[0]}×${res[1]}${where}</span></figcaption>
       ${body}
@@ -165,7 +185,7 @@ function renderRobotMission() {
   const r = robotCfg();
   if (!t) return;
   if (!r) { t.innerHTML = '<tr><td class="hint">机器狗未启用</td></tr>'; return; }
-  const m = S.robot && S.robot.mission;
+  const m = robotLive();
   const rows = [
     ['派出条件', { on_alert: '告警后自动派出', manual: '仅从界面派出', off: '不派出' }[r.mission.trigger] || r.mission.trigger],
     ['到达容差', `${r.mission.arrive_tolerance_m.toFixed(2)} m · ${r.mission.arrive_yaw_tolerance_deg.toFixed(0)}°`],
@@ -174,12 +194,14 @@ function renderRobotMission() {
     ['巡检点', r.waypoints.map(w => w.id).join('、') || '无'],
   ];
   if (m) {
-    rows.push(['当前阶段', m.phase || '—']);
-    for (const c of m.captures || []) {
-      rows.push([`${c.waypoint_id} 位置误差`, `${c.error.position_m.toFixed(3)} m · 偏航 ${c.error.yaw_deg.toFixed(1)}°`]);
+    rows.push(['当前阶段', esc(m.phase || '—') + (m.waypoint ? ` · ${esc(m.waypoint)}` : '')]);
+    rows.push(['本次派出', m.saved ? '保存到 runs/' : '不保存（只看，不写盘）']);
+    for (const [wp, outcome] of Object.entries(m.outcomes || {})) {
+      rows.push([`${esc(wp)} 结果`, esc(outcome)]);
     }
+    if (m.failure) rows.push(['失败', `<span class="err">${esc(m.failure)}</span>`]);
   } else {
-    rows.push(['实时状态', '<span class="hint">未接入：任务尚不是 live epoch 的采集阶段</span>']);
+    rows.push(['实时状态', '<span class="hint">机器狗在 dock；用上面的按钮派出</span>']);
   }
   t.innerHTML = rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${v}</td></tr>`).join('');
 }
@@ -203,8 +225,28 @@ function renderRobotPayload() {
   t.innerHTML = rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${v}</td></tr>`).join('');
 }
 
+let missionBound = false;
+
 function renderRobot() {
   const r = robotCfg();
+  const btn = $('btn-mission');
+  if (btn && !missionBound) {
+    missionBound = true;
+    btn.onclick = () => dispatchRobot($('mission-save') && $('mission-save').checked);
+  }
+  if (btn) {
+    const live = robotLive();
+    const st = S.status && S.status.state;
+    // A mission runs on the session's timeline after a pass, so it is offered where the cart is not
+    // moving. Live only: a recorded pass has no robot to send.
+    const ready = !!r && !live && !isReplay() && S.conn && ['idle', 'completed'].includes(st);
+    btn.disabled = !ready || S.pending;
+    btn.textContent = live ? '机器狗执行中…' : '派出机器狗';
+    btn.title = !r ? '机器狗未启用（config/env/robot.yaml 打开）'
+      : isReplay() ? '回放没有机器狗；切换到实时'
+      : live ? '一次只能派出一个任务'
+      : ready ? '走到巡检点、拍照、返回 dock' : '需要实时连接，且过车不在进行中';
+  }
   const hint = $('robot-plan-hint');
   if (hint) {
     hint.textContent = !r ? ''

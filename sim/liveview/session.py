@@ -31,7 +31,8 @@ from portal_core.runs.writer import new_pass_id
 from portal_core.calibration.presentation import (FREE_VIEW, all_presentation_presets_calibration,
                                                   free_presentation_camera_calibration, presentation_camera_calibration)
 from portal_core.config import Config, display_path
-from portal_core.live.control import (COMMANDS, CommandRejected, ControlServer, IDLE, PASS_COMPLETE, PAUSED, Pacer,
+from portal_core.live.control import (COMMANDS, CommandRejected, ControlServer, IDLE, MISSION, MISSION_COMPLETE,
+                                      PASS_COMPLETE, PAUSED, Pacer,
                                       RUNNING, STOPPED, ack, frame_every_updates, free_camera_limits, next_state,
                                       parse_command)
 from portal_core.live.metrics import RtfMeter
@@ -84,6 +85,8 @@ class LiveSession:
         self.plan = self.cap.plan
         self.state, self.epoch, self.pass_id = IDLE, 0, None
         self.saving = False               # set per pass by _start_pass(save=...)
+        self.mission = None               # MissionPhase while the robot is out
+        self._robot_ctx = None
         self.generation = uuid.uuid4().hex[:12]              # this simulator session (acquisition identity)
         self.preset = self.pc['default_preset']
         self.free_cam = None                                 # dict(eye, target, focal_mm) while a free view is active
@@ -150,6 +153,39 @@ class LiveSession:
               f"{self.pc['resolution'][0]}x{self.pc['resolution'][1]} every {self.frame_every} updates "
               f"({self.plan.updates_hz / self.frame_every:g} frames per sim s), JPEG q{self.pc['jpeg_quality']}", flush=True)
         self._render_still()
+
+    def ctx_for_robot(self):
+        """The scene-build context the robot modules read (occupancy, payload, physics).
+
+        They were written for sim/scene_builder, which hands them a context object; the live session
+        holds the same values under different names, so this adapts rather than duplicating them.
+        """
+        if self._robot_ctx is None:
+            session = self
+
+            class _Ctx:
+                root = session.config.root
+                cfg = session.cfg
+                robot = session.cfg['robot']
+                lab = session.cfg['lab_room']
+                portal = session.cfg['portal']
+                sensors = session.cfg['sensors']
+                paths = session.cap.paths
+
+                def rel(self, target):
+                    return str(Path(target).resolve())
+
+            self._robot_ctx = _Ctx()
+        return self._robot_ctx
+
+    @property
+    def robot_preview_width(self) -> int:
+        """Width of the payload previews sent to the viewer; the stored PNG keeps full resolution."""
+        return int(self.pc['live'].get('robot_preview_width', 640))
+
+    @property
+    def jpeg_quality(self) -> int:
+        return int(self.pc['jpeg_quality'])
 
     def _time_base(self, origin_ns: int) -> dict:
         return dict(unit='s', dtype='float64', origin='acquisition epoch start (first LiDAR scan boundary after the start command)',
@@ -246,7 +282,9 @@ class LiveSession:
 
     def _status(self) -> dict:
         p = self.pass_
-        return dict(state=self.state, epoch=self.epoch, generation=self.generation, pass_id=self.pass_id, sim_t=self._sim_t(),
+        mission = self.mission.status() if self.mission is not None else dict(active=False)
+        return dict(mission=mission,
+                    state=self.state, epoch=self.epoch, generation=self.generation, pass_id=self.pass_id, sim_t=self._sim_t(),
                     rtf_measured=self.rtf.value(), rtf_window_s=self.rtf.span_s(), requested_rate=self.pacer.rate,
                     preset=self._view_name(), camera=self._presentation_camera(), render_latency=self.cap.render_latency,
                     progress=None if p is None else min(1.0, p['updates'] / p['n_updates']),
@@ -324,6 +362,34 @@ class LiveSession:
         self.timeline.play()
         profiling.get().mark('pass_start', cat='sim', pass_id=self.pass_id, epoch=self.epoch, mode='live')
         print(f'[live] epoch {self.epoch}: {self.pass_id} started, origin {origin * 1e-9:.3f} s timeline', flush=True)
+
+    def _start_mission(self, *, save: bool) -> dict:
+        """Dispatch the inspection robot on this session's timeline (R5's remaining item, 2026-12-18).
+
+        Manual, from the interface, by design: the simulator sends its alerts out to the operator's AI
+        agent and the agent decides whether to send the robot (the user's architecture). A simulator that
+        dispatched on its own alert would be deciding something that is not its to decide.
+        """
+        from sim.liveview.mission_phase import MissionPhase
+
+        if self.mission is not None:
+            raise CommandRejected('a mission is already running')
+        phase = MissionPhase(self, save=save)
+        started = phase.start()
+        self.mission = phase
+        return dict(mission=started)
+
+    def _step_mission(self) -> None:
+        """One timeline update while the robot is out: physics runs, then the mission advances."""
+        with profiling.get().span('mission_step', cat='sim'):
+            self.app.update()
+            if self.mission is not None and not self.mission.step():
+                summary = self.mission.close()
+                self.mission = None
+                self.state = next_state(self.state, MISSION_COMPLETE)
+                print(f'[live] mission over: {summary.get("outcomes")}'
+                      f'{"; " + summary["failure"] if summary.get("failure") else ""}', flush=True)
+                self._publish_status(force=True)
 
     def _step(self) -> None:
         """One timeline update of the running pass."""
@@ -462,6 +528,8 @@ class LiveSession:
         elif cmd.cmd == 'resume':
             self.pacer.reanchor()
             self.timeline.play()
+        elif cmd.cmd == 'mission':
+            applied.update(self._start_mission(save=bool(cmd.args.get('save', False))))
         elif cmd.cmd in ('reset', 'shutdown'):
             if self.state in (RUNNING, PAUSED):
                 path, error = self._finish_pass(cmd.cmd)
@@ -470,6 +538,9 @@ class LiveSession:
                     applied['written'] = str(path)
                 if error:
                     applied['error'] = error
+            if self.mission is not None:
+                applied['mission'] = self.mission.close()
+                self.mission = None
             if cmd.cmd == 'reset':
                 self.epoch += 1                             # new epoch: clean queues, no pass until start
                 self.pass_id, self.pass_ = None, None
@@ -531,6 +602,22 @@ class LiveSession:
         self.setup()
         try:
             while self.state != STOPPED:
+                if self.state == MISSION:
+                    self._handle(self.control.poll())
+                    if self.state != MISSION:
+                        continue
+                    try:
+                        self._step_mission()
+                    except Exception as exc:  # noqa: BLE001 - end the mission, keep serving
+                        logger.exception('[live] mission failed')
+                        if self.mission is not None:
+                            self.mission.close()
+                            self.mission = None
+                        self.state = next_state(self.state, MISSION_COMPLETE)
+                        print(f'[live] mission ended by error: {exc}', flush=True)
+                        self._publish_status(force=True)
+                    self._publish_status()
+                    continue
                 if self.state == RUNNING:
                     self._handle(self.control.poll())
                     if self.state != RUNNING:

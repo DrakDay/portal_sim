@@ -169,7 +169,10 @@
        among the nine would invite reading it as a fixed sensor. -->
   <main id="page-robot" class="page robot-page" hidden>
     <section class="robot-main">
-      <div class="panel-head"><span>任务平面图</span><span class="hint" id="robot-plan-hint"></span></div>
+      <div class="panel-head"><span>任务平面图</span>
+        <button id="btn-mission" class="btn">派出机器狗</button>
+        <label class="chk"><input type="checkbox" id="mission-save"> 保存本次</label>
+        <span class="hint" id="robot-plan-hint"></span></div>
       <canvas id="robot-map"></canvas>
     </section>
     <aside class="side robot-side">

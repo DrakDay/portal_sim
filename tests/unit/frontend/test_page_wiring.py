@@ -117,6 +117,18 @@ class RobotPageWiring(unittest.TestCase):
         page = (FRONTEND / 'pages' / 'robot_page.js').read_text(encoding='utf-8')
         self.assertIn('function renderRobot()', page)
 
+    def test_the_dispatch_control_is_wired_to_the_mission_command(self):
+        """Dispatch is manual by design: the simulator's alerts go to the operator's AI agent, and the
+        agent decides whether to send the robot, so the simulator never dispatches on its own alert."""
+        html = (FRONTEND / 'index.html').read_text(encoding='utf-8')
+        self.assertIn('id="btn-mission"', html)
+        self.assertIn('id="mission-save"', html)
+        page = (FRONTEND / 'pages' / 'robot_page.js').read_text(encoding='utf-8')
+        self.assertIn("send('mission'", page, 'the button never sends the command')
+        self.assertIn('mission-save', page, 'the save choice never reaches the command')
+        # Saving is opt-in for a mission as it is for a pass.
+        self.assertIn('save: !!save', page)
+
     def test_the_robot_is_not_listed_among_the_nine_instruments(self):
         """It is an actuator that reacts to an alert, not a sensor that records every pass; the sensors
         page must not grow a tile for it."""

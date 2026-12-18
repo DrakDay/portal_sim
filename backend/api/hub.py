@@ -26,11 +26,13 @@ class BrowserClient:
         self.closed = False
         # Display-only per-client stream filter (default = all streams, backwards-compatible).
         # Fusion, recording, and device health are completely unaffected by browser subscriptions.
-        self._subs: dict = dict(presentation=True, scans=True, rgb_streams=None, thermal_streams=None)
+        self._subs: dict = dict(presentation=True, scans=True, rgb_streams=None, thermal_streams=None,
+                                robot=True)
 
     def set_subscription(self, *, presentation: bool | None = None, scans: bool | None = None,
                          rgb_streams: set[str] | frozenset[str] | None = ...,
-                         thermal_streams: set[str] | frozenset[str] | None = ...) -> dict:
+                         thermal_streams: set[str] | frozenset[str] | None = ...,
+                         robot: bool | None = None) -> dict:
         with self.cv:
             prev = dict(self._subs)
             if presentation is not None:
@@ -41,6 +43,8 @@ class BrowserClient:
                 self._subs['rgb_streams'] = None if rgb_streams is None else frozenset(rgb_streams)
             if thermal_streams is not ...:
                 self._subs['thermal_streams'] = None if thermal_streams is None else frozenset(thermal_streams)
+            if robot is not None:
+                self._subs['robot'] = bool(robot)
             return prev
 
     def subscriptions(self) -> dict:
@@ -48,7 +52,8 @@ class BrowserClient:
             rs = self._subs['rgb_streams']
             ts = self._subs['thermal_streams']
             out = dict(presentation=self._subs['presentation'], scans=self._subs['scans'],
-                       rgb_streams=None if rs is None else sorted(rs))
+                       rgb_streams=None if rs is None else sorted(rs),
+                       robot=bool(self._subs['robot']))
             if ts is not None:
                 out['thermal_streams'] = sorted(ts)
             return out
@@ -58,6 +63,11 @@ class BrowserClient:
             if event == 'scan':
                 return bool(self._subs['scans'])
             if event == 'frame' and isinstance(payload, dict):
+                # The inspection robot's payload frames are neither an instrument nor the presentation
+                # camera; without their own key they were gated by the presentation subscription, so a
+                # browser on the robot page with presentation off would never see them.
+                if payload.get('robot'):
+                    return bool(self._subs['robot'])
                 if payload.get('instrument'):
                     if payload.get('kind') == 'thermal':
                         ts = self._subs['thermal_streams']

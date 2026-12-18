@@ -30,7 +30,10 @@ function applySnapshot(s) {
   S.status = s.status; S.meta = s.meta; S.health = s.health; S.conn = s.sim_connected;
   S.fusion = s.fusion; S.cloud = s.fusion_cloud; S.scans = s.scans || {}; S.removedBg = s.removed_bg || {};
   if (s.frame && Acq.isCurrent(S, s.frame)) S.frame = s.frame;
-  for (const f of Object.values(s.frames || {})) if (f.instrument && Acq.isCurrent(S, f)) S.instrumentFrames[f.stream] = f;
+  for (const f of Object.values(s.frames || {})) {
+    if (f.instrument && Acq.isCurrent(S, f)) S.instrumentFrames[f.stream] = f;
+    else if (f.robot || (f.entry && f.entry.robot)) S.robotFrames[f.stream || (f.entry && f.entry.stream)] = f;
+  }
   if (S.fusion) recordAlertOnsets(S.fusion);
   syncThermal();
   if (S.layers.removed_bg.on) postDisplay({ removed_bg: true });
@@ -53,6 +56,9 @@ function connect() {
   on('frame', f => {
     if (!Acq.isCurrent(S, f)) return;
     if (f.instrument) { S.instrumentFrames[f.stream] = f; if (f.kind === 'thermal') syncThermal(); }
+    else if (f.robot || (f.entry && f.entry.robot)) {
+      S.robotFrames[f.stream || (f.entry && f.entry.stream)] = f; schedule('robot');
+    }
     else { S.frame = f; if (S.viewMode === 'fusion') { renderPip(); return; } }
     schedule(S.viewMode === 'sim' || (S.layers.rgb_cameras[f.stream] || {}).on ? 'stage' : 'side', 'sensors');
   });

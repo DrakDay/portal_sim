@@ -21,28 +21,41 @@ from portal_core.live import check_loopback
 
 # States of the simulator's live session.
 IDLE, RUNNING, PAUSED, COMPLETED, STOPPED = 'idle', 'running', 'paused', 'completed', 'stopped'
-STATES = (IDLE, RUNNING, PAUSED, COMPLETED, STOPPED)
+# The inspection robot walking its mission on the same timeline (2026-12-18). A distinct state because
+# nothing about a cart pass applies: no plan window, no nine instruments, no cart motion -- the timeline
+# advances to drive a gait and take two photographs.
+MISSION = 'mission'
+STATES = (IDLE, RUNNING, PAUSED, COMPLETED, MISSION, STOPPED)
 # Commands a client may send. 'shutdown' ends the simulator process (operator / test harness; the gateway does not
 # expose it to the browser).
-COMMANDS = ('start', 'pause', 'resume', 'reset', 'speed', 'view', 'camera', 'shutdown')
+COMMANDS = ('start', 'pause', 'resume', 'reset', 'speed', 'view', 'camera', 'mission', 'shutdown')
 # 'camera' = free presentation view (eye, target, focal_mm, settle) inside presentation.free_camera limits; 'view' returns
 # to a preset. Both move only the presentation camera, never an instrument, and are allowed in every running state.
 # 'seek' (jump to a pass time) exists only for recorded passes (gateway ReplaySource); a live simulation cannot jump
 # in time, so it is not a simulator command and the live link rejects it before the simulator sees it.
 REPLAY_COMMANDS = ('seek',)
-BROWSER_COMMANDS = ('start', 'pause', 'resume', 'reset', 'speed', 'view', 'camera') + REPLAY_COMMANDS
-# Internal event, not a command: the planned pass reached its end and the run was written.
+BROWSER_COMMANDS = ('start', 'pause', 'resume', 'reset', 'speed', 'view', 'camera', 'mission') + REPLAY_COMMANDS
+# 'mission' dispatches the inspection robot from the interface. Dispatching on an alert is deliberately
+# NOT done here: the simulator sends its alerts out to the operator's AI agent, and the agent decides
+# whether to send the robot (the user's architecture, 2026-12-18). The simulator closing that loop itself
+# would put the decision in the wrong place.
+# Internal events, not commands: the planned pass reached its end and the run was written; the robot
+# finished its mission (or gave up on it) and is back under the session's ordinary control.
 PASS_COMPLETE = 'pass_complete'
+MISSION_COMPLETE = 'mission_complete'
 
 _TRANSITIONS = {
     'start': {IDLE: RUNNING, COMPLETED: RUNNING},
     'pause': {RUNNING: PAUSED},
     'resume': {PAUSED: RUNNING},
-    'reset': {IDLE: IDLE, RUNNING: IDLE, PAUSED: IDLE, COMPLETED: IDLE},
-    'speed': {s: s for s in (IDLE, RUNNING, PAUSED, COMPLETED)},
-    'view': {s: s for s in (IDLE, RUNNING, PAUSED, COMPLETED)},
-    'camera': {s: s for s in (IDLE, RUNNING, PAUSED, COMPLETED)},
-    'shutdown': {s: STOPPED for s in (IDLE, RUNNING, PAUSED, COMPLETED)},
+    'reset': {IDLE: IDLE, RUNNING: IDLE, PAUSED: IDLE, COMPLETED: IDLE, MISSION: IDLE},
+    'speed': {s: s for s in (IDLE, RUNNING, PAUSED, COMPLETED, MISSION)},
+    'view': {s: s for s in (IDLE, RUNNING, PAUSED, COMPLETED, MISSION)},
+    'camera': {s: s for s in (IDLE, RUNNING, PAUSED, COMPLETED, MISSION)},
+    # A mission runs after a pass, which is when there is something to inspect and the cart is parked.
+    'mission': {COMPLETED: MISSION, IDLE: MISSION},
+    MISSION_COMPLETE: {MISSION: COMPLETED},
+    'shutdown': {s: STOPPED for s in (IDLE, RUNNING, PAUSED, COMPLETED, MISSION)},
     'seek': {s: PAUSED for s in (IDLE, RUNNING, PAUSED, COMPLETED)},   # replay: re-deliver up to t, then hold
     PASS_COMPLETE: {RUNNING: COMPLETED},
 }
@@ -141,14 +154,14 @@ def parse_command(msg: dict, *, presets, speed_choices, allow_unthrottled: bool,
             raise CommandRejected(f'speed rate must be one of {list(speed_choices)} or null')
         else:
             args = dict(rate=float(rate))
-    elif cmd == 'start':
+    elif cmd in ('start', 'mission'):
         # Saving is a choice, not the default (the user's decision, 2026-12-18). A live pass writes
         # incrementally -- LiDAR .npy per scan, a PNG per frame -- so whether to keep it has to be
         # settled before it starts, not after. Omitted means do not save: the pass is still fused and
         # shown live, it just leaves nothing on disk.
         save = args.get('save', False)
         if set(args) - {'save'} or not isinstance(save, bool):
-            raise CommandRejected('start takes an optional boolean save')
+            raise CommandRejected(f'{cmd} takes an optional boolean save')
         args = dict(save=save)
     elif cmd == 'seek':
         t = args.get('t')

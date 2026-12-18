@@ -104,7 +104,10 @@ class ClientSubscriptions(unittest.TestCase):
             'subscriptions': {'presentation': False, 'scans': False, 'rgb_streams': []},
         })
         self.assertEqual(code, 200)
-        self.assertEqual(body['subscriptions'], dict(presentation=False, scans=False, rgb_streams=[]))
+        # robot: the inspection robot's payload frames, added 2026-12-18. Left on here -- this client
+        # turned off the fusion view's own layers, which says nothing about the robot page.
+        self.assertEqual(body['subscriptions'],
+                         dict(presentation=False, scans=False, rgb_streams=[], robot=True))
 
         pts = np.zeros(8, LIDAR_DTYPE)
         pts['x'] = 1.0

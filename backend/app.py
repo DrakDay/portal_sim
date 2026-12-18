@@ -156,7 +156,7 @@ class Gateway:
             return snap, client
 
     ALLOWED_DISPLAY_KEYS = frozenset({'removed_bg', 'max_points_per_scan', 'client_id', 'subscriptions'})
-    ALLOWED_SUBSCRIPTION_KEYS = frozenset({'presentation', 'scans', 'rgb_streams', 'thermal_streams'})
+    ALLOWED_SUBSCRIPTION_KEYS = frozenset({'presentation', 'scans', 'rgb_streams', 'thermal_streams', 'robot'})
 
     def set_display_options(self, body: dict) -> tuple[int, dict]:
         """Update display-only gateway preferences & per-client SSE stream subscriptions (never alters fusion)."""
@@ -215,6 +215,7 @@ class Gateway:
                     scans=sub_spec.get('scans'),
                     rgb_streams=(sub_spec['rgb_streams'] if 'rgb_streams' in sub_spec else ...),
                     thermal_streams=(sub_spec['thermal_streams'] if 'thermal_streams' in sub_spec else ...),
+                    robot=sub_spec.get('robot'),
                 )
                 subs_out = client.subscriptions()
                 # Immediately backfill cached latest frames/scans for streams this client just enabled.

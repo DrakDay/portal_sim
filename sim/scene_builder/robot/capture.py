@@ -74,7 +74,7 @@ class PayloadCapture:
             app.update()
 
     def read(self, *, out_dir: Path, waypoint_id: str, pose: dict,
-             synthesizer=None, seq: int = 0) -> dict:
+             synthesizer=None, seq: int = 0, write: bool = True) -> dict:
         """Read both cameras' current frames and write them under `out_dir`.
 
         `pose` is `payload.aim()`'s return value: where the cameras were put and what they were set to.
@@ -84,6 +84,10 @@ class PayloadCapture:
         `synthesizer` is a `synth.thermal.ThermalSynthesizer`; without one the thermal camera's instance
         image is still read but no radiometric frame is written, so a caller with no temperature model
         does not silently get an image that looks radiometric and is not.
+
+        `write=False` keeps the frames in memory only -- a live dispatch the operator did not ask to save
+        still shows its photographs in the viewer. Each entry then carries `_image`, the array the caller
+        previews and pops; the full-resolution file is simply not written.
         """
         from PIL import Image
 
@@ -91,19 +95,24 @@ class PayloadCapture:
 
         if not self.enabled:
             return {}
-        out_dir.mkdir(parents=True, exist_ok=True)
+        if write:
+            out_dir.mkdir(parents=True, exist_ok=True)
         written: dict[str, dict] = {}
 
         rgb_ch = self.channels[payload.RGB]
         img = np.asarray(rgb_ch['annotator'].get_data())
         if img.size:
             img = img[..., :3].astype('uint8')
-            name = f'{waypoint_id}_rgb.png'
-            Image.fromarray(img).save(out_dir / name)
-            written['rgb'] = dict(file=name, resolution=list(rgb_ch['resolution']),
-                                  hfov_deg=pose['cameras'][payload.RGB]['hfov_deg'],
-                                  mean_level=float(img.mean()),
-                                  anomalies=['black frame'] if img.mean() < 3 else [])
+            entry = dict(resolution=list(rgb_ch['resolution']),
+                         hfov_deg=pose['cameras'][payload.RGB]['hfov_deg'],
+                         mean_level=float(img.mean()),
+                         anomalies=['black frame'] if img.mean() < 3 else [])
+            if write:
+                name = f'{waypoint_id}_rgb.png'
+                Image.fromarray(img).save(out_dir / name)
+                entry['file'] = name
+            entry['_image'] = img            # popped by the caller after previewing it
+            written['rgb'] = entry
         else:
             written['rgb'] = dict(error='the RGB annotator returned no data')
 
@@ -123,13 +132,21 @@ class PayloadCapture:
             entry['note'] = 'no temperature model was supplied; only the instance image was read'
         else:
             frame = synthesizer.frame(ids, id_to_path, seq)
-            name = f'{waypoint_id}_thermal.png'
-            # 16-bit radiometric PNG, the encoding the portal's thermal streams already record.
-            Image.fromarray(frame.raw.astype('uint16'), mode='I;16').save(out_dir / name)
-            entry.update(file=name, radiometric=True,
+            if write:
+                name = f'{waypoint_id}_thermal.png'
+                # 16-bit radiometric PNG, the encoding the portal's thermal streams already record.
+                Image.fromarray(frame.raw.astype('uint16'), mode='I;16').save(out_dir / name)
+                entry['file'] = name
+            entry.update(radiometric=True,
                          apparent_c=dict(min=float(frame.apparent_c.min()),
                                          max=float(frame.apparent_c.max()),
                                          mean=float(frame.apparent_c.mean())))
+            # A viewer preview of a radiometric frame: the apparent temperatures scaled to 8 bit, since
+            # raw kelvin steps would render as near-black. Display only; the stored PNG is the data.
+            lo, hi = float(frame.apparent_c.min()), float(frame.apparent_c.max())
+            span = max(hi - lo, 1e-6)
+            grey = (((frame.apparent_c - lo) / span) * 255.0).astype(np.uint8)
+            entry['_image'] = np.repeat(grey[:, :, None], 3, axis=2)
         written['thermal'] = entry
         written['pose'] = pose
         return written
