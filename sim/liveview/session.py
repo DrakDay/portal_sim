@@ -27,6 +27,7 @@ import omni.timeline
 from pxr import Gf, Usd, UsdGeom
 
 from portal_core import LivePublisher, RunWriter, profiling
+from portal_core.runs.writer import new_pass_id
 from portal_core.calibration.presentation import (FREE_VIEW, all_presentation_presets_calibration,
                                                   free_presentation_camera_calibration, presentation_camera_calibration)
 from portal_core.config import Config, display_path
@@ -82,6 +83,7 @@ class LiveSession:
         self.cap.scene_cfg['output'] = str(self.scene)       # manifest records the stage actually opened
         self.plan = self.cap.plan
         self.state, self.epoch, self.pass_id = IDLE, 0, None
+        self.saving = False               # set per pass by _start_pass(save=...)
         self.generation = uuid.uuid4().hex[:12]              # this simulator session (acquisition identity)
         self.preset = self.pc['default_preset']
         self.free_cam = None                                 # dict(eye, target, focal_mm) while a free view is active
@@ -263,7 +265,15 @@ class LiveSession:
                 self.publisher.publish_status(self.status())
 
     # ---- passes --------------------------------------------------------------------------------------------------
-    def _start_pass(self) -> None:
+    def _start_pass(self, *, save: bool = False) -> None:
+        """Begin a pass. `save` writes runs/<pass_id>/; without it nothing reaches disk.
+
+        Saving is a choice rather than the default (the user's decision, 2026-12-18). A pass writes
+        incrementally -- a .npy per LiDAR scan, a PNG per frame -- so the decision has to be made before
+        it starts. An unsaved pass is still fused, still published and still carries a pass_id, so the
+        viewer and the live channel behave identically; only the disk writes are skipped, which is where
+        the cost is.
+        """
         cap = self.cap
         timeline_s = float(self.timeline.get_current_time())
         origin = epoch_origin_ns(timeline_s, self.period_ns)
@@ -272,9 +282,14 @@ class LiveSession:
             s['writer'].empty = 0
         cap.returns = ReturnProcessor.from_config(cap.cap['lidar']['return_processing'], cap.cap['lidar'], cap.lidar_cfg,
                                                   seed=self.config.runtime.seed, raycast=self.raycast, bodies=self.bodies)
-        writer = RunWriter(self.config.resources.output, reserved_root=self.config.resources.runs)
+        # The id is issued whether or not the pass is saved: it travels on the live channel and through
+        # the gateway, and an unsaved pass must not need a second format.
+        pass_id = new_pass_id()
+        writer = RunWriter(self.config.resources.output, reserved_root=self.config.resources.runs,
+                           pass_id=pass_id) if save else None
         self.epoch += 1
-        self.pass_id = writer.pass_id
+        self.pass_id = writer.pass_id if writer is not None else pass_id
+        self.saving = save
         self.pass_ = dict(origin_ns=origin, writer=writer, traj=[], updates=0, flush=0, wall_active=0.0, wall_step=0.0,
                           n_updates=epoch_updates(self.plan, timeline_s, origin),
                           started_wall=time.time(), frames0=self.frames_rendered, encode_dropped0=self.encoder.dropped,
@@ -296,10 +311,11 @@ class LiveSession:
             cap._hide_cart = lambda: _hide(self.stage, self.session_layer, self.cart_prim)
         if cap.rgb_capture is not None:
             cap.rgb_capture.start(writer, origin_s=origin * 1e-9, generation=self.generation, epoch=self.epoch,
-                                  publisher=self.publisher)
+                                  publisher=self.publisher, pass_id=self.pass_id)
         if cap.thermal_capture is not None:
             cap.thermal_capture.start(writer, origin_s=origin * 1e-9, generation=self.generation, epoch=self.epoch,
-                                      publisher=self.publisher, defects=cap.cap['pass']['defects'])
+                                      publisher=self.publisher, defects=cap.cap['pass']['defects'],
+                                      pass_id=self.pass_id)
         self._set_pose(self.plan.cart_x(self._sim_t() + self.plan.dt))
         self._publish_meta()
         cap.capturing = True
@@ -341,10 +357,27 @@ class LiveSession:
             self.cap.step_time['presentation_s'] += time.perf_counter() - t1
 
     def _finish_pass(self, end_reason: str) -> tuple[Path, str | None]:
-        """Write runs/<pass_id>/ (complete or partial) and leave the timeline paused. Never raises: on a failure the
-        pass directory gets an INCOMPLETE.json marker (or a manifest with completed=false) and the error is returned."""
+        """End the pass and leave the timeline paused. Returns (path, error); path is None when the pass
+        was not being saved.
+
+        Never raises: on a failure the pass directory gets an INCOMPLETE.json marker (or a manifest with
+        completed=false) and the error is returned."""
         prof = profiling.get()
         prof.mark('pass_end', cat='sim', pass_id=self.pass_id, epoch=self.epoch, end_reason=end_reason)
+        if not self.saving:
+            # The operator did not ask for this pass to be kept. Stop the captures so their threads drain
+            # and their counters close, but write nothing: there is no directory and no manifest.
+            for capture in (self.cap.rgb_capture, self.cap.thermal_capture):
+                if capture is not None:
+                    try:
+                        capture.stop()
+                    except Exception:  # noqa: BLE001 - the loop and the control channel must survive
+                        logger.exception('[live] %s: stopping a capture of an unsaved pass', self.pass_id)
+            if self.timeline.is_playing():
+                self.timeline.pause()
+            self.cap.capturing = False
+            logger.info('[live] %s: not saved (start was not given save: true)', self.pass_id)
+            return None, None
         try:
             with prof.span('pass.write', cat='sim', pass_id=self.pass_id):
                 return self._write_pass(end_reason)
@@ -422,7 +455,7 @@ class LiveSession:
         new = next_state(self.state, cmd.cmd)               # raises CommandRejected before anything changes
         applied = {}
         if cmd.cmd == 'start':
-            self._start_pass()
+            self._start_pass(save=bool(cmd.args.get('save', False)))
         elif cmd.cmd == 'pause':
             self.timeline.pause()
             self.rtf.reset()
@@ -432,7 +465,9 @@ class LiveSession:
         elif cmd.cmd in ('reset', 'shutdown'):
             if self.state in (RUNNING, PAUSED):
                 path, error = self._finish_pass(cmd.cmd)
-                applied['written'] = str(path)
+                applied['saved'] = path is not None
+                if path is not None:
+                    applied['written'] = str(path)
                 if error:
                     applied['error'] = error
             if cmd.cmd == 'reset':

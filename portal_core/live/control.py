@@ -141,6 +141,15 @@ def parse_command(msg: dict, *, presets, speed_choices, allow_unthrottled: bool,
             raise CommandRejected(f'speed rate must be one of {list(speed_choices)} or null')
         else:
             args = dict(rate=float(rate))
+    elif cmd == 'start':
+        # Saving is a choice, not the default (the user's decision, 2026-12-18). A live pass writes
+        # incrementally -- LiDAR .npy per scan, a PNG per frame -- so whether to keep it has to be
+        # settled before it starts, not after. Omitted means do not save: the pass is still fused and
+        # shown live, it just leaves nothing on disk.
+        save = args.get('save', False)
+        if set(args) - {'save'} or not isinstance(save, bool):
+            raise CommandRejected('start takes an optional boolean save')
+        args = dict(save=save)
     elif cmd == 'seek':
         t = args.get('t')
         if set(args) != {'t'} or isinstance(t, bool) or not isinstance(t, (int, float)) or not math.isfinite(t) or t < 0:

@@ -128,11 +128,18 @@ class ThermalCapture:
             calibration[stream] = ch['calibration']
 
     # ---- pass lifecycle --------------------------------------------------------------------------------------------
-    def start(self, writer, *, origin_s: float, generation: str, epoch: int, publisher=None, defects=()) -> None:
+    def start(self, writer, *, origin_s: float, generation: str, epoch: int, publisher=None, defects=(),
+              pass_id: str | None = None) -> None:
+        """`writer` may be None: a live pass the operator chose not to save (2026-12-18). Frames are still
+        synthesised, counted and previewed to the viewer; only the 16-bit PNG and the truth mask are not
+        written. `pass_id` then supplies the identity the writer would have given."""
         if not self.stopped:
             raise RuntimeError('ThermalCapture.start: previous pass not stopped')
+        if writer is None and pass_id is None:
+            raise ValueError('ThermalCapture.start needs a writer or a pass_id')
         self.origin_s, self.publisher = origin_s, publisher
-        self.identity = dict(generation=generation, epoch=epoch, pass_id=writer.pass_id)
+        self.identity = dict(generation=generation, epoch=epoch,
+                             pass_id=writer.pass_id if writer is not None else pass_id)
         self.failure = None
         self.time_s = dict(callback=0.0, synth=0.0, wait=0.0)
         every = preview_every(self.th['fps'], self.th['preview']['rate_hz'])
@@ -201,9 +208,11 @@ class ThermalCapture:
         with prof.span('thermal.synth', cat='sim', stream=stream):
             f = ch['synth'].frame(ids, id_to_path, entry['seq'])
         self.time_s['synth'] += time.perf_counter() - t0
-        with prof.span('thermal.write', cat='sim', stream=stream):
-            self.writer_ref_or_live().write_thermal_frame(stream, f.raw, entry)
-            self.writer_ref_or_live().write_thermal_mask(stream, entry['sim_t'], f.mask)
+        writer = self.writer_ref_or_live()
+        if writer is not None:                   # None: this pass is not being saved
+            with prof.span('thermal.write', cat='sim', stream=stream):
+                writer.write_thermal_frame(stream, f.raw, entry)
+                writer.write_thermal_mask(stream, entry['sim_t'], f.mask)
         if self.publisher is not None and entry['seq'] % ch['preview_every'] == 0:
             with prof.span('thermal.preview', cat='sim', stream=stream):
                 pv = self.th['preview']
@@ -244,8 +253,11 @@ class ThermalCapture:
         writer = self.writer_ref
         events = dict(model=MODEL, model_version=MODEL_VERSION, streams={})
         for stream, ch in self.channels.items():
-            index = writer.frame_index.get(stream, [])
-            writer.write_thermal_instances(stream, ch['synth'].instances())
+            # A pass that was not saved has no index and no instance table to write; the diagnostics
+            # below still describe what the cameras delivered.
+            index = writer.frame_index.get(stream, []) if writer is not None else []
+            if writer is not None:
+                writer.write_thermal_instances(stream, ch['synth'].instances())
             ev = ch['synth'].events()
             events['defects'] = ev['defects']
             events['streams'][stream] = ev

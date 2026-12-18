@@ -147,3 +147,48 @@ class IncompleteRuns(unittest.TestCase):
             self.assertEqual((data['pass_id'], data['end_reason'], data['epoch'], data['manifest_written']),
                              (writer.pass_id, 'error', 3, False))
             self.assertIn('render product lost', data['traceback'])
+
+
+class PassIdTests(unittest.TestCase):
+    """Recording ids are timestamps (2026-12-18, the user's choice), not a counter."""
+
+    def test_the_id_is_a_readable_local_timestamp(self):
+        from datetime import datetime
+
+        from portal_core.runs.writer import new_pass_id
+
+        fixed = datetime(2026, 12, 18, 14, 30, 52)
+        self.assertEqual(new_pass_id(now=fixed), 'pass_20261218_143052')
+        self.assertEqual(new_pass_id('live_', now=fixed), 'live_20261218_143052')
+
+    def test_ids_sort_chronologically_by_name(self):
+        """A counter needed every existing directory scanned to find the next number; a timestamp does
+        not, and still lists in the order things happened."""
+        from datetime import datetime
+
+        from portal_core.runs.writer import new_pass_id
+
+        stamps = [datetime(2026, 12, 18, 9, 5, 1), datetime(2026, 12, 18, 14, 30, 52),
+                  datetime(2026, 12, 19, 0, 0, 0)]
+        ids = [new_pass_id(now=t) for t in stamps]
+        self.assertEqual(ids, sorted(ids))
+
+    def test_a_second_recording_in_the_same_second_does_not_overwrite_the_first(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            first = RunWriter(root, pass_id='pass_20261218_143052')
+            second = RunWriter(root, pass_id='pass_20261218_143052')
+            self.assertNotEqual(first.dir, second.dir)
+            self.assertEqual(second.pass_id, second.dir.name)
+            self.assertTrue(first.dir.is_dir() and second.dir.is_dir())
+
+    def test_an_id_can_be_issued_before_the_writer_exists(self):
+        """A live pass needs an id even when it is not going to be saved: the gateway, the viewer and the
+        live channel all carry pass_id, and an unsaved pass must not need a second format."""
+        from portal_core.runs.writer import new_pass_id
+
+        with tempfile.TemporaryDirectory() as d:
+            issued = new_pass_id()
+            writer = RunWriter(Path(d), pass_id=issued)
+            self.assertEqual(writer.pass_id, issued)
+            self.assertEqual(writer.dir.name, issued)

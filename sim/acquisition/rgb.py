@@ -122,13 +122,23 @@ class RgbCapture:
             calibration[stream] = channel['calibration']
 
     # ---- pass lifecycle --------------------------------------------------------------------------------------------
-    def start(self, writer, *, origin_s: float, generation: str, epoch: int, publisher=None) -> None:
-        """New pass: fresh schedules, counters, PNG sink and (live) a JPEG publisher of its own."""
+    def start(self, writer, *, origin_s: float, generation: str, epoch: int, publisher=None,
+              pass_id: str | None = None) -> None:
+        """New pass: fresh schedules, counters, PNG sink and (live) a JPEG publisher of its own.
+
+        `writer` may be None: a live pass the operator chose not to save (2026-12-18). Frames are then
+        still delivered, gated, counted and published to the viewer -- only the PNG write is skipped,
+        which is where the cost is. `pass_id` supplies the identity the writer would otherwise give, so
+        an unsaved pass still carries one through the live channel and the gateway.
+        """
         if not self.stopped:
             raise RuntimeError('RgbCapture.start: previous pass not stopped')
+        if writer is None and pass_id is None:
+            raise ValueError('RgbCapture.start needs a writer or a pass_id')
         self.origin_s = origin_s
-        self.identity = dict(generation=generation, epoch=epoch, pass_id=writer.pass_id)
-        self.png = PngSink(self.io['png_threads'], self.io['max_pending_png'])
+        self.identity = dict(generation=generation, epoch=epoch,
+                             pass_id=writer.pass_id if writer is not None else pass_id)
+        self.png = PngSink(self.io['png_threads'], self.io['max_pending_png']) if writer is not None else None
         self.jpeg = JpegPublisher(publisher, self.jpeg_quality, self.io['live_jpeg_queue']) if publisher is not None else None
         self.time_s = dict(callback=0.0, copy=0.0, png_submit=0.0, jpeg_submit=0.0)
         self.failure = None
@@ -137,6 +147,9 @@ class RgbCapture:
             channel['gate'] = DeliveryGate(channel['schedule'], channel['shape'], self.io['max_consecutive_bad_frames'])
             channel['counters'] = dict(outside_pass=0, write_failed=0)
         self.stopped = False
+        # Accepting frames is its own state: a pass that is not being saved has no writer but must still
+        # deliver, count and publish. Conflating the two skipped the live view along with the PNGs.
+        self.accepting = True
         self.writer = writer                      # last: frames are accepted from here on
 
     def set_render_latency(self, latency_s: float) -> None:
@@ -155,7 +168,7 @@ class RgbCapture:
         c = channel.get('counters')
         if c is None:
             return                                # before the first pass
-        if self.writer is None or self.failure is not None:
+        if not self.accepting or self.failure is not None:
             c['outside_pass'] += 1
             return
         t0 = time.perf_counter()
@@ -188,7 +201,8 @@ class RgbCapture:
                      delivered_sim_t=sim_t + lat, render_latency_s=lat,
                      reference_time=dict(referenceTimeNumerator=ref[0], referenceTimeDenominator=ref[1]),
                      exposure_s=channel['profile']['exposure_s'], rendered_wall=time.time())
-        self.png.submit(self.writer, stream, rgb, entry, channel['profile']['png_compress_level'])
+        if self.png is not None:                 # None: this pass is not being saved
+            self.png.submit(self.writer, stream, rgb, entry, channel['profile']['png_compress_level'])
         t3 = time.perf_counter()
         self.time_s['png_submit'] += t3 - t2
         if self.jpeg is not None:
@@ -205,9 +219,11 @@ class RgbCapture:
         if self.stopped:
             return
         self.writer_ref, self.writer = self.writer, None
+        self.accepting = False
         self.stopped = True
         try:
-            self.png.close()
+            if self.png is not None:             # None: the pass was not being saved
+                self.png.close()
         finally:
             if self.jpeg is not None:
                 self.jpeg.close(self.io['live_jpeg_close_timeout_s'])
@@ -217,8 +233,13 @@ class RgbCapture:
         returns the error messages (empty list = complete), including a writer-callback failure, if any."""
         self.stop()
         errors = []
-        index = self.writer_ref.frame_index
-        for stream, name, exc in self.png.take_failures():
+        if self.writer_ref is None:
+            # A pass that was not saved has no index and no manifest; its frames were delivered, counted
+            # and shown live. Diagnostics below still describe what the cameras did.
+            index = {}
+        else:
+            index = self.writer_ref.frame_index
+        for stream, name, exc in (self.png.take_failures() if self.png is not None else ()):
             index[stream] = [e for e in index.get(stream, []) if e['file'] != name]
             self.channels[stream]['counters']['write_failed'] += 1
             errors.append(f'{stream}/{name}: {type(exc).__name__}: {exc}')

@@ -114,6 +114,10 @@ The acoustic system is passive. A structural defect edits the shared mesh once. 
 
 Keep the existing runs/pass_XXXX/ layout. All acquisition times use float64 simulation seconds relative to the pass origin. Retain each raw clock origin and conversion in manifest.json. Preserve precision in filenames and per-point fields. Never store timestamps in a homogeneous float32 point matrix.
 
+**Recording ids are timestamps** (`pass_YYYYMMDD_HHMMSS`, local time) since 2026-12-18, the user's choice. A counter had to scan every existing directory to find the next free number, so the id depended on what else happened to be on disk and said nothing about when the recording was made; a timestamp sorts chronologically by name and survives recordings being moved or deleted. Two recordings inside one second get a `_2` suffix rather than overwriting. `portal_core.runs.writer.new_pass_id()` issues one without creating a directory, which a live pass needs: it carries a `pass_id` on the live channel whether or not it will be saved.
+
+**A live pass is saved only when asked.** `start {"save": true}` writes `runs/<pass_id>/`; `start` alone fuses and publishes the pass but writes nothing (the user's decision, 2026-12-18). A pass writes incrementally -- a `.npy` per LiDAR scan, a PNG per frame -- so the choice has to be made before it begins, not after. An unsaved pass still delivers, gates, counts and previews every frame: only the disk writes are skipped, which is where the cost is, so the performance page still has data in exactly the situation where saving is least wanted.
+
 | Relative path | Contents |
 |---|---|
 | manifest.json | Seed, speed, defect settings, geometry, sensor profiles, version, config hashes, clock origins, single-pass scene mode, background and mesh hashes, active profile, warm-up bounds and capture diagnostics |
@@ -139,7 +143,7 @@ Example payload for interface tests only:
 
 ```json
 {
-  "pass_id": "pass_0001",
+  "pass_id": "pass_20261218_143052",
   "cart_id": "SIM-0001",
   "timestamp": 1.245,
   "defects": [
@@ -593,7 +597,7 @@ Example saved comparison, with illustrative IDs only:
 
 ```json
 {
-  "pass_id": "pass_0001",
+  "pass_id": "pass_20261218_143052",
   "source": "replay",
   "plan_hash": "example-plan",
   "calibration_id": "example-rig",

@@ -31,8 +31,12 @@ class OfflineReplay(unittest.TestCase):
             device = dict(kind='lidar', native_channels=128,
                           emitter_elevation_deg_attr=np.linspace(44.5, -44.5, 128).tolist(),
                           hardware=dict(channels=32, min_range_m=0.3, rotation_hz=20, horizontal_resolution=512))
+            # Recording ids are timestamps since 2026-12-18, so the fixture records what the writer
+            # issued rather than assuming pass_0001 / pass_0002.
+            pass_ids = []
             for _ in range(2):
                 writer = RunWriter(read_root)
+                pass_ids.append(writer.pass_id)
                 for i in range(12):
                     t0 = 1 + i * 0.05
                     scan = pts.copy()
@@ -49,16 +53,17 @@ class OfflineReplay(unittest.TestCase):
                     # state one (pre-P2 manifests are refused since 2026-12-18, see portal_core/runs/truth.py).
                     resolved_config={'scene': {'paths': load_config(environ={}).as_dict()['scene']['paths']}},
                     calibration={stream: dict(sensor_to_portal=np.eye(4).tolist())}))
+            background_id, cart_id = pass_ids
             inputs = {p: p.read_bytes() for p in read_root.rglob('*') if p.is_file()}
             for override, count in ((False, 1), (True, 2)):
-                args = ['run_fusion.py', '--replay', 'runs/pass_0002', '--background', 'pass_0001',
+                args = ['run_fusion.py', '--replay', f'runs/{cart_id}', '--background', background_id,
                         '--rate', '0', '--quiet', '--output-root', str(out)]
                 if override:
                     args.append('--use-current-lidar-config')
                 with (patch.dict('os.environ', {'PORTAL_SIM_RUNS_ROOT': str(read_root)}, clear=True),
                       patch.object(sys, 'argv', args), contextlib.redirect_stdout(io.StringIO())):
                     run_fusion.main()
-                result = json.loads((out / 'pass_0002' / 'fusion_online_replay_x0' / 'results.json').read_text(encoding='utf-8'))
+                result = json.loads((out / cart_id / 'fusion_online_replay_x0' / 'results.json').read_text(encoding='utf-8'))
                 self.assertEqual(result['scans'][0]['profile_points'], count)
                 self.assertEqual(result['summary']['lidar_config_override'], override)
                 config_used = result['resolved_config']
@@ -71,21 +76,23 @@ class OfflineReplay(unittest.TestCase):
                                  'config_override' if override else 'manifest.hardware')
             env = {'PORTAL_SIM_RUNS_ROOT': str(read_root), 'PORTAL_SIM_OUTPUT_ROOT': str(out)}
             with patch.dict('os.environ', env, clear=True), contextlib.redirect_stdout(io.StringIO()):
-                with patch.object(sys, 'argv', ['m1_lidar.py', '--cart', 'pass_0002', '--empty', 'pass_0001']):
+                with patch.object(sys, 'argv', ['m1_lidar.py', '--cart', cart_id, '--empty', background_id]):
                     m1_lidar.main()
-                with patch.object(sys, 'argv', ['pointcloud_view.py', 'runs/pass_0002', '--use-current-lidar-config']):
+                with patch.object(sys, 'argv', ['pointcloud_view.py', f'runs/{cart_id}', '--use-current-lidar-config']):
                     pointcloud_view.main()
-            report = json.loads((out / 'pass_0002/evaluation_m1/report.json').read_text(encoding='utf-8'))
+            report = json.loads((out / cart_id / 'evaluation_m1/report.json').read_text(encoding='utf-8'))
             self.assertEqual(report['rings_and_classes'][stream]['profile_rings'], 32)
             self.assertEqual(report['capture']['body_visibility']['body_returns'], {'left': 3})
-            markdown = (out / 'pass_0002/evaluation_m1/report.md').read_text(encoding='utf-8')
+            markdown = (out / cart_id / 'evaluation_m1/report.md').read_text(encoding='utf-8')
             self.assertIn('LiDAR bodies: only_self', markdown)
             self.assertIn('placeholder boxes', markdown)
             self.assertIn('OS0 model', markdown)
-            html = (out / 'pass_0002/viewer_hw/pointcloud.html').read_text(encoding='utf-8')
+            html = (out / cart_id / 'viewer_hw/pointcloud.html').read_text(encoding='utf-8')
             self.assertIn('"lidar_config_override": true', html)
             self.assertIn('"channels": "config_override"', html)
             self.assertEqual({p: p.read_bytes() for p in read_root.rglob('*') if p.is_file()}, inputs)
-            self.assertEqual(len(list((out / 'pass_0001').glob('background_*.npz'))), 2)
-            # New capture IDs must leave the recorded passes addressable via the read-only root.
-            self.assertEqual(RunWriter(out, reserved_root=read_root).pass_id, 'pass_0003')
+            self.assertEqual(len(list((out / background_id).glob('background_*.npz'))), 2)
+            # A new recording must not collide with either of the two already there.
+            fresh = RunWriter(out, reserved_root=read_root).pass_id
+            self.assertNotIn(fresh, pass_ids)
+            self.assertRegex(fresh, r'^pass_\d{8}_\d{6}(_\d+)?$')

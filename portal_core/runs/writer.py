@@ -25,23 +25,49 @@ def save_png(path: Path, rgb: np.ndarray, compress_level: int) -> int:
         return output.tell()
 
 
+def new_pass_id(prefix: str = 'pass_', *, now=None) -> str:
+    """A fresh recording id: `pass_YYYYMMDD_HHMMSS` in local time.
+
+    Issued separately from the writer because a live session needs an id for a pass it may not save: the
+    gateway, the viewer and the live channel all carry `pass_id`, so an unsaved pass still has to have
+    one, and it must look like a saved one rather than introduce a second format.
+    """
+    from datetime import datetime
+
+    stamp = (now or datetime.now()).strftime('%Y%m%d_%H%M%S')
+    return f'{prefix}{stamp}'
+
+
 class RunWriter:
     """Creates runs/<pass_id>/ and writes streams; used by sim/capture.py."""
 
-    def __init__(self, root: Path, prefix: str = 'pass_', *, reserved_root: Path | None = None):
+    def __init__(self, root: Path, prefix: str = 'pass_', *, reserved_root: Path | None = None,
+                 pass_id: str | None = None):
+        """Create runs/<pass_id>/. `pass_id` reuses an id already issued by `new_pass_id()`.
+
+        Ids are timestamps since 2026-12-18 (the user's choice): a counter had to scan every existing
+        directory to find the next free number, which made the id depend on what else happened to be on
+        disk, and told you nothing about when a recording was made. A timestamp sorts chronologically by
+        name and stays stable when recordings are moved or deleted.
+        """
         root.mkdir(parents=True, exist_ok=True)
-        roots = {root, reserved_root} - {None}
-        taken = [int(p.name[len(prefix):]) for base in roots for p in base.glob(prefix + '*')
-                 if p.name[len(prefix):].isdigit()]
-        number = max(taken, default=0) + 1
-        while True:
-            self.pass_id = f'{prefix}{number:04d}'
-            self.dir = root / self.pass_id
-            try:
-                self.dir.mkdir()
+        self.pass_id = pass_id or new_pass_id(prefix)
+        self.dir = root / self.pass_id
+        try:
+            self.dir.mkdir()
+        except FileExistsError:
+            # Two recordings inside one second, or a caller reusing an id it already wrote. Suffix rather
+            # than overwrite: a recording is never silently replaced.
+            for n in range(2, 100):
+                self.dir = root / f'{self.pass_id}_{n}'
+                try:
+                    self.dir.mkdir()
+                except FileExistsError:
+                    continue
+                self.pass_id = self.dir.name
                 break
-            except FileExistsError:
-                number += 1
+            else:
+                raise FileExistsError(f'{self.dir} and 98 suffixed names are taken')
         self.index: dict[str, list] = {}
         self.frame_index: dict[str, list] = {}
 
