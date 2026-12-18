@@ -77,6 +77,8 @@ class MissionDriver:
     started: bool = False
     steps: int = 0
     failure: str | None = None
+    # A capture the state machine recorded that the caller has not rendered yet (R4, see observe()).
+    pending_capture: object | None = None
 
     def __post_init__(self) -> None:
         self.state = MissionState(plan=self.plan)
@@ -117,11 +119,24 @@ class MissionDriver:
         self.steps += 1
 
     def observe(self, sim_t: float) -> BaseCommand:
-        """Advance the mission from the observed pose and recompute the command. Returns the new command."""
+        """Advance the mission from the observed pose and recompute the command. Returns the new command.
+
+        A capture that just happened is left in `pending_capture` rather than rendered here: rendering
+        drives Replicator, which steps the renderer, and `observe` is called from the timeline loop next
+        to the physics callback. The caller takes the capture at its own point in the loop (R4).
+        """
         position, yaw = self.pose()
+        before = len(self.state.captures)
         phase = self.state.update(sim_t, position, yaw)
+        if len(self.state.captures) > before:
+            self.pending_capture = self.state.captures[-1]
         self.command = command_for(phase, position, yaw, self.limits)
         return self.command
+
+    def take_capture(self):
+        """The capture recorded since the last call, or None. Clearing it is the caller's signal it ran."""
+        capture, self.pending_capture = self.pending_capture, None
+        return capture
 
     def as_dict(self) -> dict:
         """The mission record, with the driver's own counters."""

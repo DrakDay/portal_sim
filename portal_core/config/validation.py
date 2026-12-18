@@ -427,6 +427,31 @@ def _validate_robot(cfg: Config) -> None:
     require(len(set(ids)) == len(ids), 'robot.waypoints', f'duplicate waypoint id in {ids}')
     require(any(w.capture for w in r.waypoints), 'robot.waypoints', 'at least one waypoint must have capture: true')
 
+    # PTZ payload (R4). A zoom the lens cannot reach would silently render a different field of view than
+    # the one the waypoint was planned for, so the image would not show what the plan says it shows.
+    if r.ptz.enabled:
+        lo, hi = r.ptz.zoom_range
+        for w in r.waypoints:
+            require(lo <= w.ptz.zoom <= hi, f'robot.waypoints.{w.id}.ptz.zoom',
+                    f'must lie in robot.ptz.zoom_range [{lo}, {hi}]')
+            require(abs(w.ptz.tilt_deg) <= 90.0, f'robot.waypoints.{w.id}.ptz.tilt_deg',
+                    'must lie within +/-90 degrees of the body horizontal')
+        require(r.ptz.rgb.hfov_deg is not None, 'robot.ptz.rgb.hfov_deg',
+                'the RGB camera needs a horizontal field of view')
+        require(r.ptz.thermal.fov_deg is not None, 'robot.ptz.thermal.fov_deg',
+                'the thermal camera needs a horizontal x vertical field of view')
+        # The camera must be clear of the robot's own shell. A mount inside the trunk renders the inside
+        # of it -- a flat pale image that reads as a blank wall, which is what the first R4 run produced
+        # with a placeholder mount 0.19 m behind the trunk's front face. The test uses the measured
+        # trunk, not body_size_xyz_m: that is a conservative clearance box (1.10 x 0.50 x 0.70) more
+        # than four times the trunk's real volume, so it would reject mounts that are perfectly fine.
+        t = r.trunk_bounds_m
+        mx, my, mz = r.ptz.mount_xyz_m
+        inside = (t.x[0] <= mx <= t.x[1]) and (t.y[0] <= my <= t.y[1]) and (t.z[0] <= mz <= t.z[1])
+        require(not inside, 'robot.ptz.mount_xyz_m',
+                f'({mx}, {my}, {mz}) lies inside the measured trunk (robot.trunk_bounds_m: '
+                f'x {t.x}, y {t.y}, z {t.z}): the camera would render the inside of the robot shell')
+
     half_w = r.body_size_xyz_m[1] / 2
     corridor_y = p.cart.width_y / 2 + p.envelope.lateral_tolerance
     posts = p.portal.post_inner_y

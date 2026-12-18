@@ -21,6 +21,8 @@ from .field_types import Bounds, Nonnegative, Positive, PositiveInt
 
 
 Vec3 = tuple[float, float, float]
+Resolution = tuple[PositiveInt, PositiveInt]
+Interval = Annotated[tuple[float, float], 'increasing']
 Yaw = Annotated[float, Bounds(-180.0, 180.0)]
 
 # Physics rate the bundled Spot policy was trained at: assets/robot/spot_policies/physx_env.yaml `dt: 0.002`
@@ -147,6 +149,51 @@ class ScenarioConfig:
 
 
 @dataclass(frozen=True)
+class TrunkBounds:
+    """The robot trunk's measured extent in its own frame (x forward, y left, z up).
+
+    Distinct from `body_size_xyz_m`, which is a conservative clearance approximation. Measured
+    2026-12-18 from the asset, because the PTZ mount has to be clear of the shell and the approximation
+    is far too large to tell.
+    """
+
+    x: Interval
+    y: Interval
+    z: Interval
+
+
+@dataclass(frozen=True)
+class PtzCamera:
+    """One camera of the robot's PTZ payload."""
+
+    resolution: Resolution
+    # RGB gives a single horizontal FOV at 1x zoom; thermal gives H x V like the portal's A70 does.
+    hfov_deg: Positive | None = None
+    fov_deg: tuple[Positive, Positive] | None = None
+
+
+@dataclass(frozen=True)
+class PtzPayload:
+    """The robot's own inspection camera pair (R4, 2026-12-18). Not one of the nine portal instruments.
+
+    The nine are fixed and record continuously through a pass; this pair takes one frame each while the
+    robot stands at an inspection point. The user asked for 4K RGB and a 512-line thermal on 2026-12-17,
+    which differ from the portal's Basler and FLIR A70 on purpose -- a different class of device.
+
+    No gimbal geometry is modelled (the user chose this on 2026-12-18): the cameras hang off the robot
+    body and pan/tilt are their rotation relative to it. Enough to verify imaging, and it avoids
+    inventing an enclosure nobody has measured. The cost is that the gimbal appears in neither the LiDAR
+    returns nor the colliders.
+    """
+
+    enabled: bool = True
+    mount_xyz_m: Vec3 = (0.25, 0.0, 0.17)
+    rgb: PtzCamera = PtzCamera(resolution=(3840, 2160), hfov_deg=69.0)
+    thermal: PtzCamera = PtzCamera(resolution=(640, 512), fov_deg=(45.0, 36.0))
+    zoom_range: Interval = (1.0, 8.0)
+
+
+@dataclass(frozen=True)
 class RobotConfig:
     """Inspection robot (sim/scene_builder/robot/, portal_core/robot/). Off by default: the nine portal
     instruments and every existing recording are unaffected while `enabled` is false."""
@@ -156,9 +203,11 @@ class RobotConfig:
     asset: str = 'assets/robot/spot/spot.usd'
     # The prim paths are scene.paths.robot / robot_dock, like every other prim path in the project.
     body_size_xyz_m: Vec3 = (1.10, 0.50, 0.70)   # [DATASHEET approx] footprint used for clearance checks
+    trunk_bounds_m: TrunkBounds = TrunkBounds(x=(-0.429, 0.444), y=(-0.122, 0.122), z=(-0.105, 0.095))
     dock: Dock = Dock(position_xyz_m=(1.60, 1.20, -0.317), yaw_deg=180.0)
     waypoints: tuple[Waypoint, ...] = ()
     mission: MissionConfig = MissionConfig()
+    ptz: PtzPayload = PtzPayload()
     physics: PhysicsConfig = PhysicsConfig()
     scenario: ScenarioConfig = ScenarioConfig()
     # Walking between the portal posts (1.716 m inside) with a ~0.5 m body and ~0.6 m gait error risks a collision,
