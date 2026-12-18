@@ -113,7 +113,9 @@ portal_sim/
 │
 ├─ tools/                            operator and diagnostic scripts (run_fusion, pointcloud_view, bench_fusion, profile_report,
 │                                    thermal_batch, check_render_latency, export_colour_reference; Isaac-side: audit_scene,
-│                                    open_scene, validate_cart)
+│                                    open_scene, validate_cart, export_layout)
+│                                    waypoint_picker.html: pick the dock and inspection points on the measured floor
+│                                    plan, served beside export_layout.py's JSON (see FUSION_STATE "常用命令")
 │
 └─ tests/                            python -m unittest discover -s tests
    ├─ architecture/                  the rules of §1 and the layout of the tests themselves

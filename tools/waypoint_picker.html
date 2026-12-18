@@ -1,0 +1,419 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Waypoint picker — rail cart inspection portal</title>
+<style>
+  :root {
+    --bg: #11141a; --panel: #1a1f29; --line: #2b3240; --ink: #e6e9ef; --dim: #8b95a7;
+    --ok: #4ec9a4; --bad: #e5604d; --warn: #e0a33e; --dock: #c678dd; --wp: #4aa3f0;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 13px/1.5 ui-sans-serif, system-ui, "Segoe UI", sans-serif; display: flex; height: 100vh; }
+  #left { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  #side { width: 400px; border-left: 1px solid var(--line); background: var(--panel);
+          display: flex; flex-direction: column; overflow: hidden; }
+  header { padding: 10px 14px; border-bottom: 1px solid var(--line); display: flex;
+           align-items: center; gap: 14px; flex-wrap: wrap; }
+  h1 { font-size: 14px; margin: 0; font-weight: 600; }
+  .hint { color: var(--dim); font-size: 12px; }
+  canvas { flex: 1; min-height: 0; display: block; cursor: crosshair; }
+  #side h2 { font-size: 12px; margin: 0; padding: 9px 14px; border-bottom: 1px solid var(--line);
+             text-transform: uppercase; letter-spacing: .08em; color: var(--dim); font-weight: 600; }
+  #list { overflow-y: auto; flex: 1; }
+  .item { padding: 10px 14px; border-bottom: 1px solid var(--line); }
+  .item.bad { background: rgba(229,96,77,.10); }
+  .item .row { display: flex; align-items: center; gap: 8px; }
+  .swatch { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+  .item b { font-size: 13px; }
+  .item .co { color: var(--dim); font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; }
+  .item .err { color: var(--bad); font-size: 11.5px; margin-top: 3px; }
+  .item .warnmsg { color: var(--warn); font-size: 11.5px; margin-top: 3px; }
+  button { background: #253040; color: var(--ink); border: 1px solid var(--line); border-radius: 5px;
+           padding: 5px 10px; cursor: pointer; font-size: 12px; font-family: inherit; }
+  button:hover { background: #2e3b4e; }
+  button.p { background: #2563a8; border-color: #2f74c0; }
+  button.p:hover { background: #2a6fbb; }
+  button.x { padding: 3px 7px; font-size: 11px; margin-left: auto; }
+  .face { display: flex; align-items: center; gap: 4px; margin-top: 5px; color: var(--dim);
+          font-size: 11.5px; flex-wrap: wrap; }
+  .face input { width: 62px; background: #0d1016; color: var(--ink); border: 1px solid var(--line);
+                border-radius: 4px; padding: 2px 5px; font: inherit; font-family: ui-monospace, Consolas, monospace; }
+  button.q { padding: 2px 6px; font-size: 10.5px; }
+  #out { border-top: 1px solid var(--line); }
+  pre { margin: 0; padding: 11px 14px; background: #0d1016; color: #cbd3e1; overflow: auto;
+        max-height: 230px; font: 11.5px/1.5 ui-monospace, Consolas, monospace; white-space: pre; }
+  .legend { display: flex; gap: 13px; flex-wrap: wrap; font-size: 11.5px; color: var(--dim); }
+  .legend i { display: inline-block; width: 9px; height: 9px; margin-right: 4px; border-radius: 2px;
+              vertical-align: -1px; }
+  .bar { padding: 8px 14px; display: flex; gap: 7px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  #err { padding: 14px; color: var(--bad); }
+</style>
+</head>
+<body>
+<div id="left">
+  <header>
+    <h1>Waypoint picker</h1>
+    <span class="hint">click = place · drag the <b>dot</b> = move · drag the <b>arrow tip ◯</b> = set facing ·
+      right-click = delete · scroll = zoom</span>
+    <span class="legend" style="margin-left:auto">
+      <span><i style="background:#39414f"></i>obstacle</span>
+      <span><i style="background:#1d242e"></i>floor</span>
+      <span><i style="background:#c678dd"></i>dock</span>
+      <span><i style="background:#4aa3f0"></i>waypoint</span>
+      <span><i style="background:rgba(229,96,77,.5)"></i>no standing room</span>
+    </span>
+  </header>
+  <canvas id="c"></canvas>
+</div>
+
+<div id="side">
+  <div class="bar">
+    <button id="add" class="p">+ waypoint</button>
+    <button id="setdock">move dock</button>
+    <button id="reset">reset to config</button>
+    <button id="copy">copy YAML</button>
+    <button id="dl">download</button>
+  </div>
+  <h2>Points</h2>
+  <div id="list"></div>
+  <div id="out"><h2>config/robot.yaml</h2><pre id="yaml"></pre></div>
+</div>
+
+<script>
+// Written by tools/export_layout.py under the output root (runs/ by default), which is served
+// alongside the repository when the picker is opened as described in the error message below.
+const LAYOUT_URL = '../runs/layout/layout.json';
+let L = null, pts = [], mode = 'wp', sel = -1, drag = null;
+const cv = document.getElementById('c'), cx = cv.getContext('2d');
+let view = { s: 90, ox: 0, oy: 0 };   // s = pixels per metre
+
+// ---------- load ----------
+fetch(LAYOUT_URL).then(r => {
+  if (!r.ok) throw new Error(r.status + ' ' + r.statusText);
+  return r.json();
+}).then(j => { L = j; reset(); fit(); draw(); })
+  .catch(e => {
+    document.body.innerHTML = '<div id="err"><b>Could not load ' + LAYOUT_URL + '</b><br>' + e.message +
+      '<br><br>Generate it first:<br><code>&amp; "$env:ISAAC_SIM_DIR\\python.bat" tools\\export_layout.py</code>' +
+      '<br><br>Then serve the repository root (a file:// page cannot fetch):<br>' +
+      '<code>&amp; "$env:ISAAC_SIM_DIR\\python.bat" -m http.server 8800 --directory .</code><br>' +
+      'and open <code>http://127.0.0.1:8800/tools/waypoint_picker.html</code></div>';
+  });
+
+function reset() {
+  pts = [{ id: 'dock', kind: 'dock', x: L.current.dock.position_xyz_m[0], y: L.current.dock.position_xyz_m[1],
+           yaw: L.current.dock.yaw_deg }];
+  L.current.waypoints.forEach(w => pts.push({
+    id: w.id, kind: 'wp', x: w.position_xyz_m[0], y: w.position_xyz_m[1], yaw: w.yaw_deg,
+    ptz: w.ptz }));
+  sel = -1; sync();
+}
+
+function fit() {
+  const w = cv.clientWidth, h = cv.clientHeight;
+  const mw = L.extent.nx * L.cell_m, mh = L.extent.ny * L.cell_m;
+  view.s = Math.min(w / mw, h / mh) * 0.92;
+  view.ox = w / 2 - (L.extent.x0 + mw / 2) * view.s;
+  view.oy = h / 2 + (L.extent.y0 + mh / 2) * view.s;
+}
+
+// portal frame -> screen. +X right, +Y UP (so the picture matches the overhead convention).
+const sx = x => x * view.s + view.ox;
+const sy = y => -y * view.s + view.oy;
+const mx = px => (px - view.ox) / view.s;
+const my = py => -(py - view.oy) / view.s;
+
+// ---------- rules (mirrored from portal_core/config/validation.py) ----------
+function check(p) {
+  const e = [], w = [];
+  if (p.kind === 'wp') {
+    if (Math.abs(p.y) < L.rules.min_abs_y)
+      e.push('|y| = ' + Math.abs(p.y).toFixed(3) + ' < ' + L.rules.min_abs_y.toFixed(3) +
+             ' — no standing room beside the track');
+    const rx = L.rules.rail_x;
+    if (p.x < rx[0] - 1.5 || p.x > rx[1] + 1.5) e.push('x far outside the scanned room');
+  }
+  // Obstacle under the body footprint: measured, not a rule the loader has — but it is why a point fails in Isaac.
+  if (occupiedNear(p.x, p.y, L.rules.clearance_radius))
+    w.push('geometry within the ' + L.rules.clearance_radius.toFixed(2) + ' m clearance radius');
+  if (!hasFloor(p.x, p.y)) w.push('no scanned floor here');
+  return { errors: e, warnings: w };
+}
+
+function cellAt(grid, x, y) {
+  const i = Math.floor((x - L.extent.x0) / L.cell_m), j = Math.floor((y - L.extent.y0) / L.cell_m);
+  if (i < 0 || j < 0 || i >= L.extent.nx || j >= L.extent.ny) return 0;
+  return grid.charCodeAt(j * L.extent.nx + i) - 48;
+}
+const hasFloor = (x, y) => cellAt(L.floor, x, y) === 1 || cellAt(L.occupancy, x, y) === 1;
+function occupiedNear(x, y, r) {
+  const n = Math.ceil(r / L.cell_m);
+  const i0 = Math.floor((x - L.extent.x0) / L.cell_m), j0 = Math.floor((y - L.extent.y0) / L.cell_m);
+  for (let dj = -n; dj <= n; dj++) for (let di = -n; di <= n; di++) {
+    if (di * di + dj * dj > n * n) continue;
+    const i = i0 + di, j = j0 + dj;
+    if (i < 0 || j < 0 || i >= L.extent.nx || j >= L.extent.ny) continue;
+    if (L.occupancy.charCodeAt(j * L.extent.nx + i) - 48 === 1) return true;
+  }
+  return false;
+}
+
+// ---------- draw ----------
+function draw() {
+  const dpr = window.devicePixelRatio || 1;
+  if (cv.width !== cv.clientWidth * dpr || cv.height !== cv.clientHeight * dpr) {
+    cv.width = cv.clientWidth * dpr; cv.height = cv.clientHeight * dpr;
+  }
+  cx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  cx.clearRect(0, 0, cv.clientWidth, cv.clientHeight);
+  cx.fillStyle = '#11141a'; cx.fillRect(0, 0, cv.clientWidth, cv.clientHeight);
+
+  const cs = L.cell_m * view.s;
+  // floor, then obstacles
+  for (let j = 0; j < L.extent.ny; j++) for (let i = 0; i < L.extent.nx; i++) {
+    const k = j * L.extent.nx + i;
+    const occ = L.occupancy.charCodeAt(k) - 48, flo = L.floor.charCodeAt(k) - 48;
+    if (!occ && !flo) continue;
+    cx.fillStyle = occ ? '#39414f' : '#1d242e';
+    cx.fillRect(sx(L.extent.x0 + i * L.cell_m), sy(L.extent.y0 + (j + 1) * L.cell_m), cs + .6, cs + .6);
+  }
+
+  // forbidden band |y| < min_abs_y, then the obstacles again on top of it: the track bed lies inside the
+  // band, and drawing the band over it would hide the very geometry the band exists because of.
+  const m = L.rules.min_abs_y;
+  cx.fillStyle = 'rgba(229,96,77,.13)';
+  cx.fillRect(0, sy(m), cv.clientWidth, sy(-m) - sy(m));
+  for (let j = 0; j < L.extent.ny; j++) for (let i = 0; i < L.extent.nx; i++) {
+    if (L.occupancy.charCodeAt(j * L.extent.nx + i) - 48 !== 1) continue;
+    cx.fillStyle = '#5a6476';
+    cx.fillRect(sx(L.extent.x0 + i * L.cell_m), sy(L.extent.y0 + (j + 1) * L.cell_m), cs + .6, cs + .6);
+  }
+  cx.strokeStyle = 'rgba(229,96,77,.45)'; cx.setLineDash([6, 5]); cx.lineWidth = 1;
+  [m, -m].forEach(v => { cx.beginPath(); cx.moveTo(0, sy(v)); cx.lineTo(cv.clientWidth, sy(v)); cx.stroke(); });
+  cx.setLineDash([]);
+
+  // cart travel and parked footprint
+  const c = L.cart;
+  cx.strokeStyle = 'rgba(78,201,164,.55)'; cx.lineWidth = 1.5;
+  cx.beginPath(); cx.moveTo(sx(c.x_start), sy(0)); cx.lineTo(sx(c.x_end), sy(0)); cx.stroke();
+  arrow(sx(c.x_end), sy(0), Math.atan2(0, c.x_end - c.x_start), '#4ec9a4');
+  cx.strokeStyle = 'rgba(78,201,164,.8)';
+  cx.strokeRect(sx(c.parked_x0), sy(c.width_y / 2), (c.parked_x1 - c.parked_x0) * view.s, c.width_y * view.s);
+  cx.fillStyle = 'rgba(78,201,164,.75)'; cx.font = '11px ui-monospace, Consolas, monospace';
+  cx.fillText('cart parked', sx(c.parked_x0), sy(c.width_y / 2) - 5);
+
+  // axes
+  cx.strokeStyle = '#2b3240'; cx.lineWidth = 1;
+  cx.beginPath(); cx.moveTo(sx(0), 0); cx.lineTo(sx(0), cv.clientHeight); cx.stroke();
+  cx.fillStyle = '#5d6678'; cx.fillText('x=0 (portal)', sx(0) + 4, 14);
+
+  pts.forEach((p, i) => drawPoint(p, i === sel));
+}
+
+function arrow(X, Y, a, col, handle) {
+  cx.save(); cx.translate(X, Y); cx.rotate(-a);
+  cx.strokeStyle = col; cx.fillStyle = col; cx.lineWidth = 2;
+  cx.beginPath(); cx.moveTo(0, 0); cx.lineTo(ARROW_PX - 8, 0); cx.stroke();
+  cx.beginPath(); cx.moveTo(ARROW_PX, 0); cx.lineTo(ARROW_PX - 11, -6); cx.lineTo(ARROW_PX - 11, 6);
+  cx.closePath(); cx.fill();
+  if (handle) {   // the grab ring: this is what the user drags to turn the point
+    cx.beginPath(); cx.arc(ARROW_PX, 0, 8, 0, 7);
+    cx.strokeStyle = 'rgba(255,255,255,.55)'; cx.lineWidth = 1.5; cx.stroke();
+  }
+  cx.restore();
+}
+
+function drawPoint(p, selected) {
+  const X = sx(p.x), Y = sy(p.y), v = check(p);
+  const col = p.kind === 'dock' ? '#c678dd' : (v.errors.length ? '#e5604d' : '#4aa3f0');
+
+  // clearance circle
+  cx.strokeStyle = v.errors.length ? 'rgba(229,96,77,.5)' : 'rgba(255,255,255,.17)';
+  cx.setLineDash([3, 4]); cx.beginPath();
+  cx.arc(X, Y, L.rules.clearance_radius * view.s, 0, 7); cx.stroke(); cx.setLineDash([]);
+
+  // body footprint, swept to the facing direction
+  const a = p.yaw * Math.PI / 180, b = L.body_size_xyz_m;
+  cx.save(); cx.translate(X, Y); cx.rotate(-a);
+  cx.strokeStyle = col; cx.globalAlpha = .55; cx.lineWidth = 1.3;
+  cx.strokeRect(-b[0] / 2 * view.s, -b[1] / 2 * view.s, b[0] * view.s, b[1] * view.s);
+  cx.restore(); cx.globalAlpha = 1;
+
+  arrow(X, Y, a, col, true);
+  cx.fillStyle = col; cx.beginPath(); cx.arc(X, Y, selected ? 7 : 5, 0, 7); cx.fill();
+  if (selected) { cx.strokeStyle = '#fff'; cx.lineWidth = 2; cx.beginPath(); cx.arc(X, Y, 10, 0, 7); cx.stroke(); }
+  cx.fillStyle = '#e6e9ef'; cx.font = '600 12px ui-sans-serif, system-ui';
+  cx.fillText(p.id, X + 11, Y - 10);
+}
+
+// ---------- interaction ----------
+const ARROW_PX = 42;        // arrow length on screen; its tip is the facing handle
+
+function hit(px, py) {
+  // The arrow tip wins over the body, so a point and its handle never fight for the same click.
+  for (let i = pts.length - 1; i >= 0; i--) {
+    const p = pts[i], a = p.yaw * Math.PI / 180;
+    const hx = sx(p.x) + ARROW_PX * Math.cos(a), hy = sy(p.y) - ARROW_PX * Math.sin(a);
+    if (Math.hypot(hx - px, hy - py) < 14) return { i, kind: 'yaw' };
+  }
+  for (let i = pts.length - 1; i >= 0; i--) {
+    if (Math.hypot(sx(pts[i].x) - px, sy(pts[i].y) - py) < 13) return { i, kind: 'move' };
+  }
+  return null;
+}
+
+cv.addEventListener('mousedown', ev => {
+  const r = cv.getBoundingClientRect(), px = ev.clientX - r.left, py = ev.clientY - r.top;
+  const h = hit(px, py);
+  if (h) {
+    sel = h.i;
+    drag = h;                        // the arrow tip turns the point; the point itself moves it
+  } else if (mode === 'wp' || mode === 'dock') {
+    place(mx(px), my(py));
+  }
+  sync(); draw();
+});
+
+cv.addEventListener('mousemove', ev => {
+  const r = cv.getBoundingClientRect(), px = ev.clientX - r.left, py = ev.clientY - r.top;
+  if (!drag) {
+    const h = hit(px, py);
+    cv.style.cursor = h ? (h.kind === 'yaw' ? 'grab' : 'move') : 'crosshair';
+    return;
+  }
+  const X = mx(px), Y = my(py);
+  const p = pts[drag.i];
+  if (drag.kind === 'move') { p.x = round(X); p.y = round(Y); }
+  else {
+    p.yaw = round(Math.atan2(Y - p.y, X - p.x) * 180 / Math.PI, 1);
+    cv.style.cursor = 'grabbing';
+  }
+  sync(); draw();
+});
+
+addEventListener('mouseup', () => { drag = null; });
+
+cv.addEventListener('contextmenu', ev => {
+  ev.preventDefault();
+  const r = cv.getBoundingClientRect(), h = hit(ev.clientX - r.left, ev.clientY - r.top);
+  if (h && pts[h.i].kind === 'wp') { pts.splice(h.i, 1); sel = -1; sync(); draw(); }
+});
+
+cv.addEventListener('wheel', ev => {
+  ev.preventDefault();
+  const r = cv.getBoundingClientRect(), px = ev.clientX - r.left, py = ev.clientY - r.top;
+  const wx = mx(px), wy = my(py);
+  view.s *= ev.deltaY < 0 ? 1.12 : 1 / 1.12;
+  view.ox = px - wx * view.s; view.oy = py + wy * view.s;
+  draw();
+}, { passive: false });
+
+const round = (v, n = 3) => Math.round(v * 10 ** n) / 10 ** n;
+
+function place(x, y) {
+  if (mode === 'dock') {
+    const d = pts.find(p => p.kind === 'dock');
+    d.x = round(x); d.y = round(y); mode = 'wp';
+    document.getElementById('setdock').classList.remove('p');
+  } else {
+    let n = 1; while (pts.some(p => p.id === 'wp_' + n)) n++;
+    pts.push({ id: 'wp_' + n, kind: 'wp', x: round(x), y: round(y),
+               yaw: y >= 0 ? -90 : 90, ptz: { pan_deg: 0, tilt_deg: -15.9, zoom: 2 } });
+    sel = pts.length - 1;
+  }
+}
+
+document.getElementById('add').onclick = () => { mode = 'wp'; };
+document.getElementById('setdock').onclick = e => { mode = 'dock'; e.target.classList.add('p'); };
+document.getElementById('reset').onclick = () => { reset(); draw(); };
+document.getElementById('copy').onclick = () => {
+  navigator.clipboard.writeText(yaml()).then(() => {
+    const b = document.getElementById('copy'); b.textContent = 'copied'; setTimeout(() => b.textContent = 'copy YAML', 1200);
+  });
+};
+document.getElementById('dl').onclick = () => {
+  const blob = new Blob([JSON.stringify(points(), null, 1)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = 'waypoints.json'; a.click();
+};
+addEventListener('resize', () => draw());
+
+// ---------- output ----------
+function points() {
+  const d = pts.find(p => p.kind === 'dock');
+  return {
+    dock: { position_xyz_m: [d.x, d.y, L.ground_z], yaw_deg: d.yaw },
+    waypoints: pts.filter(p => p.kind === 'wp').map(p => ({
+      id: p.id, position_xyz_m: [p.x, p.y, L.ground_z], yaw_deg: p.yaw, ptz: p.ptz })),
+  };
+}
+
+function yaml() {
+  const o = points(), q = v => Number(v).toFixed(3);
+  let s = 'dock:\n  position_xyz_m: [' + q(o.dock.position_xyz_m[0]) + ', ' + q(o.dock.position_xyz_m[1]) +
+          ', ' + q(o.dock.position_xyz_m[2]) + ']\n  yaw_deg: ' + o.dock.yaw_deg + '\n' +
+          '  spawn_height_m: 0.5\n\nwaypoints:\n';
+  o.waypoints.forEach(w => {
+    s += '  - id: ' + w.id + '\n' +
+         '    position_xyz_m: [' + q(w.position_xyz_m[0]) + ', ' + q(w.position_xyz_m[1]) + ', ' +
+         q(w.position_xyz_m[2]) + ']\n' +
+         '    yaw_deg: ' + w.yaw_deg + '\n' +
+         '    ptz: {pan_deg: ' + w.ptz.pan_deg + ', tilt_deg: ' + w.ptz.tilt_deg + ', zoom: ' + w.ptz.zoom + '}\n';
+  });
+  return s;
+}
+
+function sync() {
+  const list = document.getElementById('list');
+  list.innerHTML = '';
+  pts.forEach((p, i) => {
+    const v = check(p);
+    const el = document.createElement('div');
+    el.className = 'item' + (v.errors.length ? ' bad' : '');
+    const col = p.kind === 'dock' ? '#c678dd' : (v.errors.length ? '#e5604d' : '#4aa3f0');
+    let near = '';
+    // Distance to the nearest other waypoint: too close and one stance satisfies both (measured 2026-12-18).
+    if (p.kind === 'wp') {
+      let best = Infinity;
+      pts.forEach((o, j) => { if (j !== i && o.kind === 'wp') best = Math.min(best, Math.hypot(o.x - p.x, o.y - p.y)); });
+      if (best < L.rules.arrive_tolerance_m)
+        near = '<div class="warnmsg">only ' + best.toFixed(3) + ' m from the nearest waypoint &lt; gait error ' +
+               L.rules.arrive_tolerance_m + ' — the robot can satisfy both without moving</div>';
+    }
+    el.innerHTML =
+      '<div class="row"><span class="swatch" style="background:' + col + '"></span>' +
+      '<b>' + p.id + '</b>' + (p.kind === 'dock' ? ' <span class="co">dock</span>' : '') +
+      (p.kind === 'wp' ? '<button class="x" data-i="' + i + '">remove</button>' : '') + '</div>' +
+      '<div class="co">x ' + p.x.toFixed(3) + '  y ' + p.y.toFixed(3) + '</div>' +
+      '<div class="face">facing <input type="number" step="5" data-yaw="' + i + '" value="' +
+      p.yaw.toFixed(1) + '">°' +
+      ['−Y ↓ (-90)', '+Y ↑ (90)', '−X ← (180)', '+X → (0)'].map((lbl, k) =>
+        '<button class="q" data-yaw2="' + i + '" data-v="' + [-90, 90, 180, 0][k] + '">' +
+        lbl.split(' ')[0] + lbl.split(' ')[1] + '</button>').join('') + '</div>' +
+      v.errors.map(m => '<div class="err">✕ ' + m + '</div>').join('') +
+      v.warnings.map(m => '<div class="warnmsg">! ' + m + '</div>').join('') + near;
+    el.onclick = ev => { if (ev.target.tagName !== 'BUTTON') { sel = i; draw(); sync(); } };
+    list.appendChild(el);
+  });
+  list.querySelectorAll('button.x').forEach(b => b.onclick = ev => {
+    pts.splice(+ev.target.dataset.i, 1); sel = -1; sync(); draw();
+  });
+  // Typed and preset angles: dragging cannot land exactly on -90, and these waypoints face the cart.
+  list.querySelectorAll('input[data-yaw]').forEach(inp => {
+    inp.onclick = ev => ev.stopPropagation();
+    inp.oninput = ev => {
+      const v = parseFloat(ev.target.value);
+      if (!Number.isNaN(v)) { pts[+ev.target.dataset.yaw].yaw = round(v, 1); draw(); }
+    };
+  });
+  list.querySelectorAll('button.q').forEach(b => b.onclick = ev => {
+    ev.stopPropagation();
+    pts[+ev.target.dataset.yaw2].yaw = +ev.target.dataset.v; sync(); draw();
+  });
+  document.getElementById('yaml').textContent = yaml();
+}
+</script>
+</body>
+</html>

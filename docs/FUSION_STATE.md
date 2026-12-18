@@ -93,9 +93,31 @@ pass_0019 之前的录制（含 live 的 pass_0011–0018）小车都是**沿 +X
 - `confidence`（分数）不是概率：为簇温度超出阈值的幅度除以 `decision.score.full_excess_c`，截断到 0–1。
 - **小车资产不是逐字节可复现的**（2026-12-17 实测）：输入完全相同的两次 `--rebuild-cart`，几何、材质与 28 个贴图逐字节一致，但 `rail_cart.usd` 的二进制编码不同（`c8a74bb524561d29` 与 `74dee68fb50b6e86`）。所以 `cart_asset_sha16` 标识的是**某个文件**，标识**内容**的是资产内的漂移签名 `portal_sim:cart_sources`。比对两次构建是否产出同一辆车，要导出文本或比对贴图，不能只比文件哈希。
 
-## 待办（未开始的功能）
+## 实施计划（2026-12-18 整理 · 这是唯一的待办清单，按依赖顺序）
 
-- 回放单帧步进；Fusion Lab A/B 实验工作区；声学合成与波束形成（M4 剩余部分）；V3 多模态分析工作区。
+此前待办散在「阶段状态」「阻塞」「已知限制」「待办」四处，没有优先级也没有依赖关系。这里汇成一张表。
+**依赖**列写的是「做它之前必须先有什么」，不是建议顺序——没有依赖的项可以随时插队。
+
+| # | 事项 | 为什么现在做 | 依赖 | 规模 |
+|---|---|---|---|---|
+| **1** | **R4 PTZ 载荷：拍照真的出图** | 机器狗现在「拍照」只记位姿、不产生任何图像（`_record_capture` 把 PTZ 参数原样抄进记录，全项目没有消费方）。整条巡检链路的终点是空的 | 无（步态、寻路、位姿都已验证） | 中 |
+| **2** | **建充电桩模型** | `robot.dock` 现在只是一个坐标，地上什么都没有。建出来后它既是碰撞体又是 LiDAR 静态反射面 | 无 | 小–中 |
+| **3** | **R6 重录空轨基准（带 dock、用新房间几何）** | 现有 `pass_0004` 是**旧房间几何**录的，且没有 dock。目标分割之后背景扣除只是加速器，影响比以前小，但扣不干净会多出噪声簇 | **2**（dock 必须先存在，否则录完还要再录） | 小（约 30 min Isaac） |
+| **4** | **重录 batch2（22 遍热像评估）** | 2026-12-15 清理 worktree 时误删，不可恢复。在此之前 M4 的 P/R/F1 只有 pass_0010 一遍，统计意义有限 | 无（`tools/thermal_batch.py` 可原样重录） | 小（约 30 min Isaac，需批准） |
+| **5** | **机器狗任务接入 live epoch** | 现在只能由 `wip/explore/run_mission.py` 驱动。`sim/live.py` 里没有机器狗这个 acquisition epoch，界面也没有 `mission` 控制命令 | **1**（先能出图，epoch 才有东西可录） | 中 |
+| **6** | **R7 查看器机器狗图层** | 查看器看不到机器狗的位置、路径或它拍的图 | **1**、**5** | 中 |
+| **7** | **融合 `tracks` 在查看器里显示** | 目标分割已经输出每个非小车目标的 id / 包围盒 / 速度（2026-12-18），但没有任何界面读它。机器狗走进视野时应该能看见它被正确区分 | 无（数据已经有了） | 小 |
+| **8** | **声学合成与波束形成** | M4 四个模态里唯一没开始的。两台被动声学相机已在配置里，但不产生数据 | 无 | 大 |
+| **9** | **几何部件分割、多模态冲突处理** | M4 剩余部分 | **8** | 大 |
+| **10** | **V2a 回放单帧步进** | 已有拖动跳转与多线程预取，缺单帧步进 | 无 | 小 |
+| **11** | **V2 Fusion Lab（A/B 实验工作区）** | 未开始 | 无 | 大 |
+| **12** | **V3 多模态分析工作区** | 未开始；查看器现在只有两页 | **8** | 大 |
+| **13** | **M5 / V4 鲁棒性与实验** | 1-DoF 运动模型的合成鲁棒性已量化，真车若有明显横摆须先扩运动模型 | 无 | 大 |
+
+**用户待决（不做决定就无法推进的）**：见下节「阻塞与待用户决定」——D2 温度表仍是占位值（影响 M3/M4 的
+物理真实性）、RGB 镜头畸变与声学相机型号未定（影响 **8**）、时间线 60 Hz 与 RGB 23 Hz 不成整数倍。
+
+### 其余已记录的待办（规模较小，未进上表）
 - **按各 RGB 相机自身帧率渲染**（用户 2026-12-14 延后）：只在该相机到点的仿真步上渲染，而不是每个 60 Hz 步都渲染。三路 RGB 的 render product 每次 update 约占 30–40 ms（`app.update()` 无 RGB 65 ms，三路约 100–110 ms）。需要改渲染调度（per-render-product tick / multi-tick）；采用前须确认帧时刻、帧数与像素不变。
 - **RGB 帧率与时间线帧率不成整数倍**（2026-12-14 记录，见“阻塞”第 4 条）：23 Hz 相机在 60 Hz 时间线上，每 1/23 s 槽取第一次渲染，帧时刻被量化到 1/60 s；一遍的最后一个不完整槽可能没有渲染（计为 `frames_not_renderable`）。
 
@@ -110,7 +132,7 @@ pass_0019 之前的录制（含 live 的 pass_0011–0018）小车都是**沿 +X
 ## 常用命令（PowerShell，仓库根目录）
 
 ```powershell
-& "$env:ISAAC_SIM_DIR\python.bat" -m unittest discover -s tests                     # 非 Isaac 单元测试（567 项，7 跳过）
+& "$env:ISAAC_SIM_DIR\python.bat" -m unittest discover -s tests                     # 非 Isaac 单元测试（597 项，7 跳过）
 & "$env:ISAAC_SIM_DIR\python.bat" -m unittest discover -s tests/unit/fusion -t .    # 只跑一个目录（子目录需要 -t .）
 & "$env:ISAAC_SIM_DIR\python.bat" -m backend --replay pass_0010 --background pass_0004  # 回放 + 查看器 http://127.0.0.1:8780/
 & "$env:ISAAC_SIM_DIR\python.bat" tools\run_fusion.py --replay pass_0010 --rate 0 --background pass_0004 --output-root wip/data/m4
@@ -118,6 +140,12 @@ pass_0019 之前的录制（含 live 的 pass_0011–0018）小车都是**沿 +X
 & "$env:ISAAC_SIM_DIR\python.bat" evaluation\motion_robustness.py --output-root wip/data/m4
 & "$env:ISAAC_SIM_DIR\python.bat" -m backend --live --background pass_0004 --profile     # 带 profiler；从界面启动的仿真同 session
 & "$env:ISAAC_SIM_DIR\python.bat" tools\profile_report.py <session> --pass <pass_id> [--compare <session> --compare-pass <pass_id>]
+
+# 巡检点与充电桩：在实测平面图上点选（2026-12-18）。导出需要 Isaac（读房间 mesh），页面本身不需要。
+& "$env:ISAAC_SIM_DIR\python.bat" tools\export_layout.py            # -> <output_root>/layout/layout.json
+& "$env:ISAAC_SIM_DIR\python.bat" -m http.server 8800 --directory . # file:// 取不到 JSON，必须起服务
+#   然后打开 http://127.0.0.1:8800/tools/waypoint_picker.html
+#   点空白放点 · 拖点移动 · 拖箭头尖端定朝向 · 右键删除 · copy YAML 直接贴进 config/robot.yaml
 ```
 
 运行 Isaac（`sim\scene.py`、`sim\capture.py`、`sim\live.py`、`tools\thermal_batch.py`）须用户事先批准。
