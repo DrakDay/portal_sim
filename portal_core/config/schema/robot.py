@@ -56,10 +56,17 @@ class Waypoint:
 
 @dataclass(frozen=True)
 class Dock:
-    """Charging dock: where the robot waits, and where every mission begins and ends."""
+    """Charging dock: where the robot waits, and where every mission begins and ends.
+
+    `position_xyz_m` z is the floor, like every waypoint. The robot is *spawned* `spawn_height_m` above it with
+    its legs hanging, and settles onto the floor -- the policy's own env config does the same (`init_state.pos.z
+    = 0.5`, measured 2026-12-17). Spawning with the body at floor level puts the legs underneath the floor, and
+    the robot never stands up: it sat at the dock for 20 s without walking.
+    """
 
     position_xyz_m: Vec3
     yaw_deg: Yaw = 0.0
+    spawn_height_m: Positive = 0.5
 
 
 @dataclass(frozen=True)

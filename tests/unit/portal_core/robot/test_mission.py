@@ -140,6 +140,47 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(capture.ptz, (0.0, -10.0, 2.0))
 
 
+class GroundDistanceTests(unittest.TestCase):
+    """Arrival is measured in the ground plane, not in 3-D.
+
+    A waypoint's z is the floor; a standing quadruped's body is ~0.55 m above it. Measured 2026-12-17 against a
+    real gait: with 3-D distance, 0 of 600 recorded updates satisfied arrival at wp_2 and every waypoint timed
+    out; with ground distance, 290 did. This is the regression that found it.
+    """
+
+    @staticmethod
+    def _standing(height: float, offset_x: float = 0.0):
+        """Pose source: the body `height` above whatever the phase commands, optionally offset horizontally."""
+        def poses(t, state):
+            p = state.phase
+            if p is None:
+                return (0.0, 0.0, 0.0), 0.0
+            x, y, z = p.target_xyz_m
+            return (x + offset_x, y, z + height), p.target_yaw_deg
+        return poses
+
+    def test_a_robot_standing_at_the_waypoint_arrives_despite_its_body_height(self):
+        state = MissionState(plan_mission(FakeRobot()))
+        # 0.55 m is a real standing Spot, and more than arrive_tolerance_m.
+        run_mission(state, poses=self._standing(0.55))
+        self.assertTrue(state.finished, 'mission did not finish with the robot standing on its waypoints')
+        self.assertEqual(state.outcomes, {'wp_1': 'captured', 'wp_2': 'captured'})
+
+    def test_height_alone_never_prevents_arrival(self):
+        state = MissionState(plan_mission(FakeRobot()))
+        run_mission(state, poses=self._standing(5.0))      # absurd height, still irrelevant to where it stands
+        self.assertEqual(state.outcomes, {'wp_1': 'captured', 'wp_2': 'captured'})
+
+    def test_horizontal_offset_beyond_tolerance_still_prevents_arrival(self):
+        """The fix must not make arrival unconditional: ground distance is still checked."""
+        plan = plan_mission(FakeRobot())
+        state = MissionState(plan)
+        far = plan.arrive_tolerance_m + plan.refine_within_m + 1.0
+        run_mission(state, poses=self._standing(0.55, offset_x=far))
+        self.assertEqual(set(state.outcomes.values()), {'timeout'})
+        self.assertEqual(state.captures, [])
+
+
 class ArrivalTests(unittest.TestCase):
     def test_a_mission_with_exact_poses_captures_every_waypoint(self):
         state = MissionState(plan_mission(FakeRobot()))

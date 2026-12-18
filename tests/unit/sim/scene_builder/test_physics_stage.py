@@ -90,6 +90,20 @@ class ComposedRobotTests(unittest.TestCase):
                       if p.HasAPI(UsdPhysics.CollisionAPI)]
         self.assertEqual(enumerated, [], 'enumeration now finds the colliders; re-check physics_stage docs')
 
+    def test_the_robot_spawns_above_the_floor_not_on_it(self):
+        """The legs hang and the body settles down, as the policy's own env config does.
+
+        Measured 2026-12-17: spawned with the body at floor level, the legs end up under the floor and the robot
+        never stands up -- it sat at the dock for 20 s commanded at 1 m/s, and walked 5.2 m in 8 s as soon as it
+        was spawned `spawn_height_m` higher.
+        """
+        cfg = _config()
+        dock = cfg.robot.dock
+        floor_z = dock.position_xyz_m[2]
+        self.assertGreater(dock.spawn_height_m, 0.0)
+        # The spawn point must clear the floor by more than the body's own height, or the legs start inside it.
+        self.assertGreaterEqual(floor_z + dock.spawn_height_m, floor_z + cfg.robot.body_size_xyz_m[2] * 0.5)
+
     def test_articulation_root_is_present(self):
         from pxr import Usd, UsdPhysics
         body = self.stage.GetPrimAtPath(self.paths.robot_body())

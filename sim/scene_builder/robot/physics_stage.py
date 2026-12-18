@@ -134,8 +134,14 @@ def add_robot(stage, ctx) -> dict:
     """
     r = ctx.robot
     dock = r['dock']
+    # Spawn the body above the floor with the legs hanging; it settles onto the floor when physics starts. The
+    # policy's own env config does the same (`init_state.pos.z = 0.5`). Placing the body at floor level puts the
+    # legs underneath the floor and the robot never stands up (measured 2026-12-17: it sat at the dock for 20 s
+    # without walking, then walked as soon as it was spawned `spawn_height_m` higher).
+    x, y, z = dock['position_xyz_m']
+    spawn = (x, y, z + dock['spawn_height_m'])
     xform = UsdGeom.Xform.Define(stage, ctx.paths.robot)
-    xform.AddTranslateOp(UsdGeom.XformOp.PrecisionDouble).Set(Gf.Vec3d(*dock['position_xyz_m']))
+    xform.AddTranslateOp(UsdGeom.XformOp.PrecisionDouble).Set(Gf.Vec3d(*spawn))
     xform.AddOrientOp(UsdGeom.XformOp.PrecisionDouble).Set(quat_rpy_deg(0.0, 0.0, dock['yaw_deg']))
     body_path = ctx.paths.robot_body()
     body = stage.DefinePrim(body_path, 'Xform')
@@ -157,4 +163,5 @@ def add_robot(stage, ctx) -> dict:
                             '(sim/scene_builder/robot/physics_stage.py)')
     return dict(articulation=[p.GetPath().pathString for p in articulations],
                 joints=len(joints), colliders=len(colliders),
-                collider_types=sorted({p.GetTypeName() for p in colliders}))
+                collider_types=sorted({p.GetTypeName() for p in colliders}),
+                spawn_xyz_m=[round(v, 6) for v in spawn], dock_yaw_deg=dock['yaw_deg'])

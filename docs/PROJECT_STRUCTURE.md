@@ -64,6 +64,7 @@ portal_sim/
 │  │  │                              collision_mesh.py (robot physics colliders), signatures.py, stage.py
 │  │  ├─ portal/                     frame.py, placement.py (pure), instruments.py
 │  │  ├─ robot/                      physics_stage.py: the project's only PhysX setup (scene, colliders, robot)
+│  │  │                              mission_driver.py: steps physics, reads the pose, drives the gait
 │  │  └─ cart/                       build.py, refinement.py, frozen_asset.py (drift signature)
 │  ├─ acquisition/                   one Single Pass
 │  │  ├─ plan.py  session.py  render_latency.py  rgb.py  thermal.py
@@ -81,7 +82,8 @@ portal_sim/
 │  ├─ calibration/                   pinhole.py, presentation.py, scene_baseline.py
 │  ├─ live/                          channel.py, control.py, metrics.py
 │  ├─ profiling/                     recorder.py, analysis.py, live_stats.py
-│  ├─ robot/                         mission.py: inspection-robot mission plan and state machine (pure, no Isaac)
+│  ├─ robot/                         mission.py: mission plan and arrival state machine; command.py: phase +
+│  │                                 observed pose -> base-frame velocity (both pure, no Isaac)
 │  └─ simulator_cli.py               command-line contract of sim/capture.py and sim/live.py
 │
 ├─ fusion/                           inference from observations
