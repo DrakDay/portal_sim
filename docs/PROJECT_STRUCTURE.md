@@ -83,7 +83,8 @@ portal_sim/
 │  ├─ live/                          channel.py, control.py, metrics.py
 │  ├─ profiling/                     recorder.py, analysis.py, live_stats.py
 │  ├─ robot/                         mission.py: mission plan and arrival state machine; command.py: phase +
-│  │                                 observed pose -> base-frame velocity (both pure, no Isaac)
+│  │                                 observed pose -> base-frame velocity; trigger.py: alert -> dispatch and
+│  │                                 runs/<pass>/robot/mission.json (an observation, never truth). All pure.
 │  └─ simulator_cli.py               command-line contract of sim/capture.py and sim/live.py
 │
 ├─ fusion/                           inference from observations

@@ -19,7 +19,7 @@
 | V2 Fusion Lab（A/B） | 未开始 | |
 | V3 多模态分析工作区 | 未开始 | 查看器现有两页：融合视图（含告警）与传感器 |
 | M5 / V4 鲁棒性与实验 | 未开始 | 1-DoF 运动模型的合成鲁棒性特性已量化，见“已知限制” |
-| R 巡检机器狗（Spot） | **部分** 2026-12-17：R0–R3、R5 完成 | 告警后走到巡检点拍 4K RGB + 512 线热像再回 dock。**步态已在本项目场景实跑验证**（仿真）：480 Hz 下走完整条任务、两个巡检点全部拍到、未跌倒、自行回到 dock；wp_1 位置误差 0.177 m、wp_2 0.121 m，偏航误差均 20.2°（见“已知限制”）。R0 配置契约、R1 任务状态机、R2 碰撞 mesh、R3 PhysX 接线、R5 任务驱动与速度控制器已完成。`robot.enabled` 默认 **false**，九路仪器与既有录制不受影响。R4 PTZ 载荷、R6 带 dock 重录空轨基准、R7 查看器图层未开始；任务尚未接入 live epoch 与告警触发（现在只能由 `wip/explore/run_mission.py` 驱动） |
+| R 巡检机器狗（Spot） | **部分** 2026-12-17：R0–R3、R5 完成 | 告警后走到巡检点拍 4K RGB + 512 线热像再回 dock。**步态已在本项目场景实跑验证**（仿真）：480 Hz 下走完整条任务、两个巡检点全部拍到、未跌倒、自行回到 dock；wp_1 位置误差 0.177 m、wp_2 0.121 m，偏航误差均 20.2°（见“已知限制”）。R0 配置契约、R1 任务状态机、R2 碰撞 mesh、R3 PhysX 接线、R5 任务驱动与速度控制器 + 告警触发 + `runs/<pass>/robot/mission.json` 写入器已完成。`robot.enabled` 默认 **false**，九路仪器与既有录制不受影响。R4 PTZ 载荷、R6 带 dock 重录空轨基准、R7 查看器图层未开始；任务尚未接入 live epoch（现在由 `wip/explore/run_mission.py` 驱动） |
 
 ## 参考录制（共享 `E:/work/portal_sim/runs`，只读）
 
@@ -113,7 +113,12 @@ pass_0019 之前的录制（含 live 的 pass_0011–0018）小车都是**沿 +X
 
 **下一步**：R4 PTZ 载荷（4K RGB + 640×512 热像 render product），把现在只有位姿记录的"拍照"变成真的出图。之后 R6、R7。
 
-**R5 未做的事**：任务还**没接进 live epoch，也没有告警触发**——目前只能用 `wip/explore/run_mission.py` 手动驱动，`mission.trigger: on_alert` 还没有消费方。`runs/<pass>/robot/mission.json` 的写入器也还没有（格式已由 `MissionState.as_dict()` 定下并实跑产出过）。
+**R5 收尾（2026-12-17，同日补上）**：告警触发与 `mission.json` 写入器已完成，`portal_core/robot/trigger.py`。
+- `should_dispatch(alert, trigger)`：`on_alert` 下，**带缺陷的告警**才派出机器狗（空缺陷的告警什么也没标记）；`manual` 只从界面派出，`off` 不派出。告警来自 `fusion/decision.py`，它本身只读融合自己的输出，所以派出与否不依赖标签或注入的缺陷参数。
+- `runs/<pass_id>/robot/mission.json`：**观测产物**（每个位姿都是机器人自己的关节体位姿，真机对应里程计），所以与仪器数据并列，**不走 truth 写入器、不落在 `truth/` 下**。记录只**引用**告警身份（pass_id / cart_id / timestamp / 缺陷数），不复制告警内容——告警本身由决策阶段写，复制会产生两份可能互相矛盾的记录。
+- 实跑验证（仿真，GUI 与 headless 结果一致）：带缺陷告警 → 派出、两点都拍到、记录落盘；无告警 → 留在 dock、记录写明 `"reason": "no alert"`。
+
+**仍未做**：任务还**没接进 live epoch**——目前由 `wip/explore/run_mission.py` 驱动，`sim/live.py` 里还没有机器狗任务这一个 acquisition epoch，也没有从界面触发的 `mission` 控制命令。拍照仍只记录位姿、不出图（R4）。
 
 ## 上一次交接（2026-12-17，本地 `main`，R3；未推送）
 
