@@ -35,6 +35,7 @@ const LAYER_ITEMS = [
   ['lidar_accum', '融合点云', 'fusion_accum'],
   ['lidar_scan', '当前扫描（原始）', null],
   ['fusion_bbox', '跟踪框与速度', 'fusion_bbox'],
+  ['fusion_track', '其它目标（非小车）', 'fusion_track'],
   ['thermal_hotspots', '热点标记', 'alerts'],
   ['sensor_markers', '传感器位置', null],
   ['removed_bg', '被去除的静态背景', 'removed_bg'],

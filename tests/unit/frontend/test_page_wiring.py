@@ -73,7 +73,7 @@ for (const f of files) {
 }
 if (!out.error) {
   out.renderers = vm.runInContext(
-    "['renderTop','renderTimeline','renderSide','renderStage','renderSensors','renderPerf'].filter(n => typeof globalThis[n] !== 'function')", ctx);
+    "['renderTop','renderTimeline','renderSide','renderStage','renderSensors','renderPerf','renderRobot'].filter(n => typeof globalThis[n] !== 'function')", ctx);
   out.state = vm.runInContext("typeof S === 'object' && typeof schedule === 'function'", ctx);
 }
 console.log(JSON.stringify(out));
@@ -94,6 +94,35 @@ class ScriptsLoadInOrder(unittest.TestCase):
         self.assertEqual(result['loaded'], files)
         self.assertEqual(result['renderers'], [], 'a render function of the scheduler is not defined')
         self.assertTrue(result['state'])
+
+
+class RobotPageWiring(unittest.TestCase):
+    """The robot page has to be wired in four places at once, and a half-registered page is silent.
+
+    A tab with no container, or a container with no render target, shows an empty screen rather than an
+    error, so the pieces are pinned together here.
+    """
+
+    def test_tab_container_script_and_render_target_all_exist(self):
+        html = (FRONTEND / 'index.html').read_text(encoding='utf-8')
+        for needle in ('data-page="robot"', 'id="page-robot"', 'id="robot-map"', 'id="robot-views"',
+                       'id="robot-mission"', 'id="robot-payload"', '/frontend/pages/robot_page.js'):
+            self.assertIn(needle, html)
+        nav = (FRONTEND / 'shell' / 'navigation.js').read_text(encoding='utf-8')
+        self.assertIn("$('page-robot').hidden", nav, 'the page is never shown or hidden')
+        self.assertIn("'robot'", nav, 'the hash never selects the page')
+        state = (FRONTEND / 'shell' / 'state.js').read_text(encoding='utf-8')
+        self.assertIn('renderRobot()', state, 'the page is never rendered')
+        self.assertIn("'robot'", state, 'the page is never scheduled for render')
+        page = (FRONTEND / 'pages' / 'robot_page.js').read_text(encoding='utf-8')
+        self.assertIn('function renderRobot()', page)
+
+    def test_the_robot_is_not_listed_among_the_nine_instruments(self):
+        """It is an actuator that reacts to an alert, not a sensor that records every pass; the sensors
+        page must not grow a tile for it."""
+        sensors = (FRONTEND / 'pages' / 'sensors_page.js').read_text(encoding='utf-8')
+        self.assertNotIn('ptz_rgb', sensors)
+        self.assertNotIn('ptz_thermal', sensors)
 
 
 class ViewerPageWiring(unittest.TestCase):

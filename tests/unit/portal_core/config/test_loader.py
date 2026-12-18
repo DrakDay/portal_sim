@@ -42,7 +42,9 @@ class LoaderTests(unittest.TestCase):
     def test_overlay_environment_and_cli_precedence(self):
         (self.root / 'config' / 'runtime.yaml').write_text('seed: 17\n', encoding='utf-8')
         envdir = self.root / 'config' / 'env'
-        envdir.mkdir()
+        # The repository ships overlays of its own now (config/env/robot.yaml), and this fixture copies
+        # the config tree, so the directory may already be there.
+        envdir.mkdir(exist_ok=True)
         (envdir / 'bench.yaml').write_text(
             'runtime: {gpu_device: cuda:1, live: {port: 4567, drain_timeout_s: 2}}\n'
             'fusion: {lidar_online: {background_voxel_m: 0.025}}\n', encoding='utf-8')

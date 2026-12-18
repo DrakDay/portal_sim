@@ -221,6 +221,12 @@ class FusionWorker:
                       processed=self.processed, backlog=self.backlog(), background=self.background is not None)
         if 'thermal_hotspots' in r:
             result['thermal_hotspots'] = r['thermal_hotspots']
+        # Every object the scan was segmented into, the cart included (`is_cart` marks it). The
+        # single-object fields above still describe the cart alone, so nothing that reads them changes;
+        # this is what lets the viewer show that a robot walking through the corridor was told apart
+        # from the cart rather than fused into it. Geometry only -- small enough to send per scan.
+        if r.get('tracks'):
+            result['tracks'] = [dict(t) for t in r['tracks']]
         if prof.enabled and pub_wall is not None:
             prof.latency_since_wall('scan.publish_to_fusion_result', pub_wall)
             result['_origin_wall'] = pub_wall            # popped by Gateway._on_fusion (end-to-end delay to the browser)

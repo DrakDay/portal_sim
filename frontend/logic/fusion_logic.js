@@ -167,7 +167,7 @@ const FusionLogic = (() => {
       missing.push('display.colors');
     } else {
       if (!Array.isArray(col.lidar_palette) || col.lidar_palette.length === 0) missing.push('display.colors.lidar_palette');
-      for (const k of ['fusion_accum', 'fusion_bbox', 'rgb', 'thermal', 'acoustic', 'removed_bg', 'alerts', 'presentation', 'coverage', 'ref_grid']) {
+      for (const k of ['fusion_accum', 'fusion_bbox', 'fusion_track', 'rgb', 'thermal', 'acoustic', 'removed_bg', 'alerts', 'presentation', 'coverage', 'ref_grid']) {
         if (typeof col[k] !== 'string' || !col[k]) missing.push(`display.colors.${k}`);
       }
     }
@@ -313,6 +313,9 @@ const FusionLogic = (() => {
       lidar_scan:               { on: false, opacity: 0.88, colorMode: 'device', hiddenStreams: {} },
       lidar_accum:              { on: true,  opacity: 0.90, colorMode: 'rgb' },
       fusion_bbox:              { on: true,  opacity: 1.00 },
+      // Objects the segmentation found that are not the cart: a robot in the corridor, anything
+      // else that walks in. On by default -- the point is to see that they were told apart.
+      fusion_track:             { on: true,  opacity: 1.00 },
       alerts:                   { on: true,  opacity: 1.00 },
       sensor_markers:           { on: boolOr(ov, 'sensor_markers', true),        opacity: 1.00, hiddenDevices: {} },
       lidar_fov:                { on: boolOr(ov, 'lidar_fov', false),            opacity: 0.55, hiddenDevices: {} },

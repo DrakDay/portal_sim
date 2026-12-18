@@ -93,11 +93,13 @@ function flush() {
     if (d.has('stage')) renderStage();
   } else if (S.page === 'perf') {
     if (d.has('perf')) renderPerf();
+  } else if (S.page === 'robot') {
+    if (d.has('robot')) renderRobot();
   } else if (d.has('sensors')) {
     renderSensors();
   }
 }
-const scheduleAll = () => schedule('top', 'timeline', 'side', 'stage', 'sensors', 'perf');
+const scheduleAll = () => schedule('top', 'timeline', 'side', 'stage', 'sensors', 'perf', 'robot');
 
 // ---------------------------------------------------------------- decoded payload caches
 function b64ToU8(b64) {

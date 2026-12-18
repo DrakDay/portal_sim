@@ -24,6 +24,7 @@
     <nav class="tabs" aria-label="页面">
       <a href="#fusion" data-page="fusion" class="tab active">融合视图</a>
       <a href="#sensors" data-page="sensors" class="tab">传感器</a>
+      <a href="#robot" data-page="robot" class="tab">巡检机器狗</a>
       <a href="#perf" data-page="perf" class="tab">性能</a>
     </nav>
 
@@ -162,6 +163,31 @@
     <aside class="side prop-panel" id="prop-panel"></aside>
   </main>
 
+  <!-- ============================ inspection robot page ============================ -->
+  <!-- Separate from the sensors page on purpose: the robot is an ACTUATOR that reacts to an alert,
+       walks, photographs and returns -- not a tenth instrument that records every pass. Putting it
+       among the nine would invite reading it as a fixed sensor. -->
+  <main id="page-robot" class="page robot-page" hidden>
+    <section class="robot-main">
+      <div class="panel-head"><span>任务平面图</span><span class="hint" id="robot-plan-hint"></span></div>
+      <canvas id="robot-map"></canvas>
+    </section>
+    <aside class="side robot-side">
+      <section class="panel">
+        <div class="panel-head"><span>云台视图</span><span class="hint">拍照点各一帧</span></div>
+        <div class="robot-views" id="robot-views"></div>
+      </section>
+      <section class="panel">
+        <div class="panel-head"><span>任务状态</span></div>
+        <table class="kv mono" id="robot-mission"></table>
+      </section>
+      <section class="panel">
+        <div class="panel-head"><span>载荷</span></div>
+        <table class="kv mono" id="robot-payload"></table>
+      </section>
+    </aside>
+  </main>
+
   <!-- ============================ performance page ============================ -->
   <main id="page-perf" class="page perf-page" hidden>
     <div class="perf-head">
@@ -262,6 +288,7 @@
 <script src="/frontend/pages/fusion_page.js"></script>
 <script src="/frontend/render/stage3d.js"></script>
 <script src="/frontend/pages/sensors_page.js"></script>
+<script src="/frontend/pages/robot_page.js"></script>
 <script src="/frontend/pages/perf_page.js"></script>
 <script src="/frontend/app.js"></script>
 </body>

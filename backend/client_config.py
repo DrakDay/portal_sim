@@ -124,6 +124,45 @@ def _portal_geometry(app_cfg) -> dict:
     )
 
 
+def _robot_config(app_cfg) -> dict | None:
+    """The inspection robot's configured layout, for the viewer's robot page. None when it is disabled.
+
+    Static configuration only: where the dock and the inspection points are, what the payload is, what the
+    mission tolerances are. The robot's live pose and its captured images are not here -- they travel on
+    the live channel, and the mission is not yet an acquisition epoch (R5\'s remaining item), so the page
+    draws the plan and says plainly that the rest is not connected yet.
+
+    The robot is an actuator, not a tenth instrument: it reacts to an alert, walks, photographs and
+    returns. Keeping it out of the instrument list is deliberate -- a reader should not take it for a
+    fixed sensor that records every pass.
+    """
+    r = app_cfg.robot
+    if not r.enabled:
+        return None
+    ptz = r.ptz
+    return dict(
+        enabled=True,
+        dock=dict(position_xyz_m=list(r.dock.position_xyz_m), yaw_deg=float(r.dock.yaw_deg)),
+        waypoints=[dict(id=w.id, position_xyz_m=list(w.position_xyz_m), yaw_deg=float(w.yaw_deg),
+                        capture=bool(w.capture),
+                        ptz=dict(pan_deg=float(w.ptz.pan_deg), tilt_deg=float(w.ptz.tilt_deg),
+                                 zoom=float(w.ptz.zoom)))
+                   for w in r.waypoints],
+        body_size_xyz_m=list(r.body_size_xyz_m),
+        mission=dict(trigger=r.mission.trigger,
+                     arrive_tolerance_m=float(r.mission.arrive_tolerance_m),
+                     arrive_yaw_tolerance_deg=float(r.mission.arrive_yaw_tolerance_deg),
+                     settle_s=float(r.mission.settle_s),
+                     return_to_dock=bool(r.mission.return_to_dock),
+                     route_planning=bool(r.mission.route_planning)),
+        ptz=dict(enabled=bool(ptz.enabled), mount_xyz_m=list(ptz.mount_xyz_m),
+                 zoom_range=list(ptz.zoom_range),
+                 rgb=dict(resolution=list(ptz.rgb.resolution), hfov_deg=ptz.rgb.hfov_deg),
+                 thermal=dict(resolution=list(ptz.thermal.resolution),
+                              fov_deg=list(ptz.thermal.fov_deg) if ptz.thermal.fov_deg else None)),
+    )
+
+
 def _display_config(app_cfg) -> dict:
     """viewer.display plus the browser point budget and the thermal preview settings (all display-only)."""
     disp = app_cfg.viewer.display
@@ -201,6 +240,7 @@ def _display_config(app_cfg) -> dict:
             lidar_palette=list(col.lidar_palette),
             fusion_accum=col.fusion_accum,
             fusion_bbox=col.fusion_bbox,
+            fusion_track=col.fusion_track,
             rgb=col.rgb,
             thermal=col.thermal,
             acoustic=col.acoustic,
@@ -242,6 +282,7 @@ def build_client_config(app_cfg, *, source_kind: str, bg_pass: str | None, repla
             free_camera={k: list(v) for k, v in free_camera_limits(app_cfg.presentation.free_camera).items()},
         ),
         portal=_portal_geometry(app_cfg),
+        robot=_robot_config(app_cfg),
         speed=dict(choices=list(viewer.speed.choices), allow_unthrottled=viewer.speed.allow_unthrottled),
         stale_after_s=viewer.stale_after_s, rate_window_s=viewer.rate_window_s,
         display=_display_config(app_cfg),

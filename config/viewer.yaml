@@ -124,6 +124,9 @@ display:
     lidar_palette: ['#38bdf8', '#fb923c', '#2dd4bf', '#c084fc']
     fusion_accum: '#2dd4bf'
     fusion_bbox: '#facc15'
+    # [CHOICE] 非小车目标（fusion/lidar/segmentation.py 分出的其余簇）的框色。
+    # 与 fusion_bbox 明显区分：一眼要能看出哪个是小车、哪个是走进来的别的东西。
+    fusion_track: '#94a3b8'
     rgb: '#818cf8'
     thermal: '#e879f9'
     acoustic: '#a78bfa'

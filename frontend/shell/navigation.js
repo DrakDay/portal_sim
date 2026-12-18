@@ -136,9 +136,10 @@ function renderTimeline() {
 // ---------------------------------------------------------------- page switching
 function showPage() {
   const hash = (location.hash || '#fusion').slice(1);
-  S.page = hash === 'sensors' ? 'sensors' : hash === 'perf' ? 'perf' : 'fusion';
+  S.page = ['sensors', 'robot', 'perf'].includes(hash) ? hash : 'fusion';
   $('page-fusion').hidden = S.page !== 'fusion';
   $('page-sensors').hidden = S.page !== 'sensors';
+  $('page-robot').hidden = S.page !== 'robot';
   $('page-perf').hidden = S.page !== 'perf';
   document.querySelectorAll('.tab').forEach(a => a.classList.toggle('active', a.dataset.page === S.page));
   syncSubscriptions();

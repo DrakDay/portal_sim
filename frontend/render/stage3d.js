@@ -204,6 +204,7 @@ function renderStage() {
     if (S.viewMode === 'fusion') drawRgbPlanes(ctx, cam, rect);
     if (L.lidar_accum.on && S.cloud && S.cloud.xyz_b64) drawCloud(ctx, cam, rect, W, H, dpr, dx, project);
     if (L.lidar_scan.on) drawScans(ctx, project);
+    if (L.fusion_track.on && S.fusion && S.fusion.tracks) drawTracks(ctx, project, S.fusion.tracks);
     if (L.fusion_bbox.on && S.fusion && S.fusion.bbox_portal) drawBBox(ctx, project, S.fusion.bbox_portal);
     if (L.sensor_markers.on) drawMarkers(ctx, project);
     if (S.thermalLive && L.thermal_hotspots.on) drawHotspots(ctx, project, dx);
@@ -392,6 +393,35 @@ function drawScans(ctx, project) {
       if (cols) ctx.fillStyle = `rgb(${cols[3 * k]},${cols[3 * k + 1]},${cols[3 * k + 2]})`;
       ctx.fillRect(q[0] - 1.2, q[1] - 1.2, 2.4, 2.4);
     }
+  }
+  ctx.restore();
+}
+
+function drawTracks(ctx, project, tracks) {
+  // Objects the scan was segmented into. The cart has its own box (drawBBox, from the fused model), so
+  // only the others are drawn here: this layer exists to show that a robot walking through the corridor
+  // was told apart from the cart rather than fused into it.
+  const col = S.disp.colors.fusion_track;
+  ctx.save(); ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = 1.2; ctx.globalAlpha = 0.85;
+  ctx.setLineDash([4, 3]);                       // dashed: unclassified, unlike the cart's solid box
+  for (const t of tracks) {
+    if (t.is_cart || !t.bbox_min || !t.bbox_max) continue;
+    const [x0, y0, z0] = t.bbox_min, [x1, y1, z1] = t.bbox_max;
+    const p = [[x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0],
+               [x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]].map(c => project(...c));
+    if (p.some(q => !q)) continue;
+    for (const [a, c] of [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4],
+                          [0, 4], [1, 5], [2, 6], [3, 7]]) {
+      ctx.beginPath(); ctx.moveTo(...p[a]); ctx.lineTo(...p[c]); ctx.stroke();
+    }
+    const top = project(t.centre[0], t.centre[1], z1 + 0.05);
+    if (!top) continue;
+    // The id and how fast it is going, which is what separates it from the cart in the first place.
+    const vx = (t.vx === null || t.vx === undefined) ? null : t.vx;
+    const text = `#${t.track_id ?? '?'}` + (vx === null ? '' : `  ${fmt(vx, 2)} m/s`);
+    ctx.setLineDash([]);
+    label(ctx, top[0] - 34, top[1] - 8, text, { fg: col, border: col });
+    ctx.setLineDash([4, 3]);
   }
   ctx.restore();
 }
