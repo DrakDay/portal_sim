@@ -1,4 +1,10 @@
-"""fusion/lidar/preprocessing.py: hardware profile, corridor and background removal of one scan."""
+"""fusion/lidar/preprocessing.py: hardware profile, corridor and background removal of one scan.
+
+These cases cover the corridor path, which 2026-12-18 kept alongside segmentation for comparison runs.
+They feed handfuls of individually placed returns, which cannot be clustered into objects -- the
+segmentation path is exercised against whole recorded scans in test_segmentation.py instead -- so each
+one turns segmentation off explicitly rather than inheriting whatever config/fusion.yaml currently says.
+"""
 from __future__ import annotations
 
 import unittest
@@ -26,7 +32,9 @@ class ScanPreprocessorTests(unittest.TestCase):
         points['ring'] = [0, 0, 0, 1, 0]
         points['t'] = [1.000000001, 1.01, 1.02, 1.03, 1.04]
         background = Background(voxel_keys(np.array([[1.15, 0.0, 0.125]]), 0.1), 0.1, {})
-        stage = ScanPreprocessor({'left': profile}, {'left': transform}, cfg['fusion']['lidar_online'],
+        online = {**cfg['fusion']['lidar_online'],
+                  'segmentation': {**cfg['fusion']['lidar_online']['segmentation'], 'enabled': False}}
+        stage = ScanPreprocessor({'left': profile}, {'left': transform}, online,
                                  cfg['portal'], background)
         xyz, times, count = stage.process('left', points)
         self.assertEqual(count, 3)
@@ -42,9 +50,12 @@ class ScanPreprocessorTests(unittest.TestCase):
 
         profiles = {'lidar_left': LidarProfile(channels=16, min_range_m=0.05, ring_elevation_deg=tuple(range(16)))}
         transforms = {'lidar_left': np.eye(4)}
-        portal_cfg = dict(cart=dict(width_y=0.94, height=0.27), envelope=CFG.as_dict()['portal']['envelope'])
+        portal_cfg = dict(cart=dict(width_y=0.94, height=0.27, length_x=0.59),
+                          envelope=CFG.as_dict()['portal']['envelope'])
         bg = Background(voxel_keys(np.array([[0.05, 0.25, 0.15]], dtype=np.float64), 0.1), voxel=0.1, source={})
-        pre = ScanPreprocessor(profiles, transforms, CFG.as_dict()['fusion']['lidar_online'], portal_cfg, bg)
+        online = {**CFG.as_dict()['fusion']['lidar_online']}
+        online['segmentation'] = {**online['segmentation'], 'enabled': False}
+        pre = ScanPreprocessor(profiles, transforms, online, portal_cfg, bg)
         pts = np.zeros(3, LIDAR_DTYPE)
         # point 0: inside bg voxel (0,2,1) -> corridor & background; point 1: foreground inside corridor;
         # point 2: outside corridor (x=5.0)

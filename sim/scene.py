@@ -4,9 +4,6 @@ World frame = portal frame: origin = portal section x track centreline, z = 0 ra
 Prim roots come from config/scene.yaml `paths` (defaults shown):
 
   /World/Lights                      dome + sun
-  /World/Ground/floor                optional lab floor (z = portal.ground_z)
-  /World/Rails/rail_{left,right}     semantic "rail"
-  /World/Portal/frame/...            posts, top beam, arch corner plates (semantic "portal")
   /World/Portal/sensors/<id>         sensor frame Xforms for sensors.yaml instances (portal_sim:frame_id)
         body                         placeholder housing (occluder / clearance checks)
         camera                       USD Camera for rgb / thermal types (looks along body +X)
@@ -15,7 +12,10 @@ Prim roots come from config/scene.yaml `paths` (defaults shown):
                                      --rebuild-cart regenerates it from config/cart_model.yaml + scene_builder/cart/
   /World/Environment                 lab-room splat with the cart hollowed out, moved into the portal frame
         room, ReferenceCameras       (the colleague's capture cameras, for validation renders)
-  /World/LidarProxy/room             LiDAR-only room proxy (hidden from cameras)
+  /World/RoomUnified/room            the one room mesh (assets/lab/room_unified.usdc): LiDAR reflector, robot
+                                     collider and clearance geometry, hidden from cameras. Since 2026-12-18 it
+                                     also carries the floor, the rails and the portal frame, which used to be
+                                     generated prims of their own; lab_room.room_unified.groups names them.
   /World/Presentation/camera         audience camera for the live dashboard (config/presentation.yaml), not a sensor
   Fixed single-pass composition; cart-only GS is an offline reference.
 

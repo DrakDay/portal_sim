@@ -191,9 +191,22 @@ def _validate_lab_edits(cfg: Config) -> None:
                 require(all(a < b for a, b in zip(box.min, box.max)), f'{base}.{i}.max', 'must exceed min on each axis')
                 if box.only_color is not None:
                     require(box.only_color in edit.colors, f'{base}.{i}.only_color', 'unknown colour filter')
-    if lab.lidar_room_proxy is not None:
-        require(set(lab.lidar_room_proxy.exclude_boxes) <= {b.name for b in lab.background_cleanup.restored_for_display},
-                'lab_room.lidar_room_proxy.exclude_boxes', 'unknown restored box')
+    _validate_room_unified(cfg)
+
+
+def _validate_room_unified(cfg: Config) -> None:
+    """The unified room asset: its named groups are what hit classes and thermal rules select by."""
+    ru = cfg.lab_room.room_unified
+    require(_PRIM_PATH.fullmatch(ru.root_prim) is not None, 'lab_room.room_unified.root_prim',
+            f'invalid USD prim path {ru.root_prim!r}')
+    seen: dict[str, str] = {}
+    for group, meshes in ru.groups.items():
+        for mesh in meshes:
+            require('/' not in mesh, f'lab_room.room_unified.groups.{group}',
+                    f'{mesh!r} must be a mesh name, not a path')
+            require(mesh not in seen, f'lab_room.room_unified.groups.{group}',
+                    f'{mesh!r} is already in group {seen.get(mesh)!r}; a mesh belongs to one group')
+            seen[mesh] = group
 
 
 def _validate_lidar_returns(cfg: Config) -> None:
@@ -213,8 +226,11 @@ def _validate_lidar_returns(cfg: Config) -> None:
     require(len(set(c.lidar.other_sensor_bodies)) == len(c.lidar.other_sensor_bodies), 'capture.lidar.other_sensor_bodies', 'duplicate type')
     _validate_hit_classes(cfg)
     if c.lidar.gs_returns == 'replace':
-        require(cfg.scene.room_splat and lab.lidar_room_proxy is not None, 'capture.lidar.gs_returns',
-                'replacement requires scene.room_splat and lab_room.lidar_room_proxy')
+        require(cfg.scene.room_splat, 'capture.lidar.gs_returns', 'replacement requires scene.room_splat')
+        # The rays that hit the 3DGS are re-cast against these roots; without the room mesh among them the
+        # whole room would stop returning, so the replacement would silently drop most of the scan.
+        require(cfg.scene.paths.room_unified in c.lidar.replace_static_roots, 'capture.lidar.replace_static_roots',
+                f'must include scene.paths.room_unified ({cfg.scene.paths.room_unified}) when gs_returns is replace')
 
 
 def _validate_asset_paths(cfg: Config) -> None:
@@ -224,12 +240,40 @@ def _validate_asset_paths(cfg: Config) -> None:
     for name in ('scene', 'gaussians', 'cameras', 'collision_proxy'):
         path = resolve_path(source, getattr(lab.source, name), f'lab_room.source.{name}')
         require(is_under(path, source), f'lab_room.source.{name}', 'must be inside the source scan directory')
-    for name in ('cart_display', 'hollow_cart', 'background_cleanup', 'lidar_room_proxy'):
+    for name in ('cart_display', 'hollow_cart', 'background_cleanup'):
         asset = getattr(lab, name)
         if asset is not None:
             cfg.resources.lab_path(asset.output, f'lab_room.{name}.output')
-    # The robot collision mesh is a derived lab asset too, written next to the room proxy.
-    cfg.resources.lab_path(cfg.robot.physics.collision_mesh.output, 'robot.physics.collision_mesh.output')
+    # The unified room mesh is committed, not generated, but lives in the same lab asset directory.
+    cfg.resources.lab_path(lab.room_unified.source, 'lab_room.room_unified.source')
+
+
+def _require_suffixes_precede_catch_all(rules: list[tuple[str, tuple[str, ...] | None]], key: str) -> None:
+    """A rule with suffixes must come before the plain rule on the same scene path.
+
+    Both hit classes and thermal part rules match in order, so a plain rule listed first would swallow
+    every hit in the subtree and the narrower rule would never fire. Silent when wrong, hence a rule.
+    """
+    seen_catch_all: set[str] = set()
+    for i, (scene_path, suffixes) in enumerate(rules):
+        if suffixes is None:
+            seen_catch_all.add(scene_path)
+        else:
+            require(scene_path not in seen_catch_all, f'{key}.{i}.suffixes',
+                    f'must precede the rule without suffixes on scene_path {scene_path!r}, which would match first')
+
+
+def _require_known_group_meshes(cfg: Config, rules: list[tuple[str, tuple[str, ...] | None]], key: str) -> None:
+    """Suffixes may only name meshes the unified room asset declares as a group (lab_room.room_unified.groups)."""
+    known = {m for meshes in cfg.lab_room.room_unified.groups.values() for m in meshes}
+    for i, (scene_path, suffixes) in enumerate(rules):
+        if suffixes is None:
+            continue
+        require(scene_path == 'room_unified', f'{key}.{i}.suffixes',
+                f'only scene_path room_unified has named mesh groups (got {scene_path!r})')
+        for mesh in suffixes:
+            require(mesh in known, f'{key}.{i}.suffixes',
+                    f'{mesh!r} is not in lab_room.room_unified.groups (known: {sorted(known)})')
 
 
 def _validate_hit_classes(cfg: Config) -> None:
@@ -238,15 +282,15 @@ def _validate_hit_classes(cfg: Config) -> None:
     for i, cls in enumerate(hc.prefixed):
         require(cls.scene_path in scene_keys, f'hit_classes.prefixed.{i}.scene_path',
                 f'unknown scene path {cls.scene_path!r} (expected one of {sorted(scene_keys)})')
-        require(cls.scene_path in hc.legacy_scene_paths, 'hit_classes.legacy_scene_paths', f'missing {cls.scene_path!r}')
     for i, cls in enumerate(hc.prefixed):
         require(cls.sensor_child is None or cls.sensor_type is not None, f'hit_classes.prefixed.{i}.sensor_child',
                 'needs sensor_type')
+        require(cls.suffixes is None or cls.sensor_type is None, f'hit_classes.prefixed.{i}.suffixes',
+                'cannot be combined with sensor_type')
     require(any(c.scene_path == 'cart' and c.sensor_type is None for c in hc.prefixed), 'hit_classes.prefixed',
             "needs a class with scene_path 'cart' (evaluation cart metrics, viewer cart cloud)")
-    for key, path in hc.legacy_scene_paths.items():
-        require(key in scene_keys, f'hit_classes.legacy_scene_paths.{key}', f'unknown scene path (expected one of {sorted(scene_keys)})')
-        require(_PRIM_PATH.fullmatch(path) is not None, f'hit_classes.legacy_scene_paths.{key}', f'invalid USD prim path {path!r}')
+    _require_suffixes_precede_catch_all([(c.scene_path, c.suffixes) for c in hc.prefixed], 'hit_classes.prefixed')
+    _require_known_group_meshes(cfg, [(c.scene_path, c.suffixes) for c in hc.prefixed], 'hit_classes.prefixed')
     labels = [hc.unmapped.label, *(c.label for c in hc.prefixed), hc.other.label]
     require(len(set(labels)) == len(labels), 'hit_classes', 'duplicate label')
     names = [v.name for v in hc.viewer_palette]
@@ -314,6 +358,9 @@ def _validate_thermal(cfg: Config) -> None:
     paths = asdict(cfg.scene.paths)
     for k, r in enumerate(tp.static_parts):
         require(r.scene_path in paths, f'temperatures.static_parts.{k}.scene_path', f'not a scene.paths key {sorted(paths)}')
+    rules = [(r.scene_path, r.suffixes) for r in tp.static_parts]
+    _require_suffixes_precede_catch_all(rules, 'temperatures.static_parts')
+    _require_known_group_meshes(cfg, rules, 'temperatures.static_parts')
     for name in tp.batch.types:
         require(name in tp.faults, 'temperatures.batch.types', f'{name} has no temperatures.faults entry')
     n_axles = len(cfg.cart_model.axle.x)
@@ -338,8 +385,14 @@ def _validate_scene_paths(cfg: Config) -> None:
     for name in fields(paths):
         if name.name != 'world':
             require(_under_prim(getattr(paths, name.name), paths.world), f'scene.paths.{name.name}', f'must be under {paths.world}')
-    for child, parent in (('portal_frame', 'portal'), ('sensors', 'portal')):
+    for child, parent in (('sensors', 'portal'),):
         require(_under_prim(getattr(paths, child), getattr(paths, parent)), f'scene.paths.{child}', f'must be under scene.paths.{parent}')
+    # The unified room mesh is hidden from the cameras: the picture comes from the 3DGS, and the closed
+    # proxy shell would otherwise block the dome and sun light (2026-12-12 measurement, see scene.yaml).
+    require(paths.room_unified in cfg.scene.camera_hidden_paths, 'scene.camera_hidden_paths',
+            f'must include scene.paths.room_unified ({paths.room_unified})')
+    require(paths.room_unified in cfg.scene.shadow_excluded_paths, 'scene.shadow_excluded_paths',
+            f'must include scene.paths.room_unified ({paths.room_unified})')
     # The cart Xform holds exactly one child, the component (sim/scene_builder/checks.py check_single_mesh_cart).
     require(paths.cart_component.rsplit('/', 1)[0] == paths.cart, 'scene.paths.cart_component',
             f'must be a direct child of scene.paths.cart ({paths.cart}/<name>)')
@@ -382,24 +435,47 @@ def _validate_robot(cfg: Config) -> None:
         x, y, z = pos
         require(abs(z - floor_z) < 1e-6, f'{name}.position_xyz_m',
                 f'z must be the floor {floor_z} (portal.ground_z), got {z}')
-        # Standing inside the cart corridor would put the robot's returns into the fused cart cloud.
-        require(abs(y) - half_w > corridor_y, f'{name}.position_xyz_m',
-                f'|y| - body/2 must exceed the fusion corridor {corridor_y:.3f} m, so the robot is not fused as cart')
-        # The scanned room lies on +Y of the track; -Y is a wall about 2 cm away (wip/explore/room_bounds.py,
-        # 2026-12-17). The user confirmed the same day that "below the cart" in the sketch means the side away
-        # from the wall, which is +Y: the sketch and the measurement agree.
-        require(y > 0, f'{name}.position_xyz_m',
-                'must be on +Y: the measured room has no floor on -Y of the track')
+        # Until 2026-12-18 a rule here forced every robot position outside the fusion corridor, because
+        # standing inside it put the robot's returns into the fused cart cloud: the pipeline decided what
+        # was cart by subtracting an empty-track background, and a robot that was not there during the
+        # empty-track pass had nothing to subtract. That made a weakness in fusion into a constraint on
+        # where the robot may stand. fusion/lidar/segmentation.py now identifies the cart as an object,
+        # so a robot in the corridor is clustered separately and refused on its own merits (measured
+        # 2026-12-18: injected quadruped returns left the fused cart at 0.755 m, against 3.291 m through
+        # the old path). Robot placement is now governed by physical reach alone, which is the rule
+        # below and `_validate_waypoint_standing_room`.
+        # Beside the track the room is only open on +Y: -Y is a wall about 2 cm out
+        # (wip/explore/room_bounds.py, 2026-12-17), and the user confirmed the same day that "below the
+        # cart" in the sketch means the side away from the wall. Past the ends of the track bed that no
+        # longer holds -- measured 2026-12-18 on the unified mesh, at x = -2.367 and -1.8 the floor runs
+        # unbroken from y = -1.5 to +2.0 with nothing standing in the body band, which is what lets a
+        # waypoint look along the length of the cart from its end.
+        # Whether there is floor at all is a question about this spot, so the bed's own extent decides
+        # it -- not the extent widened by the gait error, which is about leaving room to stand *beside*
+        # the bed and belongs to `_validate_waypoint_standing_room`.
+        bed_x0, bed_x1 = cfg.lab_room.measured.track_bed_x
+        if bed_x0 <= x <= bed_x1:
+            require(y > 0, f'{name}.position_xyz_m',
+                    f'must be on +Y alongside the track bed (x {bed_x0} .. {bed_x1}, '
+                    'lab_room.measured.track_bed_x): the measured room has no floor on -Y there')
 
-    # A straight dock->waypoint->dock route that crosses the portal plane (x = 0) squeezes a ~0.5 m body with a
-    # ~0.6 m gait error between posts 1.716 m apart.
-    route = [r.dock.position_xyz_m] + [w.position_xyz_m for w in r.waypoints] + \
-            ([r.dock.position_xyz_m] if r.mission.return_to_dock else [])
-    crosses = any((a[0] > 0) != (b[0] > 0) for a, b in zip(route, route[1:]))
-    inner = min(posts.left, -posts.right)
-    require(r.allow_portal_transit or not crosses, 'robot.allow_portal_transit',
-            f'the route crosses the portal plane (inner width {inner * 2:.3f} m, body {r.body_size_xyz_m[1]} m, '
-            f'gait error ~0.6 m): set it deliberately or keep every waypoint on one side of x = 0')
+    # Squeezing a ~0.5 m body with a ~0.6 m gait error between posts 1.716 m apart is a real risk, so a
+    # route through the portal has to be chosen deliberately. The test is only meaningful for a route
+    # that is actually a straight line between the commanded positions: with mission.route_planning the
+    # robot follows a planned path around the obstacles, and where that path goes is decided by the
+    # occupancy map at run time, not by the endpoints here. Measured 2026-12-18 for the configured
+    # points: the planner routes around the END of the track bed at x = -1.9 and never approaches the
+    # portal, which the straight-line test would have rejected. `sim/scene_builder/robot/physics_stage.py`
+    # reports the planned route, so a path that does pass between the posts is visible in the run log.
+    if not r.mission.route_planning:
+        route = [r.dock.position_xyz_m] + [w.position_xyz_m for w in r.waypoints] + \
+                ([r.dock.position_xyz_m] if r.mission.return_to_dock else [])
+        crosses = any((a[0] > 0) != (b[0] > 0) for a, b in zip(route, route[1:]))
+        inner = min(posts.left, -posts.right)
+        require(r.allow_portal_transit or not crosses, 'robot.allow_portal_transit',
+                f'the straight route crosses the portal plane (inner width {inner * 2:.3f} m, body '
+                f'{r.body_size_xyz_m[1]} m, gait error ~0.6 m): set it deliberately, keep every waypoint '
+                'on one side of x = 0, or enable robot.mission.route_planning')
 
     require(r.mission.refine_speed_mps <= r.mission.speed_mps, 'robot.mission.refine_speed_mps',
             'the refining approach must not be faster than the travel speed')
@@ -427,53 +503,44 @@ def _validate_robot(cfg: Config) -> None:
     for w in r.waypoints:
         require(rail_x[0] - 1.5 <= w.position_xyz_m[0] - reg[0] <= rail_x[1] + 1.5,
                 f'robot.waypoints.{w.id}.position_xyz_m', 'x lies far outside the scanned room')
-    _validate_collision_mesh(cfg)
+    _validate_waypoint_standing_room(cfg)
 
 
-def _validate_collision_mesh(cfg: Config) -> None:
-    """Robot contact geometry: generated from the cleaned 3DGS, so it needs the same inputs as the LiDAR proxy,
-    and it must stay coarser than the proxy (contact budget) without swallowing the robot's own standing room."""
-    r, lab = cfg.robot, cfg.lab_room
-    cm = r.physics.collision_mesh
+def _validate_waypoint_standing_room(cfg: Config) -> None:
+    """Standing room beside the track for each inspection waypoint.
+
+    Until 2026-12-18 the robot's contact geometry was generated from the cleaned 3DGS, and most of this
+    function checked the generator's parameters (voxel size against the LiDAR proxy, the flattened floor
+    band, the crop around the route). The unified room mesh is authored in Blender and committed, so
+    there are no parameters left to check; what survives is the rule the waypoints must still obey.
+
+    The rule applies **alongside the track bed only**. It used to be a blanket `|y|` test, which silently
+    assumed the bed runs the length of the room: it does not. Measured 2026-12-18 on the unified mesh, in
+    0.3 m slices through the body band, the centreline carries geometry for x = -1.5 .. +1.5 and is bare
+    floor outside it (lab_room.measured.track_bed_x). Beyond the ends the robot may stand on the
+    centreline and look down the length of the cart -- a head-on inspection view the old rule refused.
+    """
+    r = cfg.robot
     if not (r.enabled and r.physics.enabled):
         return
-    require(cfg.scene.room_splat, 'robot.physics.enabled',
-            'the collision mesh is generated from the cleaned 3DGS, which needs scene.room_splat')
-    require(set(cm.exclude_boxes) <= {b.name for b in lab.background_cleanup.restored_for_display},
-            'robot.physics.collision_mesh.exclude_boxes', 'unknown restored box')
-    # Contact geometry is deliberately coarser than the ray-intersection proxy; equal or finer means the
-    # contact-budget reason for a separate mesh has been lost.
-    if lab.lidar_room_proxy is not None:
-        require(cm.voxel_m > lab.lidar_room_proxy.voxel_m, 'robot.physics.collision_mesh.voxel_m',
-                f'must be coarser than the LiDAR proxy ({lab.lidar_room_proxy.voxel_m} m): contact geometry is '
-                'generated for a low triangle budget, not for surface detail')
-        require(cm.min_component_voxels >= lab.lidar_room_proxy.min_component_voxels,
-                'robot.physics.collision_mesh.min_component_voxels',
-                f'must be at least the LiDAR proxy value ({lab.lidar_room_proxy.min_component_voxels}): a smaller '
-                'component is scan noise, and as a collider it blocks the robot')
-    # The discarded floor band must not reach the robot's body: everything below it becomes a flat plane.
-    require(cm.floor_band_top_z < r.body_size_xyz_m[2], 'robot.physics.collision_mesh.floor_band_top_z',
-            f'must stay below the body height {r.body_size_xyz_m[2]} m, or the robot itself sits inside the '
-            'flattened floor band')
-    # The colliders answer for the same geometry as the LiDAR proxy, so they must be hidden from the cameras;
-    # leaving both visible to the sensors would also double every LiDAR echo.
-    require(cfg.scene.paths.collision in cfg.scene.camera_hidden_paths, 'scene.camera_hidden_paths',
-            f'must contain {cfg.scene.paths.collision} while the robot collision mesh is built')
-    # The crop must cover the route it is derived from, with room for the gait error on top of the stated margin.
-    require(cm.mission_area_margin_m > r.mission.arrive_tolerance_m, 'robot.physics.collision_mesh.mission_area_margin_m',
-            f'must exceed arrive_tolerance_m ({r.mission.arrive_tolerance_m} m), or the gait can leave the cropped area')
-    # Cropping below the robot removes the geometry it would walk into.
-    require(cm.ceiling_above_floor_m > r.body_size_xyz_m[2], 'robot.physics.collision_mesh.ceiling_above_floor_m',
-            f'must exceed the body height {r.body_size_xyz_m[2]} m, or geometry at body height is cropped away')
-    # The track bed stands about 0.12 m proud of the floor and reaches y ~= 1.14 (measured 2026-12-17); a waypoint
-    # too close to it has no standing room. Facing the cart, the body's extent toward the track is half its width
-    # swept by the yaw tolerance -- not half the diagonal, which would assume an arbitrary standing orientation.
+    # Facing the cart, the body's extent toward the track is half its width swept by the yaw tolerance --
+    # not half the diagonal, which would assume an arbitrary standing orientation.
     sweep = math.radians(r.mission.arrive_yaw_tolerance_deg)
     half_toward = 0.5 * (r.body_size_xyz_m[1] * math.cos(sweep) + r.body_size_xyz_m[0] * math.sin(sweep))
     clearance = half_toward + r.mission.arrive_tolerance_m
     corridor_y = cfg.portal.cart.width_y / 2 + cfg.portal.envelope.lateral_tolerance
+    bed_x0, bed_x1 = cfg.lab_room.measured.track_bed_x
+    # Whether the bed is beside this stance is a question about where the body stands, so the body's own
+    # footprint decides it -- not the footprint widened by the gait error. The gait error is already
+    # inside `clearance` below, where it belongs: it widens how much room the stance needs, not how far
+    # away the bed counts as being. Measured 2026-12-18: wp_2 at x = -2.367 has the bed 0.87 m away and
+    # nothing at all within its body footprint.
+    half_len = 0.5 * r.body_size_xyz_m[0]
     for w in r.waypoints:
-        require(abs(w.position_xyz_m[1]) >= corridor_y + clearance, f'robot.waypoints.{w.id}.position_xyz_m',
+        x, y = w.position_xyz_m[0], w.position_xyz_m[1]
+        if not (bed_x0 - half_len <= x <= bed_x1 + half_len):
+            continue        # past the end of the bed: the centreline is floor, nothing to keep clear of
+        require(abs(y) >= corridor_y + clearance, f'robot.waypoints.{w.id}.position_xyz_m',
                 f'|y| must be at least {corridor_y + clearance:.3f} m (corridor {corridor_y:.3f} + body half-extent '
-                f'{half_toward:.3f} + gait error {r.mission.arrive_tolerance_m}): closer leaves no standing room '
-                'beside the track bed')
+                f'{half_toward:.3f} + gait error {r.mission.arrive_tolerance_m}) for a waypoint beside the track '
+                f'bed (x {bed_x0} .. {bed_x1}, lab_room.measured.track_bed_x): closer leaves no standing room')

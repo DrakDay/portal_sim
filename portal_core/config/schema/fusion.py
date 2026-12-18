@@ -8,7 +8,29 @@ from .field_types import Bounds, Interval, Nonnegative, Percent, Positive, Posit
 
 
 @dataclass(frozen=True)
+class Segmentation:
+    """Object segmentation ahead of the cart pipeline (fusion/lidar/segmentation.py, 2026-12-18).
+
+    Holds no list of known object types, by design: the cart is identified and everything else is
+    reported as an unclassified track, so a new kind of object needs no configuration at all.
+    """
+
+    enabled: bool
+    ground_z_m: float                 # the rail top, not the floor -- see the comment in config/fusion.yaml
+    ground_tolerance_m: Positive
+    cluster_voxel_m: Positive
+    cluster_min_points: PositiveInt
+    prefilter_abs_y_m: Positive
+    prefilter_z_max_m: float
+    cart_size_margin_m: Nonnegative
+    cart_min_points: PositiveInt
+    cart_static_speed_mps: Positive
+    track_match_radius_m: Positive
+
+
+@dataclass(frozen=True)
 class Online:
+    segmentation: Segmentation
     background_voxel_m: Positive
     background_dilate_voxels: Unsigned
     corridor_x_m: Interval

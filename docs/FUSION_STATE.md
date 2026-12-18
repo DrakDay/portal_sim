@@ -1,6 +1,6 @@
 # 项目状态与交接 | Rail Cart Inspection Portal
 
-2026-12-17 · 当前状态一页。只写“现在是什么、证据在哪、下一步做什么”。逐次会话的详细记录（命令、数字、评审轮次）按日期追加在 [FUSION_LOG.md](FUSION_LOG.md)；本页过期内容直接改写，不保留历史。需求见 [PROJECT_SPEC.md](PROJECT_SPEC.md)，设计与验收见 [SENSOR_FUSION.md](SENSOR_FUSION.md)，目录与边界见 [PROJECT_STRUCTURE.md](PROJECT_STRUCTURE.md)。
+2026-12-18 · 当前状态一页。只写“现在是什么、证据在哪、下一步做什么”。逐次会话的详细记录（命令、数字、评审轮次）按日期追加在 [FUSION_LOG.md](FUSION_LOG.md)；本页过期内容直接改写，不保留历史。需求见 [PROJECT_SPEC.md](PROJECT_SPEC.md)，设计与验收见 [SENSOR_FUSION.md](SENSOR_FUSION.md)，目录与边界见 [PROJECT_STRUCTURE.md](PROJECT_STRUCTURE.md)。
 
 证据类型标注：**合成** = 单元测试或合成数据；**回放** = 对录制 runs/ 的离线或网关回放；**仿真** = Isaac Sim 运行；**真机** = 尚无。
 
@@ -9,7 +9,7 @@
 | 阶段 | 状态 | 证据与说明 |
 |---|---|---|
 | M0 场景审计 | 完成 2026-12-11 | 冻结小车 `assets/cart/rail_cart.usd`。未决：GS 与 mesh 的 LiDAR 重复回波，相机隐藏代理的语义标签 |
-| M1 双 LiDAR | 完成 2026-12-11 | 在线融合（实时含义＝方案 A：每圈在一个扫描周期内出结果）。LiDAR 不用 3DGS 回波，改用房间代理 mesh 重投射。仰角低于 −26° 的 11/64 线无回波，原因未明 |
+| M1 双 LiDAR | 完成 2026-12-11，**2026-12-18 改为目标分割** | 在线融合（实时含义＝方案 A：每圈在一个扫描周期内出结果）。LiDAR 不用 3DGS 回波，改用房间 mesh 重投射。**判小车由"空轨背景扣除"改为地面分割 + 聚类 + 逐簇判别**（`fusion/lidar/segmentation.py`）：只判"是不是小车"，其余作为 `tracks` 输出，加新物体不需改配置。实测走廊里站一只机器狗时，旧管线把车长测成 3.291 m，新管线 0.755 m（干净跑 0.755 m）。每圈 13.8 → 25.7 ms（预算 100 ms）。仰角低于 −26° 的 11/64 线无回波，原因未明 |
 | V1 实时查看器 | 完成，已在 `main` | 浏览器控制 Isaac 过车，实测 RTF、帧率、重连不丢扫描（仿真） |
 | M2 三台 RGB | 完成 2026-12-14 | Basler a2A2448-23gcBAS ×3；RGB→LiDAR 体素着色，覆盖约 85–86 %（回放 pass_0004/0007，仿真 live） |
 | 渲染状态时间 | 完成 2026-12-14 | RTX 样本按实际显示的场景时间打标；writer 路径实测 2 次更新（33.3 ms），每次运行实测；LiDAR 相对真值偏移从 34 ms 降到 0 ms（仿真 + 回放） |
@@ -19,7 +19,7 @@
 | V2 Fusion Lab（A/B） | 未开始 | |
 | V3 多模态分析工作区 | 未开始 | 查看器现有两页：融合视图（含告警）与传感器 |
 | M5 / V4 鲁棒性与实验 | 未开始 | 1-DoF 运动模型的合成鲁棒性特性已量化，见“已知限制” |
-| R 巡检机器狗（Spot） | **部分** 2026-12-17：R0–R3、R5 完成 | 告警后走到巡检点拍 4K RGB + 512 线热像再回 dock。**步态已在本项目场景实跑验证**（仿真）：480 Hz 下走完整条任务、两个巡检点全部拍到、未跌倒、自行回到 dock；wp_1 位置误差 0.177 m、wp_2 0.121 m，偏航误差均 20.2°（见“已知限制”）。R0 配置契约、R1 任务状态机、R2 碰撞 mesh、R3 PhysX 接线、R5 任务驱动与速度控制器 + 告警触发 + `runs/<pass>/robot/mission.json` 写入器已完成。`robot.enabled` 默认 **false**，九路仪器与既有录制不受影响。R4 PTZ 载荷、R6 带 dock 重录空轨基准、R7 查看器图层未开始；任务尚未接入 live epoch（现在由 `wip/explore/run_mission.py` 驱动） |
+| R 巡检机器狗（Spot） | **部分** 2026-12-17：R0–R3、R5 完成 | 告警后走到巡检点拍 4K RGB + 512 线热像再回 dock。**步态已在本项目场景实跑验证**（仿真）：480 Hz 下走完整条任务、两个巡检点全部拍到、未跌倒、自行回到 dock；wp_1 位置误差 0.177 m、wp_2 0.121 m，偏航误差均 20.2°（见“已知限制”）。R0 配置契约、R1 任务状态机、R2 碰撞 mesh、R3 PhysX 接线、R5 任务驱动与速度控制器 + 告警触发 + `runs/<pass>/robot/mission.json` 写入器已完成。`robot.enabled` 默认 **false**，九路仪器与既有录制不受影响。R4 PTZ 载荷、R6 带 dock 重录空轨基准、R7 查看器图层未开始；任务尚未接入 live epoch（现在由 `wip/explore/run_mission.py` 驱动）。**2026-12-18 统一 mesh 上已实跑复验**（仿真）：292 267 面碰撞体下走完整条任务、未跌倒、RTF 0.20（优于 R5 基线 0.159）。**同日新增寻路**（`portal_core/robot/navigation.py`，纯；地图由 `sim/scene_builder/robot/occupancy.py` 从同一份房间资产建）：按机身半宽 + 步态误差 0.60 m 膨胀后 A*，路径拐点作为 `TRANSIT` 阶段插入任务。用户在实测平面图上重选三点后实跑：17 阶段、6 个拐点，**位置误差 wp_1 0.021 m、wp_2 0.056 m，偏航 13.0° / 14.0°**（此前 0.159 / 0.291 m、26.8° 超差）。路线从轨道尽头绕行，不穿门架 |
 
 ## 参考录制（共享 `E:/work/portal_sim/runs`，只读）
 
@@ -44,7 +44,37 @@ pass_0019 之前的录制（含 live 的 pass_0011–0018）小车都是**沿 +X
 4. 时间线 60 Hz 与 RGB 23 Hz 不成整数倍（69 Hz 可整除，但会改变 LiDAR 步长），需用户决定。
 5. **颜色 / 热像评估的参考资产分两代（2026-12-17 重新冻结小车之后）**：`evaluation/colour_accuracy.py` 与 `thermal_accuracy.py` 会核对导出的小车参考与录制的 `cart_asset_sha16` 是否同源。小车重新冻结后该哈希由 `761ebe05c40cb282` 变为 `74dee68fb50b6e86`，**2026-12-17 之前的所有录制（含 pass_0031）**要做颜色 / 热像评估时，参考必须从旧资产导出（`git show 826a883:assets/cart/rail_cart.usd`）。两代资产的几何逐行相同、28 个贴图逐字节相同，拦住的只是哈希校验；校验未放宽。此后的新录制用当前资产导出的参考即可。
 
+6. ~~统一 mesh 尚未在 Isaac 里实跑验证~~ **已验证（2026-12-18，用户批准）**：场景构建、机器狗任务、
+   空轨 LiDAR 录制三项均在 Isaac Sim 6.2 / RTX 5080 跑通，见“已知限制”与 FUSION_LOG。
+   实跑中查出并修掉一个**资产自带灯光**的缺陷（见下）。
+7. **P2 之前的录制不再能分类（2026-12-18，用户决定删除 `legacy_scene_paths`）**：共享 `runs/pass_0004`、
+   `pass_0005` 的 manifest 没有 `resolved_config.scene.paths`，对它们做 `evaluation/m1_lidar.py` 等评估会抛
+   KeyError。`pass_0008` 起的录制自带 scene.paths，不受影响。空轨背景扣除**不读** hit classes，所以
+   pass_0004 作为背景照常可用。
+
 ## 已知限制（如实对外说明）
+
+- **房间 mesh 没有天花板（2026-12-18 实测，用户故意为之）**：OS0 式 4096 条射线中，仰角 +16° 以上的大量射线
+  无回波——左侧 LiDAR 命中 82.8 %、右侧 74.7 %，而旧 LiDAR 代理因带六面兜底外壳是 100 %。漏失在方位角上均匀，
+  ≤ +13° 的射线一条不漏。墙、地面、立柱、轨道结构的回波完整。房顶不是观测对象，用户确认接受；
+  但对外报点云覆盖率时要说明这一条，不要把它当成传感器或融合的缺陷。
+- **统一 mesh 地面与 `portal.ground_z` 差 6.9 mm**（资产 −0.3101，配置 −0.317；用户 2026-12-18 接受不补偿）：
+  机器人记录的位姿因此带约 7 mm 的系统偏差，`spawn_height_m` 的有效值是 0.493 而不是 0.500。
+- **资产自带两盏灯，已在场景构建时关闭（2026-12-18 实测修复）**：`room_unified.usdc` 里带着一盏
+  SphereLight（房间坐标 (4.07, 2.55, 5.59)、强度 318，高处点光源 → 硬投影）和一盏贴着近黑
+  `color_0C0C0C.exr` 的 DomeLight（#0C0C0C，把背光面压暗）。两盏都不属于本项目 2026-12-11 标定的
+  dome 600 / sun 300。`scene.shadow_excluded_paths` **管不到**这种情况——那条机制是把房间从本项目灯光的
+  shadowLink 里排除，而这两盏是房间子树**自己的**灯。现由 `room_unified.deactivate_asset_lights()`
+  置 `active=False`（不删除：资产是输入，由 stage 声明覆盖）。
+  `tests/unit/sim/scene_builder/test_room_unified.py` 直接读资产钉死「恰好这两盏」，重新导出时会失败。
+- ~~两个巡检点相距仅 0.20 m~~ **已解决（2026-12-18）**：用户在实测平面图上重新点选，两点相距
+  **2.774 m**，分别为侧视与正视。配合新增寻路，实跑位置误差降到 wp_1 **0.021 m** / wp_2 **0.056 m**。
+- **空轨背景基准仍是旧房间几何录的（2026-12-18）**：`pass_0004` 在统一 mesh 迁移之前录制。
+  目标分割之后背景扣除只是加速器、不再决定什么是小车，所以影响比以前小，但扣不干净的静态点仍会
+  多出一些簇。R6「带 dock 重录空轨基准」仍待做。
+- **充电桩没有实体模型（2026-12-18）**：`robot.dock` 只是一个坐标 + 朝向，地上什么都没有，
+  机器狗在其上方 0.5 m 生成后落地。建模后它既是碰撞体也是 LiDAR 静态反射面，须一并进空轨基准
+  （否则会被当成一个新目标），且要进 `replace_static_roots`。用户 2026-12-18 表示「到时候再说」。
 
 - **热像评估有循环成分**：合成热像与检测阈值都来自同一组占位温度与发射率，“10/10、0 虚警”只说明管线内部一致，不代表对真实热像有效。
 - **运动模型只有沿轨 1 个自由度**（`evaluation/motion_robustness.py`，合成，2026-12-15，46 圈 × 3500 点）：匀速速度 RMSE 0.005 m/s；速度正弦波动 ±0.08 m/s 时 RMSE 0.043 m/s（中值窗口滞后）；横向晃动 ±20 mm 使融合宽度多出 +0.040 m、体素翻倍（Y 方向未估计）；偏航 ±1° 时速度 RMSE 0.016 m/s。真车若有明显横摆，须先扩展运动模型。
@@ -92,7 +122,35 @@ pass_0019 之前的录制（含 live 的 pass_0011–0018）小车都是**沿 +X
 
 运行 Isaac（`sim\scene.py`、`sim\capture.py`、`sim\live.py`、`tools\thermal_batch.py`）须用户事先批准。
 
-## 最近一次交接（2026-12-17，本地 `main`，R5；未推送）
+## 最近一次交接（2026-12-18，本地 `main`，房间统一 mesh；未推送）
+
+**房间几何从「两份生成的 mesh + 两棵实测子树」迁移到一份手工 mesh。** 用户 2026-12-18 决定全面清除旧 prim。
+
+- **一份资产顶四个角色**：`assets/lab/room_unified.usdc`（`/World/RoomUnified`，21 网格 / 293 453 面）
+  同时是 LiDAR 反射面、机器狗碰撞体、门架净空几何。删除 `lidar_proxy.py`、`collision_mesh.py`、
+  `track.py`、`portal/frame.py`；`scene.paths` 由 12 键减到 10。
+- **迁移前逐项实测**（Isaac 外，pxr + numpy）：机器狗通道地面是**单一平面**（峰峰 0.0 mm，不必再压平）；
+  巡检点净空 0.758 / 0.760 m（旧碰撞 mesh 0.655 / 0.662，新的更宽松）；
+  **LiDAR 覆盖掉到 82.8 % / 74.7 %**（旧代理 100 %）——资产没有天花板，+16° 以上仰角的射线飞出去，
+  用户故意删的，确认接受。地面与 `ground_z` 差 6.9 mm，用户接受不补偿。
+- **`doNotCastShadows` 虚惊一场**：资产 20/21 网格带着这个 primvar，scene.yaml 有一条 2026-12-12 的警告说它
+  会把网格从 RTX LiDAR 移除。实测无影响——本项目房间回波走 `gs_returns: replace` 的 warp 重求交，
+  `collect()` 只看 USD visibility，21/21 全部收集到。那条警告针对的是另一条路径。
+- **钢轨与门架靠新的 `suffixes` 机制保住**：合一后两者不再是独立子树，但钢轨裸钢 0.30、门架涂装 0.90，
+  发射率不同，塌成一类会改变合成热像的物理。`hit_classes` 与 `temperatures.static_parts` 各加一个
+  `suffixes` 字段按**路径分量**指名（`Cube_016/017` = 钢轨，`Cube_021/023/024/025/026` = 门架，
+  用户在 Blender 里指认、与 `measured` 核对一致）。校验强制「带 suffixes 的规则排在兜底规则之前」。
+- **`legacy_scene_paths` 已按用户要求删除**：P2 之前的录制（`pass_0004`、`pass_0005`）做评估会抛 KeyError，
+  不再回退旧前缀表。选抛错而非静默归 other——静默会让 M1 报告看着正常但数字全错。
+- **测试**：全套 **572 项通过、7 跳过**（R5 后 567）。不启动 Kit 的场景构建成功，净空表列出 5 个门架构件、
+  无包络侵入；对建好的场景核对求交根收集 30 个 gprim、分类与热像发射率全部各归各位。
+- **未验证（需用户批准跑 Isaac）**：LiDAR 实际回波、机器狗在统一 mesh 上走完整任务、**PhysX 对 293 453 面
+  碰撞体的开销**（原碰撞 mesh 只有 9 105 面，每步凸查询代价必须实测）。
+
+**下一步**：批准后跑一次 Isaac，对照 R5 基线（wp_1 0.177 m / wp_2 0.121 m、未跌倒、RTF 0.159）验证步态，
+记录 LiDAR 每类回波数与 RTF。
+
+## 上一次交接（2026-12-17，本地 `main`，R5；未推送）
 
 **任务驱动与速度控制器：步态在本项目场景里跑通了。** 这是 R3 交接里点名"还没做"的那件事。
 
@@ -145,7 +203,7 @@ pass_0019 之前的录制（含 live 的 pass_0011–0018）小车都是**沿 +X
 
 - **R0 配置契约**：`config/robot.yaml` + `portal_core/config/schema/robot.py` + `validation.py` 跨文件规则。加巡检点只改 YAML。
 - **R1 任务状态机**：`portal_core/robot/mission.py`。按**到达**推进（观测得到）、按**超时**放弃（有界），不是预先算好的轨迹——步态落点有误差，没有位姿时刻表可排。
-- **R2 物理碰撞 mesh**：`sim/scene_builder/environment/collision_mesh.py`，与 `lidar_proxy.py` 同源（同一份清理后 3DGS）但参数为接触优化。场景里挂在 `/World/Collision`，对相机与 LiDAR 都隐藏。
+- **R2 物理碰撞 mesh**：`sim/scene_builder/environment/collision_mesh.py`，与 `lidar_proxy.py` 同源（同一份清理后 3DGS）但参数为接触优化。场景里挂在 `/World/Collision`，对相机与 LiDAR 都隐藏。**（2026-12-18 已由统一 mesh 取代，该模块与路径都已删除。）**
 - **测试**：全套 **518 项通过、7 跳过**（原 506）。新增 `tests/unit/sim/scene_builder/test_collision_mesh.py` 10 项；`config/robot.yaml` 的 11 条错误配置逐条被正确 key path 拦截。
 
 **实测结论（设计依据，不要凭草图改回去）**：

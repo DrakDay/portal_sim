@@ -14,7 +14,7 @@ class ScenePathTests(unittest.TestCase):
         self.assertEqual(paths.sensor_camera('rgb_top'), '/World/Portal/sensors/rgb_top/camera')
         self.assertEqual(paths.cart_component, '/World/Cart/test')
         self.assertEqual(paths.cart_component_name, 'test')
-        self.assertEqual(paths.lidar_proxy_room(), '/World/LidarProxy/room')
+        self.assertEqual(paths.room_unified_room(), '/World/RoomUnified/room')
         self.assertEqual(paths.environment_room(), '/World/Environment/room')
 
     def test_portal_scene_compatibility_view(self):

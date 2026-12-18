@@ -68,10 +68,13 @@ class Config:
         lab = cfg['lab_room']
         lab['source']['dir'] = display_path(self.resources.source_path(lab['source']['dir'], 'lab_room.source.dir'),
                                             self.resources.repo)
-        for name in ('cart_display', 'hollow_cart', 'background_cleanup', 'lidar_room_proxy'):
+        for name in ('cart_display', 'hollow_cart', 'background_cleanup'):
             if lab[name] is not None:
                 lab[name]['output'] = display_path(self.resources.lab_path(lab[name]['output'], f'lab_room.{name}.output'),
                                                    self.resources.repo)
+        # The unified room mesh is a committed asset, not a derived output, but it is resolved the same way.
+        lab['room_unified']['source'] = display_path(
+            self.resources.lab_path(lab['room_unified']['source'], 'lab_room.room_unified.source'), self.resources.repo)
         return cfg
 
     def hashes(self, *sections: str, length: int | None = None) -> dict[str, str]:

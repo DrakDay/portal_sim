@@ -47,13 +47,23 @@ class CaptureConfigValidation(unittest.TestCase):
         self.expect({'capture': {'lidar': {'lidar_bodies': 'none'}}}, r'capture\.lidar\.lidar_bodies')
         self.expect({'capture': {'lidar': {'other_sensor_bodies': ['lidar']}}}, r'capture\.lidar\.other_sensor_bodies')
         self.expect({'capture': {'lidar': {'other_sensor_bodies': ['rgb', 'rgb']}}}, r'other_sensor_bodies: duplicate type')
-        # Cart metrics need a cart class; old recordings need every prefix in the legacy convention.
-        self.expect({'hit_classes': {'prefixed': [{'label': 'rails', 'scene_path': 'rails', 'viewer': 'rail proxy'}]}},
+        # Cart metrics need a cart class.
+        self.expect({'hit_classes': {'prefixed': [{'label': 'room', 'scene_path': 'room_unified', 'viewer': 'other prim'}]}},
                     r"hit_classes\.prefixed: needs a class with scene_path 'cart'")
         self.expect({'hit_classes': {'prefixed': [{'label': 'cart', 'scene_path': 'cart', 'viewer': 'cart'},
-                                                  {'label': 'room', 'scene_path': 'environment', 'viewer': 'other prim'}]}},
-                    r"hit_classes\.legacy_scene_paths: missing 'environment'")
-        self.expect({'hit_classes': {'legacy_scene_paths': {'wagon': '/World/Wagon'}}}, r'hit_classes\.legacy_scene_paths\.wagon')
+                                                  {'label': 'x', 'scene_path': 'nowhere', 'viewer': 'other prim'}]}},
+                    r"hit_classes\.prefixed\.1\.scene_path: unknown scene path 'nowhere'")
+        # A class narrowed to named meshes must precede the catch-all on the same subtree, and may only
+        # name meshes the asset declares as a group -- both silent faults if unchecked.
+        self.expect({'hit_classes': {'prefixed': [
+            {'label': 'cart', 'scene_path': 'cart', 'viewer': 'cart'},
+            {'label': 'room', 'scene_path': 'room_unified', 'viewer': 'other prim'},
+            {'label': 'rails', 'scene_path': 'room_unified', 'suffixes': ['Cube_016'], 'viewer': 'rail proxy'}]}},
+            r"hit_classes\.prefixed\.2\.suffixes: must precede the rule without suffixes")
+        self.expect({'hit_classes': {'prefixed': [
+            {'label': 'cart', 'scene_path': 'cart', 'viewer': 'cart'},
+            {'label': 'rails', 'scene_path': 'room_unified', 'suffixes': ['Cube_999'], 'viewer': 'rail proxy'}]}},
+            r"hit_classes\.prefixed\.1\.suffixes: 'Cube_999' is not in lab_room\.room_unified\.groups")
 
     def test_config_rejects_zero_travel(self):
         with self.assertRaisesRegex(Exception, 'capture.pass.x_end'):
@@ -104,10 +114,19 @@ class SceneConfigValidationTests(unittest.TestCase):
         renamed = load_config(environ={}, overrides={'scene': {'paths': {'cart_component': '/World/Cart/mesh'}}})
         self.assertEqual(ScenePaths.from_config(renamed.as_dict()['scene']['paths']).cart_component_name, 'mesh')
         self.expect({'scene': {'paths': {'lights': 'World/Lights'}}}, r'scene\.paths\.lights: invalid USD prim path')
-        self.expect({'scene': {'camera_hidden_paths': ['/Other/Rails']}}, r"scene\.camera_hidden_paths: '/Other/Rails' must be under")
-        self.expect({'scene': {'shadow_excluded_paths': ['/Other/LidarProxy']}}, r"scene\.shadow_excluded_paths: '/Other/LidarProxy' must be under")
-        self.expect({'scene': {'shadow_excluded_paths': ['World/LidarProxy']}}, r"scene\.shadow_excluded_paths: invalid USD prim path")
-        self.assertEqual(load_config(environ={}, overrides={'scene': {'shadow_excluded_paths': []}}).scene.shadow_excluded_paths, ())
+        room = '/World/RoomUnified'          # keep the required entry, so the rule under test is the one that fires
+        self.expect({'scene': {'camera_hidden_paths': [room, '/Other/Room']}},
+                    r"scene\.camera_hidden_paths: '/Other/Room' must be under")
+        self.expect({'scene': {'shadow_excluded_paths': [room, '/Other/Room']}},
+                    r"scene\.shadow_excluded_paths: '/Other/Room' must be under")
+        self.expect({'scene': {'shadow_excluded_paths': [room, 'World/Room']}},
+                    r"scene\.shadow_excluded_paths: invalid USD prim path")
+        # The unified room mesh must stay out of the cameras and out of the lights' shadows: it is a proxy
+        # for geometry the 3DGS already draws, and a closed room shell otherwise blocks the dome and sun.
+        self.expect({'scene': {'camera_hidden_paths': ['/World/Portal/sensors']}},
+                    r'scene\.camera_hidden_paths: must include scene\.paths\.room_unified')
+        self.expect({'scene': {'shadow_excluded_paths': []}},
+                    r'scene\.shadow_excluded_paths: must include scene\.paths\.room_unified')
         with tempfile.TemporaryDirectory() as tmp:          # overrides merge mappings, so remove the key in a copy
             shutil.copytree(ROOT / 'config', Path(tmp) / 'config')
             scene = load_config(tmp, environ={}).files['scene']

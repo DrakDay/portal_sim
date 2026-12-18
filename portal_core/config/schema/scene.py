@@ -14,17 +14,17 @@ class ScenePaths:
 
     world: str
     lights: str
-    ground: str
-    rails: str
     portal: str
-    portal_frame: str
     sensors: str
     cart: str
     cart_component: str
     environment: str
-    lidar_proxy: str
+    # 2026-12-18: one unified room mesh replaces ground, rails, portal_frame, lidar_proxy and collision.
+    # Walls, pillars, floor, rails and the portal frame are all meshes of this one subtree; the rail and
+    # portal members are named groups (lab_room.room_unified.groups) so hit classes and thermal part
+    # rules can still tell them apart.
+    room_unified: str
     robot: str
-    collision: str
     physics_scene: str
 
 
@@ -34,9 +34,8 @@ class DisplayColors:
     red: Color
     steel: Color
     green: Color
-    frame: Color
-    rail: Color
-    floor: Color
+    # 2026-12-18: frame / rail / floor dropped with track.py and portal/frame.py; those surfaces now come
+    # from the unified room asset and carry its own material.
     sensor: dict[SensorType, Color]
 
 
@@ -60,9 +59,6 @@ class SceneConfig:
     architecture: Literal['single_pass']
     time_codes_per_second: Positive
     max_duration_s: Positive
-    ground: bool
-    ground_size_xy: tuple[Positive, Positive]
-    ground_thickness: Positive
     camera_hidden_paths: tuple[str, ...]
     shadow_excluded_paths: tuple[str, ...]
     dome_light_intensity: Nonnegative

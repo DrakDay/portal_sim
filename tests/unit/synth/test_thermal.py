@@ -17,7 +17,7 @@ class ThermalSynthesis(unittest.TestCase):
         self.t, self.paths, self.th = cfg['temperatures'], cfg['scene']['paths'], cfg['sensors']['thermal']
         cart = self.paths['cart_component']
         self.id_to_path = {7: f'{cart}/bearing_1_left', 9: f'{cart}/wheel_1_left/profile/tread',
-                           12: self.paths['rails'] + '/rail_left', 3: '/World/Environment/room'}
+                           12: self.paths['room_unified'] + '/room/Cube_016/Mesh', 3: '/World/Environment/room'}
         img = np.full((480, 640), 3, np.uint32)          # 3DGS room
         img[:, :200] = 12                                 # rail
         img[100:300, 200:400] = 9                         # wheel

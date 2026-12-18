@@ -16,7 +16,7 @@ PACKAGES = ('portal_core', 'fusion', 'evaluation', 'backend', 'sim', 'synth', 't
 # Isaac-only set (everything else in sim/ and tools/) is its complement.
 PURE_SIM_MODULES = ('sim.runtime', 'sim.scene_builder', 'sim.scene_builder.context',
                     'sim.scene_builder.authoring.geometry', 'sim.scene_builder.authoring.prim_paths',
-                    'sim.scene_builder.environment.signatures', 'sim.scene_builder.environment.lidar_proxy',
+                    'sim.scene_builder.environment.signatures',
                     'sim.scene_builder.portal.placement', 'sim.scene_builder.cart.frozen_asset',
                     'sim.acquisition.plan', 'sim.acquisition.render_latency', 'sim.acquisition.lidar.returns',
                     'sim.acquisition.lidar.rtx_attributes')

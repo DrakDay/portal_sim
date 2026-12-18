@@ -13,8 +13,7 @@ from pathlib import Path
 import numpy as np
 
 from portal_core.config import load_config
-from sim.scene_builder.environment.signatures import (gaussian_signatures, gaussian_source, room_proxy_signature,
-                                                      room_proxy_source)
+from sim.scene_builder.environment.signatures import gaussian_signatures, gaussian_source
 from tests.fixtures.repository import ROOT
 
 
@@ -35,11 +34,6 @@ class SidecarTests(unittest.TestCase):
             with self.subTest(kind=kind):
                 sidecar = recorded(group)
                 self.assertEqual(gaussian[kind], {key: sidecar[key] for key in gaussian[kind]})
-        proxy = recorded('lidar_room_proxy')
-        signature, tag = room_proxy_signature(lab, room_proxy_source(ROOT, lab), proxy['signature']['source_size'],
-                                              proxy['signature']['source_mtime'])
-        self.assertEqual(signature, proxy['signature'])
-        self.assertEqual(tag, proxy['tag'])
 
     def test_signatures_do_not_depend_on_asset_roots(self):
         """P1 fix: shared read-only asset roots outside the checkout must still match the recorded sidecars."""
@@ -50,7 +44,7 @@ class SidecarTests(unittest.TestCase):
         lab = cfg.as_dict(resolve_paths=False)['lab_room']
         recorded = {group: json.loads((ROOT / 'assets/lab' / Path(lab[group]['output']).name).with_suffix('.json')
                                       .read_text(encoding='utf-8'))
-                    for group in ('hollow_cart', 'cart_display', 'background_cleanup', 'lidar_room_proxy')}
+                    for group in ('hollow_cart', 'cart_display', 'background_cleanup')}
         origin = np.asarray(lab['registration']['origin_in_room'])
         origin[0] += lab['registration']['cart_x_in_portal_frame']
         gaussian = gaussian_signatures(lab, gaussian_source(ROOT, lab), recorded['cart_display']['source_sha256'],
@@ -58,7 +52,3 @@ class SidecarTests(unittest.TestCase):
         for kind, group in dict(hollow='hollow_cart', cart_only='cart_display', cleaned='background_cleanup').items():
             with self.subTest(kind=kind):
                 self.assertEqual(gaussian[kind], {key: recorded[group][key] for key in gaussian[kind]})
-        proxy = recorded['lidar_room_proxy']
-        _, tag = room_proxy_signature(lab, room_proxy_source(ROOT, lab), proxy['signature']['source_size'],
-                                      proxy['signature']['source_mtime'])
-        self.assertEqual(tag, proxy['tag'])

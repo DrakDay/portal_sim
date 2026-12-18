@@ -61,13 +61,19 @@ class SourceContractTests(unittest.TestCase):
                                 'bit_depth', 'min_focus_m', 'distortion'},
             'sensors.acoustic': {'model', 'purpose', 'sample_rate_hz', 'bit_depth'},
             'sensors.acoustic.array_geometry': {'type', 'pitch_m'},
+            # Measured rail numbers the extruded rails used to be built from (2026-12-18, see metadata_groups).
+            'portal.rail': {'head_width', 'superelevation'},
             'lab_room.source': {'scene', 'collision_proxy', 'scale_check'},
             'lab_room.hollow_cart': {'margin'},
             'presentation': {'jpeg_quality'},
             'presentation.presets.*': {'label'},
         }
         # Measured source data is retained as a group. The loader also checks the gauge used by the wheel.
-        metadata_groups = {'lab_room.measured'}
+        # portal.portal and portal.rail.profile joined them on 2026-12-18: the posts, beam, arch plates and
+        # rail cross-section used to be extruded by track.py and portal/frame.py, which the unified room
+        # mesh replaced. The numbers are the measured rig and stay recorded in every manifest -- the
+        # clearance checks, the browser's 3D view and the waypoint rules still read parts of them.
+        metadata_groups = {'lab_room.measured', 'portal.portal', 'portal.rail.profile'}
         consumed = set()
         for path, tree in sources():
             if path.startswith(('tests/', 'portal_core/config/schema/')):       # a field's own declaration is no consumer
@@ -118,8 +124,9 @@ class SourceContractTests(unittest.TestCase):
         # These scene_builder modules bind config sections to these local names (ctx.portal, ctx.sensors, ...); the other
         # modules of the package use the same short names for other things.
         scene_modules = {'sim/scene_builder/' + m for m in (
-            'build.py', 'context.py', 'export.py', 'checks.py', 'track.py', 'visibility.py', 'environment/stage.py',
-            'portal/frame.py', 'portal/placement.py', 'portal/instruments.py', 'cart/build.py', 'cart/frozen_asset.py')}
+            'build.py', 'context.py', 'export.py', 'checks.py', 'visibility.py', 'environment/stage.py',
+            'environment/room_unified.py', 'portal/placement.py', 'portal/instruments.py',
+            'cart/build.py', 'cart/frozen_asset.py')}
         self.assertTrue(all((ROOT / m).is_file() for m in scene_modules), scene_modules)
         scene = {k: resolved[v] for k, v in dict(P='portal', S='sensors', CM='cart_model', lab='lab_room', sc='scene').items()}
         scene['col'] = resolved['scene']['display_colors']

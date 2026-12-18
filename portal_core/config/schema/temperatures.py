@@ -22,6 +22,11 @@ class CartPartTemperature(PartTemperature):
 @dataclass(frozen=True)
 class StaticPartTemperature(PartTemperature):
     scene_path: str
+    # Narrows the rule to named meshes inside that subtree (see hit_classes.PrefixedHitClass.suffixes).
+    # The rails are bare steel and the portal frame is painted, so they need different emissivities even
+    # though both are meshes of the one unified room asset. Rules match in order: a rule with suffixes
+    # must precede the plain rule on the same scene_path.
+    suffixes: tuple[Annotated[str, 'nonempty'], ...] | None = None
 
 
 @dataclass(frozen=True)

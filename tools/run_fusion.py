@@ -138,8 +138,13 @@ def main():
     rgb_source = resolve_rgb_source(live=a.live, configured=cfg['fusion']['rgb_colour']['offline_source'],
                                     override='png' if a.rgb_lossless else a.rgb_source)
     cart, envelope = cfg['portal']['cart'], cfg['portal']['envelope']
-    fusion_config = dict(fusion=cfg['fusion'], portal=dict(cart=dict(width_y=cart['width_y'], height=cart['height']),
-                                                         envelope=envelope))
+    # Fusion sees only the cart geometry it needs, and the result records exactly that subset.
+    # length_x joined it on 2026-12-18: object segmentation identifies the cart by its measured envelope,
+    # which is three dimensions rather than two.
+    fusion_config = dict(fusion=cfg['fusion'],
+                         portal=dict(cart=dict(width_y=cart['width_y'], height=cart['height'],
+                                               length_x=cart['length_x']),
+                                     envelope=envelope))
     bg = Background.from_empty_run(Run(resources.run_input(a.background)), lidar_cfg, fc['background_voxel_m'],
                                    fc['background_dilate_voxels'], resources=resources,
                                    override_lidar=a.use_current_lidar_config) \

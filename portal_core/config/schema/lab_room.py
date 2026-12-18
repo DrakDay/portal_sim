@@ -78,6 +78,9 @@ class MeasuredRoom:
     gauge_center_to_center: Positive
     track_center_y: float
     usable_rail_x: Interval
+    # 2026-12-18: x extent of the track bed in the PORTAL frame (not the room frame like the values above).
+    # The waypoint standing-room rule needs it: beyond the bed's ends the centreline is clear floor.
+    track_bed_x: Interval
     portal: MeasuredPortal
     cart: MeasuredCart
 
@@ -127,15 +130,19 @@ class BackgroundEdit(GaussianEdit):
 
 
 @dataclass(frozen=True)
-class LidarRoomProxy(DerivedAsset):
-    voxel_m: Positive
-    min_opacity: Fraction
-    max_scale_m: Positive
-    smooth_sigma_voxels: Nonnegative
-    iso_density: Positive
-    min_component_voxels: PositiveInt
-    shell_percentiles: Annotated[tuple[Annotated[float, Bounds(0, 100)], Annotated[float, Bounds(0, 100)]], 'increasing']
-    exclude_boxes: tuple[str, ...]
+class RoomUnified:
+    """The one hand-built room mesh: LiDAR reflector, robot collider and clearance geometry at once.
+
+    Authored in Blender from the same scan as the 3DGS and committed as an asset, not generated here, so
+    this config only says where it is and which meshes form the named groups. Coordinates are the room
+    frame; the stage applies lab_room.registration to place it in the portal frame.
+    """
+
+    source: str                                  # repository-relative path of the asset
+    root_prim: str                               # the asset's own root prim, referenced under scene.paths.room_unified
+    # Mesh names (direct children of root_prim) per named group. Hit classes and thermal part rules select
+    # these by name, since the rails and the portal frame are no longer subtrees of their own.
+    groups: dict[Annotated[str, 'identifier'], Annotated[tuple[Annotated[str, 'nonempty'], ...], 'nonempty']]
 
 
 @dataclass(frozen=True)
@@ -145,5 +152,5 @@ class LabRoomConfig:
     registration: Registration
     cart_display: DerivedAsset
     hollow_cart: HollowCart
-    lidar_room_proxy: LidarRoomProxy | None  # explicit null disables the room proxy
+    room_unified: RoomUnified    # 2026-12-18: replaces the generated lidar_room_proxy
     background_cleanup: BackgroundEdit

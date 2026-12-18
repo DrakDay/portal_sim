@@ -59,7 +59,9 @@ lidar:
   # 3DGS 回波：replace = 沿原光线对 LiDAR 可见 mesh（房间代理、钢轨、门架、外壳、小车）重新求交（sim/acquisition/lidar/raycast.py）；
   # keep = 保留 RTX 的 3DGS 回波（逐圈抖动大，见 lab_room.yaml lidar_room_proxy）
   gs_returns: replace
-  replace_static_roots: [/World/LidarProxy, /World/Rails, /World/Portal]
+  # 2026-12-18：统一 mesh 迁移。房间、钢轨、门架现在都在 /World/RoomUnified 一棵子树里，
+  # /World/Portal 仍需列出（传感器外壳 /World/Portal/sensors 要参与求交）。
+  replace_static_roots: [/World/RoomUnified, /World/Portal]
   replaced_intensity: 0.5    # 替换点强度 = 此值 × |cos 入射角|（RTX 强度模型未知，仅作占位；融合不使用强度）
   validation_scans: 10       # 前若干圈把 RTX 的 mesh 回波也重算一遍，记录 |Δr| 以验证求交与 RTX 一致
   validation_rays: 2000      # 上述验证每圈抽样约这么多条 mesh 光线（等间隔）；P3 前为代码常量，取值不变

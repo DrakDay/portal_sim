@@ -235,7 +235,7 @@ class OnlineLidarFusion:
         t0 = time.perf_counter()
         stream, points = scan['stream'], scan['points']
         t_end = scan['entry']['t_end']
-        foreground, times, profile_points = self._preprocessor.process(stream, points)
+        foreground, times, profile_points = self._preprocessor.process(stream, points, t_end)
         v_scan, displacement = self._motion.estimate(stream, foreground, times, self._accumulator.model_keys,
                                                      occupancy=self._accumulator.occupancy)
         new_points = 0
@@ -268,6 +268,10 @@ class OnlineLidarFusion:
                       new_accumulated=new_points, proc_s=proc,
                       colour=colour, thermal=thermal, thermal_hotspots=thermal_hotspots,
                       alert=alert, alert_diagnostics=alert_diagnostics,
+                      # Every object the scan was segmented into, the cart included (is_cart marks it).
+                      # The single-object fields above still describe the cart alone, so existing readers
+                      # keep working; a reader that wants the robot or anything else reads tracks.
+                      tracks=self._preprocessor.last_tracks,
                       latency_s=time.time() - scan['published_wall'])
         self.results.append(result)
         return result

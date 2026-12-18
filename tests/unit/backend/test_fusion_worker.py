@@ -13,7 +13,19 @@ from portal_core import LIDAR_DTYPE
 from portal_core.config import load_config
 from portal_core.sensors import thermal as th
 from tests.fixtures.live_session import A1, A2, META, PRESETS, instruments, points, scan_msg, wait_until
-from tests.fixtures.repository import CFG
+from tests.fixtures.repository import CFG, without_segmentation
+
+
+def _with_segmentation_off(fusion_cfg: dict) -> dict:
+    """fusion config with object segmentation disabled (see tests.fixtures.repository.without_segmentation).
+
+    The cases below drive the pipeline with synthetic point bodies standing in for the cart. Segmentation
+    groups whole scans into objects and tells them apart by how fast each travels, which a sparse
+    synthetic body cannot exercise; these cases test motion, accumulation and the stages after them.
+    Segmentation is covered against recorded scans in tests/unit/fusion/lidar/test_segmentation.py.
+    """
+    return {**fusion_cfg, 'lidar_online': without_segmentation(fusion_cfg['lidar_online'])}
+
 
 
 class FusionWorkerTests(unittest.TestCase):
@@ -24,7 +36,7 @@ class FusionWorkerTests(unittest.TestCase):
         portal = dict(cart=dict(width_y=cfg['portal']['cart']['width_y'], height=cfg['portal']['cart']['height']),
                       envelope=cfg['portal']['envelope'])
         results = []
-        w = FusionWorker(cfg['sensors']['lidar'], cfg['fusion'], portal, None, cloud_every_scans=4, cloud_max_points=100,
+        w = FusionWorker(cfg['sensors']['lidar'], _with_segmentation_off(cfg['fusion']), portal, None, cloud_every_scans=4, cloud_max_points=100,
                          on_result=lambda r, c, a: results.append((r, c)))
         self.addCleanup(w.close)
         w.new_epoch(META, A1)
@@ -79,16 +91,16 @@ class FusionWorkerTests(unittest.TestCase):
                 scans.append(dict(stream=stream, entry=dict(t_start=t0, t_end=t0 + 0.1), points=pts, published_wall=0.0))
 
         pcts = CFG.fusion.lidar_online.extent_percentiles
-        direct = OnlineLidarFusion(manifest, lidar_cfg, cdict['fusion'], portal_cfg, None)
+        direct = OnlineLidarFusion(manifest, lidar_cfg, _with_segmentation_off(cdict['fusion']), portal_cfg, None)
         direct_results = [direct.process(sc) for sc in scans]
         direct_dims = cloud_dimensions(direct.cart_cloud(), pcts)
 
         emitted = []
-        worker = FusionWorker(lidar_cfg, cdict['fusion'], portal_cfg, None, cloud_every_scans=10,
+        worker = FusionWorker(lidar_cfg, _with_segmentation_off(cdict['fusion']), portal_cfg, None, cloud_every_scans=10,
                               cloud_max_points=5000, on_result=lambda res, cloud, acq: emitted.append(res))
         try:
             acq = dict(generation='g1', epoch=1)
-            worker.fusion = OnlineLidarFusion(manifest, lidar_cfg, cdict['fusion'], portal_cfg, None)
+            worker.fusion = OnlineLidarFusion(manifest, lidar_cfg, _with_segmentation_off(cdict['fusion']), portal_cfg, None)
             worker.acq = acq
             for sc in scans:
                 worker._process(sc, acq)
@@ -130,7 +142,7 @@ class FusionWorkerTests(unittest.TestCase):
         emitted = []
         done = threading.Event()
         worker = FusionWorker(
-            CFG.as_dict()['sensors']['lidar'], CFG.as_dict()['fusion'], CFG.as_dict()['portal'], None,
+            CFG.as_dict()['sensors']['lidar'], _with_segmentation_off(CFG.as_dict()['fusion']), CFG.as_dict()['portal'], None,
             cloud_every_scans=1, cloud_max_points=1000, cloud_max_hz=1.0,
             on_result=lambda res, cloud, acq: (emitted.append((res, cloud, acq)), done.set()),
             clock=lambda: now[0],
@@ -203,7 +215,7 @@ class FusionWorkerTests(unittest.TestCase):
         portal = dict(cart=dict(width_y=1.0, height=0.3), envelope=cfg['portal']['envelope'])
         acq1, acq2 = dict(generation='g', epoch=1), dict(generation='g', epoch=2)
         with patch.object(fw, 'OnlineLidarFusion', FakeFusion):
-            w = fw.FusionWorker(cfg['sensors']['lidar'], cfg['fusion'], portal, None, cloud_every_scans=100,
+            w = fw.FusionWorker(cfg['sensors']['lidar'], _with_segmentation_off(cfg['fusion']), portal, None, cloud_every_scans=100,
                                 cloud_max_points=10, on_result=lambda r, c, a: published.append((r, c, a)))
             self.addCleanup(w.close)
             w.new_epoch(dict(pass_id='p', devices={'x': 1}), acq1)
@@ -275,7 +287,7 @@ class ObsoleteFusionResultTests(unittest.TestCase):
         portal = dict(cart=dict(width_y=1.0, height=0.3), envelope=cfg['portal']['envelope'])
         with patch.object(fw, 'OnlineLidarFusion', BlockingFusion):
             g = Gateway('live', viewer_cfg=CFG.viewer, presets=PRESETS, instruments=instruments(),
-                        fusion_factory=lambda cb: fw.FusionWorker(cfg['sensors']['lidar'], cfg['fusion'], portal, None,
+                        fusion_factory=lambda cb: fw.FusionWorker(cfg['sensors']['lidar'], _with_segmentation_off(cfg['fusion']), portal, None,
                                                                   cloud_every_scans=1, cloud_max_points=10, on_result=cb))
             self.addCleanup(g.fusion.close)
             g.on_message(dict(type='meta', meta=META, epoch=1, acq=A1))
@@ -298,7 +310,7 @@ class RemovedBackgroundLayer(unittest.TestCase):
         from backend.fusion_worker import FusionWorker
 
         emitted = []
-        worker = FusionWorker(CFG.as_dict()['sensors']['lidar'], CFG.as_dict()['fusion'],
+        worker = FusionWorker(CFG.as_dict()['sensors']['lidar'], _with_segmentation_off(CFG.as_dict()['fusion']),
                               dict(cart=dict(width_y=0.94, height=0.27), envelope=CFG.as_dict()['portal']['envelope']),
                               background=object(), cloud_every_scans=10, cloud_max_points=100,
                               max_background_points=100, want_removed_bg=lambda: True,
@@ -344,7 +356,7 @@ class RemovedBackgroundLayer(unittest.TestCase):
         from backend.fusion_worker import FusionWorker
 
         with self.assertRaisesRegex(ValueError, 'max_background_points'):
-            FusionWorker(CFG.as_dict()['sensors']['lidar'], CFG.as_dict()['fusion'],
+            FusionWorker(CFG.as_dict()['sensors']['lidar'], _with_segmentation_off(CFG.as_dict()['fusion']),
                          dict(cart=dict(width_y=0.94, height=0.27), envelope=CFG.as_dict()['portal']['envelope']),
                          background=object(), cloud_every_scans=10, cloud_max_points=100,
                          max_background_points=None, on_result=lambda *a: None)
@@ -352,7 +364,7 @@ class RemovedBackgroundLayer(unittest.TestCase):
         requested = [False]
         emitted = []
         bg_calls = [0]
-        worker = FusionWorker(CFG.as_dict()['sensors']['lidar'], CFG.as_dict()['fusion'],
+        worker = FusionWorker(CFG.as_dict()['sensors']['lidar'], _with_segmentation_off(CFG.as_dict()['fusion']),
                               dict(cart=dict(width_y=0.94, height=0.27), envelope=CFG.as_dict()['portal']['envelope']),
                               background=object(), cloud_every_scans=10, cloud_max_points=100,
                               max_background_points=100, want_removed_bg=lambda: requested[0],
@@ -434,7 +446,7 @@ class ColourRelay(unittest.TestCase):
         portal = dict(cart=dict(width_y=1.0, height=0.3), envelope=cfg['portal']['envelope'])
         acq = dict(generation='g', epoch=1)
         with patch.object(fw, 'OnlineLidarFusion', FakeFusion):
-            w = fw.FusionWorker(cfg['sensors']['lidar'], cfg['fusion'], portal, None, cloud_every_scans=1,
+            w = fw.FusionWorker(cfg['sensors']['lidar'], _with_segmentation_off(cfg['fusion']), portal, None, cloud_every_scans=1,
                                 cloud_max_points=10, on_result=lambda r, c, a: done.append((r, c, a)))
             self.addCleanup(w.close)
             w.new_epoch(dict(pass_id='p', devices={'x': 1}), acq)
@@ -489,7 +501,7 @@ class ColourRelay(unittest.TestCase):
         acq = dict(generation='g', epoch=1)
         with (self.assertLogs('backend.fusion_worker', level='WARNING'),
               patch.object(fw, 'OnlineLidarFusion', FailingColourCloudFusion)):
-            w = fw.FusionWorker(cfg['sensors']['lidar'], fusion_cfg, portal, None, cloud_every_scans=1,
+            w = fw.FusionWorker(cfg['sensors']['lidar'], _with_segmentation_off(fusion_cfg), portal, None, cloud_every_scans=1,
                                 cloud_max_points=10, on_result=lambda r, c, a: done.append((r, c, a)))
             self.addCleanup(w.close)
             w.new_epoch(dict(pass_id='p', devices={'lidar_left': 1}), acq)
@@ -542,7 +554,7 @@ class AlertRelay(unittest.TestCase):
         portal = dict(cart=dict(width_y=1.0, height=0.3), envelope=cfg['portal']['envelope'])
         acq = dict(generation='g', epoch=1)
         with patch.object(fw, 'OnlineLidarFusion', FakeFusion):
-            w = fw.FusionWorker(cfg['sensors']['lidar'], cfg['fusion'], portal, None, cloud_every_scans=1,
+            w = fw.FusionWorker(cfg['sensors']['lidar'], _with_segmentation_off(cfg['fusion']), portal, None, cloud_every_scans=1,
                                 cloud_max_points=10, on_result=lambda r, c, a: done.append(r))
             self.addCleanup(w.close)
             w.new_epoch(dict(pass_id='p', devices={'x': 1}), acq)

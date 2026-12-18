@@ -14,6 +14,7 @@ import numpy as np
 
 from evaluation import m1_lidar
 from portal_core import LIDAR_DTYPE, RunWriter
+from portal_core.config import load_config
 from tools import pointcloud_view, run_fusion
 
 
@@ -44,6 +45,9 @@ class OfflineReplay(unittest.TestCase):
                     capture_diagnostics=dict(wall_time_s=1, sim_time_s=1, realtime_factor=1, **{
                         stream: dict(scans_dropped_warmup_or_boundary=0, times_monotonic=True, empty_outputs=0)},
                         lidar_bodies=dict(mode='only_self', body_returns={'left': 3}, occluders={}, note='placeholder boxes')),
+                    # The hit classes resolve against the convention a run records, so the fixture has to
+                    # state one (pre-P2 manifests are refused since 2026-12-18, see portal_core/runs/truth.py).
+                    resolved_config={'scene': {'paths': load_config(environ={}).as_dict()['scene']['paths']}},
                     calibration={stream: dict(sensor_to_portal=np.eye(4).tolist())}))
             inputs = {p: p.read_bytes() for p in read_root.rglob('*') if p.is_file()}
             for override, count in ((False, 1), (True, 2)):
@@ -60,7 +64,9 @@ class OfflineReplay(unittest.TestCase):
                 config_used = result['resolved_config']
                 self.assertEqual(config_used.keys(), {'fusion', 'portal'})
                 self.assertEqual(config_used['portal'].keys(), {'cart', 'envelope'})
-                self.assertEqual(config_used['portal']['cart'].keys(), {'width_y', 'height'})
+                # length_x joined the subset on 2026-12-18: object segmentation identifies the cart by
+                # its measured envelope, so fusion needs three dimensions rather than two.
+                self.assertEqual(config_used['portal']['cart'].keys(), {'width_y', 'height', 'length_x'})
                 self.assertEqual(result['summary']['lidar_devices'][stream]['sources']['channels'],
                                  'config_override' if override else 'manifest.hardware')
             env = {'PORTAL_SIM_RUNS_ROOT': str(read_root), 'PORTAL_SIM_OUTPUT_ROOT': str(out)}

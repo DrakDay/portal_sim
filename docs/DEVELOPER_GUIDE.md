@@ -110,11 +110,18 @@ flowchart BT
 
 `sim/scene.py` parses options and calls `sim.scene_builder.build.run`. `make_context` (`context.py`, pure) resolves
 configuration and paths before Isaac Sim starts; `build(ctx)` then composes the stage in a fixed order: derived
-lab assets (`environment/gaussians.py` removes the scanned cart from the splat; `environment/lidar_proxy.py`
-builds a mesh of the room that only the LiDARs see), lights (`environment/stage.py`), floor and rails
-(`track.py`), portal frame and instruments (`portal/`), the cart (`cart/build.py` references the frozen asset),
-the room splat and the LiDAR proxy (`environment/stage.py`), visibility rules (`visibility.py`), the audience
-camera (`presentation_camera.py`), checks (`checks.py`) and export (`export.py`) to `assets/portal_scene.usd`.
+lab assets (`environment/gaussians.py` removes the scanned cart from the splat), lights
+(`environment/stage.py`), instruments (`portal/`), the cart (`cart/build.py` references the frozen asset), the
+room splat (`environment/stage.py`), the unified room mesh (`environment/room_unified.py`), visibility rules
+(`visibility.py`), the audience camera (`presentation_camera.py`), checks (`checks.py`) and export
+(`export.py`) to `assets/portal_scene.usd`.
+
+The room reaches the stage as **one** committed mesh (`assets/lab/room_unified.usdc`), which is at once the
+LiDAR reflector, the robot's collision geometry and the clearance geometry for the portal members. Until
+2026-12-18 it was two generated meshes with different parameters, and the rails and the portal frame were
+subtrees of their own; they are now named meshes of that one asset, picked out by
+`lab_room.room_unified.groups` wherever something still has to tell them apart (hit classes, thermal
+emissivities, the clearance table).
 `run()` adds the preview renders (`preview.py`) and writes the JSON sidecar with the resolved configuration, its
 hashes and the clearance report.
 

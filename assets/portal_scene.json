@@ -315,44 +315,44 @@
         "origin_to_nearest": 0.3843
       },
       {
-        "item": "post_left",
-        "gap_envelope": 0.3125,
-        "housing_to_cart": 0.3625,
-        "origin_to_cart": 0.4094,
+        "item": "Cube_021",
+        "gap_envelope": 0.3165,
+        "housing_to_cart": 0.3665,
+        "origin_to_cart": 0.4467,
         "nearest_part": "side_frame_left_top_bar",
-        "origin_to_nearest": 0.4334
+        "origin_to_nearest": 0.474
       },
       {
-        "item": "post_right",
-        "gap_envelope": 0.3625,
-        "housing_to_cart": 0.4125,
-        "origin_to_cart": 0.457,
+        "item": "Cube_023",
+        "gap_envelope": 0.36,
+        "housing_to_cart": 0.41,
+        "origin_to_cart": 0.4847,
         "nearest_part": "side_frame_right_top_bar",
-        "origin_to_nearest": 0.4802
+        "origin_to_nearest": 0.5112
       },
       {
-        "item": "top_beam",
-        "gap_envelope": 0.758,
-        "housing_to_cart": 0.808,
-        "origin_to_cart": 0.8325,
+        "item": "Cube_024",
+        "gap_envelope": 0.7397,
+        "housing_to_cart": 0.7897,
+        "origin_to_cart": 0.8147,
         "nearest_part": "bolster_top",
-        "origin_to_nearest": 0.8465
+        "origin_to_nearest": 0.8287
       },
       {
-        "item": "arch_left",
-        "gap_envelope": 0.4846,
-        "housing_to_cart": 0.5367,
-        "origin_to_cart": 0.7019,
+        "item": "Cube_025",
+        "gap_envelope": 0.2759,
+        "housing_to_cart": 0.3259,
+        "origin_to_cart": 0.6124,
         "nearest_part": "bolster_top",
-        "origin_to_nearest": 0.7234
+        "origin_to_nearest": 0.6339
       },
       {
-        "item": "arch_right",
-        "gap_envelope": 0.4869,
-        "housing_to_cart": 0.5434,
-        "origin_to_cart": 0.7181,
+        "item": "Cube_026",
+        "gap_envelope": 0.2904,
+        "housing_to_cart": 0.3404,
+        "origin_to_cart": 0.6509,
         "nearest_part": "bolster_top",
-        "origin_to_nearest": 0.7409
+        "origin_to_nearest": 0.6742
       }
     ],
     "intrusions": [],
@@ -646,20 +646,18 @@
       ]
     }
   },
-  "arch": {
-    "left": {
-      "meets_post_z": 0.8106,
-      "meets_beam_y": 0.5181
-    },
-    "right": {
-      "meets_post_z": 0.8106,
-      "meets_beam_y": -0.5681
+  "room": {
+    "source": "assets/lab/room_unified.usdc",
+    "groups": {
+      "rails": 2,
+      "portal_frame": 5
     }
   },
   "cart": {
-    "mode": "generated",
+    "mode": "frozen",
     "asset": "assets/cart/rail_cart.usd"
   },
+  "robot": null,
   "isaac_sim_version": [
     "6.2.0",
     "rc.14",
@@ -676,15 +674,17 @@
     "sensors": "config/sensors.yaml",
     "cart_model": "config/cart_model.yaml",
     "lab_room": "config/lab_room.yaml",
-    "presentation": "config/presentation.yaml"
+    "presentation": "config/presentation.yaml",
+    "robot": "config/robot.yaml"
   },
   "config_sha256": {
     "portal": "d2130be04b73720f6f18cce72de13a535617a552325b9f6c6148e3c7ad0e1110",
-    "scene": "95732e7a064faacf5b93ed5aa983d3c25e02311176ea6544da5ea2f718650aa0",
+    "scene": "b8533cdc90d0000967a01e45733a178f7fbfdae351d6568cb7f467352110b131",
     "sensors": "e4fc82bce1c7f53483e21e9c70008a3eeddd2a941372e8363ffffa0184323d69",
     "cart_model": "39db5f28dd7fccd03592aa8907a464463c371998a635d104e9b093c78dfc13b4",
-    "lab_room": "b27e87f7e592a5598938333f671ba50f9605931301fbe6c4705f4275e716fb27",
-    "presentation": "a0a3fd7304b6ae60f200dcd26405ec910f9117945cef7c56fb2456165f8cd471"
+    "lab_room": "edd4ea4a0ac3cda63ae25dfc74b2ef73f56689c2aa140c53d1e615b6ef893dab",
+    "presentation": "a0a3fd7304b6ae60f200dcd26405ec910f9117945cef7c56fb2456165f8cd471",
+    "robot": "e5623509508e28b0d7f03671ad3b99930278f293afed37d1fa223695fc59b2d4"
   },
   "resolved_config": {
     "portal": {
@@ -760,23 +760,13 @@
         "architecture": "single_pass",
         "time_codes_per_second": 30.0,
         "max_duration_s": 3600.0,
-        "ground": false,
-        "ground_size_xy": [
-          8.0,
-          8.0
-        ],
-        "ground_thickness": 0.02,
         "camera_hidden_paths": [
-          "/World/Rails",
-          "/World/Portal/frame",
           "/World/Portal/sensors",
-          "/World/LidarProxy"
+          "/World/RoomUnified"
         ],
         "shadow_excluded_paths": [
-          "/World/Rails",
-          "/World/Portal/frame",
           "/World/Portal/sensors",
-          "/World/LidarProxy"
+          "/World/RoomUnified"
         ],
         "dome_light_intensity": 600.0,
         "sun_light_intensity": 300.0,
@@ -788,15 +778,14 @@
         "paths": {
           "world": "/World",
           "lights": "/World/Lights",
-          "ground": "/World/Ground",
-          "rails": "/World/Rails",
           "portal": "/World/Portal",
-          "portal_frame": "/World/Portal/frame",
           "sensors": "/World/Portal/sensors",
           "cart": "/World/Cart",
           "cart_component": "/World/Cart/test",
           "environment": "/World/Environment",
-          "lidar_proxy": "/World/LidarProxy"
+          "room_unified": "/World/RoomUnified",
+          "robot": "/World/Robot",
+          "physics_scene": "/World/PhysicsScene"
         },
         "display_colors": {
           "white": [
@@ -818,21 +807,6 @@
             0.15,
             0.6,
             0.2
-          ],
-          "frame": [
-            0.12,
-            0.12,
-            0.13
-          ],
-          "rail": [
-            0.45,
-            0.45,
-            0.5
-          ],
-          "floor": [
-            0.5,
-            0.5,
-            0.5
           ],
           "sensor": {
             "rgb": [
@@ -874,23 +848,13 @@
       "architecture": "single_pass",
       "time_codes_per_second": 30.0,
       "max_duration_s": 3600.0,
-      "ground": false,
-      "ground_size_xy": [
-        8.0,
-        8.0
-      ],
-      "ground_thickness": 0.02,
       "camera_hidden_paths": [
-        "/World/Rails",
-        "/World/Portal/frame",
         "/World/Portal/sensors",
-        "/World/LidarProxy"
+        "/World/RoomUnified"
       ],
       "shadow_excluded_paths": [
-        "/World/Rails",
-        "/World/Portal/frame",
         "/World/Portal/sensors",
-        "/World/LidarProxy"
+        "/World/RoomUnified"
       ],
       "dome_light_intensity": 600.0,
       "sun_light_intensity": 300.0,
@@ -902,15 +866,14 @@
       "paths": {
         "world": "/World",
         "lights": "/World/Lights",
-        "ground": "/World/Ground",
-        "rails": "/World/Rails",
         "portal": "/World/Portal",
-        "portal_frame": "/World/Portal/frame",
         "sensors": "/World/Portal/sensors",
         "cart": "/World/Cart",
         "cart_component": "/World/Cart/test",
         "environment": "/World/Environment",
-        "lidar_proxy": "/World/LidarProxy"
+        "room_unified": "/World/RoomUnified",
+        "robot": "/World/Robot",
+        "physics_scene": "/World/PhysicsScene"
       },
       "display_colors": {
         "white": [
@@ -932,21 +895,6 @@
           0.15,
           0.6,
           0.2
-        ],
-        "frame": [
-          0.12,
-          0.12,
-          0.13
-        ],
-        "rail": [
-          0.45,
-          0.45,
-          0.5
-        ],
-        "floor": [
-          0.5,
-          0.5,
-          0.5
         ],
         "sensor": {
           "rgb": [
@@ -1403,8 +1351,7 @@
         ],
         "gs_returns": "replace",
         "replace_static_roots": [
-          "/World/LidarProxy",
-          "/World/Rails",
+          "/World/RoomUnified",
           "/World/Portal"
         ],
         "replaced_intensity": 0.5,
@@ -1697,49 +1644,65 @@
           "viewer": "cart",
           "scene_path": "cart",
           "sensor_type": null,
-          "sensor_child": null
-        },
-        {
-          "label": "room proxy (3DGS re-cast)",
-          "viewer": "other prim",
-          "scene_path": "lidar_proxy",
-          "sensor_type": null,
-          "sensor_child": null
+          "sensor_child": null,
+          "suffixes": null
         },
         {
           "label": "rails",
           "viewer": "rail proxy",
-          "scene_path": "rails",
+          "scene_path": "room_unified",
           "sensor_type": null,
-          "sensor_child": null
+          "sensor_child": null,
+          "suffixes": [
+            "Cube_016",
+            "Cube_017"
+          ]
         },
         {
           "label": "portal frame",
           "viewer": "portal proxy",
-          "scene_path": "portal_frame",
+          "scene_path": "room_unified",
           "sensor_type": null,
-          "sensor_child": null
+          "sensor_child": null,
+          "suffixes": [
+            "Cube_021",
+            "Cube_023",
+            "Cube_024",
+            "Cube_025",
+            "Cube_026"
+          ]
+        },
+        {
+          "label": "room (unified mesh)",
+          "viewer": "other prim",
+          "scene_path": "room_unified",
+          "sensor_type": null,
+          "sensor_child": null,
+          "suffixes": null
         },
         {
           "label": "LiDAR housings (placeholder boxes)",
           "viewer": "sensor housing",
           "scene_path": "sensors",
           "sensor_type": "lidar",
-          "sensor_child": "body"
+          "sensor_child": "body",
+          "suffixes": null
         },
         {
           "label": "LiDAR OS0 model meshes",
           "viewer": "sensor housing",
           "scene_path": "sensors",
           "sensor_type": "lidar",
-          "sensor_child": null
+          "sensor_child": null,
+          "suffixes": null
         },
         {
           "label": "sensor housings",
           "viewer": "sensor housing",
           "scene_path": "sensors",
           "sensor_type": null,
-          "sensor_child": null
+          "sensor_child": null,
+          "suffixes": null
         }
       ],
       "other": {
@@ -1795,14 +1758,7 @@
             220
           ]
         }
-      ],
-      "legacy_scene_paths": {
-        "cart": "/World/Cart",
-        "lidar_proxy": "/World/LidarProxy",
-        "rails": "/World/Rails",
-        "portal_frame": "/World/Portal/frame",
-        "sensors": "/World/Portal/sensors"
-      }
+      ]
     },
     "cart_model": {
       "semantic": {
@@ -2385,23 +2341,22 @@
         ],
         "margin": 0.03
       },
-      "lidar_room_proxy": {
-        "output": "assets/lab/room_lidar_proxy.usdc",
-        "voxel_m": 0.03,
-        "min_opacity": 0.2,
-        "max_scale_m": 0.2,
-        "smooth_sigma_voxels": 1.0,
-        "iso_density": 0.15,
-        "min_component_voxels": 300,
-        "shell_percentiles": [
-          0.5,
-          99.5
-        ],
-        "exclude_boxes": [
-          "rail_left",
-          "rail_right",
-          "scanned_portal"
-        ]
+      "room_unified": {
+        "source": "assets/lab/room_unified.usdc",
+        "root_prim": "/root",
+        "groups": {
+          "rails": [
+            "Cube_016",
+            "Cube_017"
+          ],
+          "portal_frame": [
+            "Cube_021",
+            "Cube_023",
+            "Cube_024",
+            "Cube_025",
+            "Cube_026"
+          ]
+        }
       },
       "background_cleanup": {
         "output": "assets/lab/projectroom_gs_cleaned.usdc",
@@ -3038,19 +2993,38 @@
           "name": "rails",
           "normal_c": 20.0,
           "emissivity": 0.3,
-          "scene_path": "rails"
+          "scene_path": "room_unified",
+          "suffixes": [
+            "Cube_016",
+            "Cube_017"
+          ]
         },
         {
           "name": "portal",
           "normal_c": 20.0,
           "emissivity": 0.9,
-          "scene_path": "portal_frame"
+          "scene_path": "room_unified",
+          "suffixes": [
+            "Cube_021",
+            "Cube_023",
+            "Cube_024",
+            "Cube_025",
+            "Cube_026"
+          ]
+        },
+        {
+          "name": "room",
+          "normal_c": 20.0,
+          "emissivity": 0.9,
+          "scene_path": "room_unified",
+          "suffixes": null
         },
         {
           "name": "sensors",
           "normal_c": 25.0,
           "emissivity": 0.9,
-          "scene_path": "sensors"
+          "scene_path": "sensors",
+          "suffixes": null
         }
       ],
       "faults": {
@@ -3091,6 +3065,84 @@
         ],
         "healthy_passes": 2
       }
+    },
+    "robot": {
+      "enabled": false,
+      "asset": "assets/robot/spot/spot.usd",
+      "body_size_xyz_m": [
+        1.1,
+        0.5,
+        0.7
+      ],
+      "dock": {
+        "position_xyz_m": [
+          -2.0,
+          1.6,
+          -0.317
+        ],
+        "yaw_deg": 0.0,
+        "spawn_height_m": 0.5
+      },
+      "waypoints": [
+        {
+          "id": "wp_1",
+          "position_xyz_m": [
+            -0.707,
+            1.8,
+            -0.317
+          ],
+          "yaw_deg": -90.0,
+          "ptz": {
+            "pan_deg": 0.0,
+            "tilt_deg": -15.9,
+            "zoom": 2.0
+          },
+          "capture": true
+        },
+        {
+          "id": "wp_2",
+          "position_xyz_m": [
+            -0.507,
+            1.8,
+            -0.317
+          ],
+          "yaw_deg": -90.0,
+          "ptz": {
+            "pan_deg": 0.0,
+            "tilt_deg": -15.9,
+            "zoom": 2.0
+          },
+          "capture": true
+        }
+      ],
+      "mission": {
+        "speed_mps": 1.0,
+        "settle_s": 1.5,
+        "arrive_tolerance_m": 0.35,
+        "arrive_yaw_tolerance_deg": 20.0,
+        "refine_enabled": true,
+        "refine_within_m": 0.8,
+        "refine_speed_mps": 0.3,
+        "arrive_timeout_s": 30.0,
+        "mission_timeout_s": 300.0,
+        "return_to_dock": true,
+        "trigger": "on_alert"
+      },
+      "physics": {
+        "enabled": true,
+        "substeps_per_update": 8,
+        "policy": "assets/robot/spot_policies/physx_policy.onnx",
+        "gravity_m_s2": 9.81,
+        "enable_ccd": true,
+        "solver": "TGS"
+      },
+      "scenario": {
+        "dome_light_intensity": null,
+        "sun_light_intensity": null,
+        "obstacles": [],
+        "speed_scale": 1.0
+      },
+      "allow_portal_transit": false
     },
     "runtime": {
       "gpu_device": "cuda:0",
@@ -3133,222 +3185,7 @@
   "asset_references": [
     "./cart/rail_cart.usd",
     "./lab/projectroom_gs_cleaned.usdc",
-    "./lab/room_lidar_proxy.usdc",
+    "./lab/room_unified.usdc",
     "./source/projectroom/cameras.usda"
-  ],
-  "preview": [
-    {
-      "camera": "rgb_top",
-      "frames": 1,
-      "sim_time": [
-        0,
-        0
-      ],
-      "resolution": [
-        1224,
-        1024
-      ],
-      "classes": {
-        "{'class': 'BACKGROUND'}": 0.0,
-        "{'class': 'UNLABELLED'}": 0.7301799300449346,
-        "{'class': 'portal'}": 0.0031163832720588237,
-        "{'class': 'rail'}": 0.05485185610702614,
-        "{'class': 'axle'}": 0.022444980596405227,
-        "{'class': 'body'}": 0.1205145143995098,
-        "{'class': 'wheel'}": 0.06889233558006536
-      },
-      "anomalies": [],
-      "png": "preview/final_scene/rgb_top.png"
-    },
-    {
-      "camera": "rgb_left",
-      "frames": 1,
-      "sim_time": [
-        0,
-        0
-      ],
-      "resolution": [
-        1224,
-        1024
-      ],
-      "classes": {
-        "{'class': 'BACKGROUND'}": 0.0,
-        "{'class': 'UNLABELLED'}": 0.3147243923611111,
-        "{'class': 'portal'}": 0.0022754544526143792,
-        "{'class': 'rail'}": 0.1550955180249183,
-        "{'class': 'bearing'}": 0.017769607843137254,
-        "{'class': 'body'}": 0.3031747855392157,
-        "{'class': 'wheel'}": 0.20696024177900327
-      },
-      "anomalies": [],
-      "png": "preview/final_scene/rgb_left.png"
-    },
-    {
-      "camera": "rgb_right",
-      "frames": 1,
-      "sim_time": [
-        0,
-        0
-      ],
-      "resolution": [
-        1224,
-        1024
-      ],
-      "classes": {
-        "{'class': 'BACKGROUND'}": 0.0,
-        "{'class': 'UNLABELLED'}": 0.46408260569852944,
-        "{'class': 'portal'}": 0.004720052083333333,
-        "{'class': 'rail'}": 0.12318011514501634,
-        "{'class': 'bearing'}": 0.01186874489379085,
-        "{'class': 'body'}": 0.2485933989481209,
-        "{'class': 'wheel'}": 0.14755508323120914
-      },
-      "anomalies": [],
-      "png": "preview/final_scene/rgb_right.png"
-    },
-    {
-      "camera": "thermal_left",
-      "frames": 1,
-      "sim_time": [
-        0,
-        0
-      ],
-      "resolution": [
-        320,
-        240
-      ],
-      "classes": {
-        "{'class': 'BACKGROUND'}": 0.0,
-        "{'class': 'UNLABELLED'}": 0.4391015625,
-        "{'class': 'portal'}": 0.0017578125,
-        "{'class': 'rail'}": 0.13740885416666668,
-        "{'class': 'axle'}": 0.001953125,
-        "{'class': 'bearing'}": 0.015234375,
-        "{'class': 'body'}": 0.23748697916666667,
-        "{'class': 'wheel'}": 0.16705729166666666
-      },
-      "anomalies": [],
-      "png": "preview/final_scene/thermal_left.png"
-    },
-    {
-      "camera": "thermal_right",
-      "frames": 1,
-      "sim_time": [
-        0,
-        0
-      ],
-      "resolution": [
-        320,
-        240
-      ],
-      "classes": {
-        "{'class': 'BACKGROUND'}": 0.0,
-        "{'class': 'UNLABELLED'}": 0.562109375,
-        "{'class': 'portal'}": 0.0033463541666666667,
-        "{'class': 'rail'}": 0.09520833333333334,
-        "{'class': 'axle'}": 0.001875,
-        "{'class': 'bearing'}": 0.017421875,
-        "{'class': 'body'}": 0.15180989583333335,
-        "{'class': 'wheel'}": 0.16822916666666668
-      },
-      "anomalies": [],
-      "png": "preview/final_scene/thermal_right.png"
-    },
-    {
-      "camera": "presentation_overview",
-      "frames": 1,
-      "sim_time": [
-        0,
-        0
-      ],
-      "resolution": [
-        640,
-        360
-      ],
-      "classes": {
-        "{'class': 'BACKGROUND'}": 0.0,
-        "{'class': 'UNLABELLED'}": 0.9438845486111112,
-        "{'class': 'portal'}": 0.017647569444444445,
-        "{'class': 'rail'}": 0.015850694444444445,
-        "{'class': 'axle'}": 0.0011284722222222221,
-        "{'class': 'bearing'}": 0.0002690972222222222,
-        "{'class': 'body'}": 0.014075520833333334,
-        "{'class': 'wheel'}": 0.007144097222222222
-      },
-      "anomalies": [],
-      "png": "preview/final_scene/presentation_overview.png"
-    },
-    {
-      "camera": "presentation_trackside",
-      "frames": 1,
-      "sim_time": [
-        0,
-        0
-      ],
-      "resolution": [
-        640,
-        360
-      ],
-      "classes": {
-        "{'class': 'BACKGROUND'}": 0.0,
-        "{'class': 'UNLABELLED'}": 0.9068923611111112,
-        "{'class': 'portal'}": 0.020611979166666666,
-        "{'class': 'rail'}": 0.032565104166666664,
-        "{'class': 'axle'}": 0.0009027777777777777,
-        "{'class': 'bearing'}": 0.0007204861111111111,
-        "{'class': 'body'}": 0.021267361111111112,
-        "{'class': 'wheel'}": 0.017039930555555555
-      },
-      "anomalies": [],
-      "png": "preview/final_scene/presentation_trackside.png"
-    },
-    {
-      "camera": "presentation_portal_closeup",
-      "frames": 1,
-      "sim_time": [
-        0,
-        0
-      ],
-      "resolution": [
-        640,
-        360
-      ],
-      "classes": {
-        "{'class': 'BACKGROUND'}": 0.0,
-        "{'class': 'UNLABELLED'}": 0.8413541666666666,
-        "{'class': 'portal'}": 0.037786458333333335,
-        "{'class': 'rail'}": 0.011401909722222223,
-        "{'class': 'axle'}": 0.009978298611111111,
-        "{'class': 'bearing'}": 0.0006032986111111111,
-        "{'class': 'body'}": 0.07491319444444444,
-        "{'class': 'wheel'}": 0.02396267361111111
-      },
-      "anomalies": [],
-      "png": "preview/final_scene/presentation_portal_closeup.png"
-    },
-    {
-      "camera": "presentation_cart_follow",
-      "frames": 1,
-      "sim_time": [
-        0,
-        0
-      ],
-      "resolution": [
-        640,
-        360
-      ],
-      "classes": {
-        "{'class': 'BACKGROUND'}": 0.0,
-        "{'class': 'UNLABELLED'}": 0.73609375,
-        "{'class': 'portal'}": 0.07626302083333333,
-        "{'class': 'rail'}": 0.05793836805555556,
-        "{'class': 'axle'}": 0.007105034722222223,
-        "{'class': 'bearing'}": 0.0016666666666666668,
-        "{'class': 'body'}": 0.07095486111111111,
-        "{'class': 'wheel'}": 0.04997829861111111
-      },
-      "anomalies": [],
-      "png": "preview/final_scene/presentation_cart_follow.png"
-    }
   ]
 }

@@ -45,8 +45,16 @@ def resolve(path: str, temperatures: dict, scene_paths: dict, defects=()) -> Par
         return PartState(rule['name'], t, float(rule['emissivity']), fault)
     for rule in temperatures['static_parts']:
         root = scene_paths[rule['scene_path']].rstrip('/')
-        if path == root or path.startswith(root + '/'):
-            return PartState(rule['name'], float(rule['normal_c']), float(rule['emissivity']), None)
+        if not (path == root or path.startswith(root + '/')):
+            continue
+        # A rule with suffixes covers only the named meshes of that subtree: the unified room asset holds
+        # the rails (bare steel) and the portal frame (painted) as meshes beside the walls, and their
+        # emissivities differ. Their depth below the scene path belongs to the asset, so match a whole
+        # path component. Rules are tried in order, so these precede the plain rule on the same subtree.
+        suffixes = rule.get('suffixes')
+        if suffixes is not None and not (set(path.split('/')) & set(suffixes)):
+            continue
+        return PartState(rule['name'], float(rule['normal_c']), float(rule['emissivity']), None)
     bg = temperatures['background']
     return PartState('background', float(bg['normal_c']), float(bg['emissivity']), None)
 

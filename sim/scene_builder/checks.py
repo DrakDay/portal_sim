@@ -5,6 +5,7 @@ import numpy as np
 from pxr import Usd, UsdGeom
 
 from sim.scene_builder.authoring.prim_paths import is_splat_type
+from sim.scene_builder.environment import room_unified
 
 
 class SceneCheckError(RuntimeError):
@@ -38,8 +39,12 @@ def clearance_report(stage, ctx, sensors):
     parts = {p.GetName(): aabb(stage, str(p.GetPath()), cache)
              for p in stage.GetPrimAtPath(paths.cart_component).GetChildren()}
     items = {n: aabb(stage, paths.sensor_body(n), cache) for n in sensors}
-    for p in stage.GetPrimAtPath(paths.portal_frame).GetChildren():
-        items[p.GetName()] = aabb(stage, str(p.GetPath()), cache)
+    # The portal posts and beam: meshes of the unified room asset since 2026-12-18, not a subtree of their
+    # own, so they are named by lab_room.room_unified.groups rather than found by walking a prim. The asset
+    # wraps each member in an Xform of the same name ('.../Cube_021/Mesh'), so report the member's name.
+    for path in room_unified.group_paths(stage, ctx, 'portal_frame'):
+        parts_of = path.split('/')
+        items[parts_of[-2] if parts_of[-1] == 'Mesh' else parts_of[-1]] = aabb(stage, path, cache)
     rows, intrusions = [], []
     print(f"{'item':<16}{'frame origin':<28}{'gap_env':>9}{'housing->cart':>15}{'origin->cart':>14}  nearest cart part")
     for n, box in items.items():

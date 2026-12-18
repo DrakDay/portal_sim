@@ -60,19 +60,26 @@ def is_raycast(label: str) -> bool:
     return label.endswith(RAYCAST_SUFFIX)
 
 
-def recorded_scene_paths(run_dir: Path, legacy: Mapping[str, str]) -> tuple[dict[str, str], str]:
+def _components(label: str) -> list[str]:
+    """Prim path components of a hit label, with RAYCAST_SUFFIX removed."""
+    path = label[: -len(RAYCAST_SUFFIX)] if label.endswith(RAYCAST_SUFFIX) else label
+    return path.split('/')
+
+
+def recorded_scene_paths(run_dir: Path) -> tuple[dict[str, str], str]:
     """Scene path convention a run was recorded with, and where it came from.
 
-    Hit labels are prim paths of the stage at capture time, so they are classified with the recording's convention
-    (manifest resolved_config.scene.paths), not the working tree's. Manifests written before scene.paths was recorded
-    (no resolved_config or no scene.paths in it) use legacy (config hit_classes.legacy_scene_paths).
+    Hit labels are prim paths of the stage at capture time, so they are classified with the recording's
+    convention (manifest resolved_config.scene.paths), not the working tree's. Manifests written before
+    scene.paths was recorded have no convention to go by: since 2026-12-18 (hit_classes.legacy_scene_paths
+    removed with the unified-mesh migration) those runs classify every hit as `other`.
     """
     manifest = json.loads((Path(run_dir) / MANIFEST_FILE).read_text(encoding='utf-8'))
     resolved = manifest['resolved_config'] if 'resolved_config' in manifest else {}
     scene = resolved['scene'] if 'scene' in resolved else {}
     if 'paths' in scene:
         return dict(scene['paths']), 'manifest resolved_config.scene.paths'
-    return dict(legacy), 'hit_classes.legacy_scene_paths (manifest records no scene.paths)'
+    return {}, 'no scene.paths in the manifest (pre-P2 recording: every hit classifies as other)'
 
 
 def recorded_sensor_ids(run_dir: Path) -> dict[str, list[str]]:
@@ -109,6 +116,9 @@ class HitClasses:
         For recorded runs use HitClasses.for_run(), which reads both from the run."""
         missing = [c.scene_path for c in config.prefixed if c.scene_path not in scene_paths]
         if missing:
+            # A pre-P2 recording states no convention at all. Classifying it would mean guessing prim
+            # paths it never recorded, so this raises instead; hit_classes.legacy_scene_paths, which used
+            # to supply that guess, was removed on 2026-12-18 with the unified-mesh migration.
             raise KeyError(f'hit_classes.prefixed scene paths {missing} not defined by {source}')
         typed = [c.sensor_type for c in config.prefixed if c.sensor_type is not None]
         if typed and sensor_ids is None:
@@ -133,12 +143,12 @@ class HitClasses:
     @classmethod
     def for_run(cls, config, run_dir: Path) -> HitClasses:
         """Classes for one recorded run, resolved with the path convention and sensor ids it was recorded with."""
-        paths, source = recorded_scene_paths(run_dir, config.legacy_scene_paths)
+        paths, source = recorded_scene_paths(run_dir)
         return cls(config, paths, f'{source} of {Path(run_dir).name}', sensor_ids=recorded_sensor_ids(run_dir))
 
     def _bound(self, scene_path: str):
         for _, cls in self.prefixed:
-            if cls.scene_path == scene_path and cls.sensor_type is None:
+            if cls.scene_path == scene_path and cls.sensor_type is None and cls.suffixes is None:
                 return cls
         raise KeyError(f"hit_classes.prefixed has no class with scene_path {scene_path!r}")
 
@@ -146,8 +156,14 @@ class HitClasses:
         if label.startswith(UNMAPPED_MARKER):
             return self.unmapped
         for prefixes, cls in self.prefixed:
-            if label.startswith(prefixes) or (cls.sensor_child is not None and f'{label} '.startswith(prefixes)):
-                return cls
+            if not (label.startswith(prefixes) or (cls.sensor_child is not None and f'{label} '.startswith(prefixes))):
+                continue
+            # A class with suffixes covers only the named meshes of that subtree. Their depth below the
+            # scene path is the asset's own business (the unified room nests them as '<root>/Cube_016/Mesh'),
+            # so match a whole path component rather than a fixed prefix.
+            if cls.suffixes is not None and not (set(_components(label)) & set(cls.suffixes)):
+                continue
+            return cls
         return self.other
 
     def label(self, hit: str) -> str:

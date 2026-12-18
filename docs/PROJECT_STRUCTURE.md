@@ -58,11 +58,11 @@ portal_sim/
 │  ├─ runtime.py                     SimulationApp bootstrap
 │  ├─ scene_builder/                 builds assets/portal_scene.usd
 │  │  ├─ build.py  context.py  export.py  checks.py  preview.py     the build: steps, inputs, export, checks, preview renders
-│  │  ├─ visibility.py  presentation_camera.py  track.py           camera/shadow visibility, audience camera, floor and rails
+│  │  ├─ visibility.py  presentation_camera.py                     camera/shadow visibility, audience camera
 │  │  ├─ authoring/                  prim_paths.py (/World/... convention), usd_prims.py, geometry.py
-│  │  ├─ environment/                gaussians.py (3DGS edits), lidar_proxy.py (LiDAR-only room mesh),
-│  │  │                              collision_mesh.py (robot physics colliders), signatures.py, stage.py
-│  │  ├─ portal/                     frame.py, placement.py (pure), instruments.py
+│  │  ├─ environment/                gaussians.py (3DGS edits), room_unified.py (the one room mesh:
+│  │  │                              LiDAR reflector + robot collider + clearance), signatures.py, stage.py
+│  │  ├─ portal/                     placement.py (pure), instruments.py
 │  │  ├─ robot/                      physics_stage.py: the project's only PhysX setup (scene, colliders, robot)
 │  │  │                              mission_driver.py: steps physics, reads the pose, drives the gait
 │  │  └─ cart/                       build.py, refinement.py, frozen_asset.py (drift signature)

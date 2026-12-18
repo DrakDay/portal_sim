@@ -23,6 +23,11 @@ class PrefixedHitClass(HitClass):
     sensor_type: Literal['lidar'] | None = None
     # With sensor_type: only this child prim of each instance (e.g. the scene's housing 'body'); None = whole subtree.
     sensor_child: Annotated[str, 'identifier'] | None = None
+    # Narrows the class to named meshes inside the subtree: a hit matches when any element equals a path
+    # component below the scene path. Needed since 2026-12-18, when the rails and the portal frame stopped
+    # being subtrees of their own and became named meshes of the unified room asset. A class with suffixes
+    # must precede the plain class on the same scene_path, which would otherwise swallow its hits.
+    suffixes: tuple[Annotated[str, 'nonempty'], ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -39,5 +44,5 @@ class HitClassesConfig:
     prefixed: Annotated[tuple[PrefixedHitClass, ...], 'nonempty']
     other: HitClass
     viewer_palette: Annotated[tuple[ViewerHitClass, ...], 'nonempty']
-    # scene.paths key -> prim path for recordings whose manifest has no resolved_config.scene.paths (pre-P2).
-    legacy_scene_paths: dict[str, str]
+    # 2026-12-18: legacy_scene_paths removed with the unified-mesh migration. Recordings whose manifest
+    # predates P2 (no resolved_config.scene.paths) now classify every hit as `other`.

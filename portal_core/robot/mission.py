@@ -31,6 +31,12 @@ class PhaseKind(str, Enum):
     """What the robot is doing. Values are stable: they are written into mission.json."""
 
     UNDOCK = 'undock'
+    # A corner of a planned route, inserted between the commanded positions by
+    # portal_core/robot/navigation.py (2026-12-18). It has no waypoint_id and nothing is captured
+    # there: it exists only so the robot walks around the track bed instead of into it. Arrival needs
+    # position alone, not heading -- the robot is passing through, and holding a heading at a corner it
+    # is about to leave would cost a turn for nothing.
+    TRANSIT = 'transit'
     APPROACH = 'approach'
     REFINE = 'refine'
     SETTLE = 'settle'
@@ -121,10 +127,16 @@ class MissionPlan:
         }
 
 
-def plan_mission(robot_cfg, *, speed_scale: float | None = None) -> MissionPlan:
+def plan_mission(robot_cfg, *, speed_scale: float | None = None, grid=None) -> MissionPlan:
     """Build the phase sequence from `config/robot.yaml`.
 
     `speed_scale` overrides `scenario.speed_scale`, so one scenario sweep can vary speed without editing waypoints.
+
+    `grid` is an inflated `portal_core.robot.navigation.OccupancyGrid`. Given one, the straight line
+    between consecutive commanded positions is replaced by a planned route and its corners become
+    TRANSIT phases, so the robot walks around the track bed rather than into it. Without one the mission
+    is the straight-line sequence it was before 2026-12-18 -- which is what the synthetic tests drive,
+    and what a caller gets when no map has been built for the scene.
     """
     m = robot_cfg.mission
     scale = robot_cfg.scenario.speed_scale if speed_scale is None else speed_scale
@@ -134,10 +146,23 @@ def plan_mission(robot_cfg, *, speed_scale: float | None = None) -> MissionPlan:
     refine = min(m.refine_speed_mps * scale, travel)
     dock_xyz, dock_yaw = tuple(robot_cfg.dock.position_xyz_m), robot_cfg.dock.yaw_deg
 
+    def transit_to(frm: tuple[float, float, float], to: tuple[float, float, float]) -> list[Phase]:
+        """TRANSIT phases for the corners between two commanded positions, endpoints excluded."""
+        if grid is None:
+            return []
+        from portal_core.robot.navigation import plan as plan_route
+        route = plan_route(grid, (frm[0], frm[1]), (to[0], to[1]),
+                           snap_radius_m=m.route_snap_radius_m)
+        return [Phase(PhaseKind.TRANSIT, (x, y, to[2]), 0.0, speed_mps=travel)
+                for x, y in route[1:-1]]
+
     phases: list[Phase] = [Phase(PhaseKind.UNDOCK, dock_xyz, dock_yaw, speed_mps=refine)]
+    previous = dock_xyz
     for w in robot_cfg.waypoints:
         xyz, yaw = tuple(w.position_xyz_m), w.yaw_deg
         ptz = (w.ptz.pan_deg, w.ptz.tilt_deg, w.ptz.zoom)
+        phases.extend(transit_to(previous, xyz))
+        previous = xyz
         phases.append(Phase(PhaseKind.APPROACH, xyz, yaw, waypoint_id=w.id, speed_mps=travel, ptz=ptz))
         if m.refine_enabled:
             phases.append(Phase(PhaseKind.REFINE, xyz, yaw, waypoint_id=w.id, speed_mps=refine, ptz=ptz))
@@ -146,6 +171,7 @@ def plan_mission(robot_cfg, *, speed_scale: float | None = None) -> MissionPlan:
             phases.append(Phase(PhaseKind.CAPTURE, xyz, yaw, waypoint_id=w.id, capture=True,
                                 speed_mps=0.0, ptz=ptz))
     if m.return_to_dock:
+        phases.extend(transit_to(previous, dock_xyz))
         phases.append(Phase(PhaseKind.RETURN, dock_xyz, dock_yaw, speed_mps=travel))
         phases.append(Phase(PhaseKind.DOCK, dock_xyz, dock_yaw, speed_mps=refine))
     return MissionPlan(
@@ -242,6 +268,18 @@ class MissionState:
         if p.kind is PhaseKind.UNDOCK:
             # Leaving the dock is complete as soon as the robot stands and has cleared it.
             if elapsed >= 0.0 and dist >= 0.0:
+                self._advance(sim_t)
+            return self.phase
+
+        if p.kind is PhaseKind.TRANSIT:
+            # A route corner: position alone ends it. Requiring the heading too would make the robot
+            # turn to face a direction it is about to leave, and the corner carries no heading worth
+            # holding -- navigation chose it for where it is, not for where it points.
+            if dist <= self.plan.arrive_tolerance_m:
+                self._advance(sim_t)
+            elif elapsed >= self.plan.arrive_timeout_s:
+                # Blocked or overshot: press on to the next phase rather than stall the mission at a
+                # corner that exists only to shape the path.
                 self._advance(sim_t)
             return self.phase
 

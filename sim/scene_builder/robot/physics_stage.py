@@ -11,8 +11,8 @@ chose 8 substeps per update = 480 Hz: the timeline, the LiDAR cadence and every 
 physics step is 4 % longer than the policy was trained with. That deviation is bounded by configuration
 validation and must be checked against an actual gait, not assumed to be harmless.
 
-Colliders. The room colliders come from `environment/collision_mesh.py` as plain geometry; the collision APIs are
-applied here, at build time, so the saved scene carries them and a run does not have to re-author the stage.
+Colliders. The room is one committed mesh (`environment/room_unified.py`), which applies the collision APIs
+at build time so the saved scene carries them and a run does not have to re-author the stage.
 
 Spot brings its own 13 colliders (a box on the body, capsules on the legs, spheres on the feet), and finding them
 needs care -- measured 2026-12-17, after three wrong readings. Each `collisions` scope carries an *internal*
@@ -100,29 +100,6 @@ def build_physics_scene(stage, ctx):
         f'{updates_hz} Hz timeline x {substeps} substeps = {updates_hz * substeps} Hz physics; the bundled policy '
         f'was trained at 500 Hz (see sim/scene_builder/robot/physics_stage.py)')
     return physics_dt
-
-
-def add_collision_apis(stage, ctx) -> dict:
-    """Make the room collision mesh collidable: static colliders, no rigid body (the room does not move).
-
-    `approximation = none` keeps the triangles as authored. The mesh is already cropped and decimated for the
-    contact budget (`environment/collision_mesh.py`), and a convex decomposition of a room shell would close the
-    doorways and gaps the feasibility question is about.
-    """
-    root = stage.GetPrimAtPath(ctx.paths.collision_room())
-    if not root:
-        raise ValueError(f'{ctx.paths.collision_room()} is not on the stage: build the collision mesh first')
-    counts = {}
-    for prim in Usd.PrimRange(root, Usd.PrimAllPrimsPredicate):
-        mesh = UsdGeom.Mesh(prim)
-        if not mesh:
-            continue
-        UsdPhysics.CollisionAPI.Apply(prim)
-        UsdPhysics.MeshCollisionAPI.Apply(prim).CreateApproximationAttr().Set(UsdPhysics.Tokens.none)
-        counts[prim.GetName()] = len(mesh.GetFaceVertexCountsAttr().Get() or [])
-    if not counts:
-        raise ValueError(f'no meshes under {ctx.paths.collision_room()}')
-    return counts
 
 
 def add_robot(stage, ctx) -> dict:

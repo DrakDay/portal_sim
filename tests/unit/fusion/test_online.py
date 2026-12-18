@@ -15,9 +15,21 @@ from portal_core import LIDAR_DTYPE
 from portal_core.config import load_config
 from portal_core.sensors import thermal as th
 from tests.fixtures.lidar_recording import lidar_points, lidar_run
-from tests.fixtures.repository import CFG
+from tests.fixtures.repository import CFG, without_segmentation
 from tests.fixtures.rgb_colouring import RED, colouriser, down_camera, image
 from tests.fixtures.thermal_mapping import calibrated_thermal_cameras, make_mapper, thermal_entry
+
+
+def _with_segmentation_off(fusion_cfg: dict) -> dict:
+    """fusion config with object segmentation disabled (see tests.fixtures.repository.without_segmentation).
+
+    The cases below drive the pipeline with synthetic point bodies standing in for the cart. Segmentation
+    groups whole scans into objects and tells them apart by how fast each travels, which a sparse
+    synthetic body cannot exercise; these cases test motion, accumulation and the stages after them.
+    Segmentation is covered against recorded scans in tests/unit/fusion/lidar/test_segmentation.py.
+    """
+    return {**fusion_cfg, 'lidar_online': without_segmentation(fusion_cfg['lidar_online'])}
+
 
 
 class SyntheticCartPass(unittest.TestCase):
@@ -41,7 +53,7 @@ class SyntheticCartPass(unittest.TestCase):
             run = lidar_run(Path(d), scans)
             cfg = load_config().as_dict()
             lidar = dict(channels=128, min_range_m=0.0, rotation_hz=10)
-            f = OnlineLidarFusion(run.manifest, lidar, cfg['fusion'], cfg['portal'], background=None)
+            f = OnlineLidarFusion(run.manifest, lidar, _with_segmentation_off(cfg['fusion']), cfg['portal'], background=None)
             for s in run.iter_scans():
                 f.process(s)
             vs = [r['v_est'] for r in f.results[10:] if r['v_est'] is not None]
@@ -85,7 +97,7 @@ class EndOfPassAccumulationTests(unittest.TestCase):
 
         # (a) Fast cart (0.6 m/s) abruptly stops for 2.5 s -> registration loses lock; cloud must NOT smear to 2.5 m
         #     and window displacement must freeze rather than dead-reckon into space.
-        f_fast = OnlineLidarFusion(manifest, lidar_cfg, cfg['fusion'], portal_cfg, None)
+        f_fast = OnlineLidarFusion(manifest, lidar_cfg, _with_segmentation_off(cfg['fusion']), portal_cfg, None)
         mid_L = None
         disp_at_stop = None
         for w in range(45):
@@ -108,7 +120,7 @@ class EndOfPassAccumulationTests(unittest.TestCase):
 
         # (b) Normal 0.25 m/s pass followed by 1.5 s stationary tail with stray corridor noise far from the cart:
         #     accumulation freezes once stopped, so neither robust nor raw length grows.
-        f_stop = OnlineLidarFusion(manifest, lidar_cfg, cfg['fusion'], portal_cfg, None)
+        f_stop = OnlineLidarFusion(manifest, lidar_cfg, _with_segmentation_off(cfg['fusion']), portal_cfg, None)
         stray_rail = np.array([[-1.45, 0.40, 0.005], [-1.44, 0.40, 0.005], [-1.46, 0.40, 0.005]])
         mid_L_s = None
         vox_before_tail = None
@@ -162,7 +174,7 @@ class WindowDisplacement(unittest.TestCase):
                 for s in ('lidar_left', 'lidar_right')
             },
         }
-        fusion = OnlineLidarFusion(manifest, lidar_cfg, cdict['fusion'], portal_cfg, None)
+        fusion = OnlineLidarFusion(manifest, lidar_cfg, _with_segmentation_off(cdict['fusion']), portal_cfg, None)
 
         # Forward motion: lidar_left sweeps at t_start+89ms (+4.5mm), lidar_right at t_start+9ms (-4.5mm)
         v_fwd = 0.25
@@ -249,7 +261,7 @@ class ColouredCloud(unittest.TestCase):
             return dict(stream=stream, entry=dict(t_start=t0, t_end=t0 + 0.1), points=pts, published_wall=time.time())
 
         # An exception in the colour stage is isolated: the scan still yields v_est, dimensions and the bbox.
-        fusion = OnlineLidarFusion(manifest, lidar_cfg, fusion_cfg, portal_cfg, None)
+        fusion = OnlineLidarFusion(manifest, lidar_cfg, _with_segmentation_off(fusion_cfg), portal_cfg, None)
         self.addCleanup(fusion.close)
         for i in range(3):
             fusion.process(make_scan(i * 0.1, i * 0.025))
@@ -292,7 +304,7 @@ class ThermalStage(unittest.TestCase):
                                   hardware=dict(channels=64, min_range_m=0.0, rotation_hz=10, horizontal_resolution=512))},
             calibration={stream: dict(sensor_to_portal=np.eye(4).tolist()), 'thermal_left': cams['thermal_left']},
         )
-        return OnlineLidarFusion(manifest, lidar_cfg, fusion_cfg, portal_cfg, None), cams['thermal_left']
+        return OnlineLidarFusion(manifest, lidar_cfg, _with_segmentation_off(fusion_cfg), portal_cfg, None), cams['thermal_left']
 
     def test_online_end_to_end_and_failure_isolation(self):
         fusion, cam = self._build_online()
@@ -379,7 +391,7 @@ class AlertOutput(unittest.TestCase):
                                                     hardware=dict(channels=64, min_range_m=0.0, rotation_hz=10,
                                                                   horizontal_resolution=512))},
                         calibration={'lidar_left': dict(sensor_to_portal=np.eye(4).tolist())})
-        fusion = OnlineLidarFusion(manifest, d['sensors']['lidar'], d['fusion'], portal_cfg, None)
+        fusion = OnlineLidarFusion(manifest, d['sensors']['lidar'], _with_segmentation_off(d['fusion']), portal_cfg, None)
         self.addCleanup(fusion.close)
         pts = np.zeros(300, LIDAR_DTYPE)
         pts['x'], pts['y'], pts['z'] = np.linspace(-0.3, 0.3, 300), 0.4, 0.1

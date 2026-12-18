@@ -16,10 +16,8 @@ SPLAT_TYPE_MARKER = 'Gaussian'
 SENSOR_BODY = 'body'
 SENSOR_CAMERA = 'camera'
 LIGHT_DOME, LIGHT_SUN = 'dome', 'sun'
-GROUND_FLOOR = 'floor'
 ENVIRONMENT_ROOM, ENVIRONMENT_CAMERAS = 'room', 'ReferenceCameras'
-LIDAR_PROXY_ROOM = 'room'
-COLLISION_ROOM = 'room'
+ROOM_UNIFIED_ROOM = 'room'   # the referenced unified room asset under scene.paths.room_unified
 ROBOT_BODY = 'body'          # the referenced robot asset under the robot root
 # tools/validate_cart.py builds its own offline stage under the world root.
 VALIDATION_MESH, VALIDATION_REFERENCE, VALIDATION_CAMERA = 'Mesh', 'Reference', 'Camera'
@@ -37,17 +35,13 @@ def is_splat_type(type_name: str) -> bool:
 class ScenePaths:
     world: str
     lights: str
-    ground: str
-    rails: str
     portal: str
-    portal_frame: str
     sensors: str
     cart: str
     cart_component: str
     environment: str
-    lidar_proxy: str
+    room_unified: str
     robot: str
-    collision: str
     physics_scene: str
 
     @classmethod
@@ -71,11 +65,9 @@ class ScenePaths:
     def sensor_child(self, sensor_id: str, name: str) -> str:
         return child(self.sensors, sensor_id, name)
 
-    def lidar_proxy_room(self) -> str:
-        return child(self.lidar_proxy, LIDAR_PROXY_ROOM)
-
-    def collision_room(self) -> str:
-        return child(self.collision, COLLISION_ROOM)
+    def room_unified_room(self) -> str:
+        """Where the unified room asset is referenced: LiDAR reflector, robot collider and clearance geometry."""
+        return child(self.room_unified, ROOM_UNIFIED_ROOM)
 
     def robot_body(self) -> str:
         return child(self.robot, ROBOT_BODY)

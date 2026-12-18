@@ -23,7 +23,7 @@ class LogicalAssetPaths(unittest.TestCase):
         ctx = make_context(ROOT, cfg)
         self.assertTrue(ctx.in_repo)
         self.assertEqual(ctx.rel(elsewhere / 'src' / 'projectroom' / 'cameras.usda'), './source/projectroom/cameras.usda')
-        self.assertEqual(ctx.rel(elsewhere / 'lab' / 'room_lidar_proxy.usdc'), './lab/room_lidar_proxy.usdc')
+        self.assertEqual(ctx.rel(elsewhere / 'lab' / 'room_unified.usdc'), './lab/room_unified.usdc')
         self.assertEqual(ctx.rel(ROOT / 'assets' / 'cart' / 'rail_cart.usd'), './cart/rail_cart.usd')
         portable = ctx.portable_cfg()
         self.assertEqual(portable['runtime']['source_scan_root'], 'assets/source')

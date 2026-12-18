@@ -21,9 +21,13 @@ cart_parts:
   - {name: body, match: ['*'], normal_c: 22.0, emissivity: 0.90}                # [PLACEHOLDER, to be confirmed by user]
 
 # Static scene prims by scene.yaml paths key (prefix match on the prim path).
+# 2026-12-18 统一 mesh 迁移：钢轨与门架不再是独立子树，改按 room_unified 内的网格名匹配（suffixes，
+# 见 lab_room.yaml room_unified.groups）。规则按顺序匹配，带 suffixes 的必须排在同一 scene_path 不带的之前，
+# 否则会被笼统的 room 规则先吃掉。钢轨是裸钢（0.30），门架涂装（0.90），两者发射率不同，不能合并。
 static_parts:
-  - {name: rails, scene_path: rails, normal_c: 20.0, emissivity: 0.30}          # [PLACEHOLDER, to be confirmed by user]
-  - {name: portal, scene_path: portal_frame, normal_c: 20.0, emissivity: 0.90}  # [PLACEHOLDER, to be confirmed by user]
+  - {name: rails, scene_path: room_unified, suffixes: [Cube_016, Cube_017], normal_c: 20.0, emissivity: 0.30}   # [PLACEHOLDER, to be confirmed by user]
+  - {name: portal, scene_path: room_unified, suffixes: [Cube_021, Cube_023, Cube_024, Cube_025, Cube_026], normal_c: 20.0, emissivity: 0.90}  # [PLACEHOLDER, to be confirmed by user]
+  - {name: room, scene_path: room_unified, normal_c: 20.0, emissivity: 0.90}    # [PLACEHOLDER, to be confirmed by user] 墙、地面、其余扫描结构
   - {name: sensors, scene_path: sensors, normal_c: 25.0, emissivity: 0.90}      # [PLACEHOLDER, to be confirmed by user]
 
 # Fault types (decision D9). A fault raises every cart prim matching `parts` (axle and side substituted) by delta_c.

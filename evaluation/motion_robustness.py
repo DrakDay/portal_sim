@@ -111,7 +111,15 @@ def run_scenario(sc: Scenario, cfg: dict, *, scans: int = 46, points_per_scan: i
         calibration={s: dict(frame_id=f'portal/{s}', sensor_to_portal=np.eye(4).tolist()) for s, _, _ in streams})
     portal_cfg = dict(cart=dict(width_y=cfg['portal']['cart']['width_y'], height=cfg['portal']['cart']['height']),
                       envelope=cfg['portal']['envelope'])
-    fusion = OnlineLidarFusion(manifest, cfg['sensors']['lidar'], cfg['fusion'], portal_cfg, None)
+    # This study measures the motion model against a synthetic rigid point body, not a scene: there is no
+    # room, no track bed and nothing else present, so there is nothing for object segmentation to
+    # separate. Running it would only re-cluster the same body and risk splitting it. Segmentation is
+    # characterised separately, against recorded scans.
+    fusion_cfg = {**cfg['fusion']}
+    fusion_cfg['lidar_online'] = {**fusion_cfg['lidar_online'],
+                                  'segmentation': {**fusion_cfg['lidar_online']['segmentation'],
+                                                   'enabled': False}}
+    fusion = OnlineLidarFusion(manifest, cfg['sensors']['lidar'], fusion_cfg, portal_cfg, None)
     t_start, duration = 1.0, 0.1 * (scans - 4)
     v_err, accumulated = [], 0
     try:
