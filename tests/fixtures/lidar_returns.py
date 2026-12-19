@@ -5,14 +5,17 @@ import numpy as np
 
 from portal_core.config import load_config
 
+ROBOT_PRIM = '/World/Robot/body/visuals_body'
+
 
 class FakeRaycaster:
     """Deterministic stand-in for sim/acquisition/lidar/raycast.py SceneRaycaster.cast (misses, cart-time dependence, two prims)."""
 
     def __init__(self):
         self.calls = 0
+        self.body_calls = 0
 
-    def cast(self, origin, dirs, cart_x, max_t):
+    def cast(self, origin, dirs, cart_x, max_t, body_pose=None):
         self.calls += 1
         rng = 1.0 + 3.0 * np.abs(dirs[:, 0]) + 0.5 * np.abs(dirs[:, 1])
         if cart_x is not None:
@@ -22,6 +25,14 @@ class FakeRaycaster:
         nrm /= np.linalg.norm(nrm, axis=1, keepdims=True)
         path = np.where(dirs[:, 1] > 0, '/World/Cart/test/frame', '/World/LidarProxy/room').astype(object)
         path[rng < 0] = ''
+        if body_pose is not None:
+            # A posed body in front of the sensor: rays aimed its way come back shorter, carrying the
+            # robot's prim path. Its distance follows the body's x, so a wrong pose per ray shows up.
+            self.body_calls += 1
+            pose = np.asarray(body_pose, float)
+            near = (dirs[:, 0] > 0.9) & (rng >= 0)
+            rng = np.where(near, 0.25 + 0.1 * pose[:, 3, 0], rng)
+            path = np.where(near, ROBOT_PRIM, path).astype(object)
         return rng, nrm, path
 
 

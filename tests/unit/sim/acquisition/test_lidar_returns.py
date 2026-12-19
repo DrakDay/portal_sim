@@ -103,3 +103,62 @@ class LidarBodiesStep(unittest.TestCase):
         self.assertEqual(rtx_hidden_body_ids(instances, ['rgb', 'thermal', 'acoustic']), lidar)
         self.assertEqual(rtx_hidden_body_ids(instances, ['rgb']),
                          lidar + ['thermal_left', 'thermal_right', 'acoustic_left', 'acoustic_right'])
+
+
+class PosedBodyInTheGsStep(unittest.TestCase):
+    """The walking robot reaches the gs_returns re-cast as a pose per ray, not one pose per scan.
+
+    The user's requirement is that every instrument works while the robot walks (2026-12-18). A scan's
+    rays span a scan period, and the robot keeps moving through it; handing the raycaster one pose for
+    the whole scan would smear its returns along the path it walked. These checks pin that the step asks
+    for a pose at each return's own time and passes it through.
+    """
+
+    def setUp(self):
+        _, self.cap, self.lidar, self.sides, self.pose = sensor_setup()
+
+    def processor(self, body_pose):
+        cap = dict(self.cap['lidar'], gs_returns='replace', lidar_bodies='all_lidar_bodies')
+        rc = FakeRaycaster()
+        ctx = RaycastContext(raycaster=rc, sensor_pose=self.pose, cart_x=None, far_m=50.0,
+                             body_pose=body_pose)
+        return rc, ReturnProcessor.from_config(cap['return_processing'], cap, self.lidar, seed=42,
+                                               raycast=ctx, bodies=None)
+
+    def test_the_step_asks_for_a_pose_at_every_ray_time(self):
+        asked = []
+
+        def body_pose(times):
+            asked.append(np.asarray(times, float))
+            return np.tile(np.eye(4), (len(times), 1, 1))
+
+        rc, proc = self.processor(body_pose)
+        sc = make_scan(7, ts_ns=1_000_000_000)
+        proc(sc, self.sides[0], STABLE_IDS)
+        self.assertTrue(asked, 'the re-cast never asked where the body was')
+        self.assertTrue(rc.body_calls, 'the pose never reached the raycaster')
+        # One pose per ray cast, and the times spread across the scan rather than being one repeated value.
+        for times in asked:
+            self.assertGreater(len(times), 1)
+            self.assertGreater(float(times.max() - times.min()), 0.0)
+
+    def test_without_a_pose_nothing_posed_is_cast(self):
+        """No robot walking: the context carries no provider and the re-cast is exactly as it was."""
+        rc, proc = self.processor(None)
+        proc(make_scan(7, ts_ns=1_000_000_000), self.sides[0], STABLE_IDS)
+        self.assertEqual(rc.body_calls, 0)
+
+    def test_where_the_body_is_changes_the_returns(self):
+        """A pose that is wrong by a metre must not give the same ranges as the right one."""
+        def at(x):
+            def poses(times):
+                m = np.tile(np.eye(4), (len(times), 1, 1))
+                m[:, 3, 0] = x                       # row 3 is the translation (row-vector convention)
+                return m
+            return poses
+
+        near, far = self.processor(at(0.0)), self.processor(at(1.0))
+        sc = make_scan(7, ts_ns=1_000_000_000)
+        a, _ = near[1](sc, self.sides[0], STABLE_IDS)
+        b, _ = far[1](make_scan(7, ts_ns=1_000_000_000), self.sides[0], STABLE_IDS)
+        self.assertNotEqual(a.tobytes(), b.tobytes())

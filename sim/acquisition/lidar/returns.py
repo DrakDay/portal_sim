@@ -132,6 +132,9 @@ class RaycastContext:
     sensor_pose: Mapping[str, tuple[np.ndarray, np.ndarray]]      # side -> (R sensor->portal, origin in portal frame)
     cart_x: Callable[[np.ndarray], np.ndarray] | None              # planned cart x at given times; None = no cart
     far_m: float
+    # World-from-body transforms at given ray times, (N, 4, 4), for a body that moves in two dimensions
+    # and turns -- the inspection robot walking its mission (2026-12-18). None while nothing is walking.
+    body_pose: Callable[[np.ndarray], np.ndarray] | None = None
 
 
 def rtx_hidden_body_ids(instances: Sequence[Mapping], other_sensor_bodies: Sequence[str]) -> list[str]:
@@ -210,11 +213,13 @@ class GaussianReturns:
             self.kept += int((b.paths == UNMAPPED_HIT).sum())
             return
         rc, cart_x, far_m = self.raycast.raycaster, self.raycast.cart_x, self.raycast.far_m
+        body_pose = self.raycast.body_pose
         R, o = self.raycast.sensor_pose[b.side]
         dw = b.directions @ R.T
         t, paths = b.t, b.paths
         gs = paths == UNMAPPED_HIT
-        rng, nrm, hit = rc.cast(o, dw[gs], cart_x(t[gs]) if cart_x else None, far_m)
+        rng, nrm, hit = rc.cast(o, dw[gs], cart_x(t[gs]) if cart_x else None, far_m,
+                                body_pose=body_pose(t[gs]) if body_pose else None)
         ok = rng > 0
         gi = np.flatnonzero(gs)
         b.range_m[gi[ok]] = rng[ok]
@@ -224,7 +229,8 @@ class GaussianReturns:
         self.replaced += int(ok.sum()); self.missed += int((~ok).sum())
         if len(self.validation) < self.validation_scans:        # RTX mesh hits re-cast: should agree
             mi = np.flatnonzero(~gs)[:: max(1, int((~gs).sum()) // self.validation_rays)]
-            vr, _, vh = rc.cast(o, dw[mi], cart_x(t[mi]) if cart_x else None, far_m)
+            vr, _, vh = rc.cast(o, dw[mi], cart_x(t[mi]) if cart_x else None, far_m,
+                                body_pose=body_pose(t[mi]) if body_pose else None)
             same = (vr > 0) & (vh == paths[mi])
             r = b.range_m
             self.validation.append(dict(side=b.side, rays=int(len(mi)), same_prim=int(same.sum()),

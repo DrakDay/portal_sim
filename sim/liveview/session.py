@@ -19,6 +19,7 @@ from __future__ import annotations
 import logging
 import time
 import uuid
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -59,6 +60,10 @@ class _LiveCapture(CaptureSession):
     origin_ns = 0
     capturing = False
     outside_pass = 0
+    # A mission has no plan window: the robot walks until its state machine is done, and how long that
+    # takes is not known when it starts. The pass window exists to drop scans that straddle the ends of a
+    # planned pass; during a mission every scan while `capturing` belongs to it (2026-12-18).
+    mission_mode = False
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -70,7 +75,7 @@ class _LiveCapture(CaptureSession):
             self.outside_pass += 1
             return
         super().on_scan(side, sc, stable_ids)
-        if self.plan.in_window(sc['ts_ns'], self.period_ns):       # processed (inline or queued) and published
+        if self.mission_mode or self.plan.in_window(sc['ts_ns'], self.period_ns):
             self.published[side] = self.published.get(side, 0) + 1
 
 
@@ -86,6 +91,7 @@ class LiveSession:
         self.state, self.epoch, self.pass_id = IDLE, 0, None
         self.saving = False               # set per pass by _start_pass(save=...)
         self.mission = None               # MissionPhase while the robot is out
+        self.mission_writer = None        # set while a saved mission records
         self._robot_ctx = None
         self.generation = uuid.uuid4().hex[:12]              # this simulator session (acquisition identity)
         self.preset = self.pc['default_preset']
@@ -370,26 +376,160 @@ class LiveSession:
         agent and the agent decides whether to send the robot (the user's architecture). A simulator that
         dispatched on its own alert would be deciding something that is not its to decide.
         """
+        from portal_core.runs.writer import new_pass_id
         from sim.liveview.mission_phase import MissionPhase
 
         if self.mission is not None:
             raise CommandRejected('a mission is already running')
+        # A mission's recordings belong to the pass that raised the alert: its images and mission.json
+        # already go to runs/<pass_id>/robot/, and the user asked for the instrument data to land in the
+        # same pass directory. Dispatched without a pass (straight from idle) it gets an id of its own,
+        # so nothing is ever written without one.
+        if self.pass_id is None:
+            self.pass_id = new_pass_id()
         phase = MissionPhase(self, save=save)
         started = phase.start()
         self.mission = phase
-        return dict(mission=started)
+        self._start_mission_capture(save=save)
+        return dict(mission=started, pass_id=self.pass_id)
+
+    def _start_mission_capture(self, *, save: bool) -> None:
+        """Begin acquisition for the mission: the nine instruments record while the robot walks.
+
+        A separate writer under the pass's own directory rather than the pass's: a completed pass has
+        already written its manifest, and reopening it to append would make a recording mean two
+        different things. The mission's streams sit beside mission.json and the PTZ frames, which is
+        where the rest of a dispatch already goes.
+        """
+        cap = self.cap
+        origin = epoch_origin_ns(float(self.timeline.get_current_time()), self.period_ns)
+        writer = None
+        if save:
+            root = self.config.resources.writable(self.config.resources.output / self.pass_id / 'robot')
+            root.mkdir(parents=True, exist_ok=True)
+            writer = RunWriter(root, prefix='mission_')
+        self.mission_writer = writer
+        for s in self.sensors.values():
+            s['writer'].scans.clear()
+            s['writer'].empty = 0
+        cap.returns = ReturnProcessor.from_config(cap.cap['lidar']['return_processing'], cap.cap['lidar'],
+                                                  cap.lidar_cfg, seed=self.config.runtime.seed,
+                                                  raycast=self._mission_raycast(), bodies=self.bodies)
+        cap.origin_ns, cap.published = origin, {}
+        cap.reset_step_time()
+        cap.mission_mode = True            # no plan window: the mission runs until its state machine ends
+        mission_id = writer.pass_id if writer is not None else f'mission_{self.pass_id}'
+        if cap.rgb_capture is not None:
+            cap.rgb_capture.start(writer, origin_s=origin * 1e-9, generation=self.generation,
+                                  epoch=self.epoch, publisher=self.publisher, pass_id=mission_id)
+        if cap.thermal_capture is not None:
+            cap.thermal_capture.start(writer, origin_s=origin * 1e-9, generation=self.generation,
+                                      epoch=self.epoch, publisher=self.publisher,
+                                      defects=cap.cap['pass']['defects'], pass_id=mission_id)
+        cap.capturing = True
+        print(f'[live] mission acquisition started ({"saving to " + str(writer.dir) if writer else "not saved"})',
+              flush=True)
+
+    def _mission_raycast(self):
+        """The raycast context for a mission: the robot as a posed body, not static geometry.
+
+        The session's standing context bakes the robot in where it stands at its dock, which is right
+        for a pass and wrong the moment it walks -- its returns would pile up at the dock. Here the same
+        meshes are collected in the robot's own frame and placed per ray from the pose the mission
+        records each update. Everything else (the room, the cart) is unchanged.
+
+        Returns the standing context unchanged if the robot is not raycast at all (no re-cast configured,
+        or no robot), so a mission still records on a scene without one.
+        """
+        base = self.raycast
+        if base is None or not self.config.robot.enabled:
+            return base
+        mission = self.mission
+        if mission is None:
+            return base
+        try:
+            from sim.acquisition.lidar.raycast import SceneRaycaster
+            from sim.scene_builder.robot.physics_stage import robot_visual_paths
+            cap, stage = self.cap, self.stage
+            root = cap.paths.robot_body()
+            body_paths = [root + sub for sub in
+                          robot_visual_paths(self.config.resources.repo / self.config.robot.asset)]
+            cart_on = self.plan.cart_present
+            rc = SceneRaycaster(stage, cap.cap['lidar']['replace_static_roots'],
+                                cap.paths.cart_component if cart_on else None, self.plan.cart_x(0.0),
+                                device=self.config.runtime.gpu_device,
+                                body_paths=body_paths,
+                                body_to_world_now=mission.body_pose_now())
+            ctx = replace(base, raycaster=rc, body_pose=mission.body_pose_at)
+            print(f'[live] mission: LiDAR re-cast with the robot as a posed body '
+                  f'({rc.body.n} triangles over {len(rc.body_paths)} prims)', flush=True)
+            return ctx
+        except Exception:  # noqa: BLE001 - a mission must still record if this cannot be built
+            logger.exception('[live] mission: building the posed-body raycast failed; '
+                             'the robot stays static for the LiDAR')
+            return base
 
     def _step_mission(self) -> None:
-        """One timeline update while the robot is out: physics runs, then the mission advances."""
+        """One timeline update while the robot is out: physics and acquisition run, then the mission advances.
+
+        `cap.timed_update` rather than a bare `app.update()`: the user requires every sensor to keep
+        working while the robot walks, and acquisition hangs off that call -- the RGB and thermal writer
+        callbacks fire inside it and the LiDAR scans arrive through it. Driving the app directly left all
+        nine instruments idle through a mission, the five cameras included (2026-12-18).
+        """
         with profiling.get().span('mission_step', cat='sim'):
-            self.app.update()
+            self.cap.timed_update(self.app.update)
             if self.mission is not None and not self.mission.step():
                 summary = self.mission.close()
                 self.mission = None
+                summary['acquisition'] = self._finish_mission_capture()
                 self.state = next_state(self.state, MISSION_COMPLETE)
                 print(f'[live] mission over: {summary.get("outcomes")}'
                       f'{"; " + summary["failure"] if summary.get("failure") else ""}', flush=True)
                 self._publish_status(force=True)
+
+    def _finish_mission_capture(self) -> dict:
+        """Stop the mission's acquisition and write what it recorded. Never raises: the session survives.
+
+        An unsaved dispatch still stops the captures so their threads drain and their counters close; it
+        simply has no writer to hand them.
+        """
+        cap = self.cap
+        cap.capturing = False
+        cap.mission_mode = False
+        cap.returns = None            # the posed-body context belongs to this mission only
+        out: dict = {}
+        try:
+            streams, diagnostics = {}, {}
+            for name, capture in (('rgb', cap.rgb_capture), ('thermal', cap.thermal_capture)):
+                if capture is None:
+                    continue
+                try:
+                    errors = capture.finish(streams, diagnostics)
+                    if errors:
+                        out.setdefault('errors', []).extend(errors)
+                except Exception as exc:  # noqa: BLE001 - one capture must not lose the other's data
+                    logger.exception('[live] mission: finishing the %s capture failed', name)
+                    out.setdefault('errors', []).append(f'{name}: {type(exc).__name__}: {exc}')
+            writer = getattr(self, 'mission_writer', None)
+            if writer is not None:
+                scan_streams, scan_diag = cap._write_scans(writer, self.sensors, self.devices)
+                streams.update(scan_streams)
+                diagnostics.update(scan_diag)
+                path = writer.finish(dict(streams=streams, devices=self.devices,
+                                          capture_diagnostics=diagnostics,
+                                          pass_id=writer.pass_id, of_pass=self.pass_id, kind='mission',
+                                          calibration=self.calibration))
+                out['written'] = str(path)
+                print(f'[live] mission acquisition written: {display_path(path, self.root)}', flush=True)
+            else:
+                out['saved'] = False
+        except Exception as exc:  # noqa: BLE001 - the loop and the control channel must survive
+            logger.exception('[live] mission: writing the acquisition failed')
+            out['error'] = f'{type(exc).__name__}: {exc}'
+        finally:
+            self.mission_writer = None
+        return out
 
     def _step(self) -> None:
         """One timeline update of the running pass."""

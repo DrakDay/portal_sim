@@ -22,7 +22,25 @@ import math
 import time
 from pathlib import Path
 
+import numpy as np
+
 logger = logging.getLogger(__name__)
+
+
+def world_from_body(x, y, z, yaw_rad) -> np.ndarray:
+    """(N, 4, 4) world-from-body transforms for a body standing upright and turning about Z.
+
+    Row-vector convention, as USD writes transforms and as raycast.rays_into_body expects:
+    p_world = p_body @ M, with the translation in row 3. Derived from USD's own output
+    (translate(1,2,0) + rotateZ(90) sends body +X to world +Y), so do not transpose it.
+    """
+    x, y, z, yaw_rad = (np.atleast_1d(np.asarray(v, float)) for v in (x, y, z, yaw_rad))
+    out = np.tile(np.eye(4), (len(x), 1, 1))
+    c, s = np.cos(yaw_rad), np.sin(yaw_rad)
+    out[:, 0, 0], out[:, 0, 1] = c, s
+    out[:, 1, 0], out[:, 1, 1] = -s, c
+    out[:, 3, 0], out[:, 3, 1], out[:, 3, 2] = x, y, z
+    return out
 
 # What the viewer is told about the robot, published inside the session's status.
 STATUS_KEYS = ('active', 'phase', 'waypoint', 'position_xyz_m', 'yaw_deg', 'outcomes', 'captures',
@@ -46,6 +64,13 @@ class MissionPhase:
         self.synthesizer = None
         self.captures: dict[str, dict] = {}
         self.failure: str | None = None
+        # (t, x, y, z, yaw_deg) sampled every update, so the LiDAR can intersect the robot where it was
+        # at each ray's own time. A scan's rays are emitted across a scan period and the robot keeps
+        # walking through it, so one pose per scan would smear its returns along the path it walked.
+        self.pose_track: list[tuple[float, float, float, float, float]] = []
+        # The pose the LiDAR collected the robot's triangles in: what body_pose_at answers before the
+        # first sample, so an early scan puts the body at its dock rather than at the world origin.
+        self.collection_pose = np.eye(4)
         self.started_wall = time.time()
         self.updates = 0
 
@@ -148,6 +173,11 @@ class MissionPhase:
         sim_t = self.updates / self.session.plan.updates_hz
         self.driver.observe(sim_t)
         position, yaw = self.driver.pose()
+        # Read from the robot's own articulation, as a real one would report from odometry -- never truth.
+        # Stamped on the acquisition clock (timeline minus the capture's epoch origin), NOT on sim_t: the
+        # LiDAR's ray times are rebased to that origin, and the two zeros differ by up to a scan period.
+        self.pose_track.append((self._acq_t(), float(position[0]), float(position[1]), float(position[2]),
+                                float(yaw)))
 
         # The payload follows the robot every update, not only at a capture: a camera that snaps into
         # place only when photographing gives correct stills and a useless sequence, and in the viewer it
@@ -235,6 +265,44 @@ class MissionPhase:
                                          resolution=shot.get('resolution'),
                                          hfov_deg=shot.get('hfov_deg'),
                                          rendered_wall=time.time()), jpeg)
+
+    def _acq_t(self) -> float:
+        """Now on the acquisition clock: timeline seconds minus the capture epoch's origin, the same base
+        the LiDAR's per-return times carry after rebase_scan."""
+        return float(self.session.timeline.get_current_time()) - self.session.cap.origin_ns * 1e-9
+
+    def body_pose_now(self) -> np.ndarray:
+        """World-from-body as the robot stands right now, (4, 4). The frame the LiDAR collects its
+        triangles in: the pose at collection time is divided out, so a cast only has to say where the
+        body is since. Read from the driver, so it holds whether the robot is docked or mid-stride."""
+        if self.driver is None:
+            return self.collection_pose
+        position, yaw = self.driver.pose()
+        self.collection_pose = world_from_body(position[0], position[1], position[2],
+                                                np.radians(float(yaw)))[0]
+        return self.collection_pose
+
+    def body_pose_at(self, times: np.ndarray) -> np.ndarray:
+        """World-from-body transforms at the given ray times, (N, 4, 4), for the LiDAR re-cast.
+
+        Linear in position and angle between the per-update samples: an update is 1/60 s and the gait
+        moves centimetres in that time, so interpolating is closer to the truth than holding the last
+        sample. Before the first sample, or after the last, the nearest one is held -- the robot was
+        standing at its dock, or has stopped.
+
+        Row-vector convention, as USD writes transforms and as `rays_into_body` expects.
+        """
+        n = len(times)
+        if not self.pose_track:
+            # Nothing sampled yet: the robot is standing where the LiDAR collected its triangles, so the
+            # pose is that one. Identity would be a claim that it stands at the world origin.
+            return np.tile(self.collection_pose, (n, 1, 1))
+        track = np.asarray(self.pose_track, float)
+        ts = track[:, 0]
+        # Unwrap the heading before interpolating: 179 deg to -179 deg is a 2 degree turn, not 358.
+        return world_from_body(np.interp(times, ts, track[:, 1]), np.interp(times, ts, track[:, 2]),
+                                np.interp(times, ts, track[:, 3]),
+                                np.interp(times, ts, np.unwrap(np.radians(track[:, 4]))))
 
     # ---------------------------------------------------------------- reporting and teardown
     def status(self) -> dict:

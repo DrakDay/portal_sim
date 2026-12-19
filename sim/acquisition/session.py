@@ -230,11 +230,9 @@ class CaptureSession:
         # meshes have to be named outright: they hang off `over` prototypes USD composes by path but does
         # not enumerate, so the ordinary root walk finds nothing (measured 2026-12-18, 0 triangles).
         #
-        # NOTE this is only right while the robot is still. Once it walks, its pose changes per scan and
-        # the raycaster would keep intersecting it where it was parked. The raycaster knows two kinds of
-        # geometry, static and the cart translated along X; a walking robot needs a third that carries a
-        # full pose per ray time, and that is not written. A mission runs after a pass, so the two do not
-        # overlap today -- but recording instruments during a mission would need it.
+        # This is only right while the robot is still, which it is through a pass. Once it walks, the
+        # mission builds its own context with the same meshes as a POSED BODY instead, placed per ray
+        # from the pose it records each update (sim/liveview/session.py _mission_raycast).
         robot_paths = []
         robot_cfg = self.config.robot
         if robot_cfg.enabled:

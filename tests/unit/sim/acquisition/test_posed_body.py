@@ -18,6 +18,8 @@ import unittest
 
 import numpy as np
 
+from tests.fixtures.raycast_helpers import raycast_transforms
+
 
 def _pose(x=0.0, y=0.0, yaw_deg=0.0, n=1):
     """(n, 4, 4) world-from-body, exactly as USD writes it.
@@ -34,27 +36,9 @@ def _pose(x=0.0, y=0.0, yaw_deg=0.0, n=1):
     return m
 
 
-def _import():
-    """Import the two pure helpers without pulling in warp (which only loads inside Kit)."""
-    from tests.fixtures.usd import load_pxr
-
-    load_pxr()          # raycast.py imports pxr at module level; this makes it importable outside Kit
-    import importlib.util
-    import sys
-    from pathlib import Path
-
-    root = Path(__file__).resolve().parents[4]
-    src = (root / 'sim' / 'acquisition' / 'lidar' / 'raycast.py').read_text(encoding='utf-8')
-    # Everything up to the first warp use: the helpers sit above it.
-    head = src[:src.index('@wp.kernel')].replace('import warp as wp', '')
-    module = type(sys)('raycast_helpers')
-    exec(compile(head, 'raycast.py', 'exec'), module.__dict__)
-    return module.rays_into_body, module.normals_into_world
-
-
 class RaysIntoBodyTests(unittest.TestCase):
     def setUp(self):
-        self.rays_into_body, self.normals_into_world = _import()
+        self.rays_into_body, self.normals_into_world = raycast_transforms()
 
     def test_an_identity_pose_leaves_a_ray_alone(self):
         o = np.array([[1.0, 2.0, 3.0]])
@@ -118,7 +102,7 @@ class RaysIntoBodyTests(unittest.TestCase):
 
 class NormalsIntoWorldTests(unittest.TestCase):
     def setUp(self):
-        self.rays_into_body, self.normals_into_world = _import()
+        self.rays_into_body, self.normals_into_world = raycast_transforms()
 
     def test_a_normal_comes_back_turned_by_the_body(self):
         n_body = np.array([[1.0, 0.0, 0.0]])
