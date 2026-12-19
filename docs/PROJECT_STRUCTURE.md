@@ -204,6 +204,6 @@ M (sensing) and V (viewer) stages interleave so each viewer stage has real recor
 
 History of moved files is kept by git (`git log --follow <file>`). The table of old and new paths of the 2026-12-17 restructure is in [FUSION_LOG.md](FUSION_LOG.md), where older entries keep the paths of their day.
 
-**P0 safety net removed (2026-12-12):** after the refactoring P0–P5 was merged into `main`, the local-only P0 safety net (a recorded-run replay fixture with golden results, a scene snapshot and their tests) was deleted, as the user decided on 2026-12-12. No recorded-run golden or scene snapshot exists any more. Regression protection is the tracked unit suite only; Isaac-side behaviour is checked by explicit, user-approved capture and scene runs whose evidence is recorded in FUSION_STATE.
+**P0 safety net removed (2026-12-12):** after the refactoring P0–P5 was merged into `main`, the local-only P0 safety net (a recorded-run replay fixture with golden results, a scene snapshot and their tests) was deleted, as the user decided on 2026-12-12. No recorded-run golden or scene snapshot exists any more. Regression protection is the tracked unit suite only; Isaac-side behaviour is checked by explicit capture and scene runs whose evidence is recorded in FUSION_STATE.
 
 Evidence that a handoff relies on is summarised in FUSION_STATE with paths and numbers, because `reports/` and `preview/` exist only on the machine that produced them.

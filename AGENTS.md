@@ -26,11 +26,11 @@ of 3–5 when the task is to understand the system rather than to change a known
   simulation.
 - Preserve the invariants in PROJECT_SPEC: V4 Single Pass, cleaned 3DGS background, one frozen editable mesh cart,
   nine configured instruments, the presentation camera separate from them.
-- Confirm local runtime access before claiming any Isaac Sim or GPU result. Isaac runs need explicit user
-  approval. Keep `assets/source/` untouched.
+- Confirm local runtime access before claiming any Isaac Sim or GPU result. Keep
+  `assets/environments/projectroom/scan/` untouched.
 - Inspect actual renders for visual changes. Report unavailable checks as unverified, and distinguish synthetic
   fixtures, replay, simulation and hardware evidence.
-- Do not commit, push or publish unless asked.
+- Commit small, logical milestones locally (with tests passing); do not push, merge, or publish unless asked.
 
 ## Maintain one shared record
 

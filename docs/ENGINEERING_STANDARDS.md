@@ -96,18 +96,18 @@ frontend logic tests, which skip with a reason when `node` is absent.
   `-m unittest discover -s tests/unit/fusion -t .` or `-m unittest tests.unit.fusion.lidar.test_motion`.
 - **Never weaken, skip or rewrite a test to silence a regression.** An expected value changes only for an
   intended, documented behaviour change, in the same commit that makes it.
-- **Isaac-dependent checks** — scene builds, capture runs, GPU benchmarks — run **only with explicit user
-  approval**, never self-approved by an agent. Never start Isaac Sim during a documentation, review or non-Isaac
-  task; list the Isaac checks as unverified instead.
+- **Isaac-dependent checks** — scene builds, capture runs, GPU benchmarks — may be run by the agent when
+  needed for Isaac-side changes or verification. Do not start Isaac Sim during documentation-only, review, or
+  non-Isaac tasks; list the Isaac checks as unverified instead.
 
 The regression gate is the tracked non-Isaac suite. There is no recorded-run golden or scene snapshot: the
 local-only P0 safety net was deleted on 2026-12-12
-([PROJECT_STRUCTURE §5](PROJECT_STRUCTURE.md#5-version-control)). Isaac-side behaviour is covered only by explicit
-user-approved runs, whose evidence goes in FUSION_STATE.
+([PROJECT_STRUCTURE §5](PROJECT_STRUCTURE.md#5-version-control)). Isaac-side behaviour is covered by explicit
+simulation runs, whose evidence goes in FUSION_STATE.
 
 ## 5. Evidence and workspace discipline
 
-- **Git safety.** Do not commit, push, merge, stash, reset or publish unless the user asks. Preserve unrelated
+- **Git safety.** Do not push, merge, stash, reset or publish unless the user asks. Preserve unrelated
   working-tree changes. Never edit `assets/environments/projectroom/scan/`.
 - **Truthful evidence.** Distinguish synthetic fixtures, replay, simulation and hardware. A plan, a preview image
   or a previous model's summary is not proof that a feature works. Inspect actual renders for visual changes.

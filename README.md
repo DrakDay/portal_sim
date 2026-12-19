@@ -76,15 +76,15 @@ All commands are run from the repository root.
 # 1. Tests (about two minutes; no Isaac Sim is started)
 & "$env:ISAAC_SIM_DIR\python.bat" -m unittest discover -s tests
 
-# 2. Viewer on a recorded pass (no Isaac Sim). Then open http://127.0.0.1:8780/
-& "$env:ISAAC_SIM_DIR\python.bat" -m backend --replay pass_0010 --background pass_0004
+# 2. Viewer on the live simulator (saving a pass to disk is optional, off by default). Open http://127.0.0.1:8780/
+& "$env:ISAAC_SIM_DIR\python.bat" -m backend --live
 
-# 3. Viewer on the live simulator: start the backend, open the page, start the simulator from the page
-& "$env:ISAAC_SIM_DIR\python.bat" -m backend --live --background pass_0004
+# 3. Viewer on a recorded pass (no Isaac Sim)
+& "$env:ISAAC_SIM_DIR\python.bat" -m backend --replay <pass_id>
 
 # 4. Fusion and evaluation of a recorded pass, offline
-& "$env:ISAAC_SIM_DIR\python.bat" tools\run_fusion.py --replay pass_0010 --rate 0 --background pass_0004 --output-root wip/data/out
-& "$env:ISAAC_SIM_DIR\python.bat" evaluation\alert_accuracy.py pass_0010 --output-root wip/data/out
+& "$env:ISAAC_SIM_DIR\python.bat" tools\run_fusion.py --replay <pass_id> --rate 0 --output-root wip/data/out
+& "$env:ISAAC_SIM_DIR\python.bat" evaluation\alert_accuracy.py <pass_id> --output-root wip/data/out
 ```
 
 Commands that start Isaac Sim (they need the GPU and take minutes):
@@ -96,8 +96,9 @@ Commands that start Isaac Sim (they need the GPU and take minutes):
 & "$env:ISAAC_SIM_DIR\python.bat" sim\live.py                        # live simulator, controlled from the viewer
 ```
 
-Every script prints its options with `--help`. `--background` names an empty-track pass used to remove the
-static scene from the LiDAR data. Passes are numbered by the simulator (`runs/pass_0001`, ...).
+Every script prints its options with `--help`. `--background <empty_pass>` is optional (an accelerator for
+LiDAR object segmentation). Saving a live pass is also optional (off by default); saved passes are named by
+timestamp (`runs/pass_YYYYMMDD_HHMMSS`).
 
 ## Configuration
 
@@ -115,7 +116,7 @@ are `runs/`; pass `--output-root` or set `PORTAL_SIM_OUTPUT_ROOT` when the recor
 ## Recorded pass
 
 ```text
-runs/pass_0019/
+runs/pass_YYYYMMDD_HHMMSS/
   manifest.json                     devices, calibration, time base, configuration and its hashes
   lidar_left/  lidar_right/         one .npy per scan (x, y, z, intensity, ring, t), sensor frame, float64 time
   rgb_top/  rgb_left/  rgb_right/   lossless PNG frames
