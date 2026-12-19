@@ -106,7 +106,7 @@ def sensor_ids_from_instances(instances) -> dict[str, list[str]]:
 
 
 class HitClasses:
-    """config/hit_classes.yaml resolved against the scene path conventions (config/scene.yaml paths)."""
+    """config/fusion/hit_classes.yaml resolved against the scene path conventions (config/scene/scene.yaml paths)."""
 
     def __init__(self, config, scene_paths: Mapping[str, str], source: str = 'given scene paths', *,
                  sensor_ids: Mapping[str, list[str]] | None = None):

@@ -19,7 +19,7 @@ class SceneContext:
     config: Config
     cfg: dict              # resolved mapping (Config.as_dict()); asset paths follow the configured roots
     lab_yaml: dict         # lab_room with paths as written in YAML (cache signatures of derived assets)
-    calibration: dict      # config/scene_calibration.json sensors
+    calibration: dict      # config/scene/scene_calibration.json sensors
     paths: ScenePaths
     out: Path              # scene USD
     rebuild_cart: bool

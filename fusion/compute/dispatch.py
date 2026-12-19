@@ -1,4 +1,4 @@
-"""Where a fusion kernel runs (config/fusion.yaml compute.backend: numpy | gpu). Unrelated to the web backend.
+"""Where a fusion kernel runs (config/fusion/fusion.yaml compute.backend: numpy | gpu). Unrelated to the web backend.
 
 The fusion pipeline calls the same functions whatever the backend; this module decides where a kernel runs.
   numpy  every stage on the CPU with NumPy (reference implementation, always available)

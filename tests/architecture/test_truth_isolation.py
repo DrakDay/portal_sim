@@ -69,7 +69,7 @@ class TruthIsolationTests(unittest.TestCase):
 
 
 class GenerationTemperatures(unittest.TestCase):
-    """config/temperatures.yaml describes what the synthesis generates; inference must measure it, not read it."""
+    """config/sensors/temperatures.yaml describes what the synthesis generates; inference must measure it, not read it."""
 
     def test_fusion_and_gateway_never_read_generation_temperatures(self):
         offenders = []

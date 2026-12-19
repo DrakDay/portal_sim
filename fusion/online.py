@@ -109,7 +109,7 @@ class OnlineLidarFusion:
         return self._window_displacement
 
     def cart_dimensions(self, cloud: np.ndarray | None = None) -> dict | None:
-        """Robust cart-frame dimensions (p_lo..p_hi from config/fusion.yaml) and cache for portal bbox."""
+        """Robust cart-frame dimensions (p_lo..p_hi from config/fusion/fusion.yaml) and cache for portal bbox."""
         c = self.cart_cloud() if cloud is None else cloud
         dims = cloud_dimensions(c, self._extent_percentiles)
         if dims is not None:

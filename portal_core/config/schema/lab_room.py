@@ -1,4 +1,4 @@
-"""config/lab_room.yaml: lab scan registration, measured dimensions and derived 3DGS assets."""
+"""config/scene/lab_room.yaml: lab scan registration, measured dimensions and derived 3DGS assets."""
 from __future__ import annotations
 
 from dataclasses import dataclass

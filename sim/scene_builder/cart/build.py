@@ -1,4 +1,4 @@
-"""The single mesh cart: reference the frozen asset, or (--rebuild-cart) generate it from config/cart_model.yaml.
+"""The single mesh cart: reference the frozen asset, or (--rebuild-cart) generate it from config/subjects/cart_model.yaml.
 
 Cart-local coordinates: origin = mid-axle x track centreline, z = 0 rail top. Needs pxr.
 """

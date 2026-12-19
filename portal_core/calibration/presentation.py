@@ -9,7 +9,7 @@ from portal_core.calibration.pinhole import camera_intrinsics, look_at_pose
 
 def presentation_camera_calibration(pres_cfg: dict, preset: str, *, offset_x: float = 0.0,
                                     robot_xyz=None) -> dict:
-    """Intrinsics and portal-frame pose for one configured presentation preset (from config/presentation.yaml).
+    """Intrinsics and portal-frame pose for one configured presentation preset (from config/ui/presentation.yaml).
 
     For stationary presets, both offsets are ignored. A follow_cart preset is translated along +X by
     offset_x (the cart only moves in X). A follow_robot preset is translated by the robot's whole

@@ -1,4 +1,4 @@
-"""config/hit_classes.yaml: LiDAR hit classes by prim path (truth labelling, diagnostic viewer palette)."""
+"""config/fusion/hit_classes.yaml: LiDAR hit classes by prim path (truth labelling, diagnostic viewer palette)."""
 from __future__ import annotations
 
 from dataclasses import dataclass

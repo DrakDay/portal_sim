@@ -1,7 +1,7 @@
 """M3 thermal synthesis (T1): instance segmentation -> radiometric thermal frame (SENSOR_FUSION "M3 thermal contract").
 
 Pure (numpy): no Isaac. sim/ feeds it the instance-ID image and the ID -> prim path map of each rendered frame; the
-same function can re-synthesise a recorded pass offline from truth/ masks with another config/temperatures.yaml (D4).
+same function can re-synthesise a recorded pass offline from truth/ masks with another config/sensors/temperatures.yaml (D4).
 
 Per frame:
   1. instance ID -> prim path -> part rule + injected faults (synth.thermal_parts) -> true temperature and emissivity

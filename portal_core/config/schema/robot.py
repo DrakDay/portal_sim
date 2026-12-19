@@ -1,4 +1,4 @@
-"""config/robot.yaml: the inspection robot (quadruped), its dock, inspection waypoints, PTZ payload and scenarios.
+"""config/platforms/robot.yaml: the inspection robot (quadruped), its dock, inspection waypoints, PTZ payload and scenarios.
 
 The robot is not one of the nine portal instruments: it is an actuator that reacts to an alert, walks to configured
 inspection waypoints, captures a PTZ image pair at each and returns to its dock. Its mission runs as its own

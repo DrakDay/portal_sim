@@ -1,6 +1,6 @@
 """USD prim path conventions for the scene layer (audit B2/B4/B13). Pure: no USD or Isaac Sim imports.
 
-The roots come from config/scene.yaml `paths`; the child names below are fixed by the scene contract. sim/ and the
+The roots come from config/scene/scene.yaml `paths`; the child names below are fixed by the scene contract. sim/ and the
 Isaac-side tools build every scene prim path through this module instead of writing "/World/..." literals.
 """
 from __future__ import annotations

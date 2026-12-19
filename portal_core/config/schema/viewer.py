@@ -1,4 +1,4 @@
-"""config/viewer.yaml: gateway and browser settings (rates, queues, display, sim launch, profile panel)."""
+"""config/ui/viewer.yaml: gateway and browser settings (rates, queues, display, sim launch, profile panel)."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -62,7 +62,7 @@ HexColor = Annotated[str, 'hex_color']
 
 @dataclass(frozen=True)
 class ViewerDisplayColors:
-    """Colour-blind-safe sensor and overlay palette for the web viewer (config/viewer.yaml)."""
+    """Colour-blind-safe sensor and overlay palette for the web viewer (config/ui/viewer.yaml)."""
 
     lidar_palette: Annotated[tuple[HexColor, ...], 'nonempty']
     fusion_accum: HexColor
@@ -89,7 +89,7 @@ class ViewerCoverage:
 
 @dataclass(frozen=True)
 class ViewerSensorFov:
-    """Display frustum sizing and FOV caps for the Sensor FOV overlay (config/viewer.yaml)."""
+    """Display frustum sizing and FOV caps for the Sensor FOV overlay (config/ui/viewer.yaml)."""
 
     rgb_depth_m: Positive
     side_depth_m: Positive
@@ -101,7 +101,7 @@ class ViewerSensorFov:
 
 @dataclass(frozen=True)
 class ViewerRgbFrustum:
-    """Display-only RGB camera frustum & textured image-plane parameters in Fusion view (config/viewer.yaml)."""
+    """Display-only RGB camera frustum & textured image-plane parameters in Fusion view (config/ui/viewer.yaml)."""
 
     top_plane_depth_m: Positive
     side_plane_depth_m: Positive

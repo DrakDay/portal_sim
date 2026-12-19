@@ -128,7 +128,7 @@ class MissionPlan:
 
 
 def plan_mission(robot_cfg, *, speed_scale: float | None = None, grid=None) -> MissionPlan:
-    """Build the phase sequence from `config/robot.yaml`.
+    """Build the phase sequence from `config/platforms/robot.yaml`.
 
     `speed_scale` overrides `scenario.speed_scale`, so one scenario sweep can vary speed without editing waypoints.
 

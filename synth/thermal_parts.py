@@ -1,4 +1,4 @@
-"""Per-prim temperature and emissivity for thermal synthesis (config/temperatures.yaml + injected faults).
+"""Per-prim temperature and emissivity for thermal synthesis (config/sensors/temperatures.yaml + injected faults).
 
 Generation side only (truth): sim/ thermal capture and synth/ use it; fusion/ and backend/ never import synth.
 """

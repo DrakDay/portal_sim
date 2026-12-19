@@ -293,7 +293,7 @@ function renderPropertyPanel(id) {
   const isPh = inst.type === 'thermal' && FusionLogic.isThermalPlaceholder(S.cfg, S.meta);
   panel.innerHTML = `<div class="prop-title"><span class="dot ${cls}"></span><h2>${esc(id)}</h2><span class="state-pill ${cls === 'ok' ? 'ok' : cls === 'warn' ? 'warn' : cls === 'err' ? 'err' : ''}">${esc(stLabel)}</span></div>` +
     `<div class="prop-sub">${esc(inst.model || KIND_LABEL[inst.type] || '')}</div>` +
-    (isPh ? '<div class="banner">合成热像：部件温度来自 config/temperatures.yaml 的占位值，待确认。</div>' : '') +
+    (isPh ? '<div class="banner">合成热像：部件温度来自 config/sensors/temperatures.yaml 的占位值，待确认。</div>' : '') +
     propSection('状态与时序', status) + propSection('当前样本', sample.length ? sample : [['样本', sampleLine(id)]], true, extra) +
     propSection('标定与安装', calib) + propSection('型号规格', spec, false);
   panel.querySelectorAll('details.prop').forEach(d => { if (d.dataset.sec in keepOpen) d.open = keepOpen[d.dataset.sec]; });

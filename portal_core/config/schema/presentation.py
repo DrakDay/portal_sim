@@ -1,4 +1,4 @@
-"""config/presentation.yaml: presentation (audience) camera presets and free-view limits."""
+"""config/ui/presentation.yaml: presentation (audience) camera presets and free-view limits."""
 from __future__ import annotations
 
 from dataclasses import dataclass

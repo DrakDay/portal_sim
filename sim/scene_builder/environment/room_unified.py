@@ -7,7 +7,7 @@ scan and committed to `assets/environments/projectroom/`, so this module only pl
 no sidecar, because the asset is an input rather than a derived file.
 
 What the one mesh has to satisfy, now that it answers for both roles (measured 2026-12-18 before the
-migration, see config/lab_room.yaml room_unified):
+migration, see config/scene/lab_room.yaml room_unified):
 
   - contact: the floor under the robot's lane is a single plane, so a foot lands at the same height every
     step and the flat-ground RL gait has nothing to trip on. That was the reason a separate, flattened

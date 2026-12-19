@@ -109,11 +109,37 @@ def _env_runtime(environ: Mapping[str, str]) -> dict:
     return collect(RuntimeConfig(), 'PORTAL_SIM_', 'runtime')
 
 
+# Which folder each section's YAML lives in, under config/. Grouped by what the settings DESCRIBE, the
+# same split assets/ uses (2026-12-18), so a new site or a new robot adds a file to an existing folder
+# instead of another entry in a flat list of sixteen:
+#
+#   scene/      the world being simulated      subjects/   what is inspected
+#   sensors/    what observes it               platforms/  what carries sensors around
+#   fusion/     how the observations are processed        ui/  what a person sees
+#
+# runtime.yaml stays at the top: it is the only one about how THIS machine runs, not about the system
+# being simulated. A section absent here sits directly in config/.
+SECTION_DIRS = {
+    'portal': 'scene', 'scene': 'scene', 'lab_room': 'scene',
+    'cart_model': 'subjects', 'cart_validation': 'subjects',
+    'sensors': 'sensors', 'temperatures': 'sensors', 'capture': 'sensors',
+    'robot': 'platforms',
+    'fusion': 'fusion', 'hit_classes': 'fusion', 'evaluation': 'fusion',
+    'viewer': 'ui', 'presentation': 'ui',
+}
+
+
+def section_path(root: Path, name: str) -> Path:
+    """Where a section's YAML lives: config/<group>/<name>.yaml, or config/<name>.yaml when ungrouped."""
+    folder = SECTION_DIRS.get(name)
+    return root / 'config' / folder / f'{name}.yaml' if folder else root / 'config' / f'{name}.yaml'
+
+
 def load_config(root: Path = ROOT, *, environ: Mapping[str, str] | None = None, overrides: dict | None = None) -> Config:
     """Parse the project as a unit so cross-file settings fail before any runtime is started."""
     root = Path(root).resolve()
     environ = os.environ if environ is None else environ
-    paths = {name: root / 'config' / f'{name}.yaml' for name in section_types()}
+    paths = {name: section_path(root, name) for name in section_types()}
     raw = {name: _yaml(path) for name, path in paths.items()}
     if (name := environ.get('PORTAL_SIM_ENV')) is not None:
         require(re.fullmatch(r'[A-Za-z0-9_-]+', name) is not None, 'PORTAL_SIM_ENV', 'invalid environment name')

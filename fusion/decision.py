@@ -1,7 +1,7 @@
 """Decision-level fusion (M4 thin slice, 2026-12-15): candidate thermal hotspots -> Alert JSON.
 
 Input is fusion's own output only (stage-9 hotspots with their nominal-part association and evidence streams); no truth,
-labels or injected defect parameters. Rules come from config/fusion.yaml `decision`:
+labels or injected defect parameters. Rules come from config/fusion/fusion.yaml `decision`:
 
   * a hotspot whose associated part name is <component>_<axle>_<side> and whose component has a rule becomes a defect
     {type, component, location: axle_<axle>_<side>, confidence, evidence};

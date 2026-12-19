@@ -37,19 +37,19 @@ Allowed imports between packages (everything else is a violation):
 | `fusion/` and `backend/` read observations only through `portal_core` readers with the manifest allowlist. They never import the truth module, open `labels.json` or `truth/`, or read the generation temperatures. The simulator's command-line contract (`portal_core/simulator_cli.py`) is used by `sim/`, `backend/` and `tools/` only, so inference does not depend on how the simulator is started. | `tests/architecture/test_truth_isolation.py`, `tests/architecture/test_layer_dependencies.py` |
 | `evaluation/` is the only consumer of truth; `tools/pointcloud_view.py` is the one allowlisted diagnostic exception. | `tests/architecture/test_truth_isolation.py` |
 | `frontend/` talks only to `backend/` over localhost HTTP. It never reaches the Isaac Sim python_server (127.0.0.1:8226). The backend talks to the simulator only through the live channel (`runtime.live.port`) and the control channel (`runtime.live.control_port`). Neither computes a fusion quantity. | The backend binds `runtime.gateway` (loopback, schema-checked); `portal_core.live.check_loopback` rejects non-loopback hosts and port 8226; `tests/architecture/test_backend_frontend_roles.py` |
-| Parameters come from `config/` through the single typed loader (`portal_core/config/`). Code holds no geometry, rates or thresholds; prim paths come from `config/scene.yaml` through `sim/scene_builder/authoring/prim_paths.py`. | Fail-fast schema validation, `tests/unit/portal_core/config/`, `tests/architecture/test_config_access.py`, `tests/architecture/test_usd_path_convention.py`; config hashes recorded in every manifest |
+| Parameters come from `config/` through the single typed loader (`portal_core/config/`). Code holds no geometry, rates or thresholds; prim paths come from `config/scene/scene.yaml` through `sim/scene_builder/authoring/prim_paths.py`. | Fail-fast schema validation, `tests/unit/portal_core/config/`, `tests/architecture/test_config_access.py`, `tests/architecture/test_usd_path_convention.py`; config hashes recorded in every manifest |
 | Replay works without Isaac Sim installed: `portal_core`, `fusion`, `evaluation`, `backend`, `frontend` run on recorded `runs/`. | Tests build synthetic runs with `RunWriter` and replay them (`tests/integration/test_recording_to_fusion.py`, `tests/unit/backend/sources/test_replay.py`); no tracked recorded-run fixture exists since the P0 safety net was removed (see §5) |
 | Every Isaac-only module of `sim/` and `tools/` still imports when `isaacsim`, `omni`, `carb`, `pxr` and `warp` are stubbed, so a moved or misspelled project import fails in the suite instead of in front of the GPU; every entry point answers `--help` without starting Isaac; no local variable shadows an imported module. It proves our own imports resolve, not that the Isaac API is used correctly. | `tests/architecture/test_module_imports.py` |
 | Every directory holding tests is a package (unittest skips one without `__init__.py` silently); tests live only in `test_*.py` under `architecture/`, `unit/`, `integration/`, `regression/`; test modules share code only through `tests/fixtures/`; `tests/unit/` has a directory only for a source directory that exists. | `tests/architecture/test_test_layout.py` |
 
-Names that did not change with the directories, because recorded data and configuration use them: the class `Gateway` (`backend/app.py`), the configuration key `runtime.gateway`, the file `config/viewer.yaml`, the profiler process name `gateway`, the log directory `wip/data/gateway_logs`. The static route `/viewer/` is still served as an alias of `/frontend/`, for browser bookmarks. The `python -m gateway` alias existed from the rename until 2026-12-17, when the user had it removed; the command is `python -m backend`.
+Names that did not change with the directories, because recorded data and configuration use them: the class `Gateway` (`backend/app.py`), the configuration key `runtime.gateway`, the file `config/ui/viewer.yaml`, the profiler process name `gateway`, the log directory `wip/data/gateway_logs`. The static route `/viewer/` is still served as an alias of `/frontend/`, for browser bookmarks. The `python -m gateway` alias existed from the rename until 2026-12-17, when the user had it removed; the command is `python -m backend`.
 
 ## 2. Layout
 
 ```text
 portal_sim/
-├─ config/        every runtime parameter, one YAML file per concern (+ scene_calibration.json, optional env/<name>.yaml overlays)
-├─ assets/        portal_scene.usd/.json, the frozen cart (cart/), the room meshes and derived splats (lab/), the original scan (source/, Git LFS, never modified)
+├─ config/        every runtime parameter, grouped by what it describes (see below); runtime.yaml at the top, optional env/<name>.yaml overlays
+├─ assets/        portal_scene.usd/.json, and one directory per environment/, subject/ and platform/ (see below)
 ├─ experiments/   versioned experiment plans (icp_comparison.yaml)
 ├─ docs/          the documents of this project (see AGENTS.md for which one records what)
 │
@@ -125,6 +125,29 @@ portal_sim/
    └─ fixtures/                      synthetic data builders and fakes; the only test code other tests import
 ```
 
+### What lives where, in `config/` and `assets/`
+
+Both are grouped by what a thing IS, and the two groupings line up, so a new site or a new robot adds a
+file to one and a directory to the other (2026-12-18):
+
+| | `config/` | `assets/` |
+|---|---|---|
+| the world being simulated | `scene/` portal, scene, lab_room, scene_calibration.json | `environments/<name>/` |
+| what is inspected | `subjects/` cart_model, cart_validation | `subjects/<name>/` |
+| what observes it | `sensors/` sensors, temperatures, capture | — |
+| what carries sensors around | `platforms/` robot | `platforms/<name>/` |
+| how observations are processed | `fusion/` fusion, hit_classes, evaluation | — |
+| what a person sees | `ui/` viewer, presentation | — |
+
+`config/runtime.yaml` stays at the top level: it is the only one about how THIS machine runs (paths,
+seed, GPU, profiling), not about the system being simulated. A section's folder is declared once, in
+`portal_core/config/loader.py` `SECTION_DIRS`; the file's stem is still the section name, so nothing
+else had to learn about the folders.
+
+Inside an environment the subdirectories say how each file came to be, which is also how git treats it:
+`scan/` is captured once (Git LFS, never written to), `collision/` is modelled by hand (Git LFS),
+`derived/` is computed (ignored, rebuilt from the tracked sidecars beside it).
+
 Ignored by git: `runs/` (recorded passes), `preview/`, `reports/`, `wip/` and `assets/wip/` (scratch work and
 intermediate files), and `assets/environments/projectroom_gs_*.usdc` (the derived splats; see below).
 
@@ -151,7 +174,7 @@ rebuilds them on the first scene build from the selection parameters and source 
 
 ## 3. Frozen cart
 
-The production scene references `assets/subjects/rail_cart/rail_cart.usd` (`portal.yaml` `cart.asset`). `sim/scene.py` does not regenerate it. To change the cart: edit `config/cart_model.yaml` or `sim/scene_builder/cart/refinement.py`, run `sim\scene.py --rebuild-cart`, check `tools/validate_cart.py` output, then commit the regenerated `assets/subjects/rail_cart/`. The asset stores the hashes of its inputs (`portal_sim:cart_sources`: `config/cart_model.yaml` and four generator files, under the names they had when the asset was frozen; `sim/scene_builder/cart/frozen_asset.py` maps those names to the current files); a normal build warns when they drift. Structural defects (PROJECT_SPEC "缺陷注入") are authored as per-run USD overrides on the referenced cart, never by editing the frozen asset.
+The production scene references `assets/subjects/rail_cart/rail_cart.usd` (`portal.yaml` `cart.asset`). `sim/scene.py` does not regenerate it. To change the cart: edit `config/subjects/cart_model.yaml` or `sim/scene_builder/cart/refinement.py`, run `sim\scene.py --rebuild-cart`, check `tools/validate_cart.py` output, then commit the regenerated `assets/subjects/rail_cart/`. The asset stores the hashes of its inputs (`portal_sim:cart_sources`: `config/subjects/cart_model.yaml` and four generator files, under the names they had when the asset was frozen; `sim/scene_builder/cart/frozen_asset.py` maps those names to the current files); a normal build warns when they drift. Structural defects (PROJECT_SPEC "缺陷注入") are authored as per-run USD overrides on the referenced cart, never by editing the frozen asset.
 
 The cart was frozen again on 2026-12-17, after the restructure moved three of the four generator files and the sRGB transfer function moved to `portal_core/colour.py`: the signature matches the current sources, and all 28 textures are byte-identical to the asset before the restructure. The `.usd` itself is not byte-reproducible between builds, so `cart_asset_sha16` identifies a file while `portal_sim:cart_sources` identifies the content.
 
@@ -162,12 +185,12 @@ M (sensing) and V (viewer) stages interleave so each viewer stage has real recor
 | # | Stage | Builds | Depends on | Exit evidence (viewer stages: SENSOR_FUSION §10) |
 |---|---|---|---|---|
 | 1 | **M0** Scene audit | scene build and Isaac-side tools; frozen cart; depth-mask validation | — | Recorded in FUSION_STATE 2026-12-11. Open: GS-vs-mesh LiDAR duplicate returns, semantic labels of camera-hidden proxies |
-| 2 | **M1** Dual LiDAR — **done 2026-12-11** | `config/capture.yaml`, `config/fusion.yaml`; `sim/capture.py` (+ `--live`), `sim/scene_builder/environment/lidar_proxy.py`, `sim/acquisition/lidar/raycast.py`; `portal_core` (runs, LiDAR profile, live channel); `fusion/lidar/`, `fusion/online.py`; `evaluation/m1_lidar.py`; `tools/run_fusion.py`, `tools/pointcloud_view.py` | M0 | Empty and moving passes, per-ring hits, near-field coverage, monotonic float64 times, GS/proxy return classification; real-time online fusion (option A) |
+| 2 | **M1** Dual LiDAR — **done 2026-12-11** | `config/sensors/capture.yaml`, `config/fusion/fusion.yaml`; `sim/capture.py` (+ `--live`), `sim/scene_builder/environment/lidar_proxy.py`, `sim/acquisition/lidar/raycast.py`; `portal_core` (runs, LiDAR profile, live channel); `fusion/lidar/`, `fusion/online.py`; `evaluation/m1_lidar.py`; `tools/run_fusion.py`, `tools/pointcloud_view.py` | M0 | Empty and moving passes, per-ring hits, near-field coverage, monotonic float64 times, GS/proxy return classification; real-time online fusion (option A) |
 | 3 | **V0 / V1** Inventory, **live** Overview + Sensors — **done 2026-12-12** | `sim/live.py` + `sim/liveview/`; `backend/`; `frontend/`; live presentation frames; browser control | M1 | Browser-driven Isaac pass with acknowledged controls, measured RTF, fps, latency, drops, VRAM, reconnect without lost scans |
 | 3b | **V2a** Replay — partial (seek, prefetch 2026-12-15) | `backend/sources/replay.py`: run discovery, seek, prefetch | V1, M2 | Replay of one pass without Isaac; seek/pause; explicit gaps. Single-frame step not done |
 | 4 | **M2** Single Pass alignment — **done 2026-12-14** | RGB in the same capture (`sim/acquisition/rgb.py`); `fusion/rgb/` (RGB colouring of the fused cloud) | M1 | One run ID, RGB on LiDAR geometry, timing residuals |
 | 5 | **V2** Fusion Lab | A/B jobs, saved `experiments/<id>/selection.json`, layer vs input semantics | M1–M2 runs | Left/right/dual comparison reproducible after reload |
-| 6 | **M3** Thermal + acoustic — thermal **done 2026-12-14** (placeholder temperatures); acoustic not started | `config/temperatures.yaml`; `synth/thermal*.py`, `sim/acquisition/thermal.py`, `fusion/thermal/` | M2 | Healthy + single-fault runs per side, validated independently |
+| 6 | **M3** Thermal + acoustic — thermal **done 2026-12-14** (placeholder temperatures); acoustic not started | `config/sensors/temperatures.yaml`; `synth/thermal*.py`, `sim/acquisition/thermal.py`, `fusion/thermal/` | M2 | Healthy + single-fault runs per side, validated independently |
 | 7 | **M4** Nine-stream fusion — thermal decision slice 2026-12-15 | `fusion/decision.py`, Alert JSON; `evaluation/alert_accuracy.py` | M3 | Correct axle/side, missing/conflicting streams, truth isolation test |
 | 8 | **V3** Multi-modal analysis | Viewer workspaces 3D Reconstruction, Tracking, Calibration, Defect Analysis | M4 | Linked evidence drill-down, unavailable states |
 | 9 | **M5 / V4** Robustness, experiments | `experiments/` sweeps; live control under full sensor load; benchmark of both profiles (no benchmark script or workload-profile config exists yet) | M4, V3 | Seeded sweeps, live/replay badges, measured rates, VRAM, p95 latency |

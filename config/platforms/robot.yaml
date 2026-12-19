@@ -1,5 +1,5 @@
 # Inspection robot (quadruped) — dock, inspection waypoints, PTZ payload, physics and scenarios.
-# Schema: portal_core/config/schema/robot.py. Coordinates are the portal frame (config/portal.yaml): +X along the
+# Schema: portal_core/config/schema/robot.py. Coordinates are the portal frame (config/scene/portal.yaml): +X along the
 # track, +Y left, +Z up, metres, z = 0 at the rail top. Floor is z = portal.ground_z = -0.317.
 #
 # 2026-12-17 用户决定：告警后机器狗离开 dock、走到各巡检点、各拍一组 4K RGB + 512 线热像、回 dock。

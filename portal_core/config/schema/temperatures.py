@@ -1,4 +1,4 @@
-"""config/temperatures.yaml: part temperatures, emissivity and the fault batch for thermal synthesis."""
+"""config/sensors/temperatures.yaml: part temperatures, emissivity and the fault batch for thermal synthesis."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -52,7 +52,7 @@ class FaultBatch:
 
 @dataclass(frozen=True)
 class TemperaturesConfig:
-    """config/temperatures.yaml: generation-side thermal truth (fusion/ and backend/ never read it)."""
+    """config/sensors/temperatures.yaml: generation-side thermal truth (fusion/ and backend/ never read it)."""
 
     ambient_c: float
     background: BackgroundTemperature

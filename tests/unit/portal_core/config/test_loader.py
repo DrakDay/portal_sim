@@ -59,7 +59,7 @@ class LoaderTests(unittest.TestCase):
         self.assertIn('environment', cfg.hashes('runtime'))
 
     def test_mistyped_yaml_key_names_full_path(self):
-        sensors = self.root / 'config' / 'sensors.yaml'
+        sensors = self.root / 'config' / 'sensors' / 'sensors.yaml'
         source = sensors.read_text(encoding='utf-8-sig')
         sensors.write_text(source.replace('  min_range_m: 0.0', '  min_ragne_m: 0.0'), encoding='utf-8')
         with self.assertRaisesRegex(ConfigError, r'^sensors\.lidar\.min_ragne_m: unknown key$') as err:
@@ -81,7 +81,7 @@ class LoaderTests(unittest.TestCase):
         ):
             with self.subTest(overrides=overrides), self.assertRaisesRegex(ConfigError, re.escape(message)):
                 load_config(self.root, environ={}, overrides=overrides)
-        sensors = self.root / 'config' / 'sensors.yaml'
+        sensors = self.root / 'config' / 'sensors' / 'sensors.yaml'
         lines = sensors.read_text(encoding='utf-8-sig').splitlines()
         sensors.write_text('\n'.join(line for line in lines if not line.startswith('  min_range_m:')), encoding='utf-8')
         with self.assertRaisesRegex(ConfigError, r'^sensors\.lidar\.min_range_m: missing$'):
@@ -132,7 +132,7 @@ class LoaderTests(unittest.TestCase):
         from sim.scene_builder.portal.placement import place_all, calibration_record
         cfg = load_config(environ={}).as_dict()
         check_scene_calibration({p.id: calibration_record(p) for p in place_all(cfg['portal'], cfg['sensors'])}, baseline)
-        (self.root / 'config' / 'scene_calibration.json').unlink()
+        (self.root / 'config' / 'scene' / 'scene_calibration.json').unlink()
         with self.assertRaisesRegex(ConfigError, 'scene_calibration.json'):
             load_scene_calibration(self.root)
         shifted = copy.deepcopy(baseline)

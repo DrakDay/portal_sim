@@ -84,7 +84,7 @@ function drawRobotMap() {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   if (!r) {
-    label(ctx, 16, 28, '机器狗未启用（config/robot.yaml robot.enabled: false）', { fg: '#94a3b8' });
+    label(ctx, 16, 28, '机器狗未启用（config/platforms/robot.yaml robot.enabled: false）', { fg: '#94a3b8' });
     return;
   }
   const { s, toPx } = robotMapTransform(canvas, r);

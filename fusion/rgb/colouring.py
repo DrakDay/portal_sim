@@ -1,6 +1,6 @@
 """Data-level RGB-to-LiDAR fusion: colour motion-compensated LiDAR returns from the RGB instrument cameras.
 
-Per LiDAR scan (all parameters from config/fusion.yaml rgb_colour):
+Per LiDAR scan (all parameters from config/fusion/fusion.yaml rgb_colour):
   1. For each RGB camera take the recorded frame nearest in simulation time to the scan's mean point time, if it lies
      within max_frame_offset_s. Frames are never interpolated or reused across acquisitions.
   2. Motion compensation: a return acquired at t_i is where the cart surface was at t_i. At the frame time t_f that

@@ -16,7 +16,7 @@ thought of. A table of expected sizes would need an entry per newcomer, which is
 burden this is meant to remove.
 
 So the question asked of each cluster is not "what is this?" but "is this the cart?". The cart is the one
-object the project knows exactly: its size is measured (config/portal.yaml), it sits on the track, and it
+object the project knows exactly: its size is measured (config/scene/portal.yaml), it sits on the track, and it
 travels along X. Everything else is reported as a track with an id and a bounding box, and kept out of the
 cart pipeline. Nothing needs configuring when a new kind of object turns up.
 

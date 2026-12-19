@@ -1,5 +1,5 @@
 # Scene build (sim/scene.py) — USD stage composition, prim path conventions, display colours and render defaults.
-# 坐标系见 config/portal.yaml。几何尺寸在 portal.yaml / sensors.yaml / cart_model.yaml，这里只放场景组装参数。
+# 坐标系见 config/scene/portal.yaml。几何尺寸在 portal.yaml / sensors.yaml / cart_model.yaml，这里只放场景组装参数。
 # 2026-12-12 P2：由 portal.yaml 的 scene 段拆出（审计 B2/B4/B9/B12）。
 
 output: assets/portal_scene.usd   # sim/scene.py 输出（旁边写同名 .json 记录配置哈希和版本）
@@ -45,7 +45,7 @@ paths:
   # 房间统一 mesh（2026-12-18 迁移）。一份几何同时作 LiDAR 反射面与机器狗碰撞体，内含墙、立柱、地面、
   # 钢轨与门架。子路径见 lab_room.yaml room_unified.groups（钢轨与门架要单独标温度与发射率）。
   room_unified: /World/RoomUnified
-  robot: /World/Robot                   # 巡检机器狗（config/robot.yaml；robot.enabled=false 时不建该 prim）
+  robot: /World/Robot                   # 巡检机器狗（config/platforms/robot.yaml；robot.enabled=false 时不建该 prim）
   physics_scene: /World/PhysicsScene    # 唯一的 PhysicsScene（仅机器狗用物理；小车是运动学的）
 
 # 仅用于显示的颜色（displayColor，无物理含义）。小车颜色也写入冻结资产，改动需 --rebuild-cart。

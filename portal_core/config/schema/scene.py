@@ -1,4 +1,4 @@
-"""config/scene.yaml: stage composition, prim paths, lights, display colours, preview."""
+"""config/scene/scene.yaml: stage composition, prim paths, lights, display colours, preview."""
 from __future__ import annotations
 
 from dataclasses import dataclass

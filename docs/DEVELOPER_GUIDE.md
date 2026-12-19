@@ -84,7 +84,7 @@ flowchart BT
 
 - **One frame.** World equals portal: origin where the portal section meets the track centreline, `z = 0` at the
   rail top, `+X` along the track, `+Y` left, `+Z` up, metres. The cart travels along `-X` by default
-  (`config/capture.yaml` `pass.x_start` 0.8 to `x_end` -0.8; recordings before pass_0019 travel along `+X`).
+  (`config/sensors/capture.yaml` `pass.x_start` 0.8 to `x_end` -0.8; recordings before pass_0019 travel along `+X`).
   LiDAR points are stored in the sensor frame and moved to the portal frame with the recorded
   `calibration.<sensor>.sensor_to_portal`. The *cart frame* used by fusion is the portal frame shifted along X by
   the estimated displacement of the cart.
@@ -95,7 +95,7 @@ flowchart BT
   render-state time").
 - **Single Pass.** One pass is one Isaac Sim process, one USD stage, one continuous timeline. Streams are never
   recorded in separate runs and combined.
-- **Instrument ids** come from `config/sensors.yaml` `instances` (`lidar_left`, `rgb_top`, `thermal_right`, ...).
+- **Instrument ids** come from `config/sensors/sensors.yaml` `instances` (`lidar_left`, `rgb_top`, `thermal_right`, ...).
   Code never lists them; it reads them from configuration or from the manifest of a recording.
 - **Truth is separate.** What the simulator knows and a real sensor would not (cart trajectory, which prim a ray
   hit, part temperatures, injected faults) is written under `runs/<pass>/truth/` and in manifest keys that the
@@ -140,7 +140,7 @@ hashes and the clearance report.
 5. LiDAR returns go through `ReturnProcessor` (`lidar/returns.py`, pure): returns that hit the splat are re-cast
    against the proxy meshes (`lidar/raycast.py`, GPU), bodies of the other LiDARs are applied, range noise is
    added from a seeded generator. `ScanWorker` does this off the simulation loop.
-6. Thermal frames are synthesised from the instance image and `config/temperatures.yaml`
+6. Thermal frames are synthesised from the instance image and `config/sensors/temperatures.yaml`
    (`synth/thermal.py`, `synth/thermal_parts.py`).
 7. `RunWriter` (`portal_core/runs/writer.py`) writes observations and, separately, truth.
 
@@ -309,7 +309,7 @@ component, location, confidence, evidence}]}`. `confidence` is a score between 0
 
 ## 8. Fusion algorithms
 
-One call of `OnlineLidarFusion.process` runs these stages. Parameters are in `config/fusion.yaml`; the precise
+One call of `OnlineLidarFusion.process` runs these stages. Parameters are in `config/fusion/fusion.yaml`; the precise
 description of each stage, with its limits, is in SENSOR_FUSION "Implemented fusion algorithms".
 
 | # | Stage | Code | What it does |
@@ -396,7 +396,7 @@ in the same commit, with the reason.
 | What do the LiDARs see? | `tools\pointcloud_view.py PASS` writes a self-contained HTML viewer; colour mode "hit (truth)" shows which prim each ray hit |
 | Which stage is slow? | `tools\bench_fusion.py --replay PASS` (per stage, against `lidar_online.latency_budget_s`) |
 | Where does the time of a live pass go? | Start with `--profile` (backend, `sim/capture.py` or `sim/live.py`); `tools\profile_report.py SESSION --pass PASS`; open the merged trace in ui.perfetto.dev. The viewer has a performance page |
-| Why is a stream shown as stale or missing? | `GET /api/snapshot` (`health` per device: nominal and measured rate, gaps, age); thresholds in `config/viewer.yaml` |
+| Why is a stream shown as stale or missing? | `GET /api/snapshot` (`health` per device: nominal and measured rate, gaps, age); thresholds in `config/ui/viewer.yaml` |
 | The viewer shows nothing | Backend log; `GET /api/config`; the browser console. A live backend without a simulator shows how to start one |
 | A configuration error at start | The message names the full key and the file; fix the YAML or the override |
 | `[cart] WARNING: cart sources ... changed` during a scene build | A generator file of the frozen cart differs from the one the asset was frozen with (section 9, PROJECT_STRUCTURE §3) |
@@ -419,7 +419,7 @@ plain mapping `Config.as_dict()` that fusion receives. `tests/architecture/test_
 production code reads it.
 
 **A fusion stage.** Write it as a class or function in `fusion/<modality>/` that takes arrays and plain
-dictionaries, and call it from `OnlineLidarFusion.process` behind an `enabled` switch of `config/fusion.yaml`.
+dictionaries, and call it from `OnlineLidarFusion.process` behind an `enabled` switch of `config/fusion/fusion.yaml`.
 Follow stages 8 and 9: a failure is caught in `online.py`, logged, counted and reported in the result, and never
 stops geometry. Put anything the backend must relay into the result dictionary; the backend adds it to the
 `fusion` event without interpreting it (`backend/fusion_worker.py`). Unit-test it with synthetic arrays
@@ -429,7 +429,7 @@ stops geometry. Put anything the backend must relay into the result dictionary; 
 **The acoustic modality** (planned). Contract in `portal_core/sensors/acoustic.py` (frame entry, encoding,
 validators), source trajectories as generation-only data from `sim/acquisition/`, synthesis in
 `synth/acoustic.py`, beamforming and evidence in `fusion/acoustic/`, rules in `fusion/decision.py`, metrics in
-`evaluation/`. The instruments already exist in `config/sensors.yaml` and in the scene.
+`evaluation/`. The instruments already exist in `config/sensors/sensors.yaml` and in the scene.
 
 ## 14. Connecting real sensors
 

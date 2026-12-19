@@ -1,6 +1,6 @@
 """Open the generated production scene in the Isaac Sim desktop UI.
 
-Collision/LiDAR proxy meshes listed in config/scene.yaml camera_hidden_paths carry
+Collision/LiDAR proxy meshes listed in config/scene/scene.yaml camera_hidden_paths carry
 primvars:hideForCamera, which offline renders honour but the interactive viewport may not.
 For viewing they are made invisible in the session layer only: the scene file is not
 modified, and the setting is gone when the window closes. Pass --show-proxies to keep them.

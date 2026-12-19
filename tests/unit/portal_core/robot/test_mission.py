@@ -13,7 +13,7 @@ from dataclasses import dataclass, field, replace
 from portal_core.robot.mission import MissionState, PhaseKind, plan_mission
 
 
-# Minimal stand-ins for the typed config, so the tests do not depend on config/robot.yaml's current values.
+# Minimal stand-ins for the typed config, so the tests do not depend on config/platforms/robot.yaml's current values.
 @dataclass(frozen=True)
 class FakePtz:
     pan_deg: float = 0.0

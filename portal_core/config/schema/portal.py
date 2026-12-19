@@ -1,4 +1,4 @@
-"""config/portal.yaml: measured test rig (rail, cart envelope, portal frame)."""
+"""config/scene/portal.yaml: measured test rig (rail, cart envelope, portal frame)."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -41,7 +41,7 @@ class Motion:
 
 @dataclass(frozen=True)
 class Cart:
-    model: Literal['config/cart_model.yaml']
+    model: Literal['config/subjects/cart_model.yaml']
     asset: str
     width_y: Positive
     length_x: Positive

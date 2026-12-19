@@ -2,7 +2,7 @@
 
 Frame buffering is in frames.py, hotspot detection (step 5 below) in hotspots.py; ThermalMapper here ties them together.
 
-Per LiDAR scan (parameters from config/fusion.yaml thermal + projection/occlusion from rgb_colour):
+Per LiDAR scan (parameters from config/fusion/fusion.yaml thermal + projection/occlusion from rgb_colour):
   1. Nearest-frame time alignment: for each thermal camera take the buffered radiometric frame closest in simulation
      time to the scan's mean foreground-point time, if within max_frame_offset_s (no interpolation, never from palette).
   2. Motion compensation to frame time t_f, projection through recorded intrinsics/extrinsics/OpenCV distortion, and

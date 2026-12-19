@@ -1,4 +1,4 @@
-"""config/evaluation.yaml: thresholds and bins of the evaluation reports."""
+"""config/fusion/evaluation.yaml: thresholds and bins of the evaluation reports."""
 from __future__ import annotations
 
 from dataclasses import dataclass

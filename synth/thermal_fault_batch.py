@@ -1,6 +1,6 @@
 """Fault batch plan (decision D9): one fault per pass, side / axle / overheat drawn from a seeded generator.
 
-Pure (numpy only). config/temperatures.yaml `batch` and `faults`; each pass gets its own runtime seed (recorded), so
+Pure (numpy only). config/sensors/temperatures.yaml `batch` and `faults`; each pass gets its own runtime seed (recorded), so
 sensor noise differs between passes and the whole batch is reproducible from (base seed, config).
 """
 from __future__ import annotations

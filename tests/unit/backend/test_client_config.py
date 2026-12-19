@@ -141,7 +141,7 @@ class ReplayConfig(unittest.TestCase):
         from backend.state import GatewayState
         from sim.scene_builder.authoring.geometry import rotmat_rpy_deg
 
-        # Deliberately different pose from config/scene_calibration.json
+        # Deliberately different pose from config/scene/scene_calibration.json
         alt_origin = [0.25, 1.15, 0.45]
         alt_rpy = [12.0, -18.0, 35.0]
         T = np.eye(4)

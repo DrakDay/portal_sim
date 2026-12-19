@@ -1,4 +1,4 @@
-"""Presentation (audience) camera: presets from config/presentation.yaml, look-at poses for a USD camera.
+"""Presentation (audience) camera: presets from config/ui/presentation.yaml, look-at poses for a USD camera.
 Used by sim/scene.py (creates the camera); set_pose() is for a future live/capture script that moves it. Needs pxr."""
 from __future__ import annotations
 

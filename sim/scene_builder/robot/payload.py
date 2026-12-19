@@ -11,7 +11,7 @@ inspection point, after an alert, in a different time window from the pass that 
 No gimbal geometry (the user chose this on 2026-12-18): a camera prim hangs off the robot body and
 pan/tilt are its rotation relative to that body, zoom divides the field of view. Enough to verify what
 the robot can see from a waypoint, without inventing an enclosure nobody has measured. The gimbal
-therefore appears in neither the LiDAR returns nor the colliders -- noted in config/robot.yaml, and the
+therefore appears in neither the LiDAR returns nor the colliders -- noted in config/platforms/robot.yaml, and the
 thing to redo when a real payload is chosen.
 """
 from __future__ import annotations

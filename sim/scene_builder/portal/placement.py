@@ -87,5 +87,5 @@ def place_all(portal: dict, sensors: dict) -> list[Placement]:
 
 
 def calibration_record(p: Placement) -> dict:
-    """Fields compared with config/scene_calibration.json (rounded as recorded in the scene sidecar)."""
+    """Fields compared with config/scene/scene_calibration.json (rounded as recorded in the scene sidecar)."""
     return dict(frame_id=p.frame_id, origin=p.origin.round(4).tolist(), rpy_deg=list(map(float, p.rpy_deg)))

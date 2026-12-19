@@ -687,22 +687,22 @@
     "release.52805.02189a84.gl"
   ],
   "config_files": {
-    "portal": "config/portal.yaml",
-    "scene": "config/scene.yaml",
-    "sensors": "config/sensors.yaml",
-    "cart_model": "config/cart_model.yaml",
-    "lab_room": "config/lab_room.yaml",
-    "presentation": "config/presentation.yaml",
-    "robot": "config/robot.yaml"
+    "portal": "config/scene/portal.yaml",
+    "scene": "config/scene/scene.yaml",
+    "sensors": "config/sensors/sensors.yaml",
+    "cart_model": "config/subjects/cart_model.yaml",
+    "lab_room": "config/scene/lab_room.yaml",
+    "presentation": "config/ui/presentation.yaml",
+    "robot": "config/platforms/robot.yaml"
   },
   "config_sha256": {
-    "portal": "e8e6b134f75ac3791e77550241c01b7be06ef4cb6bf8d77d2c86d42792f9f0f4",
-    "scene": "b8533cdc90d0000967a01e45733a178f7fbfdae351d6568cb7f467352110b131",
-    "sensors": "92a5e925c412a057fde7cc1cd8c7ae74d54d264d56e41bddfa17ed56aa01ee2c",
+    "portal": "3673af7a2ed90f5e0aaa3d774479665d5a0d87e97ac537f0eb06d6eda235d855",
+    "scene": "8aee724e488e964231b21046b4f62930a1011f3b3ed9a755646d40b717043fb0",
+    "sensors": "7c289f2528ee61d7739aacbfb7a65080507354efc33800155d3bed59534bd0fb",
     "cart_model": "4d1328fef4b39027a7ab33ff24734cc5ddeefb1416a8815a4078222d8a1da31f",
     "lab_room": "d362dec6cd0f03c9ffd68aaa1586ab6327bfd7deeedce39ddaad77b5724832af",
     "presentation": "f58d6b843395d49827ea1de24518b561fae40c6ff75614c2ef5683ba4caf86d4",
-    "robot": "cce6abbc3bb12f86ffbc2aa752a473e7f2cabbc880bb93278d829cd25ede68f7"
+    "robot": "1eb3772c1000431a4172ef6be3e3da63528b23d1efacabd60a12daa9adbcaf68"
   },
   "resolved_config": {
     "portal": {
@@ -733,7 +733,7 @@
         "superelevation": 0.015
       },
       "cart": {
-        "model": "config/cart_model.yaml",
+        "model": "config/subjects/cart_model.yaml",
         "asset": "assets/subjects/rail_cart/rail_cart.usd",
         "width_y": 0.914,
         "length_x": 0.587,

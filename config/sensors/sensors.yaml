@@ -1,5 +1,5 @@
 # Rail cart inspection portal — sensors
-# 来源标记同 config/portal.yaml：[SPLAT] / [SPEC]（厂商规格）/ [DOC]（架构文档，经 CLAUDE.md 转录）/ [PLACEHOLDER] / [DERIVED] / [CHOICE]
+# 来源标记同 config/scene/portal.yaml：[SPLAT] / [SPEC]（厂商规格）/ [DOC]（架构文档，经 CLAUDE.md 转录）/ [PLACEHOLDER] / [DERIVED] / [CHOICE]
 #
 # 决策（2026-12-11，用户）：新传感器装在实验室门架上旧传感器的位置；RGB 用 C 口直接装在横梁上。
 #   旧设备（用户确认，每根立柱从上到下）：Intel RealSense -> FLIR AX8 -> miniDSP UMA-16。
@@ -31,7 +31,7 @@ side_mount:
 #   id    = USD prim 名：<scene.paths.sensors>/<id>；frame = frame_id，须为 <frames.prefix>/<id>
 #   type  = 下方同名参数块（rgb / thermal / lidar / acoustic）；sim/scene_builder/portal/instruments.py 按类型注册构建器
 #   mount = beam_underside（横梁底面，C 口）| post_inner_face（立柱内侧面，需 side）
-#   presentation 相机不是仪器，见 config/presentation.yaml
+#   presentation 相机不是仪器，见 config/ui/presentation.yaml
 instances:
   - {id: rgb_top,        type: rgb,      mount: beam_underside,               frame: portal/rgb_top}
   - {id: rgb_left, type: rgb, mount: post_inner_face, side: left, frame: portal/rgb_left}

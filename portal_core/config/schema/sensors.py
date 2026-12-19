@@ -1,4 +1,4 @@
-"""config/sensors.yaml: the nine instruments, their mounts and per-type hardware parameters."""
+"""config/sensors/sensors.yaml: the nine instruments, their mounts and per-type hardware parameters."""
 from __future__ import annotations
 
 from dataclasses import dataclass

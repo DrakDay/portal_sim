@@ -8,7 +8,7 @@ from sim import runtime
 from sim.scene_builder.checks import SceneCheckError, check_single_mesh_cart
 
 def render(app, root, output, sensors, pc, scale, subframes, warmup, *, resources=None, paths, load_timeout_s):
-    """paths: sim.scene_builder.authoring.prim_paths.ScenePaths; scale/subframes/warmup/load_timeout_s from config/scene.yaml (preview, stage_load)."""
+    """paths: sim.scene_builder.authoring.prim_paths.ScenePaths; scale/subframes/warmup/load_timeout_s from config/scene/scene.yaml (preview, stage_load)."""
     import omni.replicator.core as rep
     stage=runtime.open_stage(app,output,warmup_updates=warmup,timeout_s=load_timeout_s)
     check_single_mesh_cart(stage,paths)          # no display/reference cart beside the mesh cart

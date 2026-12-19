@@ -17,7 +17,7 @@ from tests.fixtures.usd import load_pxr
 
 
 def _cfg():
-    """config/presentation.yaml as shipped, as the module reads it (a plain dict)."""
+    """config/ui/presentation.yaml as shipped, as the module reads it (a plain dict)."""
     return CFG.as_dict()['presentation']
 
 

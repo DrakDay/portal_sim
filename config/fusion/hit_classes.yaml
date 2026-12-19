@@ -6,7 +6,7 @@
 # 早于 P2 的录制（manifest 无 resolved_config，如共享 runs/pass_0004、pass_0005）没有可依据的约定，
 # 2026-12-18 起分类会报错而不是猜测（原 legacy_scene_paths 已随统一 mesh 迁移删除）。
 # 规则：标签以 '<' 开头（RTX 无法映射到 prim 的 3DGS / 非 prim 回波）→ unmapped；否则按 prefixed 顺序，
-# 第一个其场景路径（config/scene.yaml paths.<scene_path>）是命中路径字符串前缀的类别；都不匹配 → other。
+# 第一个其场景路径（config/scene/scene.yaml paths.<scene_path>）是命中路径字符串前缀的类别；都不匹配 → other。
 # 带 suffixes 的类别再按路径分量收窄到资产内的具名网格（见 lab_room.yaml room_unified.groups）。
 # viewer：pointcloud_view 中的显示类别（viewer_palette 的 name）。
 unmapped: {label: 3DGS (not replaced), viewer: 3DGS / non-prim}

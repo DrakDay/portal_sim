@@ -1,4 +1,4 @@
-"""config/cart_validation.yaml: matched-camera views for tools/validate_cart.py."""
+"""config/subjects/cart_validation.yaml: matched-camera views for tools/validate_cart.py."""
 from __future__ import annotations
 
 from dataclasses import dataclass

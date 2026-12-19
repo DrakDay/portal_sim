@@ -422,7 +422,7 @@ const FusionLogic = (() => {
     return layers;
   }
 
-  // True while config/temperatures.yaml values are still placeholders (config flag or device synthesis metadata).
+  // True while config/sensors/temperatures.yaml values are still placeholders (config flag or device synthesis metadata).
   function isThermalPlaceholder(cfg, meta) {
     if (cfg && cfg.display && cfg.display.thermal && cfg.display.thermal.placeholder_temperatures === true) {
       return true;

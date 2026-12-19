@@ -1,6 +1,6 @@
 # Overlay that turns the inspection robot on, selected with PORTAL_SIM_ENV=robot.
 #
-# config/robot.yaml ships `enabled: false` so the nine portal instruments and every existing recording
+# config/platforms/robot.yaml ships `enabled: false` so the nine portal instruments and every existing recording
 # are untouched by default. This overlay is for looking at the robot: the viewer's robot page, and any
 # run that needs its dock, waypoints and payload resolved.
 #

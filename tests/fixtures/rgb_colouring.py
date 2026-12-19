@@ -12,7 +12,7 @@ W, H = 64, 48
 
 
 def cfg(**over) -> dict:
-    """Explicit test parameters (the shipped values live in config/fusion.yaml rgb_colour)."""
+    """Explicit test parameters (the shipped values live in config/fusion/fusion.yaml rgb_colour)."""
     c = dict(enabled=True, max_frame_offset_s=0.2, frame_buffer_s=1.0, selection='nearest', min_depth_m=0.05,
              image_margin_px=0, occlusion=True, zbuffer_width_cells=32, zbuffer_dilate_voxels=0.75,
              zbuffer_max_dilate_cells=12, occlusion_tolerance_m=0.03, sample_width_px=W, decode_threads=0)
@@ -58,7 +58,7 @@ def cloud(col: RgbColouriser, xyz, displacement=0.0):
 
 
 def shipped_camera_calibrations(profile_name: str = 'dataset') -> dict[str, dict]:
-    """Calibrations of the shipped RGB cameras (config/sensors.yaml and the recorded scene baseline)."""
+    """Calibrations of the shipped RGB cameras (config/sensors/sensors.yaml and the recorded scene baseline)."""
     from portal_core.calibration.pinhole import instrument_camera_calibration
     from portal_core.sensors.instruments import rgb_acquisition_parameters
     from portal_core.calibration.scene_baseline import load_scene_calibration

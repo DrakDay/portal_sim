@@ -104,7 +104,7 @@ rgb_colour:
   stable_count: 0                # [CHOICE] 体素已有 >= 此数的颜色观测即不再重投影取色（只更新距离），0 = 关闭；取舍见 SENSOR_FUSION 性能节
 
 # M3 thermal mapping (contract: SENSOR_FUSION "M3 thermal contract"; implementation T4). Reads recorded/streamed
-# radiometric frames only; never config/temperatures.yaml.
+# radiometric frames only; never config/sensors/temperatures.yaml.
 thermal:
   enabled: true
   max_frame_offset_s: 0.017      # [CHOICE] half the 30 Hz frame interval at the full sensor rate; a channel delivering fewer
@@ -120,7 +120,7 @@ thermal:
     # [DERIVED 2026-12-14 from the PLACEHOLDER fault spec, D2] apparent rise over the median of observed cart voxels.
     # The smallest configured fault must be detectable: min over faults of emissivity(part) x min delta_c (true) =
     # hot_wheel 0.85 x 15.0 = 12.75 deg C (hot_bearing 0.90 x 20.0 = 18.0); 12.0 leaves 0.75 deg C for NETD and blur.
-    # tests/unit/fusion/thermal/test_hotspots.py checks this relation against config/temperatures.yaml; recheck when D2 values change.
+    # tests/unit/fusion/thermal/test_hotspots.py checks this relation against config/sensors/temperatures.yaml; recheck when D2 values change.
     apparent_rise_c: 12.0
     statistic: p90               # [CHOICE] per-voxel statistic compared with the thresholds
     # [CHOICE 2026-12-14, batch2 evidence] leak fragments (wrong-surface observations of a hot part) were 1-10 voxels
@@ -130,7 +130,7 @@ thermal:
     cluster_gap_voxels: 1        # [CHOICE] 26-neighbourhood clustering
     max_part_distance_m: 0.08    # [CHOICE]
   # [USER 2026-12-14, D8] nominal part positions, cart frame (x along track from the cart centre, y left, z rail top).
-  # [DERIVED from config/cart_model.yaml design values] axle x = cart_model.axle.x (axle 1 = first entry), wheel centre
+  # [DERIVED from config/subjects/cart_model.yaml design values] axle x = cart_model.axle.x (axle 1 = first entry), wheel centre
   # z = wheel.tread_radius, wheel y = rail gauge / 2, bearing y = bearing_fastener.center_y. Not truth.
   nominal_parts:
     - {name: bearing_1_left, xyz_m: [-0.266, 0.4655, 0.114], radius_m: 0.04}

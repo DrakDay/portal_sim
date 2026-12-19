@@ -147,7 +147,7 @@ function renderSide() {
   } else if (!f) {
     list.innerHTML = `<div class="alert-empty">${simState() === 'idle' ? '尚未开始过车。' : '等待融合结果…'}</div>`;
   } else if (!alert) {
-    list.innerHTML = '<div class="alert-empty">融合决策层未启用（config/fusion.yaml decision.enabled）。</div>';
+    list.innerHTML = '<div class="alert-empty">融合决策层未启用（config/fusion/fusion.yaml decision.enabled）。</div>';
   } else if (!defects.length) {
     const ti = thermalInfo();
     list.innerHTML = S.thermalLive

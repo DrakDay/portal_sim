@@ -3,7 +3,7 @@
 These cases cover the corridor path, which 2026-12-18 kept alongside segmentation for comparison runs.
 They feed handfuls of individually placed returns, which cannot be clustered into objects -- the
 segmentation path is exercised against whole recorded scans in test_segmentation.py instead -- so each
-one turns segmentation off explicitly rather than inheriting whatever config/fusion.yaml currently says.
+one turns segmentation off explicitly rather than inheriting whatever config/fusion/fusion.yaml currently says.
 """
 from __future__ import annotations
 

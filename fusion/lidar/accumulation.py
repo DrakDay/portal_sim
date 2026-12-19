@@ -109,7 +109,7 @@ def cloud_dimensions(cloud: np.ndarray, percentiles: tuple[float, float] | list[
     """Robust extent of the accumulated cart-frame cloud along x (length), y (width), z (height), metres.
 
     Single shared implementation used by OnlineLidarFusion (live/replay) and evaluation/m1_lidar.py (offline M1),
-    with bounds taken from config/fusion.yaml (lidar_online.extent_percentiles).
+    with bounds taken from config/fusion/fusion.yaml (lidar_online.extent_percentiles).
     """
     if len(cloud) == 0:
         return None

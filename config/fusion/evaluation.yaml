@@ -32,7 +32,7 @@ thermal_accuracy:            # [CHOICE 2026-12-14, M3 T6] provisional evaluation
   error_percentile: 90.0     # per-part |fused - truth apparent| percentile reported next to median and max
   localisation_max_m: 0.10   # a part-matched hotspot whose centroid is farther than this from the faulted prims is mislocated
 alert_accuracy:               # [CHOICE 2026-12-15, M4] Alert JSON scoring (evaluation/alert_accuracy.py)
-  alert_types:               # injected fault type -> defect type the decision rules emit (config/fusion.yaml decision.rules)
+  alert_types:               # injected fault type -> defect type the decision rules emit (config/fusion/fusion.yaml decision.rules)
     hot_bearing: bearing_overheat
     hot_wheel: wheel_overheat
 render_latency_check:

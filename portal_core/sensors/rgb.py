@@ -1,6 +1,6 @@
 """RGB instrument hardware: sensor geometry, field of view, object-space footprint and the manifest device record.
 
-Pure arithmetic on the sensors.rgb configuration block (config/sensors.yaml); no Isaac Sim, no truth access.
+Pure arithmetic on the sensors.rgb configuration block (config/sensors/sensors.yaml); no Isaac Sim, no truth access.
 """
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""config/cart_model.yaml: geometry and appearance of the mesh cart (input of the frozen cart asset)."""
+"""config/subjects/cart_model.yaml: geometry and appearance of the mesh cart (input of the frozen cart asset)."""
 from __future__ import annotations
 
 from dataclasses import dataclass

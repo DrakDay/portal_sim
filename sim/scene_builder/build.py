@@ -43,7 +43,7 @@ def build(ctx):
     build_lights(stage, ctx)
     sensor_info = build_sensors(stage, ctx)
     cart_mode = build_cart(stage, ctx)
-    print(f"[cart] {cart_mode}: {ctx.portal['cart']['asset'] if cart_mode == 'frozen' else 'config/cart_model.yaml'}")
+    print(f"[cart] {cart_mode}: {ctx.portal['cart']['asset'] if cart_mode == 'frozen' else 'config/subjects/cart_model.yaml'}")
     if ctx.scene["room_splat"]:
         build_environment(stage, ctx)
     room_unified.add_room_unified(stage, ctx)

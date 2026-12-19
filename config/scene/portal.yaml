@@ -1,7 +1,7 @@
 # Rail cart inspection portal — geometry (LAB TEST BED = ground truth)
 # 坐标：Z 向上，X 沿轨道（小车沿 −X 行进，2026-12-16 用户确认；见 capture.pass），Y 横跨轨道，left = +Y；单位米。
 #   原点 = 门架截面 与 轨道中心线 的交点，z = 0 为轨面（两轨平均）。
-#   与实验室房间（NuRec splat）的配准见 config/lab_room.yaml: registration。
+#   与实验室房间（NuRec splat）的配准见 config/scene/lab_room.yaml: registration。
 #
 # 决策（2026-12-11，用户）：实验室测试台是真实模型，所有测试都在那里做；
 #   几何以实验室实测为准，架构文档的值只作参考（见各行注释 doc=...）。
@@ -28,8 +28,8 @@ rail:
     material: {diffuseColor: [0.32, 0.28, 0.22], metallic: 0.7, roughness: 0.58}
   superelevation: 0.015     # [SPLAT] +Y 轨比 -Y 轨高 1.5 cm（可能是重建误差，仿真暂不使用）
 
-cart:                       # 真车是开放式转向架；测试用网格模型的详细几何见 config/cart_model.yaml
-  model: config/cart_model.yaml
+cart:                       # 真车是开放式转向架；测试用网格模型的详细几何见 config/subjects/cart_model.yaml
+  model: config/subjects/cart_model.yaml
   # 冻结的小车资产（2026-12-11 定型）。scene.py 默认直接引用其 /World/Cart/test，不再生成；
   # 改车：编辑 cart_model.yaml / cart_refinement.py 后运行 scene.py --rebuild-cart，重新生成并覆盖此资产及 textures/。
   asset: assets/subjects/rail_cart/rail_cart.usd
@@ -62,7 +62,7 @@ envelope:                   # 车辆通过包络 = 车体外轮廓 + 运动容�
   lateral_tolerance: 0.05   # [PLACEHOLDER]
   vertical_tolerance: 0.05  # [PLACEHOLDER]
 
-# 场景组装（输出、路径约定、灯光、相机隐藏、预览）：config/scene.yaml
+# 场景组装（输出、路径约定、灯光、相机隐藏、预览）：config/scene/scene.yaml
 
 # User-requested overall length conflicts with axle spacing + wheel diameter.
 # Retain round wheels and measured spacing; report this discrepancy, never scale per view.

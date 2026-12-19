@@ -224,7 +224,7 @@ class SensorConfigValidation(unittest.TestCase):
 
 
 class EvaluationConfigValidation(unittest.TestCase):
-    """config/evaluation.yaml is typed like the other sections."""
+    """config/fusion/evaluation.yaml is typed like the other sections."""
 
     def test_mistyped_yaml_key_reports_its_full_path(self):
         evaluation_path = load_config(environ={}).files['evaluation'].relative_to(ROOT)
@@ -260,7 +260,7 @@ PANEL = CFG.viewer.profile_panel
 
 
 class ViewerConfigValidation(unittest.TestCase):
-    """config/viewer.yaml settings that are checked against other sections or code."""
+    """config/ui/viewer.yaml settings that are checked against other sections or code."""
 
     def test_stack_colours_must_name_every_part(self):
         self.assertEqual(set(PANEL.stack_colors), set(pl.STACK_KEYS))

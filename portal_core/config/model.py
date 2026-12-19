@@ -59,7 +59,7 @@ class Config:
         cfg = {name: plain(getattr(self, name)) for name in section_types()}
         cfg['cart_model']['wheel']['center_y'] = self.portal.rail.gauge / 2
         # Compatibility view for consumers outside the scene layer that still read portal.scene (evaluation/m1_lidar.py);
-        # remove with their P3 migration. config/portal.yaml itself has no scene key.
+        # remove with their P3 migration. config/scene/portal.yaml itself has no scene key.
         cfg['portal']['scene'] = cfg['scene']
         if not resolve_paths:
             return cfg
@@ -83,5 +83,5 @@ class Config:
 
 
 def section_types() -> dict:
-    """Section name (= config/<name>.yaml stem) -> its schema dataclass."""
+    """Section name (= the YAML file's stem) -> its schema dataclass."""
     return {k: v for k, v in get_type_hints(Config).items() if k not in ('resources', 'files')}

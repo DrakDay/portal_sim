@@ -1,6 +1,6 @@
 """Edit the lab-room 3DGS (NuRec ParticleField3DGaussianSplat) without touching the source file.
 
-Two derived files, both driven by config/lab_room.yaml:
+Two derived files, both driven by config/scene/lab_room.yaml:
   * hollow_cart.output  - the room with the cart Gaussians removed (room coordinates)
   * cart_display.output - only the cart Gaussians, positions moved to the cart-local origin
                           (= registration.origin_in_room + [cart_x_in_portal_frame, 0, 0])
@@ -97,7 +97,7 @@ def cart_origin_in_room(lab: dict) -> np.ndarray:
 
 
 def ensure_derived(root: Path, lab: dict, force: bool = False, *, resources=None, signature_lab: dict | None = None) -> dict:
-    """Make sure both derived gs files exist and match config/lab_room.yaml. Returns a summary dict.
+    """Make sure both derived gs files exist and match config/scene/lab_room.yaml. Returns a summary dict.
 
     lab holds resolved paths for file IO; signature_lab (Config.as_dict(resolve_paths=False)) holds the paths as
     written in YAML, so the cache signature does not depend on the configured asset roots.
@@ -137,8 +137,8 @@ def ensure_derived(root: Path, lab: dict, force: bool = False, *, resources=None
         newpos = _filter_particles(prim, keep, job["offset"])
         layer.customLayerData = {
             "portal_sim:derived_from": expected[kind]["source"],
-            "portal_sim:edit": ("cart and replaced rig Gaussians removed (config/lab_room.yaml)" if kind == "cleaned"
-                                else "cart Gaussians removed (config/lab_room.yaml hollow_cart)" if kind == "hollow"
+            "portal_sim:edit": ("cart and replaced rig Gaussians removed (config/scene/lab_room.yaml)" if kind == "cleaned"
+                                else "cart Gaussians removed (config/scene/lab_room.yaml hollow_cart)" if kind == "hollow"
                                 else "cart-only Gaussians, positions relative to the cart-local origin"),
             "portal_sim:generator": "sim/scene_builder/environment/gaussians.py",
         }

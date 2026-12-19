@@ -1,4 +1,4 @@
-"""Tracked sensor-frame calibration baseline (config/scene_calibration.json).
+"""Tracked sensor-frame calibration baseline (config/scene/scene_calibration.json).
 
 The scene build compares the frames it placed with this baseline (user-approved 2026-12-12).
 """
@@ -12,7 +12,7 @@ from portal_core.config.loader import ROOT, read_json
 
 
 def load_scene_calibration(root: Path = ROOT) -> dict:
-    path = root / 'config' / 'scene_calibration.json'
+    path = root / 'config' / 'scene' / 'scene_calibration.json'
     data = read_json(path)
     # The instrument set comes from sensors.instances; check_scene_calibration compares names after the build.
     require(isinstance(data, dict) and isinstance(data.get('sensors'), dict) and bool(data['sensors']),

@@ -1,4 +1,4 @@
-"""config/fusion.yaml: online LiDAR fusion, RGB colouring, thermal mapping, decision rules, compute backend."""
+"""config/fusion/fusion.yaml: online LiDAR fusion, RGB colouring, thermal mapping, decision rules, compute backend."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -16,7 +16,7 @@ class Segmentation:
     """
 
     enabled: bool
-    ground_z_m: float                 # the rail top, not the floor -- see the comment in config/fusion.yaml
+    ground_z_m: float                 # the rail top, not the floor -- see the comment in config/fusion/fusion.yaml
     ground_tolerance_m: Positive
     cluster_voxel_m: Positive
     cluster_min_points: PositiveInt
@@ -92,7 +92,7 @@ class Compute:
 
 @dataclass(frozen=True)
 class NominalPart:
-    """Nominal part position in the cart frame (decision D8; design values from config/cart_model.yaml, not truth)."""
+    """Nominal part position in the cart frame (decision D8; design values from config/subjects/cart_model.yaml, not truth)."""
 
     name: Annotated[str, 'identifier']
     xyz_m: Vec3

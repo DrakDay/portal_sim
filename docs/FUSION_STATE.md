@@ -164,7 +164,7 @@ pass_0019 之前的录制（含 live 的 pass_0011–0018）小车都是**沿 +X
 & "$env:ISAAC_SIM_DIR\python.bat" tools\export_layout.py            # -> <output_root>/layout/layout.json
 & "$env:ISAAC_SIM_DIR\python.bat" -m http.server 8800 --directory . # file:// 取不到 JSON，必须起服务
 #   然后打开 http://127.0.0.1:8800/tools/waypoint_picker.html
-#   点空白放点 · 拖点移动 · 拖箭头尖端定朝向 · 右键删除 · copy YAML 直接贴进 config/robot.yaml
+#   点空白放点 · 拖点移动 · 拖箭头尖端定朝向 · 右键删除 · copy YAML 直接贴进 config/platforms/robot.yaml
 ```
 
 运行 Isaac（`sim\scene.py`、`sim\capture.py`、`sim\live.py`、`tools\thermal_batch.py`）须用户事先批准。
@@ -248,10 +248,10 @@ pass_0019 之前的录制（含 live 的 pass_0011–0018）小车都是**沿 +X
 
 **巡检机器狗（Boston Dynamics Spot）：配置契约、任务状态机、物理碰撞 mesh。** 用户 2026-12-17 要求：告警后机器狗走到两个巡检点各拍一组 4K RGB + 512 线热像，再回充电桩；两个位置要可配置。用户明确必须跑物理（后期要换真传感器、要验证路径可行性与成像位姿），并选定碰撞 mesh「与 3DGS 同源不同参」、「四面墙也算障碍」。
 
-- **R0 配置契约**：`config/robot.yaml` + `portal_core/config/schema/robot.py` + `validation.py` 跨文件规则。加巡检点只改 YAML。
+- **R0 配置契约**：`config/platforms/robot.yaml` + `portal_core/config/schema/robot.py` + `validation.py` 跨文件规则。加巡检点只改 YAML。
 - **R1 任务状态机**：`portal_core/robot/mission.py`。按**到达**推进（观测得到）、按**超时**放弃（有界），不是预先算好的轨迹——步态落点有误差，没有位姿时刻表可排。
 - **R2 物理碰撞 mesh**：`sim/scene_builder/environment/collision_mesh.py`，与 `lidar_proxy.py` 同源（同一份清理后 3DGS）但参数为接触优化。场景里挂在 `/World/Collision`，对相机与 LiDAR 都隐藏。**（2026-12-18 已由统一 mesh 取代，该模块与路径都已删除。）**
-- **测试**：全套 **518 项通过、7 跳过**（原 506）。新增 `tests/unit/sim/scene_builder/test_collision_mesh.py` 10 项；`config/robot.yaml` 的 11 条错误配置逐条被正确 key path 拦截。
+- **测试**：全套 **518 项通过、7 跳过**（原 506）。新增 `tests/unit/sim/scene_builder/test_collision_mesh.py` 10 项；`config/platforms/robot.yaml` 的 11 条错误配置逐条被正确 key path 拦截。
 
 **实测结论（设计依据，不要凭草图改回去）**：
 
@@ -273,7 +273,7 @@ pass_0019 之前的录制（含 live 的 pass_0011–0018）小车都是**沿 +X
   - 测试按被测模块重排（用户 2026-12-17）：`tests/unit/` 镜像源码树，`tests/integration/`、`tests/regression/`、`tests/architecture/`、`tests/fixtures/`；混合多个模块的测试类拆到方法级。架构规则改为递归覆盖所有子包（层依赖、无循环导入、Isaac 仅在 `sim/` `tools/`、观测侧不触碰 truth、测试目录可被发现）。
   - 用例必要性核查（用户 2026-12-17）：逐用例行覆盖与语句相似度扫描，未发现复制粘贴式重复；去掉 7 个（3 个被递归架构规则取代的源码扫描、1 个源码文本比对改为行为测试、2 个只重复类型化 schema 约束的断言、1 个改写）。发现并修正：2 个扫描用的是不递归的 `glob('*.py')`，模块搬进子包后悄悄少扫了文件。
   - 文档：新增 `README.md`、`docs/DEVELOPER_GUIDE.md`（英文）；重写 `PROJECT_STRUCTURE.md`；`ENGINEERING_STANDARDS.md`、`SENSOR_FUSION.md`、`PROJECT_SPEC.md` 路径与过期表述更新。
-- **改动路径**：新旧路径对照表见 FUSION_LOG 2026-12-17；现行布局见 [PROJECT_STRUCTURE.md §2](PROJECT_STRUCTURE.md#2-layout)。静态路径 `/viewer/` 保留为 `/frontend/` 的别名（浏览器书签）；`python -m gateway` 兼容入口在 2026-12-17 按用户要求删除，命令统一为 `python -m backend`。未改名：类 `Gateway`、配置键 `runtime.gateway`、`config/viewer.yaml`、profiler 进程名 `gateway`、日志目录 `wip/data/gateway_logs`。`config/` 与 `assets/` 一个字节未改。
+- **改动路径**：新旧路径对照表见 FUSION_LOG 2026-12-17；现行布局见 [PROJECT_STRUCTURE.md §2](PROJECT_STRUCTURE.md#2-layout)。静态路径 `/viewer/` 保留为 `/frontend/` 的别名（浏览器书签）；`python -m gateway` 兼容入口在 2026-12-17 按用户要求删除，命令统一为 `python -m backend`。未改名：类 `Gateway`、配置键 `runtime.gateway`、`config/ui/viewer.yaml`、profiler 进程名 `gateway`、日志目录 `wip/data/gateway_logs`。`config/` 与 `assets/` 一个字节未改。
 - **收尾的六项（用户 2026-12-17 逐条确认）**：
   1. **Isaac 侧冒烟测试**：新增 `tests/architecture/test_module_imports.py`，详见下文“技术债”表第一行。
   2. **配置注释里的旧路径**：8 个文件 15 处改为现行路径。用户同意由此产生的哈希断代：`capture`、`fusion`、`hit_classes`、`lab_room`、`scene`、`sensors`、`temperatures`、`viewer` 八段的 `config_sha16` 与既有录制不同，数值与结构一字未动。

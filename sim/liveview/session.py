@@ -4,7 +4,7 @@ Needs a running SimulationApp: import only after sim.runtime.start_app() (sim/li
 
 Everything a standalone capture does still happens per pass (same CaptureSession stage setup, sensors, return
 processing and runs/<pass_id>/ output); in addition the session
-  * renders the presentation camera (config/presentation.yaml; never an instrument) every k timeline updates,
+  * renders the presentation camera (config/ui/presentation.yaml; never an instrument) every k timeline updates,
     JPEG-encodes it in a worker thread (bounded queue, oldest dropped) and publishes it on the live channel,
   * publishes status (state, epoch, sim time, measured real-time factor) at viewer.status_hz,
   * takes control commands (portal_core.live.control) between updates and acknowledges each one only after the state

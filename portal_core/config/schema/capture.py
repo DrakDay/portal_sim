@@ -1,4 +1,4 @@
-"""config/capture.yaml: pass plan, timeline and per-modality acquisition options."""
+"""config/sensors/capture.yaml: pass plan, timeline and per-modality acquisition options."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -9,7 +9,7 @@ from .field_types import Bounds, Fraction, Nonnegative, Positive, PositiveInt, R
 
 @dataclass(frozen=True)
 class Defect:
-    """Injected fault of one pass (generation side; manifest plan.defects; config/temperatures.yaml faults)."""
+    """Injected fault of one pass (generation side; manifest plan.defects; config/sensors/temperatures.yaml faults)."""
 
     type: Literal['hot_bearing', 'hot_wheel']
     axle: Annotated[int, Bounds(1)]
