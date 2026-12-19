@@ -128,6 +128,8 @@ class MissionPhase:
         self.physics_built = True
         collider_faces = room_unified.add_collision_apis(s.stage, ctx)
         self.room_colliders_built = True
+        # Re-enable the original articulated asset only after its floor exists, before PhysX parses it.
+        s.docked_robot.release()
         rp = robot['physics']
         substeps = rp['substeps_per_update']
 
@@ -504,4 +506,5 @@ class MissionPhase:
                                  'later passes in this process will fail their render-latency probe')
                 summary['physics_scene_removed'] = False
             self.physics_built = False
+        self.session.docked_robot.hold()
         return summary

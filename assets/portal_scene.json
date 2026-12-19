@@ -701,7 +701,7 @@
     "sensors": "7c289f2528ee61d7739aacbfb7a65080507354efc33800155d3bed59534bd0fb",
     "cart_model": "4d1328fef4b39027a7ab33ff24734cc5ddeefb1416a8815a4078222d8a1da31f",
     "lab_room": "d362dec6cd0f03c9ffd68aaa1586ab6327bfd7deeedce39ddaad77b5724832af",
-    "presentation": "f58d6b843395d49827ea1de24518b561fae40c6ff75614c2ef5683ba4caf86d4",
+    "presentation": "ae1a939ac687f9a04578a9e40e7f62c885fb7571bab685e7b8e877387146b44d",
     "robot": "1eb3772c1000431a4172ef6be3e3da63528b23d1efacabd60a12daa9adbcaf68"
   },
   "resolved_config": {
@@ -2549,16 +2549,16 @@
         "overview": {
           "label": "总览",
           "eye": [
-            2.0,
-            1.8,
-            1.45
+            3.0,
+            2.8,
+            1.6
           ],
           "target": [
-            -0.15,
-            -0.05,
-            0.25
+            0.69,
+            1.78,
+            0.07
           ],
-          "focal_mm": 12.0,
+          "focal_mm": 8.0,
           "follow_cart": false,
           "follow_robot": false
         },
@@ -2614,13 +2614,13 @@
           "label": "跟随机器狗",
           "eye": [
             -1.6,
-            1.6,
+            -1.6,
             1.3
           ],
           "target": [
             0.0,
             0.0,
-            0.35
+            0.15
           ],
           "focal_mm": 16.0,
           "follow_cart": false,
@@ -2935,9 +2935,9 @@
           {
             "name": "oblique",
             "label": "斜视",
-            "yaw_deg": 41.0,
-            "pitch_deg": 23.0,
-            "dist_m": 3.2
+            "yaw_deg": 24.0,
+            "pitch_deg": 31.0,
+            "dist_m": 3.4
           },
           {
             "name": "top",
@@ -3323,5 +3323,220 @@
     "./environments/projectroom/scan/cameras.usda",
     "./platforms/spot/spot.usd",
     "./subjects/rail_cart/rail_cart.usd"
+  ],
+  "preview": [
+    {
+      "camera": "rgb_top",
+      "frames": 1,
+      "sim_time": [
+        0,
+        0
+      ],
+      "resolution": [
+        1224,
+        1024
+      ],
+      "classes": {
+        "{'class': 'BACKGROUND'}": 0.0,
+        "{'class': 'UNLABELLED'}": 0.7951484630310458,
+        "{'class': 'body'}": 0.1205145143995098,
+        "{'class': 'axle'}": 0.022429023692810458,
+        "{'class': 'wheel'}": 0.061907998876633986
+      },
+      "anomalies": [],
+      "png": "preview/final_scene/rgb_top.png"
+    },
+    {
+      "camera": "rgb_left",
+      "frames": 1,
+      "sim_time": [
+        0,
+        0
+      ],
+      "resolution": [
+        1224,
+        1024
+      ],
+      "classes": {
+        "{'class': 'BACKGROUND'}": 0.0,
+        "{'class': 'UNLABELLED'}": 0.47209297130310457,
+        "{'class': 'bearing'}": 0.02331941891339869,
+        "{'class': 'body'}": 0.29762497446895425,
+        "{'class': 'wheel'}": 0.20696263531454248
+      },
+      "anomalies": [],
+      "png": "preview/final_scene/rgb_left.png"
+    },
+    {
+      "camera": "rgb_right",
+      "frames": 1,
+      "sim_time": [
+        0,
+        0
+      ],
+      "resolution": [
+        1224,
+        1024
+      ],
+      "classes": {
+        "{'class': 'BACKGROUND'}": 0.0013084660947712417,
+        "{'class': 'UNLABELLED'}": 0.5906743068321079,
+        "{'class': 'bearing'}": 0.01186874489379085,
+        "{'class': 'body'}": 0.2485933989481209,
+        "{'class': 'wheel'}": 0.14755508323120914
+      },
+      "anomalies": [],
+      "png": "preview/final_scene/rgb_right.png"
+    },
+    {
+      "camera": "thermal_left",
+      "frames": 1,
+      "sim_time": [
+        0,
+        0
+      ],
+      "resolution": [
+        320,
+        240
+      ],
+      "classes": {
+        "{'class': 'BACKGROUND'}": 0.0,
+        "{'class': 'UNLABELLED'}": 0.58578125,
+        "{'class': 'bearing'}": 0.015260416666666667,
+        "{'class': 'body'}": 0.2374609375,
+        "{'class': 'axle'}": 0.001953125,
+        "{'class': 'wheel'}": 0.15954427083333333
+      },
+      "anomalies": [],
+      "png": "preview/final_scene/thermal_left.png"
+    },
+    {
+      "camera": "thermal_right",
+      "frames": 1,
+      "sim_time": [
+        0,
+        0
+      ],
+      "resolution": [
+        320,
+        240
+      ],
+      "classes": {
+        "{'class': 'BACKGROUND'}": 0.0023828125,
+        "{'class': 'UNLABELLED'}": 0.6735286458333334,
+        "{'class': 'bearing'}": 0.013541666666666667,
+        "{'class': 'body'}": 0.15569010416666668,
+        "{'class': 'axle'}": 0.001875,
+        "{'class': 'wheel'}": 0.15298177083333334
+      },
+      "anomalies": [],
+      "png": "preview/final_scene/thermal_right.png"
+    },
+    {
+      "camera": "presentation_overview",
+      "frames": 1,
+      "sim_time": [
+        0,
+        0
+      ],
+      "resolution": [
+        640,
+        360
+      ],
+      "classes": {
+        "{'class': 'BACKGROUND'}": 0.0,
+        "{'class': 'UNLABELLED'}": 0.9947395833333333,
+        "{'class': 'bearing'}": 4.774305555555556e-05,
+        "{'class': 'body'}": 0.0032942708333333335,
+        "{'class': 'axle'}": 0.0002690972222222222,
+        "{'class': 'wheel'}": 0.0016493055555555556
+      },
+      "anomalies": [],
+      "png": "preview/final_scene/presentation_overview.png"
+    },
+    {
+      "camera": "presentation_trackside",
+      "frames": 1,
+      "sim_time": [
+        0,
+        0
+      ],
+      "resolution": [
+        640,
+        360
+      ],
+      "classes": {
+        "{'class': 'BACKGROUND'}": 0.0,
+        "{'class': 'UNLABELLED'}": 0.9682335069444444,
+        "{'class': 'bearing'}": 0.0005685763888888889,
+        "{'class': 'body'}": 0.021145833333333332,
+        "{'class': 'axle'}": 0.000390625,
+        "{'class': 'wheel'}": 0.009661458333333333
+      },
+      "anomalies": [],
+      "png": "preview/final_scene/presentation_trackside.png"
+    },
+    {
+      "camera": "presentation_portal_closeup",
+      "frames": 1,
+      "sim_time": [
+        0,
+        0
+      ],
+      "resolution": [
+        640,
+        360
+      ],
+      "classes": {
+        "{'class': 'BACKGROUND'}": 0.0,
+        "{'class': 'UNLABELLED'}": 0.8906423611111111,
+        "{'class': 'bearing'}": 0.0006032986111111111,
+        "{'class': 'body'}": 0.07491319444444444,
+        "{'class': 'axle'}": 0.009978298611111111,
+        "{'class': 'wheel'}": 0.023862847222222223
+      },
+      "anomalies": [],
+      "png": "preview/final_scene/presentation_portal_closeup.png"
+    },
+    {
+      "camera": "presentation_cart_follow",
+      "frames": 1,
+      "sim_time": [
+        0,
+        0
+      ],
+      "resolution": [
+        640,
+        360
+      ],
+      "classes": {
+        "{'class': 'BACKGROUND'}": 0.0,
+        "{'class': 'UNLABELLED'}": 0.8743836805555556,
+        "{'class': 'bearing'}": 0.0017621527777777778,
+        "{'class': 'body'}": 0.070859375,
+        "{'class': 'axle'}": 0.007105034722222223,
+        "{'class': 'wheel'}": 0.04588975694444444
+      },
+      "anomalies": [],
+      "png": "preview/final_scene/presentation_cart_follow.png"
+    },
+    {
+      "camera": "presentation_robot_follow",
+      "frames": 1,
+      "sim_time": [
+        0,
+        0
+      ],
+      "resolution": [
+        640,
+        360
+      ],
+      "classes": {
+        "{'class': 'BACKGROUND'}": 0.0,
+        "{'class': 'UNLABELLED'}": 1.0
+      },
+      "anomalies": [],
+      "png": "preview/final_scene/presentation_robot_follow.png"
+    }
   ]
 }

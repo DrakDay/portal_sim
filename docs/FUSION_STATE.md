@@ -95,6 +95,30 @@ pass_0019 之前的录制（含 live 的 pass_0011–0018）小车都是**沿 +X
   机器狗在其上方 0.5 m 生成后落地。建模后它既是碰撞体也是 LiDAR 静态反射面，须一并进空轨基准
   （否则会被当成一个新目标），且要进 `replace_static_roots`。用户 2026-12-18 表示「到时候再说」。
 
+- ~~静态预览里看不见机器狗~~ **已修（2026-12-19，仿真已验证）**：根因不是材质（此前 MDL / Fabric
+  方向的排查全部作废），而是预览**推进了仿真时间**：`rep.orchestrator.step()` 的 `delta_time` 默认按
+  时间轴速率走，而没有 `PhysicsScene` 并不等于关掉 PhysX，Spot 在还没有地板的空中 1 秒内掉到
+  **z = −5.16 m**。改为 `delta_time=0.0` 冻结时间；另加 `DockedRobotHold`（可移除的 session 子层，
+  同时禁用刚体与关节，任务在地板碰撞体建好后、PhysX 解析前 `release()`）。
+  `overview` 与 `robot_follow` 机位同时修正（原 `robot_follow` 的 +Y 偏移把相机放到了房间外）。
+  证据：10 个相机 `sim_time [0, 0]`、逐张看图确认 Spot 站在地板上、`tests/unit` 661 项 +
+  `tests/architecture` 35 项通过。**注意：机器狗没有语义标签，分割结果无法判断它在不在画面里，必须看图。**
+  **已在实时 mission 中复验（2026-12-19，仿真）**：派狗、两个巡检点各自拍到
+  （`outcomes` 均为 `captured`）、自行回坞（`robot home`）、`steps_per_update` 8.05、
+  全程 z ≈ 0.21 m、`failure` 为空。
+
+- ~~`hold()` 对 articulation 用错了开关~~ **已修（2026-12-19，实时 PhysX 下已验证）**：
+  首版 `DockedRobotHold.hold()` 逐个关节体（link）写 `rigidBodyEnabled=False`，PhysX 明确拒绝
+  ——`Setting rigidBodyEnabled to false is not supported if the rigid body is part of an
+  articulation`，Spot 的 16 个 link 全部报错（live_20261219_013113），导致 teardown 之后那次
+  hold **实际没生效**（连跑第二趟时机器狗仍可能穿地）。改为关闭整条 articulation：
+  PhysX 扩展属性 `physxArticulation:articulationEnabled`（**核心 `UsdPhysics.ArticulationRootAPI`
+  没有任何 enable 属性，`GetSchemaAttributeNames()` 为空**，必须走 `PhysxSchema`）。无 articulation
+  root 的资产仍走逐 body 开关（静态预览就是这个情形）。证据：真实 Spot 资产上 17 个刚体
+  **一个都没被改**、16 个关节全禁用、release 后值回到 True 且无残留 authored opinion；
+  实时 mission 日志 `rigidBodyEnabled` 报错 **16 → 0**。
+  **教训：纯 USD 单元测试验不出 PhysX 是否接受某个写法**，首版 2 个测试全绿却漏了这个缺陷。
+
 - **热像评估有循环成分**：合成热像与检测阈值都来自同一组占位温度与发射率，“10/10、0 虚警”只说明管线内部一致，不代表对真实热像有效。
 - **运动模型只有沿轨 1 个自由度**（`evaluation/motion_robustness.py`，合成，2026-12-15，46 圈 × 3500 点）：匀速速度 RMSE 0.005 m/s；速度正弦波动 ±0.08 m/s 时 RMSE 0.043 m/s（中值窗口滞后）；横向晃动 ±20 mm 使融合宽度多出 +0.040 m、体素翻倍（Y 方向未估计）；偏航 ±1° 时速度 RMSE 0.016 m/s。真车若有明显横摆，须先扩展运动模型。
 - **回放速度受 PNG 解码限制**：3 路 5 MP RGB 每帧解码加编码约 120 ms；6 线程预取后，pass_0010 整遍回放约 21 s（0.36× 实时，此前单线程约 0.1×）。跳转需从起点重算，跳到 3 s 约 6 s；快进期间融合每圈耗时会超过 100 ms 预算（非实时场景，仅显示）。

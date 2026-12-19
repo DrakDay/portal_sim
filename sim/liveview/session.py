@@ -167,6 +167,9 @@ class LiveSession:
         self.stage = stage = sim_runtime.open_stage(self.app, self.scene, warmup_updates=scene_cfg['stage_load']['warmup_updates'],
                                                     timeout_s=scene_cfg['stage_load']['timeout_s'])
         self.session_layer = sl = stage.GetSessionLayer()
+        from sim.scene_builder.robot.physics_stage import DockedRobotHold
+        self.docked_robot = DockedRobotHold(stage, cap.paths.robot)
+        self.docked_robot.hold()
         cap.tcps = stage.GetTimeCodesPerSecond()
         with Usd.EditContext(stage, sl):
             cart = stage.GetPrimAtPath(cap.paths.cart)

@@ -1178,3 +1178,126 @@ pass 时间基准，且可能违背"走路时所有传感器都在工作"）；�
 3. 坞站偏航差 18.5°（已知步态限制，位置准到 9 cm）。
 4. 第 9 项「雷达回波打在**走动中**的机器狗身上」仍只有几何进场的证据
    （`49999 triangles over 13 prims`），**命中条数未统计**。
+
+## 2026-12-19 — 静态预览里机器狗不可见：根因是预览推进了仿真时间
+
+接手另一个 Agent 的修复收尾（它已定位根因并改好代码，额度用尽停在验证前）。**此前关于 MDL /
+Fabric 材质的排查全部作废**，与本问题无关。
+
+### 根因
+
+场景在 dock 处保留 Spot 的刚体，但地板碰撞体与 PhysX 初始化推迟到 dispatch 阶段。
+`rep.orchestrator.step()` 的 `delta_time` 默认是 `None`，按时间轴速率推进；没有 `PhysicsScene`
+**并不等于**关掉 PhysX，于是静态预览的 warmup 一推进时间，Spot 就从没有地板的空中落下，
+1 秒内掉到 **z = −5.16 m**，画面里自然看不见。
+
+### 改动（9 个文件，本地 `main`，未提交）
+
+* `sim/scene_builder/preview.py`：两处 `rep.orchestrator.step(..., delta_time=0.0)` 冻结时间轴
+  （官方文档：`delta_time == 0.0` → timeline will not advance）；并把机器狗世界坐标传给
+  `presentation_camera.set_pose(robot_xyz=...)`。
+* `sim/scene_builder/robot/physics_stage.py`：新增 `DockedRobotHold`——用一张**可移除的匿名
+  session 子层**同时关掉 `RigidBodyAPI.rigidBodyEnabled` 与 `Joint.jointEnabled`，
+  几何、材质、碰撞 schema 原样保留（传感器照常看得见）。`release()` 移除整层，
+  因此**不会把资产里原本就禁用的关节误开**。
+* `sim/liveview/session.py` / `mission_phase.py`：开 stage 后 `hold()`；
+  任务在**地板碰撞体建好之后、PhysX 解析之前** `release()`；拆除后重新 `hold()`。
+* `sim/acquisition/session.py`：开 stage 后 `hold()` 并**全程保持**——采集 pass 根本不建机器狗物理，
+  这里没有 `release()` 是刻意的，不是漏写（已核对 `sim/acquisition/session.py` 无任何 physics 构建）。
+* `config/ui/presentation.yaml`：`overview` 改为瞄小车与坞站中点、8 mm 广角（原 12 mm 下坞站偏光轴
+  90.3°，机器狗怎么都进不了画面）；`robot_follow` 的 +Y 偏移改 −Y（原来 y = 5.162 落到房间外，
+  房间只到 4.84，画面是贴墙的一片白）。`config/ui/viewer.yaml` 的 `oblique` 跟随 overview 朝向。
+* `README.md` / `docs/PROJECT_STRUCTURE.md`：Blender 工程不再跟踪的说明（与 LFS 实际内容对齐）。
+
+### 验证（仿真，用户批准后实跑）
+
+* `sim/scene.py` 重建 + 预览：10 个相机全部 `sim_time [0, 0]`（时间确实冻住了），
+  `anomalies` 均为空，envelope / housing / LiDAR 最小距离三项检查均 none。
+* **逐张看图**（语义分割**帮不上忙**：机器狗没有语义标签，`presentation_robot_follow` 的
+  `UNLABELLED 1.0` 既可能是"狗占满画面"也可能是"一片空墙"，必须肉眼确认）：
+  `presentation_overview` 里 Spot 四足**站在地板上**、高度正常；`presentation_robot_follow`
+  正确框住 Spot 且在房间内；`trackside` / `cart_follow` / `rgb_left` 等其余视角无回归。
+* 单元测试（Isaac 自带 Python）：`tests/unit` **661 项通过**（skipped 9），
+  `tests/architecture` **35 项通过**。新增 `tests/unit/sim/scene_builder/test_docked_robot.py`
+  2 项通过：hold/release **幂等**、还原后根层与既有 session 层**逐字节不变**、
+  原本禁用的关节不被误开、保留 `RigidBodyAPI` 与可见性。
+
+### 过程中查出的一件事
+
+交接里给的现成预览图（`preview/final_scene/*.png`，00:36–00:37）**早于** session-layer hold 与
+preview.py 最后一次改动（01:15）约 38 分钟，**不能作为当前代码的证据**，因此重新渲染后才下结论。
+教训：拿到"已验证"的图先比 mtime。
+
+### 未做 / 下一步
+
+* `wip/explore/` 里上一轮 MDL/Fabric 排查的探针（`headless_*_probe.py`、`gui_capture_probe.py` 等）
+  **保留未删**：`wip/` 已在 `.gitignore` 内，不进版本库，按约定中间产物就放在那里。
+* 本次只验证了**静态预览**与单元测试。`release()` 在真实 mission 里的时序（地板建好后、PhysX 解析前）
+  **尚未在 Isaac 实跑任务里复验**——下一步跑一次完整 mission，确认机器狗照常起身行走、不受 hold 影响。
+
+### 2026-12-19（续）hold 对 articulation 用错开关：16 条 PhysX 报错，已修并实跑验证
+
+上一条的修复在**实时 mission 实跑**中暴露出一个缺陷，纯 USD 单元测试全绿却没抓到。
+
+#### 症状
+
+停仿真时 live_20261219_013113 日志里 16 条：
+
+```
+[Error] [omni.physx.plugin] Setting rigidBodyEnabled to false is not supported
+if the rigid body is part of an articulation. Body: /World/Robot/body/body
+（以及 fl_/fr_/hl_/hr_ 的 hip/uleg/lleg/foot，共 16 个 link）
+```
+
+#### 根因
+
+Spot 是一条 articulation（关节体）。`DockedRobotHold.hold()` 首版逐个 link 写
+`rigidBodyEnabled=False`，而 PhysX 不允许单独禁用 articulation 内的某个 link——要禁只能禁整条。
+于是 teardown 之后那次 `hold()` **完全没有生效**：本意「任务结束后重新按住机器狗，免得下一次
+静态渲染它又掉下去」是空的，连跑第二趟仍可能穿地。
+
+对**本项目当时那趟任务没有影响**（行走、拍照、480 Hz 步率都正常）：出问题的只有 teardown 那一次，
+且发生在 PhysicsScene 已删之后。开 stage 后那两次 hold 是**安全的**——那时 PhysX 还没把机器狗
+解析成 articulation，按 link 关是允许的，静态预览能修好正是靠它。
+
+#### 修复
+
+关闭整条 articulation。关键发现：**核心 `UsdPhysics.ArticulationRootAPI` 没有任何 enable 属性**
+（`GetSchemaAttributeNames()` 返回 `[]`，实测），真正的开关在 PhysX 扩展 schema：
+`PhysxSchema.PhysxArticulationAPI` 的 `physxArticulation:articulationEnabled`。
+`PhysxSchema` 按本模块既有惯例在函数内 import（与 `configure_physics_scene` 一致），不进模块顶层。
+无 articulation root 的资产仍走逐 body 开关并保留该分支（静态预览即此情形）。
+
+另一处实测：Spot 的 `/World/Robot/body` **本身就带 `PhysxArticulationAPI`**
+（`apiSchemas = [PhysicsArticulationRootAPI, PhysxArticulationAPI, IsaacRobotAPI]`，
+`articulationEnabled` 未 authored，默认 True）。所以 `release()` 之后 `HasAPI` 仍为真是**正确**的，
+要检查的是**值**回到 True 且会话层没留下 authored opinion——我第一版验证脚本的判据写错成查 HasAPI，
+在真实资产上误报 FAIL，改判据后 PASS。
+
+#### 验证
+
+* **真实资产**（`assets/portal_scene.usd`，非合成舞台）：articulation 置 False、
+  **17 个刚体一个都没被改动**、16/16 关节禁用；release 后刚体全部还原、`articulationEnabled` 回到
+  True、authored opinion 残留 0、关节禁用数回到 0。
+* **实时 mission 实跑**（headless，无浏览器）：`rigidBodyEnabled` 报错 **16 → 0**；
+  派狗 → wp_1 / wp_2 `outcomes` 均 `captured` → `[live] presentation view -> overview (robot home)`
+  自行回坞 → `state: completed`，`failure` 全程为空，`steps_per_update` 8.053，z ≈ 0.21 m。
+* 单元测试 `tests/unit/sim` **137 项通过**；`test_docked_robot.py` 增补两项：
+  articulation 必须整条关且 link 不被碰、无 articulation 的资产仍按 body 关。
+
+#### 教训
+
+**纯 USD（`Usd.Stage.CreateInMemory()`）的单元测试证明不了 PhysX 接受某个写法。** 首版那 2 个测试
+只验证「属性写进去了」，而 PhysX 根本不在场。涉及 PhysX 语义的改动必须补一条真实资产或实跑检查。
+
+#### 顺带确认（均为既有问题，非本次引入）
+
+* **mission 期间演示相机画面不动**：设计如此。实时帧只在过车循环里产出
+  （[session.py:769](../sim/liveview/session.py#L769)），mission 跑在另一个循环；且
+  `_render_still()` 在 mission 期间直接 return，因为静态渲染要 pause 时间轴，而
+  **pause 会停掉 PhysX、Spot 步态再也恢复不了**（2026-12-18 实测注释）。
+  mission 期间要看机器狗请用「巡检机器狗」页。若要演示相机跟拍，需给 mission 循环加出帧
+  （不可 pause 时间轴）——属新功能，未做。
+* `ptz_thermal` MP4 仍被拒（`instance image must be (H, W), got ()`），即既有未解决项 2。
+* 本轮两次 live 都**没配 `--background`**：本地 `runs/` 为空，没有 `pass_0004`。热像派狗通路不受影响，
+  但 LiDAR 不去背景，小车分割会比平时差。

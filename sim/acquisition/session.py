@@ -365,6 +365,9 @@ class CaptureSession:
                                        timeout_s=scene_cfg['stage_load']['timeout_s'])
         tcps = stage.GetTimeCodesPerSecond()
         session_layer = stage.GetSessionLayer()
+        from sim.scene_builder.robot.physics_stage import DockedRobotHold
+        docked_robot = DockedRobotHold(stage, paths.robot)
+        docked_robot.hold()
         with Usd.EditContext(stage, session_layer):
             cart = stage.GetPrimAtPath(paths.cart)
             tr = cart.GetAttribute('xformOp:translate')

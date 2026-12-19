@@ -152,8 +152,9 @@ Ignored by git: `runs/` (recorded passes), `preview/`, `reports/`, `wip/` and `a
 intermediate files), and `assets/environments/projectroom_gs_*.usdc` (the derived splats; see below).
 
 **Git LFS** (`.gitattributes`) holds the large binaries nothing here can regenerate: the original scan
-`assets/environments/projectroom/scan/gs.usdc` (239 MB), the Blender file the room meshes were built in, and the
-collision proxies. A clone needs `git lfs install` once; without them the scene cannot be built at all.
+`assets/environments/projectroom/scan/gs.usdc` (239 MB) and the collision proxies modelled from it.
+The Blender project those meshes were built in is NOT tracked: nothing reads it at build time and it is
+the modeller's working file, not an input (the user's decision, 2026-12-18). A clone needs `git lfs install` once; without them the scene cannot be built at all.
 The three splats derived from the scan (474 MB) are deliberately NOT stored: the user chose source and
 collision mesh only (2026-12-18), and `sim/scene_builder/environment/gaussians.py` `ensure_derived()`
 rebuilds them on the first scene build from the selection parameters and source sha256 in each
@@ -199,7 +200,7 @@ M (sensing) and V (viewer) stages interleave so each viewer stage has real recor
 
 | Tracked | Ignored (`.gitignore`, anchored to the repository root) |
 |---|---|
-| `config/` (incl. `runtime.yaml`, `scene_calibration.json`, `hit_classes.yaml`), code directories, `docs/`, `README.md`, `AGENTS.md`, `CLAUDE.md`, `assets/portal_scene.usd/.json`, `assets/subjects/rail_cart/`, `assets/environments/projectroom/derived/*.json` sidecars, `assets/environments/projectroom/room_unified.usdc` and the collision proxies, `assets/environments/projectroom/scan/` and the Blender file (Git LFS), all of `tests/` | `assets/environments/projectroom_gs_*.usdc` (re-derived), `/runs/`, `/preview/`, `/reports/`, `/wip/`, `/assets/wip/` |
+| `config/` (incl. `runtime.yaml`, `scene_calibration.json`, `hit_classes.yaml`), code directories, `docs/`, `README.md`, `AGENTS.md`, `CLAUDE.md`, `assets/portal_scene.usd/.json`, `assets/subjects/rail_cart/`, `assets/environments/projectroom/derived/*.json` sidecars, `assets/environments/projectroom/room_unified.usdc` and the collision proxies, `assets/environments/projectroom/scan/` (Git LFS), all of `tests/` | `assets/environments/projectroom/derived/*.usdc` (re-derived), `/runs/`, `/preview/`, `/reports/`, `/wip/`, `/assets/wip/` |
 
 History of moved files is kept by git (`git log --follow <file>`). The table of old and new paths of the 2026-12-17 restructure is in [FUSION_LOG.md](FUSION_LOG.md), where older entries keep the paths of their day.
 
