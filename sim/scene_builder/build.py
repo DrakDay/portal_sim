@@ -54,17 +54,28 @@ def build(ctx):
     asset_lights = room_unified.asset_light_paths(stage, ctx)
     print(f"[room] asset lights switched off: {len(asset_lights)} "
           f"({', '.join(p.rsplit('/', 1)[-1] for p in asset_lights) or 'none'})")
+    # The robot's MODEL is on the stage; its PHYSICS is not (2026-12-18).
+    #
+    # The model has to be here because every instrument must be able to see the robot: the three RGB and
+    # two thermal cameras render whatever geometry is on the stage, and the LiDAR re-cast intersects it
+    # (capture.lidar.return_processing.replace_static_roots includes scene.paths.robot). A robot that
+    # appeared only once dispatched would be invisible to the instruments during a pass, which a real one
+    # would not be -- it sits at its dock 3.16 m from the left LiDAR, well inside an OS0's range.
+    #
+    # The physics must NOT be here. PhysX steps 8 substeps inside every app.update() as soon as a
+    # PhysicsScene exists, even with the robot standing still and needing none of it, and that shifted the
+    # render-latency probe off the integer-update grid it depends on: measured 2026-12-18,
+    # `probe lags [0.25, 0.25] not on the update grid`, 12 times in the first live run with the robot
+    # enabled and never in an earlier one. Pausing it by deactivating the scene prim is not the answer
+    # either -- that invalidates the physics tensor views the articulation holds (measured the same day;
+    # the failure R5 recorded for a replayed timeline). So the physics scene is built when a mission is
+    # dispatched (sim/liveview/mission_phase.py), which is what wip/explore/run_mission.py always did.
     robot_info = None
-    if ctx.robot["enabled"] and ctx.robot["physics"]["enabled"]:
-        # Physics exists only for the robot: the physics scene, the room colliders and the articulation.
-        physics_dt = physics_stage.build_physics_scene(stage, ctx)
-        collider_faces = room_unified.add_collision_apis(stage, ctx)
-        robot_info = dict(physics_stage.add_robot(stage, ctx), physics_dt=physics_dt,
-                          collider_faces=collider_faces)
-        print(f"[robot] room colliders: {len(collider_faces)} meshes, {sum(collider_faces.values())} faces; "
-              f"physics {1 / physics_dt:.0f} Hz ({ctx.robot['physics']['substeps_per_update']} substeps); "
-              f"robot {robot_info['colliders']} colliders {robot_info['collider_types']}, "
-              f"{robot_info['joints']} joints")
+    if ctx.robot["enabled"]:
+        robot_info = dict(physics_stage.add_robot(stage, ctx), physics='built when a mission is dispatched')
+        print(f"[robot] model at the dock: {robot_info['colliders']} colliders "
+              f"{robot_info['collider_types']}, {robot_info['joints']} joints; "
+              f"physics is built on dispatch, not here")
     hidden = hide_for_camera(stage, ctx.scene["camera_hidden_paths"])
     shadow_lights = exclude_from_light_shadows(stage, ctx.paths.lights, ctx.scene["shadow_excluded_paths"])
     print(f"[scene] camera-hidden (LiDAR/collision only) Gprims: {hidden}; shadow-link excluded on {shadow_lights} lights")

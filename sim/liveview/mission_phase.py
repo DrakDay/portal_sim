@@ -68,9 +68,20 @@ class MissionPhase:
         from sim.scene_builder.robot import payload
         from sim.scene_builder.robot.mission_driver import MissionDriver
 
+        # Build the physics here, not when the scene was built. A PhysicsScene on the stage makes PhysX
+        # step 8 substeps inside every app.update(), which shifted the render-latency probe off the
+        # integer-update grid and failed every live pass (measured 2026-12-18). The robot's model has
+        # been on the stage all along so the instruments could see it; only the physics waits for this.
+        from sim.scene_builder.environment import room_unified
+        from sim.scene_builder.robot import physics_stage
+
+        ctx = s.ctx_for_robot()
+        physics_dt = physics_stage.build_physics_scene(s.stage, ctx)
+        collider_faces = room_unified.add_collision_apis(s.stage, ctx)
         rp = robot['physics']
         substeps = rp['substeps_per_update']
-        physics_dt = 1.0 / (d['capture']['timeline']['updates_hz'] * substeps)
+        logger.info('[live] mission: physics %.0f Hz (%d substeps), room colliders %d meshes / %d faces',
+                    1 / physics_dt, substeps, len(collider_faces), sum(collider_faces.values()))
 
         # The route, from the same occupancy map the physics collides with. Without it the robot walks
         # straight at each waypoint and into the track bed (measured 2026-12-18).
@@ -80,7 +91,7 @@ class MissionPhase:
 
             from sim.scene_builder.robot import occupancy
             room = Usd.Stage.Open(str(cfg.root / d['lab_room']['room_unified']['source']))
-            grid = occupancy.planning_grid(room, s.ctx_for_robot())
+            grid = occupancy.planning_grid(room, ctx)
         plan = plan_mission(cfg.robot, grid=grid)
 
         # The policy runner authors the robot itself; the dock pose must go to its CONSTRUCTOR, because
@@ -95,9 +106,9 @@ class MissionPhase:
         self.runner.spawn()
         SimulationManager.set_physics_dt(physics_dt)
 
-        self.payload_info = payload.add_payload(s.stage, s.ctx_for_robot())
+        self.payload_info = payload.add_payload(s.stage, ctx)
         if self.payload_info:
-            self.capture = robot_capture.PayloadCapture(s.ctx_for_robot())
+            self.capture = robot_capture.PayloadCapture(ctx)
             if d['sensors']['thermal'] and robot['ptz']['thermal']:
                 from synth.thermal import ThermalSynthesizer
                 self.synthesizer = ThermalSynthesizer(
@@ -116,7 +127,8 @@ class MissionPhase:
         logger.info('[live] mission dispatched: %d phases, %d route corners, save=%s',
                     len(plan.phases), transits, self.save)
         return dict(phases=len(plan.phases), route_corners=transits, save=self.save,
-                    waypoints=[w.id for w in cfg.robot.waypoints])
+                    waypoints=[w.id for w in cfg.robot.waypoints],
+                    physics_hz=round(1 / physics_dt), room_collider_faces=sum(collider_faces.values()))
 
     # ---------------------------------------------------------------- per update
     def step(self) -> bool:
