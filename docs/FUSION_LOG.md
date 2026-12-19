@@ -1037,3 +1037,57 @@ Compatibility follow-up: wheel profile parents were corrected to retain axle-cen
 
 
 Final exact-stage verification: scene SHA256 `e6194ebea3936bb529dbf9cbe9d53ae27d09e29cca37260a9e8fcbbfb7b174b9` matches the comparison, both benchmark manifests and scene_audit.json. Audit passed: 46 mesh Gprims, valid topology, resolved standalone/cart textures and seven sensor frames. Original GS SHA256 remains `224d1b42b6823ac68282914e66fbf6957a7c94d6c06be08d370e9ed88746b8fb`. Final mean IoU 0.7518 versus baseline 0.7368; union foreground MAE 41.95 versus 53.11 /255; final SSIM 0.3711. Live camera workload 5.54 FPS / RTF 0.183 / sampled board VRAM 7108 MiB; dataset 1.48 FPS / RTF 0.049 / 8318 MiB. Both recorded one monotonic 99-frame traversal, 0.033333?3.300000 s relative timestamps, no black camera frames. These are scene-only measurements, not achieved seven-stream acquisition rates. Reports contain all per-view scores and workload caveats. The LiDAR diagnostic failed its empty/stale-data validation and remains inconclusive.
+
+## 2026-12-18 晚 — 机器狗派出在 Isaac 实测：5 个失败点，3 修 2 未修
+
+**用户范围**：提交并跑一次 Isaac、开前端看 live。用户批准 `POST /api/sim` 由 agent 代为调用。
+
+**先提交**（`cd599a4`，本地 `main`，未推送）：任务期间九路仪器录制 + 雷达把机器狗当带位姿刚体。
+`_step_mission` 改用 `cap.timed_update(self.app.update)`（此前裸 `app.update()`，**整个任务期间九路仪器全停**，
+五个相机也在内）；`_LiveCapture.mission_mode` 绕过 plan window；`MissionPhase` 每 update 从机器狗关节体采
+`(t,x,y,z,yaw)`，打在采集时钟（timeline 减 `cap.origin_ns`）上；`body_pose_at` 按**每条射线自己的时刻**插值
+（航向先 unwrap），第一条样本前返回坞站位姿；`_mission_raycast()` 把狗的 13 个视觉网格重建为带位姿刚体。
+测试：新增 `test_mission_pose_track.py`（9）、`test_lidar_returns.py` +3；共享 helper 移入 `tests/fixtures/raycast_helpers.py`
+（架构测试禁止测试模块互相 import，第一版违反）。
+
+**Isaac 实测**（RTX 5080，后端 `--live --background pass_0004`，`PORTAL_SIM_ENV=robot`，5 个仿真器进程）：
+
+采集本身正常，三趟各 7.75 s 仿真、两雷达各 67 圈：`pass_20261218_180139`、`180613`、`181459`。
+干净进程日志确认 `3DGS returns re-cast against 343536 static + 12892 cart triangles (41 static prims, 13 of them the robot)`
+——狗的 13 个网格进了雷达几何（**停在坞站**的静态情形）。
+
+派狗连撞 5 个失败点，每个要重启仿真器（约 2 分钟）才发现下一个：
+
+| # | 错误 | 性质 | 处理 |
+|---|---|---|---|
+| 1 | `'Config' object has no attribute 'root'`（`session.py` `ctx_for_robot`） | 名字 | 改 `config.resources.repo` |
+| 2 | 同上第二处（`mission_phase.py:118`） | 名字 | 同上 |
+| 3 | `'LiveSession' object has no attribute 'paths'`（`mission_phase.py:128`） | 名字 | 改 `s.cap.paths.robot` |
+| 4 | `physics tensor entity is not valid`（从 idle 直接派狗） | 设计 | **未修** |
+| 5 | `physics dt cannot be set while running/playing`（`mission_phase.py:132`） | 设计 | **未修** |
+
+1–3 来自 `0021104`（12-17 从界面派出机器狗），写下后**从未被执行过**，653 项测试全绿。
+新增 `tests/unit/sim/liveview/`（9 项）用 AST 钉死：`test_robot_context_names.py` 扫描 `sim/ tools/ backend/`
+里所有 `<x>.config.<名字>` 对照真实 Config；`test_mission_session_names.py` 把 `mission_phase` 向 session 要的
+名字对照 `LiveSession` 实际提供的。**只能抓名字不存在，抓不了类型错误。**
+
+**#5 是方案 D 的设计冲突**：PhysicsScene 留在场上会让渲染延迟探针失败（故选方案 D 推迟建物理），
+但派狗发生在采集之后、时间轴 paused 时（`session.py:616` `_write_pass` 只 pause 不 stop），
+PhysX 把 paused 也算 playing，`SimulationManager.set_physics_dt` 被拒。两个约束直接打架。
+
+**连带缺陷**：`MissionPhase.close()` 不拆 PhysicsScene，且 `start()` 抛异常时根本不会调 `close()`。
+实测后果——进程 `181054` 里一次派狗在**建完物理之后**才失败，之后该进程每趟采集都废
+（`pass_20261218_181145`：`probe lags [0.25, 0.25] not on the update grid`，`scans kept {left: 0, right: 0}`）。
+5 个进程对照：180036 / 180536 / 180901 / 181413 派狗均死在建物理之前，探针故障 **0** 次；
+181054 建了物理，探针故障 **4** 次。因果确立。
+
+**仍无任何实测证据**：任务期间九路仪器是否真在录；雷达回波是否落在**走动中**的机器狗身上
+（参考：狗**停在坞站**时 12-18 早些时候测得 2 849 条回波 / 134 圈）。
+
+**改动路径**：`sim/liveview/session.py`（`robot_context` 抽为模块级工厂）、`sim/liveview/mission_phase.py`、
+`tests/unit/sim/liveview/`（新）、`docs/HANDOFF_MISSION_DISPATCH.md`（新）、`docs/FUSION_STATE.md`。
+
+**下一步**：方案 D 的方向需用户定。候选（均未验证）：派狗时 `timeline.stop()` 再 `play()`（风险：时间轴归零会破坏
+pass 时间基准，且可能违背"走路时所有传感器都在工作"）；或改为只靠 USD 的 `PhysxSceneAPI.timeStepsPerSecond`
+不调 `set_physics_dt`（须先测策略时钟是否仍对齐，12-17 记录说不对齐则机器狗不走）。
+无论哪条，都要同时修 `close()` 的清理与 `start()` 的失败回滚。

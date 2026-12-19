@@ -115,7 +115,7 @@ class MissionPhase:
             from pxr import Usd
 
             from sim.scene_builder.robot import occupancy
-            room = Usd.Stage.Open(str(cfg.root / d['lab_room']['room_unified']['source']))
+            room = Usd.Stage.Open(str(cfg.resources.repo / d['lab_room']['room_unified']['source']))
             grid = occupancy.planning_grid(room, ctx)
         plan = plan_mission(cfg.robot, grid=grid)
 
@@ -125,7 +125,7 @@ class MissionPhase:
         dock = robot['dock']
         half_yaw = math.radians(dock['yaw_deg']) / 2.0
         dx, dy, dz = dock['position_xyz_m']
-        self.runner = RobotPolicyRunner(get_spot_spec(), prim_path=s.paths.robot,
+        self.runner = RobotPolicyRunner(get_spot_spec(), prim_path=s.cap.paths.robot,
                                         position=[dx, dy, dz + dock['spawn_height_m']],
                                         orientation=[math.cos(half_yaw), 0.0, 0.0, math.sin(half_yaw)])
         self.runner.spawn()

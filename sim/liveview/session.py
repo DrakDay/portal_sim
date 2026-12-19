@@ -79,6 +79,31 @@ class _LiveCapture(CaptureSession):
             self.published[side] = self.published.get(side, 0) + 1
 
 
+class _RobotCtx:
+    """What the robot modules expect of a scene-build context, filled from a live session.
+
+    They were written for sim/scene_builder, which hands them a context object; the live session holds
+    the same values under different names, so this adapts rather than duplicating them. Built by
+    `robot_context` so the attribute names can be checked without Isaac: every one of them is read only
+    when a robot is actually dispatched, and a wrong name there surfaces as a failed dispatch in Isaac
+    rather than as a test failure (which is how `config.root` survived until 2026-12-18).
+    """
+
+    def __init__(self, *, root, cfg, paths):
+        self.root, self.cfg, self.paths = root, cfg, paths
+        self.robot, self.lab = cfg['robot'], cfg['lab_room']
+        self.portal, self.sensors = cfg['portal'], cfg['sensors']
+
+    def rel(self, target):
+        """The live session references assets by absolute path: it authors no scene layer to be relative to."""
+        return str(Path(target).resolve())
+
+
+def robot_context(config: Config, cfg: dict, paths) -> _RobotCtx:
+    """The scene-build context the robot modules read, from a live session's configuration."""
+    return _RobotCtx(root=config.resources.repo, cfg=cfg, paths=paths)
+
+
 class LiveSession:
     def __init__(self, app, config: Config, root: Path, scene: Path):
         self.app, self.config, self.root, self.scene = app, config, Path(root), Path(scene)
@@ -161,27 +186,9 @@ class LiveSession:
         self._render_still()
 
     def ctx_for_robot(self):
-        """The scene-build context the robot modules read (occupancy, payload, physics).
-
-        They were written for sim/scene_builder, which hands them a context object; the live session
-        holds the same values under different names, so this adapts rather than duplicating them.
-        """
+        """The scene-build context the robot modules read (occupancy, payload, physics)."""
         if self._robot_ctx is None:
-            session = self
-
-            class _Ctx:
-                root = session.config.root
-                cfg = session.cfg
-                robot = session.cfg['robot']
-                lab = session.cfg['lab_room']
-                portal = session.cfg['portal']
-                sensors = session.cfg['sensors']
-                paths = session.cap.paths
-
-                def rel(self, target):
-                    return str(Path(target).resolve())
-
-            self._robot_ctx = _Ctx()
+            self._robot_ctx = robot_context(self.config, self.cfg, self.cap.paths)
         return self._robot_ctx
 
     @property
