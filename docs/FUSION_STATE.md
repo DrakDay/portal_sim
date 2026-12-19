@@ -24,7 +24,7 @@
 | M0 场景审计 | 完成 2026-12-11 | 冻结小车 `assets/subjects/rail_cart/rail_cart.usd`。未决：GS 与 mesh 的 LiDAR 重复回波，相机隐藏代理的语义标签 |
 | M1 双 LiDAR | 完成 2026-12-11，**2026-12-18 改为目标分割** | 在线融合（方案 A：每圈 ≤ 100 ms）。LiDAR 用统一房间 mesh 重投射。**判小车由背景扣除改为地面分割 + 聚类 + 跨圈运动判别**（`fusion/lidar/segmentation.py`），其余目标作为 `tracks` 输出，空轨背景（`--background`）已降级为可选加速器。实测走廊站机器狗时车长 0.755 m（旧管线 3.291 m），每圈 25.7 ms。仰角 < −26° 的 11/64 线无回波原因未明 |
 | V1 实时查看器 | 完成 | 浏览器控制 Isaac 过车，实测 RTF、帧率、重连不丢扫描（仿真）；含「融合视图」「传感器」「性能（实时+历史）」三页 |
-| M2 三台 RGB | 完成 2026-12-14 | Basler a2A2448-23gcBAS ×3；RGB→LiDAR 体素着色覆盖约 85–86 %（回放与仿真 live） |
+| M2 三台 RGB | 完成 2026-12-14，**2026-12-19 改为 20 Hz 多 tick** | Basler a2A2448-23gcBAS ×3；RGB→LiDAR 体素着色覆盖约 85–86 %（回放与仿真 live）。采集帧率 23 → **20 Hz**（[USER 2026-12-19]：低于 23 fps 传感器上限，且整除 60 Hz 时间线与 10 Hz LiDAR），`render_mode: rtx_multitick` 让三台相机只在自己的 tick 上渲染。实测整遍 **RTF 0.0804 → 0.1101（+37 %）**、步长 p50 187.16 → 164.41 ms、p95 282.94 → 215.78 ms；`rgb.callback` 1395 → 465 次，原先被 `DeliveryGate` 当 `same_slot` 丢掉的渲染（每相机 465 中的 248）不再渲染与回读。画面无损（抽样均值/标准差相差 < 1 %、0 空帧），着色覆盖 0.8558 → 0.8511，告警完全一致；时间戳反而更齐（dt 恒为 0.0500 s，23 Hz 时为 0.0333–0.0500 s） |
 | 渲染状态时间 | 完成 2026-12-14 | RTX 样本按实际显示的场景时间打标；writer 路径实测 2 次更新（33.3 ms），LiDAR 相对真值偏移 34 → 0 ms（仿真 + 回放） |
 | M3 热像 | 完成（温度占位） | FLIR A70 ×2 合成热像；规则 `apparent_rise_c` 12 °C、`min_voxels` 12。batch2（22 遍）评估：热轴承 10/10、热车轮 10/10、虚警 0（回放）。**batch2 数据已丢失**，见“阻塞” |
 | M4 九路融合 | **部分**（热像闭环 2026-12-15，实时验证 2026-12-18） | `fusion/decision.py` 热点→Alert JSON；网关转发；`evaluation/alert_accuracy.py` 算 P/R/F1。回放与实时均检出 `bearing_overheat @ axle_1_left`。声学、几何部件分割、多模态冲突处理未开始 |
@@ -36,7 +36,7 @@
 
 1. **batch2 丢失（2026-12-15）**：清理 worktree 时误删 `wip/m3eval/batch2`（22 遍热像录制）。可用 `tools/thermal_batch.py` 按原种子重录（约 30 min Isaac）。重录前 M4 的 P/R/F1 只有单遍证据。
 2. **D2 温度表**仍为占位值。确认后须按 `tests/unit/fusion/thermal/test_hotspots.py`（`ApparentRise`）关系重算 `fusion.thermal.hotspot.apparent_rise_c`，并复核 `fusion.decision.score.full_excess_c`。
-3. **未定硬件/参数**：RGB 镜头型号与畸变、声学相机型号与阵列几何、通过包络运动容差、时间线 60 Hz 与 RGB 23 Hz 不成整数倍（69 Hz 可整除但会改 LiDAR 步长）、DLSS 渲染设置是否改动。
+3. **未定硬件/参数**：RGB 镜头型号与畸变、声学相机型号与阵列几何、通过包络运动容差、DLSS 渲染设置是否改动。
 
 ## 已知限制（如实对外说明）
 
@@ -74,11 +74,12 @@
 ## 常用命令（PowerShell，仓库根目录）
 
 ```powershell
-& "$env:ISAAC_SIM_DIR\python.bat" -m unittest discover -s tests                     # 非 Isaac 单元测试（约 711 项，7 跳过）
+& "$env:ISAAC_SIM_DIR\python.bat" -m unittest discover -s tests                     # 非 Isaac 单元测试（约 727 项，9 跳过）
 & "$env:ISAAC_SIM_DIR\python.bat" -m unittest discover -s tests/unit/fusion -t .    # 单目录测试（子目录需 -t .）
 & "$env:ISAAC_SIM_DIR\python.bat" -m backend --live --profile                       # 实时 + 查看器 http://127.0.0.1:8780/（可选 --background <empty_pass>）
 & "$env:ISAAC_SIM_DIR\python.bat" -m backend --replay <pass_id>                     # 回放已有录制
-& "$env:ISAAC_SIM_DIR\python.bat" toolsun_fusion.py --replay <pass_id> --rate 0 --output-root wip/data/m4
+& "$env:ISAAC_SIM_DIR\python.bat" tools
+un_fusion.py --replay <pass_id> --rate 0 --output-root wip/data/m4
 & "$env:ISAAC_SIM_DIR\python.bat" evaluationlert_accuracy.py <pass_id> --output-root wip/data/m4
 & "$env:ISAAC_SIM_DIR\python.bat" tools\profile_report.py <session> --pass <pass_id> [--compare <session> --compare-pass <pass_id>]
 

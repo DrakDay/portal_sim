@@ -16,6 +16,8 @@ Module import is side-effect free and needs no Isaac Sim (the probe imports it i
 """
 from __future__ import annotations
 
+from portal_core.sensors.image_stream import probe_event_updates as _probe_event_updates
+
 _active = None         # the probe receiving writer frames (one at a time); the writer class is registered once
 _registered = False
 
@@ -80,6 +82,9 @@ class RenderLatencyProbe:
         t = m.ExtractTranslation()
         m.SetTranslateOnly(Gf.Vec3d(plan.cart_x(0.0), t[1], t[2]))      # recentred over the cart's start pose
         self.rates = [0.0] + sorted({float(r) for r in tick_rates if r and float(r) > 0})
+        # Longest frame period of this run, in updates: it decides how many pose changes are needed
+        # (event_updates). 0/every-update is period 1; a 30 Hz tick on 60 Hz is 2; 20 Hz is 3.
+        self.max_period = max((max(1, round(1.0 / (r * self.dt))) for r in self.rates[1:]), default=1)
         self.paths = {r: f'{paths.world}/RenderLatencyProbe' + ('' if r == 0 else f'_tick{r:g}'.replace('.', 'p'))
                       for r in self.rates}
         self.path = self.paths[0.0]
@@ -132,21 +137,38 @@ class RenderLatencyProbe:
         cart = [int(k) for k, v in labels.items() if str(v).startswith(self.cart_prefix)]
         return np.isin(data, cart) if data.ndim == 2 else None
 
+    def event_updates(self) -> list[int]:
+        """Updates at which the cart pose changes: the probe's events, in order.
+
+        Two for every-update and period-2 sensors (offset on, offset off), which is what the on/off
+        probe has always done. A sensor rendering every k updates needs its change frames to fall on k
+        different update phases, because one change at lag m only bounds the latency to [m-k+1, m] and
+        the bounds must intersect in exactly one integer: with k = 3, two events give lags differing by
+        at most 1 and the intersection is empty or ambiguous (measured 2026-12-19 for every
+        hold_updates: 8, 9, 10, 11 all fail). So for k >= 3 the offset is stepped k times, each hold a
+        different length mod k, giving one event per phase.
+        """
+        return probe_event_updates(self.cfg, self.max_period)
+
     def offset(self, update: int) -> float:
-        rl = self.cfg
-        on = rl['step_update'] <= update < rl['step_update'] + rl['hold_updates']
-        return float(rl['step_m']) if on else 0.0
+        """The cart offset for this update: alternating on/off across the event boundaries."""
+        ev = self.event_updates()
+        # Boundaries already crossed; odd = offset applied. `u <= update` reproduces the original
+        # `step_update <= update < step_update + hold_updates` exactly: the offset starts on
+        # step_update and ends ON the second event's update, which is where it was switched off.
+        passed = sum(1 for u in ev if u <= update)
+        return float(self.cfg['step_m']) if passed % 2 else 0.0
 
     def after_update(self, update: int, state_time: float, timeline_after: float) -> None:
         """update: index of the update just run; state_time: the timeline time whose state it set (t_next)."""
         if self.result is not None:
             return
         rl = self.cfg
-        if update in (rl['step_update'], rl['step_update'] + rl['hold_updates']):
+        if update in self.event_updates():
             self.events.append(state_time)
         seg = self.annotator.get_data()
         self.polled.append((timeline_after, self._mask(seg)))
-        if update >= rl['step_update'] + rl['hold_updates'] + rl['max_latency_updates']:
+        if update >= self.event_updates()[-1] + rl['max_latency_updates']:
             self._finish()
 
     def _changes(self, samples):
@@ -168,8 +190,9 @@ class RenderLatencyProbe:
         return stamps, changed
 
     def _finish(self) -> None:
-        if len(self.events) != 2:
-            raise RuntimeError(f'render latency probe saw {len(self.events)} pose changes, expected 2')
+        want = len(self.event_updates())
+        if len(self.events) != want:
+            raise RuntimeError(f'render latency probe saw {len(self.events)} pose changes, expected {want}')
         multi = {}
         try:
             writer_updates = latency_from_events(*self._changes(sorted(self.frames[0.0], key=lambda x: x[0])), self.events, self.dt)
@@ -277,8 +300,21 @@ def remove_probe_cameras(stage, paths) -> None:
             stage.RemovePrim(path)
 
 
-def latency_window_check(rl: dict, warmup_updates: int) -> None:
-    """The probe must finish inside warm-up (before any sample is acquired)."""
-    need = rl['step_update'] + rl['hold_updates'] + rl['max_latency_updates']
+def probe_event_updates(rl: dict, max_period: int = 1) -> list[int]:
+    """Updates at which the probe changes the cart pose, from the `capture.render_latency` mapping.
+
+    The rule itself lives in portal_core.sensors.image_stream, so the configuration validation can
+    apply it without importing the simulator."""
+    return _probe_event_updates(rl['step_update'], rl['hold_updates'], max_period)
+
+
+def latency_window_check(rl: dict, warmup_updates: int, max_period: int = 1) -> None:
+    """The probe must finish inside warm-up (before any sample is acquired).
+
+    max_period: longest sensor frame period in updates of this run. Periods of 3 or more need extra
+    pose changes (see RenderLatencyProbe.event_updates), so they need a longer warm-up."""
+    need = probe_event_updates(rl, max_period)[-1] + rl['max_latency_updates']
     if need >= warmup_updates:
-        raise ValueError(f'render latency probe needs {need} warm-up updates, warm-up has {warmup_updates}')
+        raise ValueError(f'render latency probe needs {need} warm-up updates, warm-up has {warmup_updates}'
+                         + (f' (frame period {max_period} updates needs {max_period + 1} pose changes)'
+                            if max_period >= 3 else ''))

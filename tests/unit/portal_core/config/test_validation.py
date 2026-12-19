@@ -213,6 +213,21 @@ class SensorConfigValidation(unittest.TestCase):
         ok = load_config(environ={}, overrides={'sensors': {'rgb': {'profiles': {'live': {'resolution': [612, 512]}}}}})
         self.assertEqual(ok.sensors.rgb.profiles.live.resolution, (612, 512))
 
+    def test_rgb_multitick_fps_must_divide_the_timeline(self):
+        """[USER 2026-12-19] 20 Hz, not the 23 fps sensor maximum: an fps that does not divide
+        capture.timeline.updates_hz puts multi-tick frames off the update grid, and render_latency's
+        probe then fails the whole pass. The loader refuses that combination instead."""
+        cfg = load_config(environ={})
+        self.assertEqual((cfg.sensors.rgb.render_mode, cfg.sensors.rgb.profiles.live.fps,
+                          cfg.sensors.rgb.profiles.dataset.fps), ('rtx_multitick', 20.0, 20.0))
+        with self.assertRaises(ConfigError) as ctx:   # 60 / 23 is not an integer
+            load_config(environ={}, overrides={'sensors': {'rgb': {'profiles': {'live': {'fps': 23}}}}})
+        self.assertIn('sensors.rgb.profiles.live.fps', str(ctx.exception))
+        # The same 23 is fine once each camera renders on every update again.
+        ok = load_config(environ={}, overrides={'sensors': {'rgb': {
+            'render_mode': 'every_update', 'profiles': {'live': {'fps': 23}}}}})
+        self.assertEqual(ok.sensors.rgb.profiles.live.fps, 23.0)
+
     def test_rgb_profiles_and_exposure_validation(self):
         cfg = load_config(environ={})
         self.assertEqual(cfg.sensors.rgb.profiles.live.resolution, (1224, 1024))      # 2x2 binning

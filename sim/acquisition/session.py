@@ -487,16 +487,31 @@ class CaptureSession:
         if not rl['enabled']:
             self.render_latency = dict(enabled=False, note='not measured; RTX samples stamped with their raw times')
             return
-        latency_window_check(rl, int(plan.warmup_s * plan.updates_hz + 1e-9))
-        rates = self.thermal_capture.tick_rates if self.thermal_capture is not None else []
+        # Every multi-tick delivery path of this run: thermal and (render_mode rtx_multitick) RGB. The
+        # probe measures one per rate, and the longest frame period decides how many pose changes it
+        # needs, so the warm-up budget is checked against the same number.
+        rates = list(self.thermal_capture.tick_rates) if self.thermal_capture is not None else []
+        if self.rgb_capture is not None:
+            rates += self.rgb_capture.tick_rates
+        period = max((max(1, round(plan.updates_hz / r)) for r in rates if r > 0), default=1)
+        latency_window_check(rl, int(plan.warmup_s * plan.updates_hz + 1e-9), period)
         self.probe = RenderLatencyProbe(stage, self.cfg, paths, plan, matrix_col, tick_rates=rates)
 
-    def thermal_latency_s(self, result: dict) -> float:
-        """Latency of the thermal delivery path: the multi-tick measurement at its tick rate, else the writer path."""
-        rates = [r for r in self.thermal_capture.tick_rates if r > 0]
+    @staticmethod
+    def _path_latency_s(result: dict, tick_rates) -> float:
+        """Latency of one delivery path: its multi-tick measurement at its tick rate, else the writer path."""
+        rates = [r for r in tick_rates if r > 0]
         if not rates:
             return result['writer_s']
         return result['multi_tick'][f'{rates[0]:g}']['s']
+
+    def thermal_latency_s(self, result: dict) -> float:
+        """Latency of the thermal delivery path."""
+        return self._path_latency_s(result, self.thermal_capture.tick_rates)
+
+    def rgb_latency_s(self, result: dict) -> float:
+        """Latency of the RGB delivery path: multi-tick when render_mode is rtx_multitick."""
+        return self._path_latency_s(result, self.rgb_capture.tick_rates)
 
     def probe_after_update(self, t_after: float, window_start: float) -> None:
         if self.probe is None or self._probe_step is None:
@@ -508,7 +523,7 @@ class CaptureSession:
             self.render_latency = dict(enabled=True, **self.probe.result)
             self.render_latency_s = self.probe.result['writer_s']
             if self.rgb_capture is not None:
-                self.rgb_capture.set_render_latency(self.render_latency_s)
+                self.rgb_capture.set_render_latency(self.rgb_latency_s(self.probe.result))
             if self.thermal_capture is not None:
                 self.thermal_capture.set_render_latency(self.thermal_latency_s(self.probe.result))
             print(f"[capture] RTX render latency {self.probe.result['writer_updates']} updates "

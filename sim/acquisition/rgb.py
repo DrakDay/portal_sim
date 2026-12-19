@@ -74,9 +74,14 @@ _registered = False
 class RgbCapture:
     def __init__(self, stage, config: dict, paths, plan, matrix_col, *, profile_name='dataset'):
         global _registered
+        from isaacsim.sensors.experimental.rtx import CameraSensor, RtxCamera
         sensors = config['sensors']
         if not rgb_instances(sensors):
             raise ValueError('RgbCapture needs at least one rgb instrument (construct it only when one is configured)')
+        # Multi-tick renders each camera at the profile fps instead of every timeline update (the same
+        # D7 contract as thermal). Requires the renderer gates in sim/runtime.MULTITICK_ARGS and a
+        # playing timeline; the fps must divide the timeline rate, which the config validation enforces.
+        self.render_mode = sensors['rgb'].get('render_mode', 'every_update')
         self.profile_name = profile_name
         self.io = config['capture']['rgb_io']
         self.jpeg_quality = sensors['rgb']['jpeg_quality']
@@ -91,6 +96,8 @@ class RgbCapture:
             _registered = True
         for inst in rgb_instances(sensors):
             profile = rgb_acquisition_parameters(sensors, inst, profile_name)
+            # Per camera, not once: camera_overrides may give a camera its own fps.
+            tick = float(profile['fps']) if self.render_mode == 'rtx_multitick' else 0.0
             stream = inst['id']
             path = paths.sensor_camera(stream)
             cam = UsdGeom.Camera(stage.GetPrimAtPath(path))
@@ -107,11 +114,23 @@ class RgbCapture:
                 cam.CreateShutterCloseAttr(profile['exposure_s'] * stage.GetTimeCodesPerSecond())
                 optics = _apply_lens_distortion(cam, intr)
             resolution = tuple(profile['resolution'])
-            product = rep.create.render_product(path, resolution)
             writer = rep.WriterRegistry.get(RgbFrameWriter.__name__, init_params=dict(capture=self, stream=stream))
-            writer.attach([product])
+            if tick:
+                # Multi-tick: the camera renders at its own tick rate instead of every timeline update.
+                # Same wiring as thermal (sim/acquisition/thermal.py), including attaching the writer to
+                # the CameraSensor's render product PATH -- a writer on the wrapper object receives
+                # nothing, and `CameraSensor.get_data()` is not used anywhere on this path.
+                camera = RtxCamera(path, tick_rate=tick)
+                sensor = CameraSensor(camera, resolution=(resolution[1], resolution[0]), annotators=['rgb'])
+                writer.attach([str(sensor.render_product.GetPath())])
+                product = sensor.render_product
+            else:
+                camera = sensor = None
+                product = rep.create.render_product(path, resolution)
+                writer.attach([product])
             self.channels[stream] = dict(product=product, writer=writer, calibration=calibration, profile=profile,
-                                         optics=optics, shape=(resolution[1], resolution[0]))
+                                         optics=optics, shape=(resolution[1], resolution[0]),
+                                         camera=camera, sensor=sensor, tick_rate=tick)
         self.writer = None
         self.png: PngSink | None = None
         self.jpeg: JpegPublisher | None = None
@@ -120,6 +139,11 @@ class RgbCapture:
         self.stopped = True
         self.closed = False
         self.render_latency_s = 0.0               # set_render_latency(): measured RTX writer-path latency
+
+    @property
+    def tick_rates(self) -> list[float]:
+        """Render tick rates of the RGB cameras (empty when every_update); the latency probe measures each."""
+        return sorted({float(ch['tick_rate']) for ch in self.channels.values() if ch['tick_rate'] > 0})
 
     def metadata(self, devices: dict, calibration: dict) -> None:
         for stream, channel in self.channels.items():
@@ -367,4 +391,10 @@ class RgbCapture:
         finally:
             for channel in self.channels.values():
                 channel['writer'].detach()
-                channel['product'].destroy()
+                if channel['sensor'] is None:
+                    channel['product'].destroy()
+                else:
+                    # Multi-tick: the render product belongs to the CameraSensor wrapper and is
+                    # released with it (it is a Usd prim, not a Replicator product with destroy()),
+                    # as sim/acquisition/render_latency.py does for its probe sensors.
+                    channel['sensor'] = channel['camera'] = channel['product'] = None

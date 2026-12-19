@@ -287,15 +287,21 @@ class MultiTickSlots(unittest.TestCase):
                         self.assertEqual(seqs, list(range(1, s.expected + 1)))     # contiguous, nothing same_slot
         self.assertEqual(s.expected, 201)                                          # 6.7 s window at 30 Hz
 
-    def test_rgb_counts_unchanged(self):
+    def test_rgb_20hz_keeps_every_slot(self):
+        """[USER 2026-12-19] RGB at 20 Hz under render_mode: rtx_multitick -- a frame every 3rd update,
+        on every phase, must still fill each slot exactly once (was 23 fps, every update, 154 slots)."""
         for profile in ('dataset', 'live'):
             fps = float(self.sensors['rgb']['profiles'][profile]['fps'])
-            for quant in ('floor', 'round', 'early', 'late'):
-                for lat in (0, 2):
-                    s, seqs = self.run_schedule(fps, 1, 0, quant, lat)
-                    with self.subTest(profile=profile, quant=quant, latency=lat):
-                        self.assertEqual(len(seqs), s.expected)
-                        self.assertEqual(s.expected, 154)                          # recorded passes: 154 per camera
+            every = round(self.plan.updates_hz / fps)
+            self.assertEqual(every, 3, 'a 20 Hz tick on a 60 Hz timeline renders every 3rd update')
+            for phase in range(every):
+                for quant in ('floor', 'round', 'early', 'late'):
+                    for lat in (0, 2):
+                        s, seqs = self.run_schedule(fps, every, phase, quant, lat)
+                        with self.subTest(profile=profile, phase=phase, quant=quant, latency=lat):
+                            self.assertEqual(len(seqs), s.expected)
+                            self.assertEqual(seqs, list(range(1, s.expected + 1)))  # contiguous
+                            self.assertEqual(s.expected, 134)                       # 6.7 s window at 20 Hz
 
 
 class DeliveryGateBuffers(unittest.TestCase):
@@ -343,3 +349,28 @@ class ProfilerSpans(unittest.TestCase):
         names = [(e[1], (e[6] or {}).get('stream')) for e in p.drain() if e[0] == 'X']
         self.assertIn(('rgb.jpeg_encode', 'rgb_top'), names)
         self.assertIn(('rgb.png_backpressure', 'rgb_top'), names)
+
+
+class ProbeEventUpdates(unittest.TestCase):
+    """The updates at which render_latency steps the cart, one change per render phase."""
+
+    def test_two_changes_up_to_period_two(self):
+        from portal_core.sensors.image_stream import probe_event_updates
+        for period in (1, 2):
+            self.assertEqual(probe_event_updates(6, 9, period), [6, 15])
+
+    def test_one_change_per_phase_from_period_three(self):
+        """[2026-12-19] 20 Hz RGB on a 60 Hz timeline: two changes bound the latency to two lags that
+        differ by at most one, so they never pin it. A change per residue mod period does."""
+        from portal_core.sensors.image_stream import probe_event_updates
+        self.assertEqual(probe_event_updates(7, 9, 3), [7, 18, 29])
+        for period in (3, 4, 5, 6):
+            updates = probe_event_updates(6, 9, period)
+            self.assertEqual(len(updates), period)
+            self.assertEqual(updates[0], 6)                                      # first change unmoved
+            self.assertTrue(all(b - a >= 9 for a, b in zip(updates, updates[1:])))  # each pose held
+            # Every period of the run is measured from these same events, not just the longest: the
+            # probe runs one camera per tick rate. A gap that stalls mod 2 fails thermal's 30 Hz.
+            for p in range(1, period + 1):
+                self.assertEqual(len({u % p for u in updates}), p,
+                                 f'max_period {period}: {updates} misses a phase mod {p}')

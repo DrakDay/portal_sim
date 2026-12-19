@@ -164,6 +164,10 @@ class Rgb:
     camera_overrides: dict[str, RgbCameraOverride]
     video: VideoRecording
     side_mount: RgbSideMount
+    # Same contract as Thermal.render_mode (D7): multi-tick renders at the profile fps instead of
+    # every timeline update. `every_update` is the fallback and the only safe mode for an fps that
+    # does not divide the timeline rate -- render_latency's probe requires frames on the update grid.
+    render_mode: Literal['rtx_multitick', 'every_update'] = 'every_update'
 
 
 @dataclass(frozen=True)

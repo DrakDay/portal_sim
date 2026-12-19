@@ -16,6 +16,7 @@ from portal_core.config.schema.cart_model import MaterialName
 from portal_core.config.schema.robot import POLICY_TRAINED_HZ
 from portal_core.config.schema.runtime import ISAAC_PYTHON_SERVER_PORT
 from portal_core.config.schema.sensors import SUPPORTED_MOUNTS, SensorsConfig
+from portal_core.sensors.image_stream import probe_event_updates
 from portal_core.profiling.live_stats import SEGMENT_KEYS, STACK_KEYS
 from portal_core.sensors.rgb import RGB_PROFILES, check_rgb_resolution, rgb_sensor_size_mm
 from portal_core.sensors.thermal import thermal_intrinsics
@@ -81,6 +82,16 @@ def _validate_rgb(cfg: Config) -> None:
                 raise ConfigError(f'{key}.resolution: {exc}') from exc
             require(fps <= sensor.max_fps, f'{key}.fps', f'must not exceed sensors.rgb.sensor.max_fps ({sensor.max_fps})')
             require(s.rgb.exposure_s <= 1.0 / fps, 'sensors.rgb.exposure_s', f'must not exceed the {key} frame period')
+            if s.rgb.render_mode == 'rtx_multitick':
+                # A multi-tick camera renders every updates_hz/fps updates. A non-integer ratio puts
+                # its frames off the update grid, where the render-latency probe cannot place them
+                # (measured 2026-12-19: 23 Hz on a 60 Hz timeline raises 'probe lags not on the update
+                # grid' and fails the pass). Caught here rather than mid-pass.
+                hz = cfg.capture.timeline.updates_hz
+                require(abs(hz / fps - round(hz / fps)) < 1e-9, f'{key}.fps',
+                        f'with sensors.rgb.render_mode: rtx_multitick it must divide '
+                        f'capture.timeline.updates_hz ({hz:g}) evenly; {fps:g} Hz gives {hz / fps:.4f} '
+                        f'updates per frame. Use a divisor (e.g. 20 or 30) or render_mode: every_update')
 
 
 def _validate_lidar_hardware(cfg: Config) -> None:
@@ -115,12 +126,33 @@ def _validate_pass_timing(cfg: Config) -> None:
             'none is a configured camera instrument (the probe copies the optics and pose of the first configured one)')
     require(c.pass_.x_start != c.pass_.x_end, 'capture.pass.x_end', 'must differ from x_start (travel direction = sign)')
     require(c.pass_.motion.step_m <= abs(c.pass_.x_end - c.pass_.x_start), 'capture.pass.motion.step_m', 'larger than the travel')
+    # Longest multi-tick frame period of this run, over every sensor that renders at its own rate.
+    periods = {}
     th = s.thermal
-    if rl.enabled and th.render_mode == 'rtx_multitick' and any(i.type == 'thermal' for i in s.instances):
-        period = round(c.timeline.updates_hz / th.fps)
-        require(period <= 2 and (period == 1 or rl.hold_updates % period), 'capture.render_latency.hold_updates',
-                f'thermal frames every {period} updates: the two probe changes must fall on different update phases '
-                '(odd hold_updates; periods above 2 need more probe changes)')
+    if th.render_mode == 'rtx_multitick' and any(i.type == 'thermal' for i in s.instances):
+        periods['sensors.thermal.fps'] = round(c.timeline.updates_hz / th.fps)
+    if s.rgb.render_mode == 'rtx_multitick' and any(i.type == 'rgb' for i in s.instances):
+        periods['sensors.rgb.profiles'] = round(c.timeline.updates_hz / s.rgb.profiles.live.fps)
+    if rl.enabled and periods:
+        period = max(periods.values())
+        # Period 2 is pinned by an odd hold_updates: the on and off changes then fall on different
+        # phases. Period 3 and above cannot be pinned by two changes at all (two lags differ by at most
+        # one, so the bounds [m-k+1, m] never intersect in a single integer), so the probe steps the
+        # cart once per phase instead -- RenderLatencyProbe.event_updates. Nothing to require of
+        # hold_updates there; the probe derives its own gaps. Only the warm-up has to be long enough,
+        # which latency_window_check verifies with the same period.
+        if period >= 3:
+            # One pose change per phase pushes the last event later, so re-check the warm-up budget
+            # against the same event schedule the probe will use.
+            last = probe_event_updates(rl.step_update, rl.hold_updates, period)[-1]
+            need = last + rl.max_latency_updates
+            require(need < warmup_updates, 'capture.render_latency',
+                    f'multi-tick frames every {period} updates ({", ".join(periods)}) need {period + 1} probe pose '
+                    f'changes, finishing at update {need}, which must stay below the {warmup_updates} warm-up updates')
+        if period == 2:
+            require(rl.hold_updates % 2, 'capture.render_latency.hold_updates',
+                    f'multi-tick frames every 2 updates ({", ".join(periods)}): the two probe changes must fall on '
+                    'different update phases, so hold_updates must be odd')
 
 
 def _validate_ports(cfg: Config) -> None:

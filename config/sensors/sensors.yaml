@@ -81,8 +81,18 @@ rgb:                        # Shared type parameters: rgb_top, rgb_left, rgb_rig
   # 采集分辨率只在配置中设置（按 profile，可按相机覆盖）；内参由焦距、传感器尺寸与分辨率推出，manifest 记录生效值。
   # 校验：宽高为正偶数、宽高比与传感器一致（整幅视场不变，如 2x2 合并）、不超过传感器分辨率；fps 不超过 sensor.max_fps。
   profiles:
-    live: {resolution: [1224, 1024], fps: 23}     # [CHOICE 2026-12-14] 2x2 binning: same FOV, 1/4 pixels (viewer, RTF)
-    dataset: {resolution: [2448, 2048], fps: 23}  # [USER 2026-12-14] full sensor resolution at the sensor maximum rate
+    # [USER 2026-12-19] 20 Hz <= 23 fps sensor max; divides 60 Hz timeline & 10 Hz LiDAR evenly.
+    # Supersedes the 2026-12-14 choice of 23 (the Basler maximum). 23 Hz is not a divisor of 60, so
+    # RTX multi-tick frames land off the update grid and render_latency's probe fails the pass; at
+    # 20 Hz the tick renders every 3rd update and the probe passes. See SENSOR_FUSION "Simulation speed".
+    live: {resolution: [1224, 1024], fps: 20}     # [CHOICE 2026-12-14] 2x2 binning: same FOV, 1/4 pixels (viewer, RTF)
+    dataset: {resolution: [2448, 2048], fps: 20}  # [USER 2026-12-14] full sensor resolution
+  # [USER 2026-12-19, D7] RTX multi-tick: each camera renders at its profile fps instead of every
+  # timeline update. Measured on the real stage: 61.74 -> 41.95 ms/step for the three cameras, frames
+  # exactly fps/updates_hz of updates, reference_time on the 1/fps grid. Requires an fps that divides
+  # capture.timeline.updates_hz (validated at load) and the renderer gates in sim/runtime.MULTITICK_ARGS.
+  # every_update = fallback, the behaviour before this.
+  render_mode: rtx_multitick
   camera_overrides: {}      # [CHOICE] 按相机、按 profile 覆盖 resolution / fps，未列出的沿用 profiles。示例：
   #   camera_overrides:
   #     rgb_top: {live: {resolution: [2448, 2048]}}

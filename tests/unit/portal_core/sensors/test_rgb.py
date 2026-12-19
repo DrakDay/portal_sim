@@ -25,10 +25,12 @@ class RgbResolutionConfig(unittest.TestCase):
         cal = instrument_camera_calibration(prm, cfg['sensors']['camera_defaults'], TOP_T, 'portal/' + cam)
         return prm, cal, rgb_device_record(prm, cal, 'ideal pinhole, no distortion')
 
-    def test_profiles_default_full_and_binned_at_23_hz(self):
+    def test_profiles_default_full_and_binned_at_20_hz(self):
+        """[USER 2026-12-19] 20 Hz, under the 23 fps Basler maximum and a divisor of the 60 Hz
+        timeline, so RTX multi-tick frames land on the update grid."""
         from portal_core.sensors.instruments import rgb_acquisition_parameters
         cfg = load_config(environ={}).as_dict()
-        expected = dict(live=([1224, 1024], 23, 2.0), dataset=([2448, 2048], 23, 1.0))
+        expected = dict(live=([1224, 1024], 20, 2.0), dataset=([2448, 2048], 20, 1.0))
         for inst in (i for i in cfg['sensors']['instances'] if i['type'] == 'rgb'):
             for profile, want in expected.items():
                 prm = rgb_acquisition_parameters(cfg['sensors'], inst, profile)

@@ -12,6 +12,108 @@ FUSION_STATE "待办".
 ## Session log
 
 
+### 2026-12-19（续 3）渲染器 gate 修复；RGB 采集改 20 Hz 多 tick，整遍 RTF +37 %
+
+分支 `perf/rgb-multitick`（从 `main` 切出，全程本地，未 push）。承接“续 2”里“RGB 多 tick 无收益”的错误结论。
+
+#### 1. 两个渲染器 gate 从未打开（生产缺陷，提交 `32e68a5`）
+
+`/rtx/hydra/supportMultiTickRate` 与 `/rtx/rendering/perSensorTickTlas` 只写在 `apps/isaacsim.exp.base.kit`，
+而 `SimulationApp` 跑的是 `apps/isaacsim.exp.base.python.kit`，**不继承**。因此此前每一遍过车都把多 tick 关着跑，
+热像配置的 30 Hz `rtx_multitick` 被直接忽略：真实舞台上两台热像相机在 120 次更新里交付 **120/120** 帧（关 gate）
+对 **60/120** 帧（开 gate，正好等于配置速率），**−6.11 ms/步**。多出来的帧渲染完、回读完再被 `DeliveryGate` 丢弃，
+所以没有任何样本改变。两个 gate 经 `SimulationApp` 的 `extra_args` 传入（`launch_config` 只收
+`DEFAULT_LAUNCHER_CONFIG` 的已知键，不收裸设置路径），运行时已确认读回 `True`；`tests/unit/sim/test_runtime.py` 钉住。
+另一前提：多 tick 调度器从 `/ExternalSimulationTime` Fabric prim 读仿真时间，只有物理回调会推进它，
+**所以只有时间线在播放时 tick 才生效** —— 这正是“续 2”测量无效的原因之一（另一个是没挂 writer，像素从未回读）。
+
+#### 2. 纠正前一轮两处错误结论
+
+- “RGB 多 tick 无收益”作废：两次 A/B 都在拿同一种配置跟自己比。挂上 Replicator Writer、播放时间线后，tick 被
+  **精确**执行：每 120 次更新 46 帧 = 23/60，`reference_time` 只有一个 1/23 s 的增量，每帧都有真实像素。
+  `CameraSensor.get_data('rgb')` 返回 `None` 与生产路径无关——生产从不调用它。
+- Tracy 的“每次 App Update 0.65 次渲染”是启动期伪像（那次采集跨了 app init）。关 gate 的稳态真值是 **1.000**。
+  由此得出的“多 tick 已在生效并跳过约 35 %”一并撤回。
+- 首次 Writer 测得的 −39.36 ms 被我自己的探针放大了（`write()` 里对每帧 5 MB 做了 `std()`+`sum()`，生产不做）。
+  改成只做 `np.array(copy=True)`（同 `rgb.py:220`）后的诚实数字是 **−15.58 ms**（58.31 → 42.73）。
+  一次误重跑顺带标定了运行间噪声约 **1.6 %**（42.73 vs 43.44）。
+
+#### 3. 每步开销清单（稳态，开 gate，生产级每帧工作量，各 120 步）
+
+| # | 开销项 | ms/步 | 占比 | 优化类别 |
+|---|---|---|---|---|
+| 1 | 3× RGB 渲染+回读 @60 Hz | 39.04 | 43.8 % | 可无损优化（多 tick 省 19.79 ms） |
+| 2 | `base`：stage、viewport、Kit 事件分发、PhysX | 22.70 | 25.4 % | 多数为引擎硬下限 |
+| 3 | 2× 热像渲染+回读 @60 Hz | 17.27 | 19.4 % | 可无损优化（6.11 ms，已落地） |
+| 4 | 演示相机 | 7.28 | 8.2 % | 可无损优化（约 7 ms，[USER] 暂缓） |
+| 5 | 交互/残差 | 2.93 | 3.3 % | 引擎硬下限 |
+
+各项相加与实测 `all = 89.22 ms` 相差 2.93 ms（3.3 %）。注意：`base` 的 p95 77.45 远高于 p50 18.46（stage 仍在流式加载），
+**p95 不可用**；每行只有一次运行；时间线播放但空载（无 mission、机器狗、LiDAR）。
+
+#### 4. 23 Hz 卡在 `render_latency`，[USER 2026-12-19] 选择改 20 Hz
+
+`wip/explore/latency_23hz_check.py` 用真实函数回放：60 Hz 通过（延迟 2）、30 Hz 通过（2）、
+**23 Hz 抛 `ValueError: probe lags [3.043, 3.870] not on the update grid`**，`_finish()` 将其转成 `RuntimeError` 并**让整遍失败**。
+用户选 20 Hz（低于 23 fps 传感器上限，整除 60 Hz 时间线与 10 Hz LiDAR，且不必放宽探针），而非教探针认非整除速率。
+
+#### 5. 探针从“两次位姿变化”推广到“每相位一次”
+
+周期 1、2 时两次变化够用（`hold_updates` 9 为奇数即可分相位）。**从周期 3 起两次变化根本测不出延迟**：
+一次变化只把延迟框在 [m−k+1, m]，两个 lag 最多差 1，交集要么为空要么不唯一（`hold_updates` 8/9/10/11 全部验证过）。
+规则放在 `portal_core/sensors/image_stream.py::probe_event_updates`（放 `portal_core` 是为了让配置校验能据此核算
+预热预算而不必 import `sim/`；`portal_core` 不依赖任何内部包）。
+
+**第一次 20 Hz 实跑揪出的真缺陷**：步长只按 `max_period` 选是不够的。间隔 10 在 mod 3 上走遍了相位，
+却让每个事件都落在**奇数**更新上 —— 同一批事件去测热像 30 Hz（周期 2）就只有一个相位，
+整遍死在 `lags [3, 3, 3, 3] ... no unique latency`。一套事件必须同时钉住本遍**所有** tick 速率（探针每个速率一台相机）。
+改为：间隔取 ≥ `hold_updates` 且与 **lcm(1..k) 互质**的第一个值，事件 k 个。60 Hz 更新 + 20 Hz RGB + 30 Hz 热像
+得到更新 **7、18、29**（远在 60 次更新的预热窗内）；k = 3..8、延迟 0..5 全部验证通过。
+
+#### 6. 实跑闭环验证（两遍整车过车，同一台机器，连续运行）
+
+基线 `32e68a5`（RGB 23 Hz 每次更新渲染）`pass_20261219_154733` /
+本轮（RGB 20 Hz 多 tick）`pass_20261219_154528`：
+
+| 指标 | 基线 23 Hz | 本轮 20 Hz | Δ |
+|---|---|---|---|
+| RTF（wall） | 0.0804 | **0.1101** | **+37 %** |
+| 步长 p50 | 187.16 ms | **164.41 ms** | −12 % |
+| 步长 p95 | 282.94 ms | **215.78 ms** | −24 % |
+| `rgb.callback` 次数 | 1395 | **465** | 3 相机 × 465 → 3 × 155 |
+| 每相机交付 / 丢弃 `same_slot` | 465 / **248** | 155 / **0** | 不再渲染与回读 |
+| 每相机留存帧 | 154/154，0 缺 | 134/134，0 缺 | 20 Hz 应有数 |
+| 帧间隔 dt | 0.0333–0.0500 s | **恒 0.0500 s** | 反而更齐 |
+| GPU0 峰值显存 | 10886 MiB | 10912 MiB | +26 MiB |
+
+`render_latency` 探针三条路径全部一致通过：writer 路径 2 次更新（33.3 ms）、**多 tick 20 Hz 2 次更新**、
+**多 tick 30 Hz 2 次更新**。热像不受影响（201/201，两遍相同）。
+
+画面与融合无损（`wip/explore/_imgcheck.py` 每 7 帧抽样 + `tools/run_fusion.py --replay --rate 0` 两遍对比）：
+
+| | 基线 23 Hz | 本轮 20 Hz |
+|---|---|---|
+| 抽样 std / mean（top / left / right） | 53.31/136.47、71.72/143.74、58.96/120.11 | 53.76/137.45、71.53/144.46、59.01/121.27 |
+| 空帧 / 重复帧 | 0 / 0 | 0 / 0 |
+| RGB 着色覆盖 | 0.8558（78 936 点） | 0.8511（78 813 点） |
+| 热像覆盖 | 0.4246 | 0.4286 |
+| 告警 | `bearing_overheat @ axle_1_left`，conf 1.0 | **完全一致** |
+| `colour_errors` / `decode_errors` | 0 / 0 | 0 / 0 |
+
+#### 7. 改动路径与测试
+
+`config/sensors/sensors.yaml`（fps 23 → 20、新增 `render_mode: rtx_multitick`）、
+`portal_core/config/schema/sensors.py`（`Rgb.render_mode`）、
+`portal_core/config/validation.py`（多 tick 下 fps 必须整除 `capture.timeline.updates_hz`；周期 ≥ 3 时复核预热预算）、
+`portal_core/sensors/image_stream.py`（`probe_event_updates`）、
+`sim/acquisition/render_latency.py`（事件表推广、`offset()` 按相位奇偶、`_finish()` 按事件数）、
+`sim/acquisition/rgb.py`（`RtxCamera` + `CameraSensor` + writer 挂 render product **路径**、`tick_rates`、拆除逻辑）、
+`sim/acquisition/session.py`（把 RGB 速率并入探针、`rgb_latency_s`）。
+全套单测 **727 项通过，9 跳过**（含架构 35 项）。
+
+下一步：演示相机按需渲染那约 7 ms（[USER 2026-12-19] 暂缓，等本轮实测结果）。
+
+
 ### 2026-12-19（续 2）性能记录默认开启；实测定位瓶颈在 Isaac `app_update`，顶栏换行修复
 
 分支 `perf/default-profile-optimize`（用户 2026-12-19 批准本轮直接启动 Isaac 实测）。

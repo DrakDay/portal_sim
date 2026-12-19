@@ -52,6 +52,42 @@ class LatencyFromEvents(unittest.TestCase):
         with self.assertRaises(ValueError):                     # one phase only: latency not unique
             latency_from_events(stamps, changed, same_phase, DT, period=2)
 
+    def test_period_three_needs_a_change_per_phase(self):
+        """20 Hz RGB on a 60 Hz timeline renders every 3rd update (2026-12-19).
+
+        Two changes cannot pin a period-3 latency: each bounds it to [m-k+1, m], two lags differ by at
+        most one, so the intersection is empty or holds more than one integer. The probe steps the cart
+        once per phase instead (probe_event_updates), which is what makes 20 Hz measurable at all."""
+        from portal_core.sensors.image_stream import probe_event_updates
+
+        def run(event_updates, lat, period):
+            """Replay one probe camera: frames on every `period`-th update, the cart pose `lat` late."""
+            events = [u * DT for u in event_updates]
+            stamps = [k * DT for k in range(0, event_updates[-1] + 4 * period + 2, period)]
+            state = [sum(1 for e in events if e <= t - lat * DT + 1e-9) for t in stamps]
+            changed = [False] + [state[i] != state[i - 1] for i in range(1, len(stamps))]
+            return latency_from_events(stamps, changed, events, DT, period)
+
+        # One schedule serves every camera of the pass: 20 Hz RGB (period 3) and 30 Hz thermal
+        # (period 2) are measured from the same pose changes, so it must pin both. A gap that walks
+        # mod 3 but not mod 2 passed the RGB camera and failed thermal in the live pass of 2026-12-19.
+        schedule = probe_event_updates(7, 9, 3)
+        self.assertEqual(schedule, [7, 18, 29])
+        for period in (1, 2, 3):
+            for lat in (0, 1, 2, 3):
+                with self.subTest(period=period, latency=lat):
+                    self.assertEqual(run(schedule, lat, period), lat)
+        # Two changes only: ambiguous at period 3, whatever the hold. Hence the schedule above.
+        for hold in (8, 9, 10, 11):
+            with self.subTest(hold=hold), self.assertRaises(ValueError):
+                run([6, 6 + hold], 2, 3)
+
+    def test_probe_event_updates_keeps_two_changes_below_period_three(self):
+        """Periods 1 and 2 must be untouched: thermal's 30 Hz and the every-update path are validated."""
+        from portal_core.sensors.image_stream import probe_event_updates
+        for period in (1, 2):
+            self.assertEqual(probe_event_updates(6, 9, period), [6, 15])
+
     def test_state_time_and_window(self):
         self.assertAlmostEqual(render_state_time(1.0, 2 * DT), 1.0 - 2 * DT)
         cfg = load_config(environ={}).as_dict()['capture']['render_latency']
