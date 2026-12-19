@@ -46,6 +46,43 @@ class ColliderPathTests(unittest.TestCase):
             self.assertTrue(any(f'/{leg}_foot/collisions/' in p for p in paths), f'no foot collider for {leg}')
         self.assertTrue(any('/body/collisions/' in p for p in paths), paths)
 
+    def test_reads_every_visual_mesh_the_asset_declares(self):
+        """What the LiDAR re-cast needs, and what enumeration cannot give it.
+
+        `raycast.collect` walks with Usd.PrimRange, which returns nothing under /World/Robot (measured
+        2026-12-18: 0 triangles), so the robot was invisible to the LiDAR while the five cameras saw it
+        perfectly well. The visuals are built exactly like the colliders -- a scope referencing a
+        `/Flattened_Prototype_N` `over` -- so they are read from the layer the same way.
+        """
+        from sim.scene_builder.robot.physics_stage import robot_visual_paths
+        paths = robot_visual_paths(ASSET)
+        self.assertEqual(len(paths), 13, paths)
+        self.assertTrue(all(p.startswith('/') and '/visuals/' in p for p in paths), paths)
+        # The visible shell is split differently from the collision proxies (measured 2026-12-18): the
+        # body plus hip, upper and lower leg on each of four legs. The feet carry colliders but no visual
+        # of their own -- they are modelled as part of the lower leg.
+        self.assertTrue(any('/body/visuals/' in p for p in paths), paths)
+        for leg in ('fl', 'fr', 'hl', 'hr'):
+            for segment in ('hip', 'uleg', 'lleg'):
+                self.assertTrue(any(f'/{leg}_{segment}/visuals/' in p for p in paths),
+                                f'no {segment} visual for {leg}')
+        self.assertFalse([p for p in paths if '_foot/visuals/' in p],
+                         'the asset has no separate foot visual; a change here means the asset changed')
+
+    def test_visuals_exclude_the_shading_a_prototype_carries(self):
+        """A prototype holds its geometry beside a `Looks` scope of materials. Taking every child gave 26
+        paths for 13 meshes (measured 2026-12-18); a material is not something a LiDAR ray can hit."""
+        from sim.scene_builder.robot.physics_stage import robot_visual_paths
+        paths = robot_visual_paths(ASSET)
+        self.assertFalse([p for p in paths if p.endswith('/Looks')], paths)
+        self.assertTrue(all(p.rsplit('/', 1)[-1].startswith('mesh') for p in paths), paths)
+
+    def test_collider_and_visual_paths_are_distinct_sets(self):
+        """Both are read by the same walker with a different scope name; a bug that confused the two
+        would silently give the LiDAR the collision proxies instead of the visible shell."""
+        from sim.scene_builder.robot.physics_stage import robot_collider_paths, robot_visual_paths
+        self.assertFalse(set(robot_collider_paths(ASSET)) & set(robot_visual_paths(ASSET)))
+
     def test_rejects_an_asset_without_a_default_prim(self):
         from pxr import Sdf
         from sim.scene_builder.robot.physics_stage import robot_collider_paths

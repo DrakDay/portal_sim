@@ -45,25 +45,43 @@ def _triangles(prim, xform: np.ndarray) -> np.ndarray:
 
 
 def collect(stage, roots: list[str], to_frame: np.ndarray | None = None, *,
-            include_invisible: bool = False) -> tuple[np.ndarray, list[str], np.ndarray]:
+            include_invisible: bool = False,
+            explicit_paths: list[str] | None = None) -> tuple[np.ndarray, list[str], np.ndarray]:
     """Visible (or, with include_invisible, all) Mesh/Cube Gprims under roots -> triangles (T,3,3), prim path table,
     per-triangle path index."""
     tris, paths, owner = [], [], []
+
+    def take(prim) -> None:
+        """Add one Gprim's world triangles, if it has any and is visible."""
+        if not prim.IsA(UsdGeom.Gprim):
+            return
+        if not include_invisible and UsdGeom.Imageable(prim).ComputeVisibility() == UsdGeom.Tokens.invisible:
+            return
+        m = np.asarray(UsdGeom.Xformable(prim).ComputeLocalToWorldTransform(Usd.TimeCode.Default()), float)
+        if to_frame is not None:
+            m = m @ to_frame
+        t = _triangles(prim, m)
+        if len(t):
+            tris.append(t)
+            owner.append(np.full(len(t), len(paths)))
+            paths.append(str(prim.GetPath()))
+
+    # Geometry named outright, for assets USD composes by path but does not enumerate. Spot is one: every
+    # `visuals` scope references a `/Flattened_Prototype_N` `over`, so Usd.PrimRange finds nothing under
+    # /World/Robot (measured 2026-12-18: 0 triangles) and the robot would be invisible to the LiDAR while
+    # the cameras see it perfectly well. sim/scene_builder/robot/physics_stage.robot_visual_paths() reads
+    # the paths out of the asset layer, the same way the colliders are found (R3, 2026-12-17).
+    for path in explicit_paths or ():
+        prim = stage.GetPrimAtPath(path)
+        if prim and prim.IsValid():
+            take(prim)
+
     for root in roots:
         r = stage.GetPrimAtPath(root)
         if not r.IsValid():
             continue
         for prim in Usd.PrimRange(r):
-            if not prim.IsA(UsdGeom.Gprim):
-                continue
-            if not include_invisible and UsdGeom.Imageable(prim).ComputeVisibility() == UsdGeom.Tokens.invisible:
-                continue
-            m = np.asarray(UsdGeom.Xformable(prim).ComputeLocalToWorldTransform(Usd.TimeCode.Default()), float)
-            if to_frame is not None:
-                m = m @ to_frame
-            t = _triangles(prim, m)
-            if len(t):
-                tris.append(t); owner.append(np.full(len(t), len(paths))); paths.append(str(prim.GetPath()))
+            take(prim)
     if not tris:
         return np.zeros((0, 3, 3)), paths, np.zeros(0, int)
     return np.vstack(tris), paths, np.concatenate(owner)
@@ -108,9 +126,13 @@ class _Mesh:
 class SceneRaycaster:
     """Static meshes in the portal frame plus the cart in its own frame (translation along X only)."""
 
-    def __init__(self, stage, static_roots: list[str], cart_root: str | None, cart_x_now: float, device: str):
+    def __init__(self, stage, static_roots: list[str], cart_root: str | None, cart_x_now: float, device: str,
+                 static_paths_extra: list[str] | None = None):
+        """`static_paths_extra`: geometry named outright, for prims USD composes by path but does not
+        enumerate -- the inspection robot standing at its dock during a pass (2026-12-18)."""
         self.device = device
-        tris, self.static_paths, self.static_owner = collect(stage, static_roots)
+        tris, self.static_paths, self.static_owner = collect(stage, static_roots,
+                                                             explicit_paths=static_paths_extra)
         self.static = _Mesh(tris, device)
         self.cart_paths, self.cart_owner = [], np.zeros(0, int)
         self.cart = _Mesh(np.zeros((0, 3, 3)), device)

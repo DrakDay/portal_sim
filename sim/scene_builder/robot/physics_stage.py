@@ -35,12 +35,20 @@ from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics
 
 from sim.scene_builder.authoring.usd_prims import quat_rpy_deg
 
+# Prim types that carry geometry a camera or a LiDAR can see; anything else a prototype holds
+# (materials under `Looks`, scopes) is not geometry.
+GEOMETRY_TYPES = ('Mesh', 'Cube', 'Sphere', 'Capsule', 'Cylinder', 'Cone')
 
-def robot_collider_paths(asset_path) -> list[str]:
-    """Collider paths of a robot asset, relative to its default prim, read from the layer.
 
-    Follows each `collisions` scope's internal reference into its prototype and takes the children the prototype
-    defines. These are exactly the prims a path lookup composes but enumeration skips (see the module docstring).
+def robot_geometry_paths(asset_path, scope: str) -> list[str]:
+    """Geometry paths under every `scope` of a robot asset, relative to its default prim, read from the layer.
+
+    Follows each scope's internal reference into its prototype and takes the children the prototype defines.
+    These are exactly the prims a path lookup composes but enumeration skips (see the module docstring).
+
+    `scope` is 'collisions' for what PhysX collides with, or 'visuals' for what a camera or a LiDAR sees.
+    Measured 2026-12-18: Spot carries 13 of each, and both are built the same way -- a scope referencing a
+    `/Flattened_Prototype_N` `over` whose `mesh_0` child is a defined Mesh.
     """
     layer = Sdf.Layer.FindOrOpen(str(asset_path))
     if layer is None:
@@ -53,15 +61,35 @@ def robot_collider_paths(asset_path) -> list[str]:
     def walk(spec, path: str) -> None:
         for child in spec.nameChildren:
             here = f'{path}/{child.name}'
-            if child.name == 'collisions' and child.HasInfo('references'):
+            if child.name == scope and child.HasInfo('references'):
                 for item in child.GetInfo('references').addedItems:
                     proto = layer.GetPrimAtPath(item.primPath)
-                    if proto is not None:
-                        out.extend(f'{here}/{g.name}' for g in proto.nameChildren)
+                    if proto is None:
+                        continue
+                    # A prototype carries its geometry beside a `Looks` scope of materials; only the
+                    # geometry is wanted. Measured 2026-12-18: taking every child gave 26 'visual' paths
+                    # for 13 meshes, half of them shading.
+                    out.extend(f'{here}/{g.name}' for g in proto.nameChildren
+                               if g.typeName in GEOMETRY_TYPES)
             walk(child, here)
 
     walk(layer.GetPrimAtPath(f'/{default}'), '')
     return out
+
+
+def robot_collider_paths(asset_path) -> list[str]:
+    """Collider paths of a robot asset, relative to its default prim."""
+    return robot_geometry_paths(asset_path, 'collisions')
+
+
+def robot_visual_paths(asset_path) -> list[str]:
+    """Visual mesh paths of a robot asset, relative to its default prim.
+
+    What the LiDAR re-cast needs. `raycast.collect` walks with `Usd.PrimRange`, which finds nothing under
+    the robot (measured 2026-12-18: 0 triangles from `/World/Robot`), so listing the robot among the
+    re-cast roots does nothing on its own -- the paths have to come from the layer, as the colliders' do.
+    """
+    return robot_geometry_paths(asset_path, 'visuals')
 
 
 def robot_colliders(stage, root: str, asset_path) -> list:

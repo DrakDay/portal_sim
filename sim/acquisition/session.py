@@ -225,12 +225,31 @@ class CaptureSession:
             return None
         from sim.acquisition.lidar.raycast import SceneRaycaster  # warp: only needed for the re-cast
         cart_on = plan.cart_present
+        # The inspection robot stands at its dock through a pass, so its geometry belongs with the static
+        # meshes -- the user asked that every sensor be able to see it, and the cameras already do. Its
+        # meshes have to be named outright: they hang off `over` prototypes USD composes by path but does
+        # not enumerate, so the ordinary root walk finds nothing (measured 2026-12-18, 0 triangles).
+        #
+        # NOTE this is only right while the robot is still. Once it walks, its pose changes per scan and
+        # the raycaster would keep intersecting it where it was parked. The raycaster knows two kinds of
+        # geometry, static and the cart translated along X; a walking robot needs a third that carries a
+        # full pose per ray time, and that is not written. A mission runs after a pass, so the two do not
+        # overlap today -- but recording instruments during a mission would need it.
+        robot_paths = []
+        robot_cfg = self.config.robot
+        if robot_cfg.enabled:
+            from sim.scene_builder.robot.physics_stage import robot_visual_paths
+            root = self.paths.robot_body()
+            robot_paths = [root + sub for sub in
+                           robot_visual_paths(self.config.resources.repo / robot_cfg.asset)]
         rc = SceneRaycaster(stage, cap_lidar['replace_static_roots'], self.paths.cart_component if cart_on else None,
-                            plan.cart_x(0.0), device=self.config.runtime.gpu_device)
+                            plan.cart_x(0.0), device=self.config.runtime.gpu_device,
+                            static_paths_extra=robot_paths)
         ctx = RaycastContext(raycaster=rc, sensor_pose=self._sensor_pose(sensors, calibration),
                              cart_x=plan.cart_x_array if cart_on else None, far_m=self._far_m(sensors))
         print(f"[capture] 3DGS returns re-cast against {rc.static.n} static + {rc.cart.n} cart triangles "
-              f"({len(rc.static_paths)} static prims)", flush=True)
+              f"({len(rc.static_paths)} static prims"
+              + (f", {len(robot_paths)} of them the robot" if robot_paths else "") + ")", flush=True)
         return ctx
 
     def _body_context(self, stage, sensors: dict, calibration: dict) -> BodyContext | None:

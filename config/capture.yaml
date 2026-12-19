@@ -61,13 +61,13 @@ lidar:
   gs_returns: replace
   # 2026-12-18：统一 mesh 迁移。房间、钢轨、门架现在都在 /World/RoomUnified 一棵子树里，
   # /World/Portal 仍需列出（传感器外壳 /World/Portal/sensors 要参与求交）。
-  # [USER 2026-12-18] 机器狗要能被**所有**传感器看到，LiDAR 也不例外。三台 RGB 与两台热像本来就看得到
-  # （/World/Robot 不在 scene.camera_hidden_paths 里，模型自 2026-12-18 起一直在场景里）。
-  # **LiDAR 这一路还没做**：把 /World/Robot 加进本列表**不起作用**——实测 collect() 从它下面取到
-  # 0 个三角形。Spot 的几何挂在 USD **不枚举**的 `over` 原型下，而 collect() 用的正是 Usd.PrimRange
-  # 枚举（这正是 R3 为碰撞体踩过的同一个坑，见 sim/scene_builder/robot/physics_stage.py 模块说明）。
-  # 要让 LiDAR 看到机器狗，得照 robot_collider_paths() 的做法读资产 layer 取出视觉网格路径再按路径求交。
-  # 单独一轮做；现在不把 /World/Robot 列进来，免得看起来像已经生效了。
+  # [USER 2026-12-18] 机器狗要能被**所有**传感器看到。三台 RGB 与两台热像本来就看得到
+  # （/World/Robot 不在 scene.camera_hidden_paths 里，模型自 2026-12-18 起常驻场景）。
+  # LiDAR 这一路**不能靠把 /World/Robot 列进本表解决**：实测 collect() 从它下面取到 0 个三角形——
+  # Spot 的网格挂在 USD 不枚举的 `over` 原型下（R3 为碰撞体踩过的同一个坑）。
+  # 现在由 sim/acquisition/session.py 读资产 layer 取出 13 条视觉网格路径，按路径交给求交器
+  # （physics_stage.robot_visual_paths），实测 13/13 composed、49 999 三角形。
+  # 所以本表只列枚举得到的子树；机器狗是单独按路径加进去的。
   replace_static_roots: [/World/RoomUnified, /World/Portal]
   replaced_intensity: 0.5    # 替换点强度 = 此值 × |cos 入射角|（RTX 强度模型未知，仅作占位；融合不使用强度）
   validation_scans: 10       # 前若干圈把 RTX 的 mesh 回波也重算一遍，记录 |Δr| 以验证求交与 RTX 一致
