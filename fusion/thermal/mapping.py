@@ -453,6 +453,15 @@ class ThermalMapper:
                 scans_accounted=self.totals['scans'],
                 mapped_points=self.totals['mapped'],
                 per_camera=dict(self.totals['per_camera']),
+                # Scans that found no usable thermal frame at all, and the last scan's per-camera time
+                # offsets. These are what tell a missed detection apart: a live run that maps nothing
+                # either never found a frame within tolerance (scans_without_frame climbs, offsets are
+                # None) or found one and projected nothing onto the cart (scans_without_frame stays put
+                # while mapped_points lags). Without them the two look identical from outside, which is
+                # why the intermittent live miss of 2026-12-18 could not be diagnosed.
+                scans_without_frame=self.totals['no_frame'],
+                last_frame_offset_s=dict((self.last or {}).get('frame_offset_s') or {}),
+                last_mapped_points=int((self.last or {}).get('mapped') or 0),
             ),
         )
 

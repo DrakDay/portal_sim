@@ -151,7 +151,7 @@ class ThermalCapture:
             ch['schedule'] = FrameSchedule(*self.plan.window, float(self.th['fps']), step=self.plan.dt)
             ch['gate'] = DeliveryGate(ch['schedule'], ch['shape'], self.io['max_consecutive_bad_frames'],
                                       dtype=np.uint32, channels=None)
-            ch['counters'] = dict(outside_pass=0, write_failed=0, previews=0)
+            ch['counters'] = dict(outside_pass=0, write_failed=0, previews=0, fusion_only=0)
             ch['video'] = self._open_video(writer, stream, ch)
             ch['synth'] = ThermalSynthesizer(temperatures=self.cfg['temperatures'], scene_paths=self.cfg['scene']['paths'],
                                              thermal=self.th, seed=self.cfg['runtime']['seed'], stream=stream,
@@ -226,13 +226,31 @@ class ThermalCapture:
                 writer.write_thermal_frame(stream, f.raw, entry)
                 writer.write_thermal_mask(stream, entry['sim_t'], f.mask)
         self._submit_video(ch, f.observed_c, entry)
-        if self.publisher is not None and entry['seq'] % ch['preview_every'] == 0:
-            with prof.span('thermal.preview', cat='sim', stream=stream):
-                pv = self.th['preview']
+        if self.publisher is not None:
+            pv = self.th['preview']
+            preview_due = entry['seq'] % ch['preview_every'] == 0
+            with prof.span('thermal.preview', cat='sim', stream=stream, preview=preview_due):
+                # Two channels out of one frame, because they answer to different limits.
+                #
+                # FUSION gets EVERY frame. Its thermal mapping samples the frame nearest each scan, so
+                # halving the frames halves the observations and doubles the time offset -- measured
+                # 2026-12-18 that put detection on a knife edge and the same injected 70.9 C bearing was
+                # found on some runs and missed on others (live saw 194 frames where an offline replay
+                # of the same recording saw 402, and reported a 41.2 C maximum against 70.6 C). The
+                # preview rate exists to limit what a BROWSER receives; it must not decide how much
+                # data fusion sees.
+                #
+                # The browser keeps its configured rate, and only those frames carry the palette JPEG,
+                # which is the expensive part of the payload. A fusion-only frame carries the
+                # radiometric grid alone.
                 live_entry, jpeg = live_frame(entry, f.observed_c, ch['calibration'], pv, time.time(),
-                                              self.th['palettes'][pv['palette']])
+                                              self.th['palettes'][pv['palette']],
+                                              with_jpeg=preview_due)
                 self.publisher.publish_frame(live_entry, jpeg)
-            ch['counters']['previews'] += 1
+            if preview_due:
+                ch['counters']['previews'] += 1
+            else:
+                ch['counters']['fusion_only'] = ch['counters'].get('fusion_only', 0) + 1
 
     def _open_video(self, writer, stream: str, ch: dict):
         """The palette video of one thermal camera, or None when this pass records none.

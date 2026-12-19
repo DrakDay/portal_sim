@@ -145,6 +145,41 @@ class LiveFrame(unittest.TestCase):
         self.assertEqual(th.decode_grid(live['radiometric']).shape, (12, 16))
         self.assertEqual(live['jpeg_bytes'], len(jpeg))
 
+    def test_a_fusion_only_frame_carries_temperatures_and_no_picture(self):
+        """Fusion reads every thermal frame; the browser reads a preview every n-th one.
+
+        Binding the two to one channel fed fusion the preview subsample, which halved its thermal
+        observations and made the injected hot bearing a coin flip (measured 2026-12-18: live reported a
+        41.2 C maximum and no hotspot where an offline replay of the SAME recording reported 70.6 C and
+        found it). So a frame published between previews keeps the radiometric grid -- the measurement --
+        and drops the palette JPEG, which is the expensive part and only the display needs.
+        """
+        entry = dict(generation='g', epoch=1, pass_id='p', stream='thermal_left', instrument=True,
+                     kind='thermal', seq=3, sim_t=1.0, raw_sim_t=1.0, reference_time={}, width=64,
+                     height=48, encoding='png16_kelvin', kelvin_per_lsb=0.01, file='x.png')
+        t_c = np.linspace(10, 90, 64 * 48).reshape(48, 64)
+        live, jpeg = th.live_frame(entry, t_c, dict(frame_id='thermal_left'), PREVIEW, 123.0, STOPS,
+                                   with_jpeg=False)
+        self.assertEqual(jpeg, b'')
+        self.assertEqual(live['jpeg_bytes'], 0)
+        self.assertIs(live['preview'], False)
+        # The temperatures are the point of the frame and must survive untouched.
+        grid = th.decode_grid(live['radiometric'])
+        self.assertEqual(grid.shape, (12, 16))
+        self.assertGreater(float(grid.max()), 80.0)
+
+    def test_the_two_kinds_agree_on_their_temperatures(self):
+        """A preview frame and a fusion-only frame of the same scene must read the same, or fusion's
+        observations would depend on whether the browser happened to be due a picture."""
+        entry = dict(generation='g', epoch=1, pass_id='p', stream='thermal_left', instrument=True,
+                     kind='thermal', seq=4, sim_t=1.0, raw_sim_t=1.0, reference_time={}, width=64,
+                     height=48, encoding='png16_kelvin', kelvin_per_lsb=0.01, file='x.png')
+        t_c = np.linspace(10, 90, 64 * 48).reshape(48, 64)
+        with_pic, _ = th.live_frame(entry, t_c, dict(frame_id='t'), PREVIEW, 1.0, STOPS, with_jpeg=True)
+        without, _ = th.live_frame(entry, t_c, dict(frame_id='t'), PREVIEW, 1.0, STOPS, with_jpeg=False)
+        np.testing.assert_array_equal(th.decode_grid(with_pic['radiometric']),
+                                      th.decode_grid(without['radiometric']))
+
 
 class PreviewStreams(unittest.TestCase):
     """Stream metadata states the rate at which preview frames are delivered."""

@@ -229,16 +229,25 @@ def associate_part(centroid_rel_m, nominal_parts, max_distance_m: float) -> tupl
 
 
 def live_frame(entry: dict, t_c: np.ndarray, calibration: dict, preview: dict, rendered_wall: float,
-               stops) -> tuple[dict, bytes]:
+               stops, *, with_jpeg: bool = True) -> tuple[dict, bytes]:
     """Live channel thermal frame (contract "Live (D6)"): entry with LIVE_ENTRY_KEYS + the palette preview JPEG.
     preview: sensors.thermal.preview (palette, range_c, jpeg_quality, grid); stops: palettes[preview.palette].
-    Used by sim capture and gateway replay."""
+    Used by sim capture and gateway replay.
+
+    `with_jpeg=False` builds a frame carrying the radiometric grid but no palette picture: one for
+    fusion, which reads temperatures, on an update where the browser is not due a preview. The
+    temperatures are the point of the frame and are always present; the JPEG is the expensive part and
+    only the display needs it (2026-12-18, after a live run fed fusion half its thermal frames and
+    missed the injected hot bearing).
+    """
     from portal_core.sensors.image_stream import encode_jpeg
-    jpeg = encode_jpeg(colourise(t_c, preview['range_c'], stops), preview['jpeg_quality'])
+    jpeg = encode_jpeg(colourise(t_c, preview['range_c'], stops), preview['jpeg_quality']) if with_jpeg else b''
     h, w = np.asarray(t_c).shape
     out = dict(entry, camera=calibration, width=int(w), height=int(h), palette=preview['palette'],
                range_c=list(preview['range_c']), rendered_wall=rendered_wall,
                radiometric=radiometric_grid(t_c, preview['grid']), jpeg_bytes=len(jpeg))
+    if not with_jpeg:
+        out['preview'] = False          # the viewer skips it; fusion reads `radiometric` either way
     return out, jpeg
 
 

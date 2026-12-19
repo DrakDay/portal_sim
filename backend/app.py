@@ -122,8 +122,16 @@ class Gateway:
                 inst_flag = bool(entry.get('instrument'))
                 is_cur = self.state.is_current(msg.get('acq')) and stream in self.state.devices
                 events = self.state.on_frame(msg, include_jpeg=self.hub.any_wants_frame(stream, inst_flag, kind=entry.get('kind')))
-                if is_cur and self.fusion is not None and inst_flag and msg.get('jpeg') is not None:
-                    self.fusion.submit_frame(msg, msg.get('acq'))   # current instrument frames always feed fusion
+                # Every current instrument frame feeds fusion. A thermal frame published between
+                # previews carries its radiometric grid and NO palette JPEG, so the JPEG cannot be the
+                # test: requiring one fed fusion only the 15 Hz preview subsample, which halved its
+                # thermal observations and made the injected hot bearing a coin flip (measured
+                # 2026-12-18: live saw 194 frames and reported 41.2 C where an offline replay of the
+                # same recording saw 402 and reported 70.6 C). An RGB frame has nothing to offer
+                # without its pixels, so that one still needs a JPEG.
+                has_payload = msg.get('jpeg') is not None or entry.get('radiometric') is not None
+                if is_cur and self.fusion is not None and inst_flag and has_payload:
+                    self.fusion.submit_frame(msg, msg.get('acq'))
             elif kind == 'status':
                 self.counts['status'] += 1
                 block = msg['status'].pop('profile', None)       # 性能 page data travels in 'profile' events only

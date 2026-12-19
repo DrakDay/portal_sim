@@ -283,6 +283,12 @@ class GatewayState:
         dev = self.devices.get(stream)
         if dev is None:
             return []
+        # A thermal frame published between previews carries temperatures for fusion and no picture
+        # (entry['preview'] is False). It is not a delivery to the VIEWER, so it does not count towards
+        # the displayed rate and is never broadcast; counting it would make the health panel claim a
+        # preview rate twice what the browser actually receives.
+        if entry.get('preview') is False:
+            return []
         rendered_wall = entry.get('rendered_wall')
         latency = (frame['received_wall'] - rendered_wall) if rendered_wall is not None else None
         dev.sample(sim_t=entry.get('sim_t'), wall=frame['received_wall'],
