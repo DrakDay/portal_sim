@@ -7,7 +7,7 @@
 function newAcquisition(ev) {
   Acq.begin(S, ev);
   S.dec = { scans: {}, bg: {}, cloud: null, grids: {} };
-  S.images = {}; S.alertOnsets = {}; S.focus = null; S.cursor = null;
+  S.images = {}; S.alertOnsets = {}; S.focus = null; S.cursor = null;   // Acq.begin clears robotFrames
   glCloud.key = null;
 }
 function syncThermal() {
@@ -32,7 +32,11 @@ function applySnapshot(s) {
   if (s.frame && Acq.isCurrent(S, s.frame)) S.frame = s.frame;
   for (const f of Object.values(s.frames || {})) {
     if (f.instrument && Acq.isCurrent(S, f)) S.instrumentFrames[f.stream] = f;
-    else if (f.robot || (f.entry && f.entry.robot)) S.robotFrames[f.stream || (f.entry && f.entry.stream)] = f;
+    // Robot frames get the same acquisition test as the instruments': a snapshot can carry the last
+    // dispatch's photographs, and showing them under a new pass claims a robot went out when it did not.
+    else if ((f.robot || (f.entry && f.entry.robot)) && Acq.isCurrent(S, f)) {
+      S.robotFrames[f.stream || (f.entry && f.entry.stream)] = f;
+    }
   }
   if (S.fusion) recordAlertOnsets(S.fusion);
   syncThermal();
@@ -57,6 +61,7 @@ function connect() {
     if (!Acq.isCurrent(S, f)) return;
     if (f.instrument) { S.instrumentFrames[f.stream] = f; if (f.kind === 'thermal') syncThermal(); }
     else if (f.robot || (f.entry && f.entry.robot)) {
+      if (!Acq.isCurrent(S, f)) return;           // a late frame of a finished dispatch is not shown
       S.robotFrames[f.stream || (f.entry && f.entry.stream)] = f; schedule('robot');
     }
     else { S.frame = f; if (S.viewMode === 'fusion') { renderPip(); return; } }

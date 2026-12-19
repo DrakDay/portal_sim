@@ -249,7 +249,8 @@ class LiveSession:
         if self.free_cam is not None:
             f = self.free_cam
             return free_presentation_camera_calibration(self.pc, f['eye'], f['target'], f['focal_mm'])
-        return presentation_camera_calibration(self.pc, self.preset, offset_x=getattr(self, 'cart_x', 0.0))
+        return presentation_camera_calibration(self.pc, self.preset, offset_x=getattr(self, 'cart_x', 0.0),
+                                               robot_xyz=self._robot_xyz())
 
     def _publish_meta(self) -> None:
         p = self.pass_

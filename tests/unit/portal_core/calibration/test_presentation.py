@@ -62,3 +62,58 @@ class OrbitPresetMatchesPresentation(unittest.TestCase):
         pitch = math.degrees(math.atan2(d[2], math.hypot(d[0], d[1])))
         self.assertLess(abs((orbit.yaw_deg - yaw + 180.0) % 360.0 - 180.0), 3.0, (orbit.yaw_deg, yaw))
         self.assertLess(abs(orbit.pitch_deg - pitch), 3.0, (orbit.pitch_deg, pitch))
+
+
+class FollowRobotCalibration(unittest.TestCase):
+    """A follow_robot preset's REPORTED pose must agree with where the USD camera is actually put.
+
+    These two are computed in different modules -- portal_core/calibration/presentation.py reports the
+    pose the viewer projects overlays with and the run records, sim/scene_builder/presentation_camera.py
+    places the camera on the stage. follow_robot was added to the second and not the first, so the
+    reported pose was the configured offsets taken as absolute: aimed at the world origin instead of at
+    the robot, and the dock was nowhere in the frame however the operator looked (measured 2026-12-18).
+    """
+
+    def setUp(self):
+        from tests.fixtures.repository import CFG
+        self.pc = CFG.as_dict()['presentation']
+        self.name = next((n for n, p in self.pc['presets'].items() if p.get('follow_robot')), None)
+        if self.name is None:
+            self.skipTest('no follow_robot preset configured')
+        self.robot = (1.378, 3.562, -0.317)
+
+    def test_the_pose_follows_the_robot_in_every_axis(self):
+        from portal_core.calibration.presentation import presentation_camera_calibration
+        base = self.pc['presets'][self.name]
+        cal = presentation_camera_calibration(self.pc, self.name, robot_xyz=self.robot)
+        for i in range(3):
+            self.assertAlmostEqual(cal['pose']['eye'][i], base['eye'][i] + self.robot[i], places=6)
+            self.assertAlmostEqual(cal['pose']['target'][i], base['target'][i] + self.robot[i], places=6)
+        self.assertTrue(cal['follow_robot'])
+
+    def test_it_matches_what_places_the_usd_camera(self):
+        """The two implementations must not drift apart again."""
+        from tests.fixtures.usd import load_pxr
+        if load_pxr() is None:
+            self.skipTest('pxr unavailable')
+        from portal_core.calibration.presentation import presentation_camera_calibration
+        from sim.scene_builder.presentation_camera import preset_pose
+        eye, target, focal = preset_pose(self.pc, self.name, 0.75, self.robot)
+        cal = presentation_camera_calibration(self.pc, self.name, offset_x=0.75, robot_xyz=self.robot)
+        for i in range(3):
+            self.assertAlmostEqual(cal['pose']['eye'][i], float(eye[i]), places=6)
+            self.assertAlmostEqual(cal['pose']['target'][i], float(target[i]), places=6)
+        self.assertAlmostEqual(cal['intrinsics']['focal_mm'], focal, places=6)
+
+    def test_the_cart_offset_does_not_move_a_robot_preset(self):
+        from portal_core.calibration.presentation import presentation_camera_calibration
+        a = presentation_camera_calibration(self.pc, self.name, offset_x=0.0, robot_xyz=self.robot)
+        b = presentation_camera_calibration(self.pc, self.name, offset_x=5.0, robot_xyz=self.robot)
+        self.assertEqual(a['pose']['eye'], b['pose']['eye'])
+
+    def test_without_a_robot_it_reports_the_configured_offsets(self):
+        """A scene with no robot can say so; it must not invent a position."""
+        from portal_core.calibration.presentation import presentation_camera_calibration
+        base = self.pc['presets'][self.name]
+        cal = presentation_camera_calibration(self.pc, self.name, robot_xyz=None)
+        self.assertEqual(cal['pose']['eye'], [float(v) for v in base['eye']])

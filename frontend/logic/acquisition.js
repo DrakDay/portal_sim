@@ -13,6 +13,10 @@ const Acq = {
   begin(S, ev) {
     S.acqKey = Acq.key(ev); S.epoch = ev.epoch; S.generation = ev.generation; S.pass_id = ev.pass_id;
     S.scans = {}; S.removedBg = {}; S.fusion = null; S.cloud = null; S.frame = null; S.instrumentFrames = {};
+    // The robot's payload photographs belong to the dispatch that took them. Carried across an
+    // acquisition they sit beside a mission state saying the robot is at its dock, which reads as a
+    // photograph taken by a robot that never went out (reported 2026-12-18).
+    S.robotFrames = {};
     S.browser = { frames: [], lastSeq: null, missingSeq: 0, e2e: [] };
   },
   // data: URL of the current acquisition's latest frame, or null.

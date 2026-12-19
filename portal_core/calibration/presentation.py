@@ -7,11 +7,19 @@ from __future__ import annotations
 from portal_core.calibration.pinhole import camera_intrinsics, look_at_pose
 
 
-def presentation_camera_calibration(pres_cfg: dict, preset: str, *, offset_x: float = 0.0) -> dict:
+def presentation_camera_calibration(pres_cfg: dict, preset: str, *, offset_x: float = 0.0,
+                                    robot_xyz=None) -> dict:
     """Intrinsics and portal-frame pose for one configured presentation preset (from config/presentation.yaml).
 
-    For stationary presets (follow_cart is False), offset_x is ignored. For follow_cart presets, offset_x
-    translates eye and target along +X by the camera's configured follow offset.
+    For stationary presets, both offsets are ignored. A follow_cart preset is translated along +X by
+    offset_x (the cart only moves in X). A follow_robot preset is translated by the robot's whole
+    position, because the robot moves in X and Y.
+
+    This has to agree with sim/scene_builder/presentation_camera.preset_pose, which places the USD
+    camera: the pose returned here is what the viewer projects its overlays with and what the run
+    records. They disagreed when follow_robot was added here but not there, and the result was a view
+    that reported the configured offsets as an absolute pose -- aimed at the world origin instead of at
+    the robot, so the dock was nowhere in the frame however the operator looked (measured 2026-12-18).
     """
     presets = pres_cfg['presets']
     if preset not in presets:
@@ -19,9 +27,15 @@ def presentation_camera_calibration(pres_cfg: dict, preset: str, *, offset_x: fl
     p = presets[preset]
     w, h = pres_cfg['resolution']
     follow = bool(p.get('follow_cart', False))
-    dx = float(offset_x) if follow else 0.0
-    eye = [float(p['eye'][0]) + dx, float(p['eye'][1]), float(p['eye'][2])]
-    target = [float(p['target'][0]) + dx, float(p['target'][1]), float(p['target'][2])]
+    follow_robot = bool(p.get('follow_robot', False))
+    if follow_robot:
+        off = [0.0, 0.0, 0.0] if robot_xyz is None else [float(v) for v in robot_xyz]
+    elif follow:
+        off = [float(offset_x), 0.0, 0.0]
+    else:
+        off = [0.0, 0.0, 0.0]
+    eye = [float(p['eye'][i]) + off[i] for i in range(3)]
+    target = [float(p['target'][i]) + off[i] for i in range(3)]
     focal_mm = float(p['focal_mm'])
     return dict(
         preset=preset,
@@ -29,6 +43,7 @@ def presentation_camera_calibration(pres_cfg: dict, preset: str, *, offset_x: fl
         frame='portal',
         instrument=False,
         follow_cart=follow,
+        follow_robot=follow_robot,
         intrinsics=camera_intrinsics(int(w), int(h), focal_mm, float(pres_cfg['horizontal_aperture_mm'])),
         pose=look_at_pose(eye, target),
     )
