@@ -23,6 +23,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from portal_core import profiling
 from portal_core.runs.reader import LIDAR_DTYPE
 from portal_core.runs.truth import RAYCAST_SUFFIX, UNMAPPED_HIT
 
@@ -310,10 +311,14 @@ class ReturnProcessor:
         raise KeyError(f'return processing step {name!r} is not configured ({[s.name for s in self.steps]})')
 
     def __call__(self, scan: Mapping, side: str, stable_ids: Mapping) -> tuple[np.ndarray, np.ndarray]:
-        batch = decode(scan, side, stable_ids)
+        prof = profiling.get()
+        with prof.span('returns.decode', cat='sim', side=side):
+            batch = decode(scan, side, stable_ids)
         for step in self.steps:
-            step(batch)
-        return to_points(batch)
+            with prof.span(f'returns.{step.name}', cat='sim', side=side):
+                step(batch)
+        with prof.span('returns.to_points', cat='sim', side=side):
+            return to_points(batch)
 
 
 class ScanWorker:
