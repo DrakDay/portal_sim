@@ -87,6 +87,32 @@ def collect(stage, roots: list[str], to_frame: np.ndarray | None = None, *,
     return np.vstack(tris), paths, np.concatenate(owner)
 
 
+def rays_into_body(origins: np.ndarray, dirs: np.ndarray, pose: np.ndarray):
+    """Take rays into a body's own frame. `pose` is world-from-body per ray (N, 4, 4), row-vector
+    convention as USD writes it: rotation in the upper 3x3, translation in row 3.
+
+    Row-vector means p_world = p_body @ R + t, so the inverse is p_body = (p_world - t) @ R.T -- and
+    `einsum('nij,nj->ni', R, v)` computes R @ v, which is the same thing. The matrix therefore goes in
+    as it comes from USD, NOT transposed; derived from USD's own output rather than reasoned about,
+    after taking it the wrong way round first (2026-12-18).
+
+    A rigid transform preserves distance, so a range measured in the body frame is a range in the world
+    and the direction stays unit length -- nothing has to be rescaled on the way back.
+    """
+    rot = pose[:, :3, :3]
+    return (np.einsum('nij,nj->ni', rot, origins - pose[:, 3, :3]),
+            np.einsum('nij,nj->ni', rot, dirs))
+
+
+def normals_into_world(normals: np.ndarray, pose: np.ndarray) -> np.ndarray:
+    """Bring surface normals from a body's frame back into the world. Rotation only: a normal has no
+    position, and a normal left in the body frame points the wrong way for anything that uses it.
+
+    The forward map is the transpose of the inverse used by `rays_into_body` (see its note on USD's
+    row-vector convention)."""
+    return np.einsum('nij,nj->ni', np.swapaxes(pose[:, :3, :3], 1, 2), normals)
+
+
 @wp.kernel
 def _cast(mesh: wp.uint64, origins: wp.array(dtype=wp.vec3), dirs: wp.array(dtype=wp.vec3), max_t: float,
           out_t: wp.array(dtype=float), out_face: wp.array(dtype=int), out_n: wp.array(dtype=wp.vec3)):
@@ -124,12 +150,31 @@ class _Mesh:
 
 
 class SceneRaycaster:
-    """Static meshes in the portal frame plus the cart in its own frame (translation along X only)."""
+    """Three kinds of geometry: static, the cart translated along X, and a body with a full pose.
+
+    All three work the same way -- the mesh is held in its own frame and the RAY is transformed into that
+    frame, rather than the geometry being rebuilt per scan. What differs is how much of a transform each
+    needs:
+
+      * static: none;
+      * the cart: one number, the distance it has travelled along the rails at that ray's time;
+      * a posed body: a full rigid transform, because it moves in two dimensions and turns.
+
+    The third kind exists for the inspection robot (2026-12-18). The user requires every sensor to work
+    while the robot walks its mission, and a walking robot cannot be treated as static: intersecting it
+    where it was parked would put its returns in the wrong place entirely.
+    """
 
     def __init__(self, stage, static_roots: list[str], cart_root: str | None, cart_x_now: float, device: str,
-                 static_paths_extra: list[str] | None = None):
+                 static_paths_extra: list[str] | None = None,
+                 body_paths: list[str] | None = None, body_to_world_now: np.ndarray | None = None):
         """`static_paths_extra`: geometry named outright, for prims USD composes by path but does not
-        enumerate -- the inspection robot standing at its dock during a pass (2026-12-18)."""
+        enumerate (Spot's meshes hang off `over` prototypes; see physics_stage.robot_visual_paths).
+
+        `body_paths` + `body_to_world_now`: the same geometry collected in the BODY's own frame instead,
+        for a body whose pose is given per ray at cast time. Pass one or the other, not both: the robot is
+        static geometry while it stands at its dock during a pass, and a posed body once it walks.
+        """
         self.device = device
         tris, self.static_paths, self.static_owner = collect(stage, static_roots,
                                                              explicit_paths=static_paths_extra)
@@ -140,9 +185,25 @@ class SceneRaycaster:
             shift = np.eye(4); shift[3, 0] = -cart_x_now                     # row-vector convention: world -> cart
             ctris, self.cart_paths, self.cart_owner = collect(stage, [cart_root], to_frame=shift)
             self.cart = _Mesh(ctris, device)
+        self.body_paths, self.body_owner = [], np.zeros(0, int)
+        self.body = _Mesh(np.zeros((0, 3, 3)), device)
+        if body_paths:
+            # Collected once, in the body frame: world_to_body at collection time, so later casts only
+            # have to supply where the body is now.
+            to_body = np.linalg.inv(np.asarray(body_to_world_now, float)) if body_to_world_now is not None \
+                else np.eye(4)
+            btris, self.body_paths, self.body_owner = collect(stage, [], to_frame=to_body,
+                                                              explicit_paths=body_paths)
+            self.body = _Mesh(btris, device)
 
-    def cast(self, origin: np.ndarray, dirs: np.ndarray, cart_x: np.ndarray | None, max_t: float):
-        """Closest hit per ray. Returns range, unit normal, prim path per ray ('' = no hit)."""
+    def cast(self, origin: np.ndarray, dirs: np.ndarray, cart_x: np.ndarray | None, max_t: float,
+             body_pose: np.ndarray | None = None):
+        """Closest hit per ray. Returns range, unit normal, prim path per ray ('' = no hit).
+
+        `body_pose`: (N, 4, 4) world-from-body transforms, one per ray, for the posed body. A ray is
+        taken into the body's frame, intersected there, and its normal brought back -- the same trick the
+        cart uses, with a rotation to undo as well as a translation.
+        """
         o = np.broadcast_to(origin, dirs.shape)
         ts, fs, ns = self.static.cast(o, dirs, max_t, self.device)
         rng, nrm = ts.copy(), ns.copy()
@@ -156,6 +217,21 @@ class SceneRaycaster:
             rng[better], nrm[better] = tc[better], nc[better]
             cp = np.array(self.cart_paths, dtype=object)
             path[better] = cp[self.cart_owner[fc[better]]]
+        if body_pose is not None and self.body.n:
+            rng, nrm, path = self._cast_body(o, dirs, body_pose, max_t, rng, nrm, path)
+        return rng, nrm, path
+
+    def _cast_body(self, o, dirs, pose, max_t, rng, nrm, path):
+        """Intersect the posed body: ray into the body frame, hit there, normal back into the world."""
+        ob, db = rays_into_body(o, dirs, pose)
+        tb, fb, nb = self.body.cast(ob, db, max_t, self.device)
+        better = (tb >= 0) & ((rng < 0) | (tb < rng))
+        if better.any():
+            rng = rng.copy(); nrm = nrm.copy()
+            rng[better] = tb[better]
+            nrm[better] = normals_into_world(nb[better], pose[better])
+            bp = np.array(self.body_paths, dtype=object)
+            path[better] = bp[self.body_owner[fb[better]]]
         return rng, nrm, path
 
 
