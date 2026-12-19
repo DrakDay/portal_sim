@@ -54,10 +54,19 @@ Details: [docs/PROJECT_STRUCTURE.md](docs/PROJECT_STRUCTURE.md) (layout and depe
   packages the project needs (numpy, scipy, Pillow, OpenCV, PyYAML). There is nothing to install with pip.
 - Node.js (optional): the tests of the frontend logic run under Node and are skipped without it.
 - NVIDIA Warp (optional): GPU kernels of the fusion pipeline; the default is NumPy on the CPU.
+- **Git LFS**, for the large assets the repository cannot regenerate. Run `git lfs install` once, then
+  `git lfs pull` in a fresh clone; without it the scan and room meshes arrive as text pointers and the
+  scene cannot be built.
 
-The original lab scan (`assets/source/`), the derived splat files (`assets/lab/*.usdc`) and recorded passes
-(`runs/`) are not in the repository. Without them the tests still run; building the scene needs the scan, and
-replay needs at least one recorded pass.
+What a clone does and does not get:
+
+| | Where it comes from |
+|---|---|
+| The lab scan, the Blender file it was modelled in, the room collision meshes | **Git LFS** (280 MB) -- hand-made, nothing here can regenerate them |
+| The three derived splats (`assets/lab/projectroom_gs_*.usdc`, 474 MB) | **Re-derived on the first scene build** by `ensure_derived()`, from the selection parameters and source sha256 in each `assets/lab/*.json` sidecar |
+| Recorded passes (`runs/`) | **Not in the repository.** Record one with the simulator, or copy one in; replay needs at least one |
+
+The tests run without any of it.
 
 ## Running it
 

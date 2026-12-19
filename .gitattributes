@@ -5,3 +5,7 @@
 *.npz binary
 *.png binary
 *.docx binary
+assets/lab/projectroom_gs_*.usdc filter=lfs diff=lfs merge=lfs -text
+assets/lab/Projectroom_collision_detailed.usdc filter=lfs diff=lfs merge=lfs -text
+assets/source/projectroom/*.usdc filter=lfs diff=lfs merge=lfs -text
+assets/source/projectroom/*.blend filter=lfs diff=lfs merge=lfs -text

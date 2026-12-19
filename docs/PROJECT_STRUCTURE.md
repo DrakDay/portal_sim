@@ -49,7 +49,7 @@ Names that did not change with the directories, because recorded data and config
 ```text
 portal_sim/
 ├─ config/        every runtime parameter, one YAML file per concern (+ scene_calibration.json, optional env/<name>.yaml overlays)
-├─ assets/        portal_scene.usd/.json, the frozen cart (cart/), derived lab splats (lab/, ignored), the original scan (source/, ignored, never modified)
+├─ assets/        portal_scene.usd/.json, the frozen cart (cart/), the room meshes and derived splats (lab/), the original scan (source/, Git LFS, never modified)
 ├─ experiments/   versioned experiment plans (icp_comparison.yaml)
 ├─ docs/          the documents of this project (see AGENTS.md for which one records what)
 │
@@ -125,7 +125,16 @@ portal_sim/
    └─ fixtures/                      synthetic data builders and fakes; the only test code other tests import
 ```
 
-Ignored by git: `runs/` (recorded passes), `preview/`, `reports/`, `wip/` and `assets/wip/` (scratch work and intermediate files), `assets/source/`, `assets/lab/*.usdc`.
+Ignored by git: `runs/` (recorded passes), `preview/`, `reports/`, `wip/` and `assets/wip/` (scratch work and
+intermediate files), and `assets/lab/projectroom_gs_*.usdc` (the derived splats; see below).
+
+**Git LFS** (`.gitattributes`) holds the large binaries nothing here can regenerate: the original scan
+`assets/source/projectroom/gs.usdc` (239 MB), the Blender file the room meshes were built in, and the
+collision proxies. A clone needs `git lfs install` once; without them the scene cannot be built at all.
+The three splats derived from the scan (474 MB) are deliberately NOT stored: the user chose source and
+collision mesh only (2026-12-18), and `sim/scene_builder/environment/gaussians.py` `ensure_derived()`
+rebuilds them on the first scene build from the selection parameters and source sha256 in each
+`assets/lab/*.json` sidecar, which are tracked -- so the rebuild is verifiable rather than taken on trust.
 
 ### Where new code goes
 
@@ -167,7 +176,7 @@ M (sensing) and V (viewer) stages interleave so each viewer stage has real recor
 
 | Tracked | Ignored (`.gitignore`, anchored to the repository root) |
 |---|---|
-| `config/` (incl. `runtime.yaml`, `scene_calibration.json`, `hit_classes.yaml`), code directories, `docs/`, `README.md`, `AGENTS.md`, `CLAUDE.md`, `assets/portal_scene.usd/.json`, `assets/cart/`, `assets/lab/*.json` sidecars, all of `tests/` | `assets/source/`, `assets/lab/*.usdc`, `/runs/`, `/preview/`, `/reports/`, `/wip/`, `/assets/wip/` |
+| `config/` (incl. `runtime.yaml`, `scene_calibration.json`, `hit_classes.yaml`), code directories, `docs/`, `README.md`, `AGENTS.md`, `CLAUDE.md`, `assets/portal_scene.usd/.json`, `assets/cart/`, `assets/lab/*.json` sidecars, `assets/lab/room_unified.usdc` and the collision proxies, `assets/source/` and the Blender file (Git LFS), all of `tests/` | `assets/lab/projectroom_gs_*.usdc` (re-derived), `/runs/`, `/preview/`, `/reports/`, `/wip/`, `/assets/wip/` |
 
 History of moved files is kept by git (`git log --follow <file>`). The table of old and new paths of the 2026-12-17 restructure is in [FUSION_LOG.md](FUSION_LOG.md), where older entries keep the paths of their day.
 

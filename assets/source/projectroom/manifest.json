@@ -1,0 +1,143 @@
+{
+  "version": 1,
+  "created_utc": "2026-11-20T18:56:21.207989+00:00",
+  "source": {
+    "model_id": "ssim-1024-depth-005-1m-best",
+    "ply_sha256": "a8b40015ffa86d753c3203113b502a3edd2d588bb8d63407ceb2facd2cba5f06",
+    "ply_bytes": 238078986,
+    "dataset_sha256": "67cce5f496ae6b98af9d7425e4da42010763117b6abee849d9fc8c972cdff742",
+    "catalog_entry": {
+      "id": "ssim-1024-depth-005-1m-best",
+      "label": "1024 px · depth 0.05 · 1M / 20k",
+      "run": "quality-step7/capacity-1000000/best",
+      "metrics": "eval512/metrics.json",
+      "model": "assets/gs/models/ssim-1024-depth-005-1m-best.ply",
+      "bytes": 238078986,
+      "steps": 20000,
+      "gaussians": 1008803,
+      "psnr": 22.343888982137045,
+      "ssim": 0.7363432168960571,
+      "trainingSize": 1024,
+      "evaluationSize": 512,
+      "ssimWeight": 0.2,
+      "depthWeight": 0.05,
+      "holdoutStations": [
+        8,
+        19,
+        31,
+        38,
+        45
+      ],
+      "units": "meters",
+      "upAxis": "Z"
+    },
+    "path_at_export": "/home/miki/workspace/0_secure-data/Matterport-2026-Oct/milpjroom-gs/results/quality-step7/capacity-1000000/best/model.ply"
+  },
+  "coordinates": {
+    "meters_per_unit": 1,
+    "up_axis": "Z",
+    "handedness": "right",
+    "world_transform": [
+      [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        1.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        1.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    ]
+  },
+  "model": {
+    "gaussians": 1008803,
+    "sh_degree": 3,
+    "center_bounds_m": [
+      [
+        -5.3150482177734375,
+        -3.5881407260894775,
+        -0.2535781264305115
+      ],
+      [
+        5.593011856079102,
+        3.56486177444458,
+        3.0349507331848145
+      ]
+    ],
+    "extent_3sigma_m": [
+      [
+        -6.888026237487793,
+        -4.673089504241943,
+        -1.4847017526626587
+      ],
+      [
+        6.30079460144043,
+        4.748941421508789,
+        4.21927547454834
+      ]
+    ]
+  },
+  "camera_stations": 50,
+  "camera_views": 300,
+  "recommended_camera": "/World/ReferenceCameras/Point01/Face3",
+  "software": {
+    "isaac_sim": "6.0.1-rc.7+release.42383.32955d8d.gl",
+    "openusd": [
+      0,
+      25,
+      11
+    ],
+    "usd_convert_gsplat": "0.1.14",
+    "writer": "MILPJRoom vectorized ParticleField writer"
+  },
+  "physics": {
+    "included": false,
+    "status": "awaiting_user_GO"
+  },
+  "validation": {
+    "status": "passed",
+    "gaussians": 1008803,
+    "sh_degree": 3,
+    "cameras": 300,
+    "physics_prims": 0,
+    "source_arrays_compared": true,
+    "rendering_verified": false
+  },
+  "files": {
+    "README.md": {
+      "bytes": 2244,
+      "sha256": "fd73747ca8b0c6c6b58aa1297a443cfcfa778c8d34a03d9c28ec4c453208d782"
+    },
+    "camera_poses.json": {
+      "bytes": 465002,
+      "sha256": "161c23e676a0eed3c5a54cc4924d88768d6ade9f423b5735fc515928a2266e3c"
+    },
+    "cameras.usda": {
+      "bytes": 214000,
+      "sha256": "220ca974c7ae41f641f1e355cd1a763591ad623179f9cb4329440150873b1e9a"
+    },
+    "gs.usdc": {
+      "bytes": 250184477,
+      "sha256": "224d1b42b6823ac68282914e66fbf6957a7c94d6c06be08d370e9ed88746b8fb"
+    },
+    "scene.usda": {
+      "bytes": 288,
+      "sha256": "7dc6a6e89453a52de755bab234aedfbb623626fcf2602d37f380f00766fa5f68"
+    }
+  }
+}
