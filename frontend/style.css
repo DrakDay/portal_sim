@@ -30,10 +30,15 @@ button, select { font: inherit; color: inherit; }
   display: flex; align-items: center; gap: 18px; padding: 0 16px;
   background: var(--bg-2); border-bottom: 1px solid var(--line);
 }
-.brand { display: flex; align-items: center; gap: 10px; min-width: 230px; }
-.source-select { max-width: 300px; font-family: var(--mono); font-size: 12px; }
-.brand-text { display: flex; flex-direction: column; line-height: 1.2; }
-.brand-title { font-weight: 600; font-size: 14px; }
+/* The bar is one flex row whose contents are all intrinsically sized. Without these three rules the
+   「停止仿真」button appearing (live + running) overflows the row, and flex resolves that by shrinking
+   every item: the brand title and the tab labels wrapped onto a second line and the tabs slid under the
+   brand's buttons (2026-12-19). `.brand` keeps its text on one line and gives up the source select
+   instead; the tabs never shrink. */
+.brand { display: flex; align-items: center; gap: 10px; flex: 0 1 auto; min-width: 0; }
+.source-select { max-width: 300px; min-width: 0; flex: 0 1 auto; font-family: var(--mono); font-size: 12px; }
+.brand-text { display: flex; flex-direction: column; line-height: 1.2; flex: none; }
+.brand-title { font-weight: 600; font-size: 14px; white-space: nowrap; }
 .brand-pass { color: var(--text-2); font-size: 12px; }
 .src-badge {
   padding: 3px 9px; border-radius: 5px; font-weight: 700; font-size: 11px; letter-spacing: .06em;
@@ -44,14 +49,15 @@ button, select { font: inherit; color: inherit; }
 .src-badge.replay { background: rgba(56, 189, 248, .12); color: #7dd3fc; border-color: rgba(56, 189, 248, .4); }
 @keyframes pulse { 50% { box-shadow: 0 0 0 4px rgba(34, 197, 94, .15); } }
 
-.tabs { display: flex; gap: 4px; }
+.tabs { display: flex; gap: 4px; flex: none; }
 .tab {
   padding: 6px 14px; border-radius: 6px; color: var(--text-2); text-decoration: none; font-weight: 500;
+  white-space: nowrap;
 }
 .tab:hover { background: var(--bg-3); color: var(--text); }
 .tab.active { background: var(--bg-3); color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); }
 
-.transport { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.transport { display: flex; align-items: center; gap: 8px; margin-left: auto; flex: 0 1 auto; min-width: 0; }
 .btn {
   height: 30px; padding: 0 12px; border-radius: 6px; border: 1px solid var(--line-2);
   background: var(--bg-3); cursor: pointer; white-space: nowrap;
@@ -66,7 +72,7 @@ button, select { font: inherit; color: inherit; }
   height: 30px; border-radius: 6px; border: 1px solid var(--line-2); background: var(--bg-3); padding: 0 6px;
 }
 .speed { display: flex; align-items: center; gap: 6px; color: var(--text-2); }
-.ack { font-size: 12px; color: var(--text-2); max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ack { font-size: 12px; color: var(--text-2); max-width: 260px; min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ack.err { color: var(--err); }
 
 .clock { display: flex; flex-direction: column; align-items: flex-end; line-height: 1.2; min-width: 150px; }

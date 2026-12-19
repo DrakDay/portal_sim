@@ -27,12 +27,22 @@ class Disabled(unittest.TestCase):
         p.mark('m')
         self.assertIs(p.span('y'), p.span('z'))               # one shared no-op object, no allocation per call
 
-    def test_config_default_off_and_start_returns_none(self):
-        cfg = load_config(environ={})
+    def test_config_default_is_on(self):
+        """[CHOICE 2026-12-19 user] profiling records by default, so every live run is measured."""
+        self.assertTrue(load_config(environ={}).runtime.profiling.enabled)
+
+    def test_disabled_start_returns_none(self):
+        cfg = load_config(environ={}, overrides={'runtime': {'profiling': {'enabled': False}}})
         self.assertFalse(cfg.runtime.profiling.enabled)
         self.assertIsNone(profiling.start_from_config('sim', cfg))
         self.assertIs(profiling.get(), profiling.NULL)
         self.assertIsNone(profiling.child_environment({'A': '1'}, None))
+
+    def test_environment_variable_turns_it_off(self):
+        """The viewer's 性能记录 switch off and --no-profile both reach the simulator this way."""
+        cfg = load_config(environ={'PORTAL_SIM_PROFILING_ENABLED': '0'})
+        self.assertFalse(cfg.runtime.profiling.enabled)
+        self.assertIsNone(profiling.start_from_config('sim', cfg))
 
 
 class FakeClock:

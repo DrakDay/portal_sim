@@ -51,9 +51,11 @@ class LaunchOptions(unittest.TestCase):
 
         def loader(**kw):
             return load_config(environ={}, **kw)
-        self.assertFalse(launch_schema(CFG)['profile']['default'])
-        on = load_config(environ={}, overrides={'runtime': {'profiling': {'enabled': True}}})
-        self.assertTrue(launch_schema(on)['profile']['default'])
+        # The viewer's 性能记录 switch starts on ([CHOICE 2026-12-19 user]): the schema default is
+        # runtime.profiling.enabled, which now defaults to true.
+        self.assertTrue(launch_schema(CFG)['profile']['default'])
+        off = load_config(environ={}, overrides={'runtime': {'profiling': {'enabled': False}}})
+        self.assertFalse(launch_schema(off)['profile']['default'])
         flags, norm = validate_launch_options(dict(profile=True), loader)
         self.assertEqual((flags, norm['profile']), (['--profile'], True))
         self.assertEqual(validate_launch_options(dict(profile=False), loader)[0], [])

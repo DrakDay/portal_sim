@@ -3,7 +3,8 @@
   live:    python -m backend --live [--background pass_0004]     (sim/live.py running or started later)
   replay:  python -m backend --replay pass_0005 [--rate 1.0] [--background pass_0004]
 The viewer can switch between live and any recorded pass at runtime (POST /api/source); the flag picks the start.
---profile records a timeline profile under runtime.profiling.output_dir (default off; tools/profile_report.py).
+A timeline profile is recorded under runtime.profiling.output_dir by default (tools/profile_report.py reports it);
+--no-profile turns it off for this process.
 Then open http://<runtime.gateway.host>:<runtime.gateway.port>/ in a browser on this machine.
 No Isaac Sim is needed.
 """
@@ -47,9 +48,14 @@ def parse_args(argv=None) -> tuple[argparse.ArgumentParser, argparse.Namespace]:
     ap.add_argument('--background', help='empty-track pass for fusion background removal (overrides viewer.fusion.background_pass)')
     ap.add_argument('--no-fusion', action='store_true', help='do not run online fusion in the gateway')
     ap.add_argument('--port', type=int, help='override runtime.gateway.port')
-    ap.add_argument('--profile', action='store_true',
-                    help='record a timeline profile (runtime.profiling; the simulator launched from the viewer joins the '
-                         'same session); report: tools/profile_report.py')
+    # Profiling is on by default (runtime.profiling.enabled, user 2026-12-19), so --profile is the
+    # default rather than a request; it is kept because scripts and the documented commands pass it.
+    prof = ap.add_mutually_exclusive_group()
+    prof.add_argument('--profile', action='store_true',
+                      help='record a timeline profile (the default; runtime.profiling. The simulator launched from the '
+                           'viewer joins the same session); report: tools/profile_report.py')
+    prof.add_argument('--no-profile', action='store_true',
+                      help='do not record a timeline profile in this process, whatever runtime.profiling says')
     return ap, ap.parse_args(argv)
 
 
@@ -59,8 +65,8 @@ def config_overrides(a: argparse.Namespace) -> dict:
         overrides['runtime'] = {'gateway': {'port': a.port}}
     if a.no_fusion:
         overrides['viewer'] = {'fusion': {'enabled': False}}
-    if a.profile:
-        overrides.setdefault('runtime', {})['profiling'] = {'enabled': True}
+    if a.profile or a.no_profile:
+        overrides.setdefault('runtime', {})['profiling'] = {'enabled': bool(a.profile)}
     return overrides
 
 

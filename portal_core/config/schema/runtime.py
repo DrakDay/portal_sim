@@ -44,13 +44,18 @@ class GatewayRuntime:
 
 @dataclass(frozen=True)
 class ProfilingConfig:
-    """Opt-in timeline profiler (portal_core/profiling/recorder.py; user 2026-12-16: default off, output under wip/).
+    """Timeline profiler (portal_core/profiling/recorder.py; output under wip/).
 
     Each profiled process (sim, gateway) writes Chrome-trace chunks to <output_dir>/<session>/; tools/profile_report.py
-    merges them. Enable with --profile on sim/capture.py, sim/live.py, python -m backend, or PORTAL_SIM_PROFILING_ENABLED=1.
-    Overhead and sampling rates are measured at runtime and recorded in the trace, never assumed."""
+    merges them. Overhead and sampling rates are measured at runtime and recorded in the trace, never assumed.
 
-    enabled: bool = False
+    [CHOICE 2026-12-19 user] Default ON, so every live simulation is recorded without being asked for: the
+    viewer's 性能记录 switch defaults from this field (portal_core/simulator_cli.py launch_schema) and the
+    backend profiles from start-up. Turn it off per run with `--no-profile` on python -m backend, the viewer's
+    性能记录 switch, or PORTAL_SIM_PROFILING_ENABLED=0. `--profile` is kept and now a no-op default.
+    Superseded the 2026-12-16 default-off decision."""
+
+    enabled: bool = True
     session: str | None = None                  # None = start time of the process (YYYYmmdd_HHMMSS); gateway passes its own to the simulator it launches
     output_dir: str = 'wip/data/profiles'       # [CHOICE 2026-12-16 user] derived output under wip/, never runs/
     capacity_events: PositiveInt = 200_000      # in-memory ring per process between flushes; oldest dropped and counted when full
