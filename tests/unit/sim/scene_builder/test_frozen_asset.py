@@ -31,7 +31,7 @@ class CartSourceTests(unittest.TestCase):
         derived = copy.deepcopy(self.cfg)
         derived['cart_model']['wheel']['center_y'] += 0.001          # portal.rail.gauge feeds the wheel position
         splat = copy.deepcopy(self.cfg)
-        sidecar = json.loads((ROOT / 'assets/lab/projectroom_gs_cart_only.json').read_text(encoding='utf-8'))
+        sidecar = json.loads((ROOT / 'assets/environments/projectroom/derived/gs_cart_only.json').read_text(encoding='utf-8'))
         sidecar['hollow_cart'][0]['max'][2] += 0.01                  # different cart splat selection -> other bake
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / 'cart_only.usdc'
@@ -48,8 +48,9 @@ class CartSourceTests(unittest.TestCase):
 
     def test_signature_is_independent_of_asset_roots(self):
         with tempfile.TemporaryDirectory() as tmp:
-            shutil.copytree(ROOT / 'assets/lab', Path(tmp) / 'lab', ignore=shutil.ignore_patterns('*.usdc'))
-            moved = load_config(environ={'PORTAL_SIM_LAB_ASSETS_ROOT': str(Path(tmp) / 'lab')}).as_dict()
+            shutil.copytree(ROOT / 'assets/environments', Path(tmp) / 'environments',
+                            ignore=shutil.ignore_patterns('*.usdc'))
+            moved = load_config(environ={'PORTAL_SIM_LAB_ASSETS_ROOT': str(Path(tmp) / 'environments')}).as_dict()
             self.assertEqual(self.hashes(moved), self.hashes(self.cfg))
 
     def test_frozen_reference_target(self):

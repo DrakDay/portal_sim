@@ -32,7 +32,7 @@ cart:                       # 真车是开放式转向架；测试用网格模�
   model: config/cart_model.yaml
   # 冻结的小车资产（2026-12-11 定型）。scene.py 默认直接引用其 /World/Cart/test，不再生成；
   # 改车：编辑 cart_model.yaml / cart_refinement.py 后运行 scene.py --rebuild-cart，重新生成并覆盖此资产及 textures/。
-  asset: assets/cart/rail_cart.usd
+  asset: assets/subjects/rail_cart/rail_cart.usd
   width_y: 0.914            # [SPLAT] 侧架外侧面之间 0.912，整车（含轮毂盖）实测 0.914   doc: 0.914 ✓
   length_x: 0.587           # [SPLAT] 侧架长   doc: 0.610 ✓（之前用的 0.587 是代理侧板）
   length_x_with_wheels: 0.760  # [SPLAT] 轴距 0.532 + 2 × 踏面半径 0.114（实测 p1–p99 为 0.737）

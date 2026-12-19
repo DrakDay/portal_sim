@@ -65,8 +65,16 @@ class ResourceRoots:
         if not res.local_runs:
             require(not _overlap(res.runs, res.output), 'runtime.output_root', 'overlaps the read-only runs root')
             require(not _overlap(res.runs, res.lab_assets), 'runtime.lab_assets_root', 'overlaps the read-only runs root')
+        # An environment is ONE directory: the capture in <name>/scan/, the collision meshes in
+        # <name>/collision/, the derived splats in <name>/derived/ (2026-12-18). So the scan root and the
+        # asset root name the same tree, and the read-only rule cannot be a root-level one any more --
+        # writable() enforces it per path instead, refusing any write that lands inside a scan
+        # directory. What is still refused here is an asset root STRICTLY inside the scan root, which
+        # would make every asset read-only and leave nothing writable at all.
         for role in ('output', 'lab_assets'):
-            require(not _overlap(res.source_scan, getattr(res, role)), f'runtime.{role}_root', 'overlaps the read-only source scan root')
+            target = getattr(res, role)
+            require(target == res.source_scan or not is_under(target, res.source_scan),
+                    f'runtime.{role}_root', 'lies inside the read-only source scan root')
         return res
 
     @property
@@ -86,9 +94,22 @@ class ResourceRoots:
         recorded = self.output / relative
         return recorded if not run.exists() and (recorded / 'manifest.json').is_file() else run
 
+    # A capture lives in a directory of this name inside an environment; nothing this project writes may
+    # land there. Before 2026-12-18 the scan was a tree of its own and the whole root was read-only; now
+    # an environment holds the capture and the derived assets side by side, so the rule is about the
+    # capture directory itself.
+    SCAN_DIR = 'scan'
+
+    def in_scan(self, p: Path) -> bool:
+        """Whether a path lies in a capture directory under the scan root (or is one)."""
+        if not is_under(p, self.source_scan) and p != self.source_scan:
+            return False
+        rel = p.relative_to(self.source_scan).parts if p != self.source_scan else ()
+        return self.SCAN_DIR in rel or p.name == self.SCAN_DIR
+
     def writable(self, value: str | Path, *, base: Path | None = None) -> Path:
         p = resolve_path(base or self.repo, value, 'output path')
-        require(not _overlap(p, self.source_scan), str(p), 'overlaps the read-only source scan root')
+        require(not self.in_scan(p), str(p), 'lies in a read-only capture (scan) directory')
         if not self.local_runs:
             require(not _overlap(p, self.runs), str(p), 'overlaps the read-only runs root')
         return p

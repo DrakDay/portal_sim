@@ -118,7 +118,7 @@ class PhysicsConfig:
     # every instrument stay as they are, and the physics step is 4 % longer than the policy was trained with.
     # Whether the gait tolerates that is a measured question, not an assumption -- see FUSION_STATE.
     substeps_per_update: PositiveInt = 8
-    policy: str = 'assets/robot/spot_policies/physx_policy.onnx'
+    policy: str = 'assets/platforms/spot/policies/physx_policy.onnx'
     # The policy's evaluation period (physics dt x decimation, 50 Hz for the bundled artefact) is read by the
     # runner that queries the network; it arrives with that runner in R5 rather than sitting here unconsumed.
     # Standard gravity. Here rather than in portal.yaml: it is a property of the simulation, not of the measured
@@ -226,7 +226,7 @@ class RobotConfig:
 
     enabled: bool = False
     # Third-party asset (NVIDIA Isaac asset library, Boston Dynamics Spot). Licence noted by the user.
-    asset: str = 'assets/robot/spot/spot.usd'
+    asset: str = 'assets/platforms/spot/spot.usd'
     # The prim paths are scene.paths.robot / robot_dock, like every other prim path in the project.
     body_size_xyz_m: Vec3 = (1.10, 0.50, 0.70)   # [DATASHEET approx] footprint used for clearance checks
     trunk_bounds_m: TrunkBounds = TrunkBounds(x=(-0.429, 0.444), y=(-0.122, 0.122), z=(-0.105, 0.095))

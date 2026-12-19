@@ -27,7 +27,7 @@
 
 | 阶段 | 状态 | 证据与说明 |
 |---|---|---|
-| M0 场景审计 | 完成 2026-12-11 | 冻结小车 `assets/cart/rail_cart.usd`。未决：GS 与 mesh 的 LiDAR 重复回波，相机隐藏代理的语义标签 |
+| M0 场景审计 | 完成 2026-12-11 | 冻结小车 `assets/subjects/rail_cart/rail_cart.usd`。未决：GS 与 mesh 的 LiDAR 重复回波，相机隐藏代理的语义标签 |
 | M1 双 LiDAR | 完成 2026-12-11，**2026-12-18 改为目标分割** | 在线融合（实时含义＝方案 A：每圈在一个扫描周期内出结果）。LiDAR 不用 3DGS 回波，改用房间 mesh 重投射。**判小车由"空轨背景扣除"改为地面分割 + 聚类 + 逐簇判别**（`fusion/lidar/segmentation.py`）：只判"是不是小车"，其余作为 `tracks` 输出，加新物体不需改配置。实测走廊里站一只机器狗时，旧管线把车长测成 3.291 m，新管线 0.755 m（干净跑 0.755 m）。每圈 13.8 → 25.7 ms（预算 100 ms）。仰角低于 −26° 的 11/64 线无回波，原因未明 |
 | V1 实时查看器 | 完成，已在 `main` | 浏览器控制 Isaac 过车，实测 RTF、帧率、重连不丢扫描（仿真） |
 | M2 三台 RGB | 完成 2026-12-14 | Basler a2A2448-23gcBAS ×3；RGB→LiDAR 体素着色，覆盖约 85–86 %（回放 pass_0004/0007，仿真 live） |
@@ -61,7 +61,7 @@ pass_0019 之前的录制（含 live 的 pass_0011–0018）小车都是**沿 +X
 2. **D2 温度表**仍为占位值。确认后须按 `tests/unit/fusion/thermal/test_hotspots.py`（`ApparentRise`）中的关系重算 `fusion.thermal.hotspot.apparent_rise_c`，并复核 `fusion.decision.score.full_excess_c`。
 3. RGB 镜头型号与畸变、声学相机型号与阵列几何、通过包络运动容差仍未定。
 4. 时间线 60 Hz 与 RGB 23 Hz 不成整数倍（69 Hz 可整除，但会改变 LiDAR 步长），需用户决定。
-5. **颜色 / 热像评估的参考资产分两代（2026-12-17 重新冻结小车之后）**：`evaluation/colour_accuracy.py` 与 `thermal_accuracy.py` 会核对导出的小车参考与录制的 `cart_asset_sha16` 是否同源。小车重新冻结后该哈希由 `761ebe05c40cb282` 变为 `74dee68fb50b6e86`，**2026-12-17 之前的所有录制（含 pass_0031）**要做颜色 / 热像评估时，参考必须从旧资产导出（`git show 826a883:assets/cart/rail_cart.usd`）。两代资产的几何逐行相同、28 个贴图逐字节相同，拦住的只是哈希校验；校验未放宽。此后的新录制用当前资产导出的参考即可。
+5. **颜色 / 热像评估的参考资产分两代（2026-12-17 重新冻结小车之后）**：`evaluation/colour_accuracy.py` 与 `thermal_accuracy.py` 会核对导出的小车参考与录制的 `cart_asset_sha16` 是否同源。小车重新冻结后该哈希由 `761ebe05c40cb282` 变为 `74dee68fb50b6e86`，**2026-12-17 之前的所有录制（含 pass_0031）**要做颜色 / 热像评估时，参考必须从旧资产导出（`git show 826a883:assets/cart/rail_cart.usd`——当时的路径，2026-12-18 资产重构前）。两代资产的几何逐行相同、28 个贴图逐字节相同，拦住的只是哈希校验；校验未放宽。此后的新录制用当前资产导出的参考即可。
 
 6. ~~统一 mesh 尚未在 Isaac 里实跑验证~~ **已验证（2026-12-18，用户批准）**：场景构建、机器狗任务、
    空轨 LiDAR 录制三项均在 Isaac Sim 6.2 / RTX 5080 跑通，见“已知限制”与 FUSION_LOG。
@@ -173,7 +173,7 @@ pass_0019 之前的录制（含 live 的 pass_0011–0018）小车都是**沿 +X
 
 **房间几何从「两份生成的 mesh + 两棵实测子树」迁移到一份手工 mesh。** 用户 2026-12-18 决定全面清除旧 prim。
 
-- **一份资产顶四个角色**：`assets/lab/room_unified.usdc`（`/World/RoomUnified`，21 网格 / 293 453 面）
+- **一份资产顶四个角色**：`assets/environments/projectroom/room_unified.usdc`（`/World/RoomUnified`；2026-12-18 用户换成 `collision/simple.usdc`，29 网格 / 1 092 面，此前是 `collision/detailed.usdc` 的 21 网格 / 293 453 面）
   同时是 LiDAR 反射面、机器狗碰撞体、门架净空几何。删除 `lidar_proxy.py`、`collision_mesh.py`、
   `track.py`、`portal/frame.py`；`scene.paths` 由 12 键减到 10。
 - **迁移前逐项实测**（Isaac 外，pxr + numpy）：机器狗通道地面是**单一平面**（峰峰 0.0 mm，不必再压平）；
@@ -289,7 +289,7 @@ pass_0019 之前的录制（含 live 的 pass_0011–0018）小车都是**沿 +X
 - **运行状态**：8780 后端已用收尾后的代码重启（`python -m backend --live --background pass_0004`，`kit.exe` PID 10800；日志 `wip/data/gateway_logs/gateway_20261217_024332.*.log`）；`/`、`/frontend/app.js`、`/viewer/app.js`、`/api/config`、`/api/snapshot`、`/api/runs`、`/api/profiles` 均 200，未知路径 404，仿真未运行。重构开始时停掉的是原 8780 网关（当时无仿真子进程）。
 - **未验证**：带 Kit 的完整 `sim\scene.py`（预览渲染、派生 splat 重新生成）；离线单遍 `sim\capture.py`；Isaac 侧工具 `audit_scene`、`open_scene`、`validate_cart`、`thermal_batch`；GPU（Warp）融合核（4 个用例在本解释器跳过）；实时模式下的界面目视检查（冒烟只走了 API）。
 - **用户决定（2026-12-17，重构结束后）**：重新冻结小车、合并到本地 `main`、清理本地被忽略数据、不再引用缺失的参考 docx、删除已合并的旧分支。均已执行。
-- **重新冻结小车**：`sim\scene.py --rebuild-cart`（用户批准）。小车导出成文本后前后都是 2767 行，**唯一差别是三个生成文件的签名哈希**；几何、材质、UV 不变，28 个贴图与 `appearance.json` 逐字节相同；`assets/cart/rail_cart.usd` 哈希 `761ebe05c40cb282` → `74dee68fb50b6e86`（收尾阶段合并 sRGB 后又重建过，见下）。场景构建不再告警漂移。`assets/portal_scene.usd` 516 行前后不变，内容只有 LiDAR 代理说明那一行改成了新模块名；另外四个配置哈希更新了——因为**跟踪的场景文件上次构建早于 2026-12-16 的配置改动**（行进方向、轨道预设、自由视角、热像与 profiler 设置），这次重建让场景与 `config/` 重新对齐。验证：`tools/audit_scene.py` 通过（61 网格、28 贴图绑定、无遗留 variant set）；`tools/validate_cart.py` 19 个对照视角轮廓 IoU 0.79–0.93（均值约 0.88，与 PROJECT_SPEC 记录一致）；九个场景相机预览 `anomalies: []`；全套单测通过。收尾阶段把 sRGB 曲线移入 `portal_core/colour.py` 后又重建了一次：首次尝试有 1 个贴图的 1 个像素 1 个通道差 1，原因是共享函数把 USD 里 float32 的 splat 辐射升成了 float64；改为保留输入 dtype 后重建，**28 个贴图与重构前逐字节相同**。
+- **重新冻结小车**：`sim\scene.py --rebuild-cart`（用户批准）。小车导出成文本后前后都是 2767 行，**唯一差别是三个生成文件的签名哈希**；几何、材质、UV 不变，28 个贴图与 `appearance.json` 逐字节相同；`assets/subjects/rail_cart/rail_cart.usd` 哈希 `761ebe05c40cb282` → `74dee68fb50b6e86`（收尾阶段合并 sRGB 后又重建过，见下）。场景构建不再告警漂移。`assets/portal_scene.usd` 516 行前后不变，内容只有 LiDAR 代理说明那一行改成了新模块名；另外四个配置哈希更新了——因为**跟踪的场景文件上次构建早于 2026-12-16 的配置改动**（行进方向、轨道预设、自由视角、热像与 profiler 设置），这次重建让场景与 `config/` 重新对齐。验证：`tools/audit_scene.py` 通过（61 网格、28 贴图绑定、无遗留 variant set）；`tools/validate_cart.py` 19 个对照视角轮廓 IoU 0.79–0.93（均值约 0.88，与 PROJECT_SPEC 记录一致）；九个场景相机预览 `anomalies: []`；全套单测通过。收尾阶段把 sRGB 曲线移入 `portal_core/colour.py` 后又重建了一次：首次尝试有 1 个贴图的 1 个像素 1 个通道差 1，原因是共享函数把 USD 里 float32 的 splat 辐射升成了 float64；改为保留输入 dtype 后重建，**28 个贴图与重构前逐字节相同**。
 - **重构引入并已修复的缺陷**：`sim/gs_edit.py` 改名为 `sim/scene_builder/environment/gaussians.py` 后，`tools/audit_scene.py` 里的局部变量 `gaussians`（splat 文件名）遮蔽了同名模块，工具一运行就 `AttributeError`。单测全绿却没发现，因为 Isaac 侧工具没有任何测试——这正是“技术债”表里第一条所指的风险，已作为具体证据记入。修复：局部变量改名 `splat_file`；新增扫描器 `wip/explore/refactor/shadowed_imports.py`（当前树 0 问题，把缺陷放回去能检出）。
 - **收尾阶段的验证**：行为快照与重组后基线逐项对比，**唯一差异是 `hit_classes` 的配置哈希**（即第 2 项接受的断代），融合数组、告警评估、M1 报告、运动鲁棒性、profiler 报告、点云、渲染延迟、浏览器配置全部一致；8790 回放后端的 API 响应与基线逐项相等（`/api/runs` 的录制数 24 → 17 是清理与新增录制所致，两边都有的 16 条逐字节相同）。指标：超 80 行的函数 21 → 18，后端最长函数 150 → 24 行；无导入环、无跨层导入、无重复函数体、无未用导入、0 个未定义名字、0 处遮蔽导入。
 - **下一步**：回到 profiler 找出的实时卡顿来源（`lidar.returns`、`thermal.synth`、`app_update` 尖峰）；经用户批准后重录 batch2（现在会是沿 −X，且用新冻结的小车）。

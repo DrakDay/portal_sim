@@ -1,6 +1,6 @@
 """sim/scene_builder/environment/room_unified.py: placing the one room mesh (needs pxr, not Kit).
 
-The asset itself (assets/lab/room_unified.usdc) is not in the repository, so the tests that need it skip
+The asset itself (assets/environments/projectroom/room_unified.usdc) is tracked in Git LFS, so the tests that need it skip
 when it is missing; the light test also runs against a synthetic stand-in, which always runs.
 """
 from __future__ import annotations
@@ -105,9 +105,15 @@ class AssetLightTests(unittest.TestCase):
         stage = Usd.Stage.Open(str(asset))
         names = sorted(p.GetName() for p in Usd.PrimRange(stage.GetPseudoRoot(), Usd.PrimAllPrimsPredicate)
                        if p.HasAPI(UsdLux.LightAPI))
-        self.assertEqual(names, ['Light', 'env_light'],
-                         'assets/lab/room_unified.usdc changed its lights; see room_unified.'
-                         'deactivate_asset_lights and re-measure before trusting the renders')
+        # The simple proxy ships one light, the detailed one two (measured 2026-12-18, after the user
+        # swapped in collision/simple.usdc). Which asset is in place is a choice; what must stay true is
+        # that every light it carries is one deactivate_asset_lights knows to switch off, because any
+        # light left on is this project's calibrated lighting corrupted by the asset's own.
+        self.assertTrue(set(names) <= {'Light', 'env_light'},
+                        f'assets/environments/projectroom/room_unified.usdc carries unexpected lights '
+                        f'{sorted(set(names) - {"Light", "env_light"})}; see room_unified.'
+                        'deactivate_asset_lights and re-measure before trusting the renders')
+        self.assertIn('env_light', names, 'the near-black DomeLight is in every version of this asset')
 
 
 class GroupTests(unittest.TestCase):

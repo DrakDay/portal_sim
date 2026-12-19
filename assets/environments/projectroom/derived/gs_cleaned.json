@@ -1,5 +1,5 @@
 {
-  "source": "assets/source/projectroom/gs.usdc",
+  "source": "assets/environments/projectroom/scan/gs.usdc",
   "source_sha256": "224d1b42b6823ac68282914e66fbf6957a7c94d6c06be08d370e9ed88746b8fb",
   "kind": "cleaned",
   "hollow_cart": [
@@ -40,7 +40,7 @@
   },
   "cart_origin_in_room": null,
   "background_cleanup": {
-    "output": "assets/lab/projectroom_gs_cleaned.usdc",
+    "output": "assets/environments/projectroom/derived/gs_cleaned.usdc",
     "colors": {},
     "boxes": [
       {
@@ -139,7 +139,7 @@
     ]
   },
   "cleanup_algorithm_version": 1,
-  "output": "assets/lab/projectroom_gs_cleaned.usdc",
+  "output": "assets/environments/projectroom/derived/gs_cleaned.usdc",
   "count": 994957,
   "source_count": 1008803,
   "extent": [

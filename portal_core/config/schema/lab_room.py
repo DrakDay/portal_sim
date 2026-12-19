@@ -13,7 +13,6 @@ class ScanSource:
     scene: str
     gaussians: str
     cameras: str
-    collision_proxy: str
     scale_check: str
 
 

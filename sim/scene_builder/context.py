@@ -68,7 +68,7 @@ class SceneContext:
         return self.out.resolve().is_relative_to(self.root.resolve())
 
     def logical(self, target: Path) -> Path:
-        """Repository-default location of a source-scan or lab asset (assets/source/..., assets/lab/...), whatever
+        """Repository-default location of an environment asset (assets/environments/...), whatever
         directory PORTAL_SIM_SOURCE_SCAN_ROOT / PORTAL_SIM_LAB_ASSETS_ROOT resolve to on this machine. Scene files
         inside the repository reference that location, so the tracked assets carry no machine-specific path; the
         stage resolves it at load time relative to the scene file in the checkout."""

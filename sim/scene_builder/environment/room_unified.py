@@ -3,7 +3,7 @@
 Until 2026-12-18 the room reached the stage as two generated meshes -- `lidar_proxy.py` rebuilt an
 iso-surface from the cleaned 3DGS for ray intersection, and `collision_mesh.py` rebuilt a coarser one with
 a flattened floor for contact. Both are gone. The room is now one asset authored in Blender from the same
-scan and committed to `assets/lab/`, so this module only places it: there is nothing to reconstruct, and
+scan and committed to `assets/environments/projectroom/`, so this module only places it: there is nothing to reconstruct, and
 no sidecar, because the asset is an input rather than a derived file.
 
 What the one mesh has to satisfy, now that it answers for both roles (measured 2026-12-18 before the
@@ -51,7 +51,7 @@ def add_room_unified(stage, ctx):
 def deactivate_asset_lights(stage, ctx) -> list[str]:
     """Switch off the lights the Blender export left inside the room asset. Returns the paths deactivated.
 
-    The asset ships two of its own (measured 2026-12-18, assets/lab/room_unified.usdc):
+    The asset ships two of its own (measured 2026-12-18, assets/environments/projectroom/room_unified.usdc):
 
       - `room/Light/Light`, a SphereLight at room (4.07, 2.55, 5.59), intensity 318. A point light high in
         one corner, so it casts hard directional shadows across the stage.

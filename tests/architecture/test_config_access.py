@@ -63,7 +63,7 @@ class SourceContractTests(unittest.TestCase):
             'sensors.acoustic.array_geometry': {'type', 'pitch_m'},
             # Measured rail numbers the extruded rails used to be built from (2026-12-18, see metadata_groups).
             'portal.rail': {'head_width', 'superelevation'},
-            'lab_room.source': {'scene', 'collision_proxy', 'scale_check'},
+            'lab_room.source': {'scene', 'scale_check'},
             'lab_room.hollow_cart': {'margin'},
             'presentation': {'jpeg_quality'},
             'presentation.presets.*': {'label'},

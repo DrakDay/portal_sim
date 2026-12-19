@@ -42,7 +42,7 @@ class SidecarTests(unittest.TestCase):
         cfg = load_config(environ=environ)
         self.assertTrue(Path(cfg.as_dict()['lab_room']['source']['dir']).is_absolute())   # IO paths follow the roots
         lab = cfg.as_dict(resolve_paths=False)['lab_room']
-        recorded = {group: json.loads((ROOT / 'assets/lab' / Path(lab[group]['output']).name).with_suffix('.json')
+        recorded = {group: json.loads((ROOT / 'assets/environments/projectroom/derived' / Path(lab[group]['output']).name).with_suffix('.json')
                                       .read_text(encoding='utf-8'))
                     for group in ('hollow_cart', 'cart_display', 'background_cleanup')}
         origin = np.asarray(lab['registration']['origin_in_room'])

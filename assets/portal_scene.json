@@ -371,7 +371,7 @@
   },
   "gs": {
     "hollow": {
-      "source": "assets/source/projectroom/gs.usdc",
+      "source": "assets/environments/projectroom/scan/gs.usdc",
       "source_sha256": "224d1b42b6823ac68282914e66fbf6957a7c94d6c06be08d370e9ed88746b8fb",
       "kind": "hollow",
       "hollow_cart": [
@@ -411,7 +411,7 @@
         }
       },
       "cart_origin_in_room": null,
-      "output": "assets/lab/projectroom_gs_cart_removed.usdc",
+      "output": "assets/environments/projectroom/derived/gs_cart_removed.usdc",
       "count": 996330,
       "source_count": 1008803,
       "extent": [
@@ -428,7 +428,7 @@
       ]
     },
     "cart_only": {
-      "source": "assets/source/projectroom/gs.usdc",
+      "source": "assets/environments/projectroom/scan/gs.usdc",
       "source_sha256": "224d1b42b6823ac68282914e66fbf6957a7c94d6c06be08d370e9ed88746b8fb",
       "kind": "cart_only",
       "hollow_cart": [
@@ -472,7 +472,7 @@
         -1.543,
         0.317
       ],
-      "output": "assets/lab/projectroom_gs_cart_only.usdc",
+      "output": "assets/environments/projectroom/derived/gs_cart_only.usdc",
       "count": 12473,
       "source_count": 1008803,
       "extent": [
@@ -489,7 +489,7 @@
       ]
     },
     "cleaned": {
-      "source": "assets/source/projectroom/gs.usdc",
+      "source": "assets/environments/projectroom/scan/gs.usdc",
       "source_sha256": "224d1b42b6823ac68282914e66fbf6957a7c94d6c06be08d370e9ed88746b8fb",
       "kind": "cleaned",
       "hollow_cart": [
@@ -530,7 +530,7 @@
       },
       "cart_origin_in_room": null,
       "background_cleanup": {
-        "output": "assets/lab/projectroom_gs_cleaned.usdc",
+        "output": "assets/environments/projectroom/derived/gs_cleaned.usdc",
         "colors": {},
         "boxes": [
           {
@@ -629,7 +629,7 @@
         ]
       },
       "cleanup_algorithm_version": 1,
-      "output": "assets/lab/projectroom_gs_cleaned.usdc",
+      "output": "assets/environments/projectroom/derived/gs_cleaned.usdc",
       "count": 994957,
       "source_count": 1008803,
       "extent": [
@@ -647,7 +647,7 @@
     }
   },
   "room": {
-    "source": "assets/lab/room_unified.usdc",
+    "source": "assets/environments/projectroom/room_unified.usdc",
     "groups": {
       "rails": 2,
       "portal_frame": 5
@@ -655,7 +655,7 @@
   },
   "cart": {
     "mode": "frozen",
-    "asset": "assets/cart/rail_cart.usd"
+    "asset": "assets/subjects/rail_cart/rail_cart.usd"
   },
   "robot": {
     "articulation": [
@@ -696,13 +696,13 @@
     "robot": "config/robot.yaml"
   },
   "config_sha256": {
-    "portal": "d2130be04b73720f6f18cce72de13a535617a552325b9f6c6148e3c7ad0e1110",
+    "portal": "e8e6b134f75ac3791e77550241c01b7be06ef4cb6bf8d77d2c86d42792f9f0f4",
     "scene": "b8533cdc90d0000967a01e45733a178f7fbfdae351d6568cb7f467352110b131",
-    "sensors": "e4fc82bce1c7f53483e21e9c70008a3eeddd2a941372e8363ffffa0184323d69",
-    "cart_model": "39db5f28dd7fccd03592aa8907a464463c371998a635d104e9b093c78dfc13b4",
-    "lab_room": "5eaef26e1dc1ed10598ea5b298ec453a7366a00fc4e315c3f30a2f8dd412047f",
+    "sensors": "92a5e925c412a057fde7cc1cd8c7ae74d54d264d56e41bddfa17ed56aa01ee2c",
+    "cart_model": "4d1328fef4b39027a7ab33ff24734cc5ddeefb1416a8815a4078222d8a1da31f",
+    "lab_room": "d362dec6cd0f03c9ffd68aaa1586ab6327bfd7deeedce39ddaad77b5724832af",
     "presentation": "f58d6b843395d49827ea1de24518b561fae40c6ff75614c2ef5683ba4caf86d4",
-    "robot": "5233566ae7aa22fcd5549db399276a1ee52f3e0b7be36ceadd343db2f4498014"
+    "robot": "cce6abbc3bb12f86ffbc2aa752a473e7f2cabbc880bb93278d829cd25ede68f7"
   },
   "resolved_config": {
     "portal": {
@@ -734,7 +734,7 @@
       },
       "cart": {
         "model": "config/cart_model.yaml",
-        "asset": "assets/cart/rail_cart.usd",
+        "asset": "assets/subjects/rail_cart/rail_cart.usd",
         "width_y": 0.914,
         "length_x": 0.587,
         "length_x_with_wheels": 0.76,
@@ -1101,6 +1101,25 @@
           }
         },
         "camera_overrides": {},
+        "video": {
+          "enabled": true,
+          "codec": "h264_nvenc",
+          "fallback_codec": "libx264",
+          "resolution": [
+            1224,
+            1024
+          ],
+          "nvenc_params": [
+            "-preset",
+            "p1",
+            "-cq",
+            "26",
+            "-rc",
+            "vbr"
+          ],
+          "quality": 7,
+          "max_queue": 8
+        },
         "side_mount": {
           "mount_z": {
             "left": 0.133,
@@ -2246,11 +2265,10 @@
     },
     "lab_room": {
       "source": {
-        "dir": "assets/source/projectroom",
+        "dir": "assets/environments/projectroom/scan",
         "scene": "scene.usda",
         "gaussians": "gs.usdc",
         "cameras": "cameras.usda",
-        "collision_proxy": "Projectroom_collision.usdc",
         "scale_check": "ceiling tile grid 0.6100/0.6103 m vs 2 ft 0.6096 m -> metric, scale error ~0.1%"
       },
       "measured": {
@@ -2338,10 +2356,10 @@
         "cart_x_in_portal_frame": -0.661
       },
       "cart_display": {
-        "output": "assets/lab/projectroom_gs_cart_only.usdc"
+        "output": "assets/environments/projectroom/derived/gs_cart_only.usdc"
       },
       "hollow_cart": {
-        "output": "assets/lab/projectroom_gs_cart_removed.usdc",
+        "output": "assets/environments/projectroom/derived/gs_cart_removed.usdc",
         "colors": {
           "red": {
             "r_min": 0.4,
@@ -2384,7 +2402,7 @@
         "margin": 0.03
       },
       "room_unified": {
-        "source": "assets/lab/room_unified.usdc",
+        "source": "assets/environments/projectroom/room_unified.usdc",
         "root_prim": "/root",
         "groups": {
           "rails": [
@@ -2401,7 +2419,7 @@
         }
       },
       "background_cleanup": {
-        "output": "assets/lab/projectroom_gs_cleaned.usdc",
+        "output": "assets/environments/projectroom/derived/gs_cleaned.usdc",
         "colors": {},
         "boxes": [
           {
@@ -3132,7 +3150,7 @@
     },
     "robot": {
       "enabled": true,
-      "asset": "assets/robot/spot/spot.usd",
+      "asset": "assets/platforms/spot/spot.usd",
       "body_size_xyz_m": [
         1.1,
         0.5,
@@ -3203,6 +3221,7 @@
         "refine_speed_mps": 0.3,
         "arrive_timeout_s": 30.0,
         "mission_timeout_s": 300.0,
+        "mission_wall_timeout_s": 1800.0,
         "return_to_dock": true,
         "trigger": "on_alert",
         "route_planning": true,
@@ -3238,12 +3257,16 @@
         "zoom_range": [
           1.0,
           8.0
-        ]
+        ],
+        "video": {
+          "enabled": true,
+          "rate_hz": 30.0
+        }
       },
       "physics": {
         "enabled": true,
         "substeps_per_update": 8,
-        "policy": "assets/robot/spot_policies/physx_policy.onnx",
+        "policy": "assets/platforms/spot/policies/physx_policy.onnx",
         "gravity_m_s2": 9.81,
         "enable_ccd": true,
         "solver": "TGS"
@@ -3260,8 +3283,8 @@
       "gpu_device": "cuda:0",
       "runs_root": "runs",
       "output_root": "runs",
-      "lab_assets_root": "assets/lab",
-      "source_scan_root": "assets/source",
+      "lab_assets_root": "assets/environments",
+      "source_scan_root": "assets/environments",
       "seed": 42,
       "live": {
         "host": "127.0.0.1",
@@ -3295,10 +3318,10 @@
     }
   },
   "asset_references": [
-    "./cart/rail_cart.usd",
-    "./lab/projectroom_gs_cleaned.usdc",
-    "./lab/room_unified.usdc",
-    "./robot/spot/spot.usd",
-    "./source/projectroom/cameras.usda"
+    "./environments/projectroom/derived/gs_cleaned.usdc",
+    "./environments/projectroom/room_unified.usdc",
+    "./environments/projectroom/scan/cameras.usda",
+    "./platforms/spot/spot.usd",
+    "./subjects/rail_cart/rail_cart.usd"
   ]
 }

@@ -22,12 +22,13 @@ class LogicalAssetPaths(unittest.TestCase):
             'source_scan_root': str(elsewhere / 'src'), 'lab_assets_root': str(elsewhere / 'lab')}})
         ctx = make_context(ROOT, cfg)
         self.assertTrue(ctx.in_repo)
-        self.assertEqual(ctx.rel(elsewhere / 'src' / 'projectroom' / 'cameras.usda'), './source/projectroom/cameras.usda')
-        self.assertEqual(ctx.rel(elsewhere / 'lab' / 'room_unified.usdc'), './lab/room_unified.usdc')
+        self.assertEqual(ctx.rel(elsewhere / 'src' / 'projectroom' / 'cameras.usda'),
+                         './environments/projectroom/cameras.usda')
+        self.assertEqual(ctx.rel(elsewhere / 'lab' / 'room_unified.usdc'), './environments/room_unified.usdc')
         self.assertEqual(ctx.rel(ROOT / 'assets' / 'cart' / 'rail_cart.usd'), './cart/rail_cart.usd')
         portable = ctx.portable_cfg()
-        self.assertEqual(portable['runtime']['source_scan_root'], 'assets/source')
-        self.assertEqual(portable['runtime']['lab_assets_root'], 'assets/lab')
-        self.assertEqual(portable['lab_room']['source']['dir'], 'assets/source/projectroom')
+        self.assertEqual(portable['runtime']['source_scan_root'], 'assets/environments')
+        self.assertEqual(portable['runtime']['lab_assets_root'], 'assets/environments')
+        self.assertEqual(portable['lab_room']['source']['dir'], 'assets/environments/projectroom/scan')
         self.assertNotIn(elsewhere.as_posix(), json.dumps(portable))
         self.assertIn(elsewhere.as_posix(), json.dumps(ctx.cfg))       # the build itself still reads the real roots

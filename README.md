@@ -63,7 +63,7 @@ What a clone does and does not get:
 | | Where it comes from |
 |---|---|
 | The lab scan, the Blender file it was modelled in, the room collision meshes | **Git LFS** (280 MB) -- hand-made, nothing here can regenerate them |
-| The three derived splats (`assets/lab/projectroom_gs_*.usdc`, 474 MB) | **Re-derived on the first scene build** by `ensure_derived()`, from the selection parameters and source sha256 in each `assets/lab/*.json` sidecar |
+| The three derived splats (`assets/environments/projectroom_gs_*.usdc`, 474 MB) | **Re-derived on the first scene build** by `ensure_derived()`, from the selection parameters and source sha256 in each `assets/environments/projectroom/derived/*.json` sidecar |
 | Recorded passes (`runs/`) | **Not in the repository.** Record one with the simulator, or copy one in; replay needs at least one |
 
 The tests run without any of it.

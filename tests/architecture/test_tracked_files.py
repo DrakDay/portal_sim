@@ -18,7 +18,11 @@ class PortableTrackedAssets(unittest.TestCase):
     # Third-party assets taken as published: their own records are not ours to rewrite. The vendored Spot
     # policies carry Isaac Lab *training* settings (terrain cache_dir, dataset_export_dir_path under /tmp), which
     # play no part in loading the ONNX policy at inference. The rule is about paths this project writes.
-    VENDORED = ('assets/robot/spot_policies/',)
+    # The scan manifest is the capture tool's own record and names the machine it was exported from
+    # (/home/miki/...); it was hidden while assets/source/ was ignored and surfaced when the scan was
+    # tracked in LFS (2026-12-18). Nothing reads it at build time -- it is provenance, like the Spot
+    # training settings below.
+    VENDORED = ('assets/platforms/spot/policies/', 'assets/environments/projectroom/scan/manifest.json')
 
     def tracked(self, *, include_vendored: bool = False):
         import subprocess
@@ -57,11 +61,13 @@ class PortableTrackedAssets(unittest.TestCase):
         """
         excluded = sorted(set(self.tracked(include_vendored=True)) - set(self.tracked()))
         self.assertEqual([p.relative_to(ROOT).as_posix() for p in excluded],
-                         ['assets/robot/spot_policies/agent.yaml',
-                          'assets/robot/spot_policies/physx_env.yaml',
-                          'assets/robot/spot_policies/spot_env.yaml',
-                          'assets/robot/spot_policies/spot_physx_IO_descriptors.yaml'])
-        allowed = {b'/tmp/isaaclab/terrains', b'/tmp/isaaclab/logs'}
+                         ['assets/environments/projectroom/scan/manifest.json',
+                          'assets/platforms/spot/policies/agent.yaml',
+                          'assets/platforms/spot/policies/physx_env.yaml',
+                          'assets/platforms/spot/policies/spot_env.yaml',
+                          'assets/platforms/spot/policies/spot_physx_IO_descriptors.yaml'])
+        # Isaac Lab training scratch directories, and the capture machine the scan was exported from.
+        allowed = {b'/tmp/isaaclab/terrains', b'/tmp/isaaclab/logs', b'/home/'}
         for path in excluded:
             for m in self.DRIVE.finditer(path.read_bytes()):
                 line = path.read_bytes()[m.start():].split(b'\n', 1)[0].strip()
@@ -93,9 +99,16 @@ class PortableTrackedAssets(unittest.TestCase):
         refs = info['asset_references']
         self.assertTrue(refs)
         self.assertTrue(all(r.startswith('./') for r in refs), refs)
-        self.assertIn('./source/projectroom/cameras.usda', refs)
+        # One reference per asset kind, so a restructure that loses a whole class of asset is caught
+        # rather than only a renamed file (the 2026-12-18 move of assets/ into environments / subjects /
+        # platforms changed every one of these).
+        for expected in ('./environments/projectroom/scan/cameras.usda',
+                         './environments/projectroom/room_unified.usdc',
+                         './subjects/rail_cart/rail_cart.usd',
+                         './platforms/spot/spot.usd'):
+            self.assertIn(expected, refs)
         runtime = info['resolved_config']['runtime']
         for key in ('runs_root', 'output_root', 'lab_assets_root', 'source_scan_root'):
             self.assertFalse(Path(runtime[key]).is_absolute() or Path(runtime[key]).anchor, (key, runtime[key]))
-        self.assertEqual(info['resolved_config']['lab_room']['source']['dir'], 'assets/source/projectroom')
+        self.assertEqual(info['resolved_config']['lab_room']['source']['dir'], 'assets/environments/projectroom/scan')
         self.assertIn('max_consecutive_bad_frames', info['resolved_config']['capture']['rgb_io'])

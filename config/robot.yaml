@@ -9,7 +9,7 @@
 # 物理仍然只在派出时才建——有 PhysicsScene 在台上会让渲染延迟探针失败（见 sim/liveview/mission_phase.py）。
 enabled: true
 
-asset: assets/robot/spot/spot.usd   # [THIRD-PARTY] NVIDIA Isaac 资产库的 Boston Dynamics Spot（licence 由用户补充）
+asset: assets/platforms/spot/spot.usd   # [THIRD-PARTY] NVIDIA Isaac 资产库的 Boston Dynamics Spot（licence 由用户补充）
 body_size_xyz_m: [1.10, 0.50, 0.70] # [DATASHEET 近似] 仅用于间隙检查，非精确外形
 
 # [MEASURED 2026-12-18 wip/explore/measure_spot.py] 躯干实际包围盒（关节体坐标系，x 前 / y 左 / z 上）。
@@ -164,7 +164,7 @@ physics:
   gravity_m_s2: 9.81        # 放这里而不是 portal.yaml：这是仿真属性，不是实测门架几何
   enable_ccd: true          # 防止快速移动的脚在一步内穿过薄碰撞体（地面板厚 0.10 m，属廉价保险）
   solver: TGS               # PhysX 求解器；TGS 对关节机构比 PGS 稳
-  policy: assets/robot/spot_policies/physx_policy.onnx
+  policy: assets/platforms/spot/policies/physx_policy.onnx
 
   # 碰撞几何。[USER 2026-12-18] 原先从清理后 3DGS 程序化生成一份「接触优化」的碰撞 mesh
   # （voxel 0.08、地面压平、裁到任务路线附近，9 105 面），与 LiDAR 代理同源不同参。

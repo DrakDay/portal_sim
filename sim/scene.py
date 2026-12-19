@@ -12,7 +12,7 @@ Prim roots come from config/scene.yaml `paths` (defaults shown):
                                      --rebuild-cart regenerates it from config/cart_model.yaml + scene_builder/cart/
   /World/Environment                 lab-room splat with the cart hollowed out, moved into the portal frame
         room, ReferenceCameras       (the colleague's capture cameras, for validation renders)
-  /World/RoomUnified/room            the one room mesh (assets/lab/room_unified.usdc): LiDAR reflector, robot
+  /World/RoomUnified/room            the one room mesh (assets/environments/projectroom/room_unified.usdc): LiDAR reflector, robot
                                      collider and clearance geometry, hidden from cameras. Since 2026-12-18 it
                                      also carries the floor, the rails and the portal frame, which used to be
                                      generated prims of their own; lab_room.room_unified.groups names them.

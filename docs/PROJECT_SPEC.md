@@ -38,7 +38,7 @@
 
 ## 几何依据
 
-**几何以实验室测试台实测为准（2026-12-11 决定）**。实验室轨道、拱形门架和转向架小车是真实模型。实测来自同事的 3DGS 重建 `assets/source/projectroom/`，尺度已用吊顶板校验，误差约 0.1%。房间坐标与配准见 `config/lab_room.yaml`，门架坐标见 `config/portal.yaml`。原始参考文档（物理布局、网络带宽、安装方案）从未纳入版本控制，2026-12-17 用户确认不再引用；一切几何以实测与 YAML 中的注释来源为准。未实测的参数标记占位，有冲突时问用户。
+**几何以实验室测试台实测为准（2026-12-11 决定）**。实验室轨道、拱形门架和转向架小车是真实模型。实测来自同事的 3DGS 重建 `assets/environments/projectroom/scan/`，尺度已用吊顶板校验，误差约 0.1%。房间坐标与配准见 `config/lab_room.yaml`，门架坐标见 `config/portal.yaml`。原始参考文档（物理布局、网络带宽、安装方案）从未纳入版本控制，2026-12-17 用户确认不再引用；一切几何以实测与 YAML 中的注释来源为准。未实测的参数标记占位，有冲突时问用户。
 
 ## 环境
 
@@ -186,16 +186,16 @@ A70 和 64 通道阵列较大，按原高度直接替换会重叠。两侧声学
 
 ### 场景组合
 
-- **保留静态实验室**。从 `assets/lab/projectroom_gs_cart_removed.usdc` 派生可复现背景。检查原停车位置残留的深色踏面、阴影和漂浮点。房间几何和传感器外壳只用于 LiDAR、物理碰撞和间隙检查，对相机隐藏（`primvars:hideForCamera`，列表在 scene.yaml `camera_hidden_paths`）；画面中的钢轨和门架由 GS 显示。背景只清理旧传感器 Gaussian（2026-12-11 用户决定）。**LiDAR 不使用 GS 回波**（2026-12-11 用户选方案 1）：GS 对 RTX LiDAR 可见，但同一光束逐圈深度随机跳动（静止场景 |dr| 中位 3.3 cm、p90 54 cm），且无法只对 LiDAR 隐藏。采集时把打在 GS 上的回波沿原光线对房间 mesh、外壳和小车重新求交。保留原始采集和选择参数。
-- **房间统一 mesh**（[USER 2026-12-18]）。房间以**一份**提交的 mesh 进入场景：`assets/lab/room_unified.usdc`（`/World/RoomUnified`，lab_room.yaml `room_unified`），同时承担 LiDAR 反射面、机器狗碰撞体与门架间隙几何三个角色。此前是两份按不同参数从清理后 GS 程序化生成的 mesh（LiDAR 代理 + 碰撞 mesh），钢轨与门架另有各自的实测子树；现在钢轨与门架是这一份资产里的具名网格，凡需区分之处（LiDAR 命中分类、热像发射率、净空表）都通过 `room_unified.groups` 指名。实测特性：机器狗通道地面为单一平面（峰峰 0.0 mm），巡检点净空 0.758 / 0.760 m（旧碰撞 mesh 为 0.655 / 0.662 m）。**资产没有天花板**（用户故意删除），因此仰角约 +16° 以上的射线无回波（OS0 4096 线实测命中率 82.8 % / 74.7 %，旧代理因有兜底外壳为 100 %）；房顶不是观测对象，用户确认接受。`portal.ground_z = -0.317` 与资产地面 -0.3101 相差 6.9 mm，用户接受不作补偿。
-- **唯一小车**。2026-12-11 定型并冻结为 `assets/cart/rail_cart.usd`（portal.yaml `cart.asset`），场景直接引用、构建时不再生成。改车时编辑 config/cart_model.yaml 或 sim/scene_builder/cart/refinement.py 后运行 `scene.py --rebuild-cart` 覆盖该资产；缺陷用每次运行的 USD override 叠加，不改冻结资产。以 config/cart_model.yaml 和既有网格为起点，使用 body、wheel、axle、bearing 标签，轨道为 rail。生成外观、检测、伪热像、声源、部件真值和包络时共用同一组变换及部件 ID。原车 `assets/lab/projectroom_gs_cart_only.usdc` 仅供离线参考，禁止挂入正式采集场景。
+- **保留静态实验室**。从 `assets/environments/projectroom/derived/gs_cart_removed.usdc` 派生可复现背景。检查原停车位置残留的深色踏面、阴影和漂浮点。房间几何和传感器外壳只用于 LiDAR、物理碰撞和间隙检查，对相机隐藏（`primvars:hideForCamera`，列表在 scene.yaml `camera_hidden_paths`）；画面中的钢轨和门架由 GS 显示。背景只清理旧传感器 Gaussian（2026-12-11 用户决定）。**LiDAR 不使用 GS 回波**（2026-12-11 用户选方案 1）：GS 对 RTX LiDAR 可见，但同一光束逐圈深度随机跳动（静止场景 |dr| 中位 3.3 cm、p90 54 cm），且无法只对 LiDAR 隐藏。采集时把打在 GS 上的回波沿原光线对房间 mesh、外壳和小车重新求交。保留原始采集和选择参数。
+- **房间统一 mesh**（[USER 2026-12-18]）。房间以**一份**提交的 mesh 进入场景：`assets/environments/projectroom/room_unified.usdc`（`/World/RoomUnified`，lab_room.yaml `room_unified`），同时承担 LiDAR 反射面、机器狗碰撞体与门架间隙几何三个角色。此前是两份按不同参数从清理后 GS 程序化生成的 mesh（LiDAR 代理 + 碰撞 mesh），钢轨与门架另有各自的实测子树；现在钢轨与门架是这一份资产里的具名网格，凡需区分之处（LiDAR 命中分类、热像发射率、净空表）都通过 `room_unified.groups` 指名。实测特性：机器狗通道地面为单一平面（峰峰 0.0 mm），巡检点净空 0.758 / 0.760 m（旧碰撞 mesh 为 0.655 / 0.662 m）。**资产没有天花板**（用户故意删除），因此仰角约 +16° 以上的射线无回波（OS0 4096 线实测命中率 82.8 % / 74.7 %，旧代理因有兜底外壳为 100 %）；房顶不是观测对象，用户确认接受。`portal.ground_z = -0.317` 与资产地面 -0.3101 相差 6.9 mm，用户接受不作补偿。
+- **唯一小车**。2026-12-11 定型并冻结为 `assets/subjects/rail_cart/rail_cart.usd`（portal.yaml `cart.asset`），场景直接引用、构建时不再生成。改车时编辑 config/cart_model.yaml 或 sim/scene_builder/cart/refinement.py 后运行 `scene.py --rebuild-cart` 覆盖该资产；缺陷用每次运行的 USD override 叠加，不改冻结资产。以 config/cart_model.yaml 和既有网格为起点，使用 body、wheel、axle、bearing 标签，轨道为 rail。生成外观、检测、伪热像、声源、部件真值和包络时共用同一组变换及部件 ID。原车 `assets/environments/projectroom/derived/gs_cart_only.usdc` 仅供离线参考，禁止挂入正式采集场景。
 - **外观复刻**。历史平均轮廓 IoU 约 0.88，不能代表材质相似度。优先把实心侧架改成开口三角桁架，补齐轮缘、深色踏面、车轴、轴承座、横梁和电子盒。保持实测轮径、轴距、车宽和车高。采用多视角参考投影、UV 贴图和 PBR 材质，还原红色轮漆、金属、橡胶与磨损，避免把固定阴影、高光或背景烘焙进基础色。
 - **外观验收**。固定内外参、车位、曝光、裁剪范围，比较顶部、左右、斜前后和近景。保留未参与贴图的验证视角。输出参考、渲染、轮廓差异、颜色误差和遮挡说明。缺失的踏面用实物照片或测量补充。原 3DGS 缺口不应复制到结构件。细则见架构文档第 3 节。
 
 ### 运行与资源
 - 小车用 kinematic 匀速穿过，初始 0.5 m/s，不做动力学仿真。建模门架、侧柱与顶梁以检查遮挡和包络。
 - 用 `& "$env:ISAAC_SIM_DIR\python.bat" sim\scene.py` 生成 assets/portal_scene.usd。加 --rebuild-gs 强制重新生成 splat，加 --rebuild-cart 按 cart_model.yaml 重新生成并覆盖冻结小车，加 --no-preview 跳过预览。assets/portal_scene.json 记录配置哈希、版本、间隙报告和预览检查。
-- sim/scene_builder/environment/gaussians.py 输出至 assets/lab/，不改源文件。旁边 JSON 记录源 sha256 和选择参数，配置变化自动重新生成。
+- sim/scene_builder/environment/gaussians.py 输出至 assets/environments/，不改源文件。旁边 JSON 记录源 sha256 和选择参数，配置变化自动重新生成。
 - `/World/Environment` 按 config/lab_room.yaml 的 registration 放置静态房间并保留 ReferenceCameras。`/World/Cart` 改 translate x 移动。优先复用原 test 网格子树，旧 display 小车不激活。保留旧路径映射，避免破坏部件绑定。
 - `/World/Portal/sensors/<name>` 属性 `portal_sim:frame_id` 记录 frame。body 为外壳占位，RGB 与 thermal 另有朝 body +X 的 camera。
 - 旧 render_pass 仅用于历史资产兼容。构建时一次选定混合场景，不使用 overlay 采集。原 `/World/Room` 的 room_box 可用于离线对照或必要的局部补洞，避免与 3DGS 整屋叠放。不得假定 3DGS 对 LiDAR 不可见。

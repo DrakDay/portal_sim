@@ -5,7 +5,11 @@
 *.npz binary
 *.png binary
 *.docx binary
-assets/lab/projectroom_gs_*.usdc filter=lfs diff=lfs merge=lfs -text
-assets/lab/Projectroom_collision_detailed.usdc filter=lfs diff=lfs merge=lfs -text
-assets/source/projectroom/*.usdc filter=lfs diff=lfs merge=lfs -text
-assets/source/projectroom/*.blend filter=lfs diff=lfs merge=lfs -text
+
+# Git LFS: the large binaries nothing in this repository can regenerate.
+# A scan is captured once and a collision proxy is modelled by hand, so losing them loses the scene.
+# Derived splats are NOT here: assets/environments/*/derived/*.usdc is ignored and rebuilt from the
+# sidecars beside it (see .gitignore).
+assets/environments/*/scan/*.usdc filter=lfs diff=lfs merge=lfs -text
+assets/environments/*/collision/*.usdc filter=lfs diff=lfs merge=lfs -text
+assets/environments/*/room_unified.usdc filter=lfs diff=lfs merge=lfs -text

@@ -126,15 +126,15 @@ portal_sim/
 ```
 
 Ignored by git: `runs/` (recorded passes), `preview/`, `reports/`, `wip/` and `assets/wip/` (scratch work and
-intermediate files), and `assets/lab/projectroom_gs_*.usdc` (the derived splats; see below).
+intermediate files), and `assets/environments/projectroom_gs_*.usdc` (the derived splats; see below).
 
 **Git LFS** (`.gitattributes`) holds the large binaries nothing here can regenerate: the original scan
-`assets/source/projectroom/gs.usdc` (239 MB), the Blender file the room meshes were built in, and the
+`assets/environments/projectroom/scan/gs.usdc` (239 MB), the Blender file the room meshes were built in, and the
 collision proxies. A clone needs `git lfs install` once; without them the scene cannot be built at all.
 The three splats derived from the scan (474 MB) are deliberately NOT stored: the user chose source and
 collision mesh only (2026-12-18), and `sim/scene_builder/environment/gaussians.py` `ensure_derived()`
 rebuilds them on the first scene build from the selection parameters and source sha256 in each
-`assets/lab/*.json` sidecar, which are tracked -- so the rebuild is verifiable rather than taken on trust.
+`assets/environments/projectroom/derived/*.json` sidecar, which are tracked -- so the rebuild is verifiable rather than taken on trust.
 
 ### Where new code goes
 
@@ -151,7 +151,7 @@ rebuilds them on the first scene build from the selection parameters and source 
 
 ## 3. Frozen cart
 
-The production scene references `assets/cart/rail_cart.usd` (`portal.yaml` `cart.asset`). `sim/scene.py` does not regenerate it. To change the cart: edit `config/cart_model.yaml` or `sim/scene_builder/cart/refinement.py`, run `sim\scene.py --rebuild-cart`, check `tools/validate_cart.py` output, then commit the regenerated `assets/cart/`. The asset stores the hashes of its inputs (`portal_sim:cart_sources`: `config/cart_model.yaml` and four generator files, under the names they had when the asset was frozen; `sim/scene_builder/cart/frozen_asset.py` maps those names to the current files); a normal build warns when they drift. Structural defects (PROJECT_SPEC "缺陷注入") are authored as per-run USD overrides on the referenced cart, never by editing the frozen asset.
+The production scene references `assets/subjects/rail_cart/rail_cart.usd` (`portal.yaml` `cart.asset`). `sim/scene.py` does not regenerate it. To change the cart: edit `config/cart_model.yaml` or `sim/scene_builder/cart/refinement.py`, run `sim\scene.py --rebuild-cart`, check `tools/validate_cart.py` output, then commit the regenerated `assets/subjects/rail_cart/`. The asset stores the hashes of its inputs (`portal_sim:cart_sources`: `config/cart_model.yaml` and four generator files, under the names they had when the asset was frozen; `sim/scene_builder/cart/frozen_asset.py` maps those names to the current files); a normal build warns when they drift. Structural defects (PROJECT_SPEC "缺陷注入") are authored as per-run USD overrides on the referenced cart, never by editing the frozen asset.
 
 The cart was frozen again on 2026-12-17, after the restructure moved three of the four generator files and the sRGB transfer function moved to `portal_core/colour.py`: the signature matches the current sources, and all 28 textures are byte-identical to the asset before the restructure. The `.usd` itself is not byte-reproducible between builds, so `cart_asset_sha16` identifies a file while `portal_sim:cart_sources` identifies the content.
 
@@ -176,7 +176,7 @@ M (sensing) and V (viewer) stages interleave so each viewer stage has real recor
 
 | Tracked | Ignored (`.gitignore`, anchored to the repository root) |
 |---|---|
-| `config/` (incl. `runtime.yaml`, `scene_calibration.json`, `hit_classes.yaml`), code directories, `docs/`, `README.md`, `AGENTS.md`, `CLAUDE.md`, `assets/portal_scene.usd/.json`, `assets/cart/`, `assets/lab/*.json` sidecars, `assets/lab/room_unified.usdc` and the collision proxies, `assets/source/` and the Blender file (Git LFS), all of `tests/` | `assets/lab/projectroom_gs_*.usdc` (re-derived), `/runs/`, `/preview/`, `/reports/`, `/wip/`, `/assets/wip/` |
+| `config/` (incl. `runtime.yaml`, `scene_calibration.json`, `hit_classes.yaml`), code directories, `docs/`, `README.md`, `AGENTS.md`, `CLAUDE.md`, `assets/portal_scene.usd/.json`, `assets/subjects/rail_cart/`, `assets/environments/projectroom/derived/*.json` sidecars, `assets/environments/projectroom/room_unified.usdc` and the collision proxies, `assets/environments/projectroom/scan/` and the Blender file (Git LFS), all of `tests/` | `assets/environments/projectroom_gs_*.usdc` (re-derived), `/runs/`, `/preview/`, `/reports/`, `/wip/`, `/assets/wip/` |
 
 History of moved files is kept by git (`git log --follow <file>`). The table of old and new paths of the 2026-12-17 restructure is in [FUSION_LOG.md](FUSION_LOG.md), where older entries keep the paths of their day.
 

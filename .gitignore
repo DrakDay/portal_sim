@@ -1,17 +1,14 @@
-# The 3DGS scan, the Blender file and the hand-built collision meshes are stored in Git LFS (see
-# .gitattributes), NOT ignored: nothing in this repository can regenerate them, so a clone without them
-# cannot build the scene at all.
-#
-# The three splats derived from the scan stay out, at 474 MB (user's decision, 2026-12-18: source and
-# collision mesh only). sim/scene_builder/environment/gaussians.py ensure_derived() rebuilds them from
-# the selection parameters and source sha256 in each assets/lab/*.json sidecar, which ARE tracked, so a
-# clone re-derives them on its first scene build -- a few minutes, and verifiable against the recorded
-# hash rather than taken on trust.
-assets/lab/projectroom_gs_*.usdc
+# Splats derived from a scan: rebuilt by sim/scene_builder/environment/gaussians.py ensure_derived()
+# from the selection parameters and source sha256 in the .json sidecar beside each one, which IS
+# tracked. 474 MB that a clone re-derives on its first scene build, verifiable against the recorded
+# hash (the user's decision, 2026-12-18: keep the source and the collision mesh, re-derive the rest).
+assets/environments/*/derived/*.usdc
 
-# Scratch exports of the scan
-assets/source/**/*.ply
-assets/source/**/*.splat
+# Scratch exports of a scan, and the Blender project the collision meshes were modelled in: nothing
+# reads it at build time and it is the modeller's working file, not an input (user, 2026-12-18).
+assets/environments/*/scan/*.ply
+assets/environments/*/scan/*.splat
+assets/environments/*/scan/*.blend
 
 # Generated outputs (repository root only: portal_core/runs/ is source code)
 /runs/

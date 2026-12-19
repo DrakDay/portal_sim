@@ -116,7 +116,7 @@ room splat (`environment/stage.py`), the unified room mesh (`environment/room_un
 (`visibility.py`), the audience camera (`presentation_camera.py`), checks (`checks.py`) and export
 (`export.py`) to `assets/portal_scene.usd`.
 
-The room reaches the stage as **one** committed mesh (`assets/lab/room_unified.usdc`), which is at once the
+The room reaches the stage as **one** committed mesh (`assets/environments/projectroom/room_unified.usdc`), which is at once the
 LiDAR reflector, the robot's collision geometry and the clearance geometry for the portal members. Until
 2026-12-18 it was two generated meshes with different parameters, and the rails and the portal frame were
 subtrees of their own; they are now named meshes of that one asset, picked out by
@@ -483,7 +483,7 @@ The current list with numbers is in FUSION_STATE "已知限制". In short:
 | Render-state time | Time of the scene state an RTX sample shows; the time base of all recorded samples |
 | Option A (real time) | Each LiDAR scan is processed within one scan period |
 | 3DGS, splat | The scanned lab as 3D Gaussians (NuRec); shown to cameras, not used for LiDAR returns |
-| Frozen cart | `assets/cart/rail_cart.usd`, generated once and referenced by the scene |
+| Frozen cart | `assets/subjects/rail_cart/rail_cart.usd`, generated once and referenced by the scene |
 | Truth | Anything only the simulator knows; under `truth/` and hidden manifest keys |
 | M0 ... M5 | Sensing milestones: scene audit, dual LiDAR, RGB alignment, thermal and acoustic, nine-stream fusion, robustness (PROJECT_STRUCTURE §4) |
 | V0 ... V4 | Viewer milestones: inventory, live viewer, replay and Fusion Lab, multi-modal analysis, experiments |

@@ -254,7 +254,7 @@ def apply_appearance(stage,cfg,root,*,cart_root,splat_path,resources):
     c=cfg['reconstruction']; settings=c['appearance']; bake=settings['bake']
     textured=settings['textured_categories']
     field=SplatField(splat_path,bake) if textured else None
-    texdir=resources.writable('assets/cart/textures'); texdir.mkdir(parents=True,exist_ok=True)
+    texdir=resources.writable('assets/subjects/rail_cart/textures'); texdir.mkdir(parents=True,exist_ok=True)
     for old in texdir.glob('*.png'): old.unlink()          # generated output only; no stale textures
     UsdGeom.Scope.Define(stage,root+'/Looks')
     stats={}; pending=[]; materials={}
@@ -333,7 +333,7 @@ def apply_appearance(stage,cfg,root,*,cart_root,splat_path,resources):
             owner=str(prim.GetParent().GetPath())
             baked=stats.get(owner,{}).get('texture')
             UsdShade.MaterialBindingAPI.Apply(prim).Bind(materials[owner] if baked else mat)
-    resources.writable('assets/cart/appearance.json').write_text(json.dumps({
+    resources.writable('assets/subjects/rail_cart/appearance.json').write_text(json.dumps({
         'method':'photo-calibrated base albedo per category (2026-12-11); for appearance.textured_categories the base is '
                  'modulated by 3DGS DC colour relative to the category median, sampled as opacity-weighted anisotropic '
                  'Gaussians on a box-projection UV atlas (face-varying st). DC radiance is a colour proxy, not reflectance.',

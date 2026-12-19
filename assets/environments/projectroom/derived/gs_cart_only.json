@@ -1,5 +1,5 @@
 {
-  "source": "assets/source/projectroom/gs.usdc",
+  "source": "assets/environments/projectroom/scan/gs.usdc",
   "source_sha256": "224d1b42b6823ac68282914e66fbf6957a7c94d6c06be08d370e9ed88746b8fb",
   "kind": "cart_only",
   "hollow_cart": [
@@ -43,7 +43,7 @@
     -1.543,
     0.317
   ],
-  "output": "assets/lab/projectroom_gs_cart_only.usdc",
+  "output": "assets/environments/projectroom/derived/gs_cart_only.usdc",
   "count": 12473,
   "source_count": 1008803,
   "extent": [

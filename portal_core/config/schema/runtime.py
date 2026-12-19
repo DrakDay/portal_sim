@@ -67,8 +67,13 @@ class RuntimeConfig:
     gpu_device: Annotated[str, 'warp_device'] = 'cuda:0'
     runs_root: str = DEFAULT_RUNS_ROOT
     output_root: str = DEFAULT_RUNS_ROOT
-    lab_assets_root: str = 'assets/lab'
-    source_scan_root: str = 'assets/source'
+    # Where environment assets live. One root, because an environment is one directory: the capture in
+    # <name>/scan/, the hand-built collision meshes in <name>/collision/, and everything this project
+    # derives in <name>/derived/ (2026-12-18). Both names resolve the same tree -- `lab_assets_root` is
+    # the writable view and `source_scan_root` the read-only one -- and `writable()` is what actually
+    # refuses a write inside a capture, per path rather than per root.
+    lab_assets_root: str = 'assets/environments'
+    source_scan_root: str = 'assets/environments'
     seed: Unsigned = 42
     live: LiveConfig = LiveConfig()
     gateway: GatewayRuntime = GatewayRuntime()

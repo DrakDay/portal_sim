@@ -5,7 +5,7 @@ This is the project's only physics. The cart is kinematic (its pose is set per u
 the exception the user required (2026-12-17): the gait must be simulated so that path feasibility and the pose an
 image was taken from are real results rather than assumptions.
 
-Rates. The bundled policy was trained at 500 Hz (`assets/robot/spot_policies/physx_env.yaml` `dt: 0.002`) with
+Rates. The bundled policy was trained at 500 Hz (`assets/platforms/spot/policies/physx_env.yaml` `dt: 0.002`) with
 decimation 10, so the network is queried at 50 Hz. 500 Hz does not divide the 60 Hz project timeline, so the user
 chose 8 substeps per update = 480 Hz: the timeline, the LiDAR cadence and every recording stay unchanged, and the
 physics step is 4 % longer than the policy was trained with. That deviation is bounded by configuration

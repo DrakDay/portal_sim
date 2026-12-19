@@ -53,7 +53,7 @@ anywhere else is prohibited (`tests/architecture/test_config_access.py`).
   is only the shell variable that launches Isaac Sim's Python, never a bypass for application paths. No absolute
   machine path in code (`E:\work\portal_sim`, `E:\App\isaacsim`, a home directory); always `pathlib.Path`, never a
   hardcoded separator.
-- **Output isolation.** A recorded pass is a read-only input once capture closes it, like `assets/source/`.
+- **Output isolation.** A recorded pass is a read-only input once capture closes it, like `assets/environments/projectroom/scan/`.
   Derived outputs — evaluation reports, fusion results, background caches, experiment results — go under the
   configured output root. `ResourceRoots` separates `runs_root` from `output_root`; both default to `runs/` in a
   plain checkout, so pass `--output-root` or `PORTAL_SIM_OUTPUT_ROOT` whenever the recordings are shared.
@@ -108,7 +108,7 @@ user-approved runs, whose evidence goes in FUSION_STATE.
 ## 5. Evidence and workspace discipline
 
 - **Git safety.** Do not commit, push, merge, stash, reset or publish unless the user asks. Preserve unrelated
-  working-tree changes. Never edit `assets/source/`.
+  working-tree changes. Never edit `assets/environments/projectroom/scan/`.
 - **Truthful evidence.** Distinguish synthetic fixtures, replay, simulation and hardware. A plan, a preview image
   or a previous model's summary is not proof that a feature works. Inspect actual renders for visual changes.
   Report unavailable or unrun checks as unverified.

@@ -1,7 +1,7 @@
 """The configured physics rate must stay tied to the policy artefact it drives.
 
 `POLICY_TRAINED_HZ` and `robot.physics.policy_decimation` are claims about a third-party file
-(assets/robot/spot_policies/physx_env.yaml). If that artefact is replaced, these tests fail rather than let the
+(assets/platforms/spot/policies/physx_env.yaml). If that artefact is replaced, these tests fail rather than let the
 simulation run at a rate the new policy was not trained for.
 
 The artefact uses Python-specific YAML tags (`!!python/tuple`), so it is not safe_load-able; the two scalars are
@@ -16,7 +16,7 @@ from portal_core.config import load_config
 from portal_core.config.schema.robot import POLICY_TRAINED_HZ
 from tests.fixtures.repository import ROOT
 
-ENV_CONFIG = ROOT / 'assets' / 'robot' / 'spot_policies' / 'physx_env.yaml'
+ENV_CONFIG = ROOT / 'assets' / 'platforms' / 'spot' / 'policies' / 'physx_env.yaml'
 
 
 def _scalar(key: str, *, top_level: bool) -> float:

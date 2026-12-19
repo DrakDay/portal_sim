@@ -7,11 +7,10 @@
 #   [CHOICE] 编辑/配准用的人为选择
 
 source:
-  dir: assets/source/projectroom
+  dir: assets/environments/projectroom/scan
   scene: scene.usda
   gaussians: gs.usdc
   cameras: cameras.usda
-  collision_proxy: Projectroom_collision.usdc
   scale_check: "ceiling tile grid 0.6100/0.6103 m vs 2 ft 0.6096 m -> metric, scale error ~0.1%"
 
 measured:                     # [SPLAT]
@@ -48,13 +47,13 @@ registration:                 # 仿真门架坐标系（原点=门架中心线�
   cart_x_in_portal_frame: -0.661           # 房间里小车中心 x(-0.653) 减门架 x
 
 cart_display:                 # splat 小车（只用于显示），由 hollow_cart.boxes 选中的 Gaussian 提取
-  output: assets/lab/projectroom_gs_cart_only.usdc       # 由 sim/scene_builder/environment/gaussians.py 生成（scene.py 自动检查是否过期）
+  output: assets/environments/projectroom/derived/gs_cart_only.usdc       # 由 sim/scene_builder/environment/gaussians.py 生成（scene.py 自动检查是否过期）
   # 局部坐标原点 = 代理小车 Xform 原点在房间中的位置
   #   = registration.origin_in_room + [cart_x_in_portal_frame, 0, 0] = (-0.653, -1.543, 0.317)
 
 hollow_cart:                  # [CHOICE] 挖空小车用的包围盒（房间坐标），由 measured.cart 外扩 margin 得到
   margin: 0.03
-  output: assets/lab/projectroom_gs_cart_removed.usdc    # 由 sim/scene_builder/environment/gaussians.py 生成
+  output: assets/environments/projectroom/derived/gs_cart_removed.usdc    # 由 sim/scene_builder/environment/gaussians.py 生成
   boxes:
     - {name: above_rails, min: [-1.052, -2.024, 0.334], max: [-0.254, -1.050, 0.700]}   # z_min = 较高轨面 + 1 cm
     - {name: wheel_contact, min: [-1.052, -2.024, 0.200], max: [-0.254, -1.050, 0.334],
@@ -76,8 +75,9 @@ hollow_cart:                  # [CHOICE] 挖空小车用的包围盒（房间坐
 #   - 间隙检查几何（门架构件参与 sim/scene_builder/checks.py 的净空表）
 # 对相机隐藏（scene.yaml camera_hidden_paths）；画面仍由 3DGS 提供。
 #
-# 资产由 assets/source/projectroom/Projectroom_collision_detailed.usdc 复制而来，坐标是**房间坐标系**，
-# 挂载时由 registration 变换到门架坐标系。纹理必须留在 assets/lab/textures/（资产内写死 ./textures/）。
+# 资产来自 assets/environments/projectroom/collision/（simple.usdc 1 092 面 / detailed.usdc 293 453 面，同事在 Blender 手工建，
+# Blender 工程不在库里，见 scan/README.md），坐标是**房间坐标系**，挂载时由 registration 变换到门架坐标系。
+# 纹理必须与资产同级放在 assets/environments/projectroom/textures/（资产内写死 ./textures/）。
 #
 # [MEASURED 2026-12-18] 实测特性，迁移前逐项验证过：
 #   - 21 个网格、293 453 三角面（原 LiDAR 代理 735 568 面、碰撞 mesh 9 105 面）
@@ -88,7 +88,9 @@ hollow_cart:                  # [CHOICE] 挖空小车用的包围盒（房间坐
 #     （OS0 4096 线实测：左 82.8 % 命中、右 74.7 %，原代理因有兜底外壳为 100 %）。
 #     房顶不是观测对象，用户确认接受。
 room_unified:
-  source: assets/lab/room_unified.usdc
+  # 当前生效的那一份。候选来自 collision/：simple.usdc（1 092 面）与 detailed.usdc（293 453 面），
+  # 都是同事在 Blender 手工建的（工程文件不在库里），换哪一份就把它复制成这个文件。
+  source: assets/environments/projectroom/room_unified.usdc
   root_prim: /root                 # 资产内的根；挂到 scene.paths.room_unified 之下
   # 命名组。钢轨与门架要单独标温度与发射率（temperatures.yaml static_parts），
   # 也要单独归类 LiDAR 命中（hit_classes.yaml）。[USER 2026-12-18 在 Blender 中逐个指认]
@@ -102,7 +104,7 @@ room_unified:
     portal_frame: [Cube_021, Cube_023, Cube_024, Cube_025, Cube_026]
 
 background_cleanup:
-  output: assets/lab/projectroom_gs_cleaned.usdc
+  output: assets/environments/projectroom/derived/gs_cleaned.usdc
   colors: {}
   # 2026-12-11：钢轨与门架改回由 GS 显示（mesh 对相机隐藏，只给 LiDAR / 间隙检查，见 portal.yaml scene.camera_hidden_paths）。
   # 只移除旧传感器；盒子 y 收到立柱内侧面以内（立柱内侧 -0.710 / -2.426，GS 黑色立柱精度约 ±3 cm），避免挖掉立柱。

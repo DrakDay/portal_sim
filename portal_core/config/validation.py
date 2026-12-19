@@ -246,7 +246,7 @@ def _validate_asset_paths(cfg: Config) -> None:
     """Source-scan files and derived lab assets resolve inside their configured roots."""
     lab = cfg.lab_room
     source = cfg.resources.source_path(lab.source.dir, 'lab_room.source.dir')
-    for name in ('scene', 'gaussians', 'cameras', 'collision_proxy'):
+    for name in ('scene', 'gaussians', 'cameras'):
         path = resolve_path(source, getattr(lab.source, name), f'lab_room.source.{name}')
         require(is_under(path, source), f'lab_room.source.{name}', 'must be inside the source scan directory')
     for name in ('cart_display', 'hollow_cart', 'background_cleanup'):

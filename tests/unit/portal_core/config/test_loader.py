@@ -96,12 +96,17 @@ class LoaderTests(unittest.TestCase):
         self.assertEqual(r.run_input('pass_0005'), r.runs / 'pass_0005')
         self.assertEqual(r.run_input('runs/archive/pass_0005'), r.runs / 'archive/pass_0005')
         self.assertEqual(r.result_dir('pass_0005', 'evaluation_m1'), r.output / 'pass_0005/evaluation_m1')
-        self.assertEqual(cfg.as_dict()['lab_room']['source']['dir'], 'shared/scans/projectroom')
-        self.assertEqual(cfg.as_dict()['lab_room']['cart_display']['output'], 'session/lab/projectroom_gs_cart_only.usdc')
+        self.assertEqual(cfg.as_dict()['lab_room']['source']['dir'], 'shared/scans/projectroom/scan')
+        self.assertEqual(cfg.as_dict()['lab_room']['cart_display']['output'],
+                         'session/lab/projectroom/derived/gs_cart_only.usdc')
         with self.assertRaisesRegex(ConfigError, 'overlaps the read-only runs root'):
             r.writable(r.runs / 'pass_0005')
-        with self.assertRaisesRegex(ConfigError, 'overlaps the read-only source scan root'):
-            r.writable(r.source_scan / 'projectroom')
+        # An environment holds the capture and this project's derived assets side by side, so the
+        # read-only rule is about the capture DIRECTORY, not the whole root (2026-12-18): writing
+        # beside a scan is fine, writing into one is not.
+        with self.assertRaisesRegex(ConfigError, 'read-only capture'):
+            r.writable(r.source_scan / 'projectroom' / 'scan' / 'gs.usdc')
+        r.writable(r.source_scan / 'projectroom' / 'derived' / 'gs_cleaned.usdc')
         with self.assertRaisesRegex(ConfigError, 'invalid directory name'):
             r.result_dir('../pass_0005')
         with self.assertRaisesRegex(ConfigError, 'runtime.output_root: overlaps the read-only runs root'):
@@ -110,7 +115,8 @@ class LoaderTests(unittest.TestCase):
     def test_resolved_roots_use_repo_relative_paths_when_possible(self):
         runtime = load_config(self.root, environ={}).as_dict()['runtime']
         self.assertEqual({k: runtime[k] for k in ('runs_root', 'output_root', 'lab_assets_root', 'source_scan_root')},
-                         dict(runs_root='runs', output_root='runs', lab_assets_root='assets/lab', source_scan_root='assets/source'))
+                         dict(runs_root='runs', output_root='runs', lab_assets_root='assets/environments',
+                              source_scan_root='assets/environments'))
         external = Path(self.enterContext(tempfile.TemporaryDirectory()))
         cfg = load_config(self.root, environ={}, overrides={'runtime': {
             'runs_root': str(self.root / 'recordings'), 'output_root': str(external),
