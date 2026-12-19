@@ -31,6 +31,11 @@
     <div class="transport">
       <button id="btn-play" class="btn primary" title="空格键">▶ 开始</button>
       <button id="btn-reset" class="btn" title="回到起点">⟲ 重置</button>
+      <!-- Saving is a choice, not the default: an unsaved pass is still fused, still published and
+           still carries a pass_id, so the viewer behaves identically; only the disk writes are
+           skipped. The box has to be ticked BEFORE starting, because a pass writes incrementally. -->
+      <label class="chk" id="save-pass-label" title="勾选后本次过车（含机器狗任务）写入 runs/；不勾只看不写盘">
+        <input type="checkbox" id="save-pass"> 保存本次</label>
       <label class="speed">速度
         <select id="speed"></select>
       </label>

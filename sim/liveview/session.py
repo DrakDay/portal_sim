@@ -69,13 +69,31 @@ class _LiveCapture(CaptureSession):
         super().__init__(*args, **kwargs)
         self.published: dict = {}          # scans published per side in the current pass (reset at each pass start)
 
+    def keeps_scan(self, sc: dict) -> bool:
+        """A mission's scans belong to the recording too, though they fall outside the cart's window.
+
+        The window exists to drop scans that straddle the ends of a planned pass. A dispatched robot has
+        no window: it walks until its state machine ends, and how long that takes is not known when it
+        starts, so while `mission_mode` every scan the session is capturing is kept.
+
+        The claim is STAMPED on the scan rather than re-derived, because the two callers ask at
+        different times: on_scan asks while the robot is out, and _write_scans asks at the end of the
+        pass, by which time the mission is over and `mission_mode` is back to False. Re-deriving it
+        there would drop every scan the mission recorded -- which is exactly what happened in
+        pass_20261218_191159 (33 scans a side kept, all of them the cart's).
+        """
+        if sc.get('mission') or self.mission_mode:
+            sc['mission'] = True
+            return True
+        return super().keeps_scan(sc)
+
     def on_scan(self, side: str, sc: dict, stable_ids: dict) -> None:
         rebase_scan(sc, self.origin_ns)
         if not self.capturing or self.returns is None:
             self.outside_pass += 1
             return
         super().on_scan(side, sc, stable_ids)
-        if self.mission_mode or self.plan.in_window(sc['ts_ns'], self.period_ns):
+        if self.keeps_scan(sc):
             self.published[side] = self.published.get(side, 0) + 1
 
 
@@ -116,7 +134,16 @@ class LiveSession:
         self.state, self.epoch, self.pass_id = IDLE, 0, None
         self.saving = False               # set per pass by _start_pass(save=...)
         self.mission = None               # MissionPhase while the robot is out
-        self.mission_writer = None        # set while a saved mission records
+        self.mission_writer = None        # set while a saved mission records in a writer of its own
+        # True while a mission is recording INSIDE a still-running pass: one pass, one manifest, one
+        # acquisition clock for the whole demonstration (user's decision, 2026-12-18). False for a
+        # mission dispatched after a pass was written, which records into a writer of its own.
+        self.continuous_mission = False
+        self._preset_before_mission = None    # the operator's view, restored when the robot comes home
+        # Has timeline.play() ever been called in this process. A dispatch needs it: the robot's
+        # articulation gets its physics tensor views from play(), and spawning against a timeline that
+        # never ran raises "Instance's physics tensor entity is not valid" (measured 2026-12-18).
+        self.timeline_has_played = False
         self._robot_ctx = None
         self.generation = uuid.uuid4().hex[:12]              # this simulator session (acquisition identity)
         self.preset = self.pc['default_preset']
@@ -243,8 +270,26 @@ class LiveSession:
             if self.free_cam is not None:                    # free view stays fixed in the portal frame
                 presentation_camera.set_look_at(self.camera, self.free_cam['eye'], self.free_cam['target'], self.free_cam['focal_mm'])
             else:
-                presentation_camera.set_pose(self.camera, self.pc, self.preset, x)
+                presentation_camera.set_pose(self.camera, self.pc, self.preset, x, self._robot_xyz())
         self.cart_x = x
+
+    def _robot_xyz(self):
+        """Where the inspection robot stands, for a follow_robot presentation preset; None if nowhere.
+
+        Read from the mission's driver while it is out (the robot's own articulation, as everything else
+        about its pose is), and from the configured dock otherwise -- a docked robot IS at its dock, and
+        a preset that follows it should frame the dock rather than the world origin.
+        """
+        if not self.config.robot.enabled:
+            return None
+        mission = self.mission
+        if mission is not None and mission.driver is not None:
+            try:
+                position, _ = mission.driver.pose()
+                return (float(position[0]), float(position[1]), float(position[2]))
+            except Exception:  # noqa: BLE001 - a camera must never break the loop
+                logger.debug('[live] follow_robot: reading the robot pose failed', exc_info=True)
+        return tuple(float(v) for v in self.config.robot.dock.position_xyz_m)
 
     def _sim_t(self) -> float | None:
         if self.pass_ is None:
@@ -277,7 +322,15 @@ class LiveSession:
 
     def _render_still(self, updates: int | None = None) -> None:
         """Timeline not advancing (idle, paused, completed): render the presentation view without moving time.
-        updates: renderer updates (default presentation.live.still_updates; fewer while the viewer drags the view)."""
+        updates: renderer updates (default presentation.live.still_updates; fewer while the viewer drags the view).
+
+        Never while the robot is out. Pausing the timeline stops PhysX, and the gait does not recover:
+        measured 2026-12-18, a view dragged during a mission froze the robot mid-transit for the rest of
+        the run, with the loop still updating and physics_steps never moving again. Callers are expected
+        to check the state, but a mission is too expensive to lose to one that forgets.
+        """
+        if self.mission is not None:
+            return
         if self.timeline.is_playing():
             self.timeline.pause()
         n = updates or self.pc['live']['still_updates']
@@ -306,7 +359,14 @@ class LiveSession:
                     encode_ms_mean=round(float(np.mean(self.encoder.encode_ms)), 2) if self.encoder.encode_ms else None,
                     live_dropped=dict(self.publisher.dropped_by_kind), subscribers=self.publisher.subscribers(),
                     scans_published=dict(self.cap.published),
-                    scans_outside_pass=self.cap.outside_pass, wall=time.time())
+                    scans_outside_pass=self.cap.outside_pass,
+                    # The viewer disables the dispatch button until this is true: a dispatch needs the
+                    # articulation's physics views, which timeline.play() creates (2026-12-18).
+                    mission_ready=bool(self.timeline_has_played),
+                    # Whether the running pass is writing to disk. Saving is off unless asked for, so
+                    # the viewer shows what this pass decided rather than what the box happens to say.
+                    saving=bool(self.saving),
+                    wall=time.time())
 
     def _publish_status(self, force: bool = False) -> None:
         now = time.perf_counter()
@@ -354,6 +414,12 @@ class LiveSession:
             cap.rgb_capture.set_render_latency(0.0)
         if cap.thermal_capture is not None:
             cap.thermal_capture.set_render_latency(0.0)
+        # Write each scan as it arrives rather than holding every one to the end of the pass. A pass that
+        # carries a robot dispatch runs for minutes and keeps over a thousand scans a side; written in a
+        # block at the end that cost over five minutes with the session unresponsive (measured
+        # 2026-12-18, pass_20261218_192540: 1270 scans a side). Nothing to stream when the pass is not
+        # being saved -- there is no writer and no directory.
+        cap.start_streaming(writer, self.devices)
         cap.start_render_latency_probe(self.stage, cap.paths, self.plan)
         if cap.probe is not None and not self.plan.cart_present:
             # empty passes: the warm-up probe needs the cart; hidden again as soon as the latency is measured
@@ -373,21 +439,32 @@ class LiveSession:
         self.rtf.reset()
         self.pacer.reanchor()
         self.timeline.play()
+        self.timeline_has_played = True
         profiling.get().mark('pass_start', cat='sim', pass_id=self.pass_id, epoch=self.epoch, mode='live')
         print(f'[live] epoch {self.epoch}: {self.pass_id} started, origin {origin * 1e-9:.3f} s timeline', flush=True)
 
     def _start_mission(self, *, save: bool) -> dict:
         """Dispatch the inspection robot on this session's timeline (R5's remaining item, 2026-12-18).
 
-        Manual, from the interface, by design: the simulator sends its alerts out to the operator's AI
-        agent and the agent decides whether to send the robot (the user's architecture). A simulator that
-        dispatched on its own alert would be deciding something that is not its to decide.
+        The simulator never dispatches on its own alert: it sends its alerts out and whoever acts on
+        them decides (the user's architecture). The decision is taken in the gateway, where fusion runs
+        (backend/app.py _maybe_dispatch_robot, automatic when robot.mission.trigger is on_alert); the
+        interface's button issues the same command by hand. Either way it arrives here.
         """
         from portal_core.runs.writer import new_pass_id
         from sim.liveview.mission_phase import MissionPhase
 
         if self.mission is not None:
             raise CommandRejected('a mission is already running')
+        # The robot's articulation gets its physics tensor views from timeline.play(); dispatched before
+        # the timeline has ever run, the spawn fails with "Instance's physics tensor entity is not
+        # valid" (measured 2026-12-18, straight from idle). Refused here rather than played behind the
+        # operator's back: a pass is what establishes the epoch a mission records into, and starting one
+        # is the operator's decision. The viewer disables the button on the same signal
+        # (status.mission_ready), so this is the backstop, not the message the operator normally sees.
+        if not self.timeline_has_played:
+            raise CommandRejected('dispatch needs the timeline to have run: start a pass first '
+                                  "(the robot's articulation gets its physics views from timeline.play)")
         # A mission's recordings belong to the pass that raised the alert: its images and mission.json
         # already go to runs/<pass_id>/robot/, and the user asked for the instrument data to land in the
         # same pass directory. Dispatched without a pass (straight from idle) it gets an id of its own,
@@ -395,20 +472,87 @@ class LiveSession:
         if self.pass_id is None:
             self.pass_id = new_pass_id()
         phase = MissionPhase(self, save=save)
-        started = phase.start()
+        started = phase.start()                 # rolls its own stage edits back if it raises
         self.mission = phase
-        self._start_mission_capture(save=save)
+        self._switch_to_robot_view()
+        try:
+            self._start_mission_capture(save=save)
+        except Exception:                       # noqa: BLE001 - the physics must not outlive a failed dispatch
+            logger.exception('[live] mission: starting the acquisition failed; closing the dispatch')
+            self.mission = None
+            self.continuous_mission = False
+            self.cap.mission_mode = False
+            # `capturing` is only cleared when the pass is NOT recording: a dispatch that failed during
+            # a running pass must not stop the pass -- it recorded before the robot was asked for and
+            # goes on recording after.
+            if self.pass_ is None:
+                self.cap.capturing = False
+            phase.close()
+            self._restore_view_after_mission()
+            raise
         return dict(mission=started, pass_id=self.pass_id)
+
+    def _switch_to_robot_view(self) -> None:
+        """Point the demonstration camera at the robot for the mission (the user's request, 2026-12-18).
+
+        The configured views all frame the track; the dock is 3.9 m off to +Y and outside every one of
+        them, which is why the robot could not be seen. A preset marked follow_robot travels with it.
+        The operator's own view is remembered and restored when the robot comes home -- and if the
+        operator changes the view during the mission, that choice stands: this only switches once.
+        """
+        if self.free_cam is not None:
+            return                                  # a free view is the operator's own; never overridden
+        preset = next((n for n, p in self.pc['presets'].items() if p.get('follow_robot')), None)
+        if preset is None or preset == self.preset:
+            return
+        self._preset_before_mission = self.preset
+        self.preset = preset
+        self._set_pose(self.cart_x)
+        print(f'[live] presentation view -> {preset} (following the robot)', flush=True)
+
+    def _restore_view_after_mission(self) -> None:
+        """Put the demonstration camera back where the operator had it, if it is still on the robot."""
+        before = self._preset_before_mission
+        self._preset_before_mission = None
+        if before is None or self.free_cam is not None:
+            return
+        if not self.pc['presets'].get(self.preset, {}).get('follow_robot'):
+            return                                  # the operator moved on during the mission; leave it
+        self.preset = before
+        self._set_pose(self.cart_x)
+        print(f'[live] presentation view -> {before} (robot home)', flush=True)
 
     def _start_mission_capture(self, *, save: bool) -> None:
         """Begin acquisition for the mission: the nine instruments record while the robot walks.
 
-        A separate writer under the pass's own directory rather than the pass's: a completed pass has
-        already written its manifest, and reopening it to append would make a recording mean two
-        different things. The mission's streams sit beside mission.json and the PTZ frames, which is
-        where the rest of a dispatch already goes.
+        Two cases, and the difference is whether a pass is still recording.
+
+        **Dispatched during a pass** (the demonstration): nothing is restarted. The pass's writer, its
+        captures and its acquisition origin carry straight on through the mission, so the whole
+        demonstration -- cart passing, alert, robot walking, photographs, return to dock -- lands in ONE
+        pass with ONE manifest and one continuous acquisition clock (user's decision, 2026-12-18). Only
+        the LiDAR's return processing is rebuilt, because the robot now has to be intersected as a posed
+        body rather than as static geometry.
+
+        **Dispatched after a pass** (from the interface, the cart already parked): that pass has written
+        its manifest and cannot be reopened, so the mission records into a writer of its own under the
+        pass's directory, beside mission.json and the PTZ frames.
         """
         cap = self.cap
+        if self.pass_ is not None and cap.capturing:
+            # The pass is still recording. Keep its writer, its origin and its captures exactly as they
+            # are: restarting them here would cut the recording in two, which is what the user asked not
+            # to happen. The cart also keeps moving to the end of its window -- _step still runs.
+            self.mission_writer = None
+            self.continuous_mission = True
+            cap.returns = ReturnProcessor.from_config(cap.cap['lidar']['return_processing'], cap.cap['lidar'],
+                                                      cap.lidar_cfg, seed=self.config.runtime.seed,
+                                                      raycast=self._mission_raycast(), bodies=self.bodies)
+            cap.mission_mode = True        # scans after the cart's window still belong to this recording
+            print(f'[live] mission acquisition continues inside {self.pass_id} '
+                  f'(one pass, one manifest; saving={self.saving})', flush=True)
+            return
+        self.continuous_mission = False
         origin = epoch_origin_ns(float(self.timeline.get_current_time()), self.period_ns)
         writer = None
         if save:
@@ -483,16 +627,58 @@ class LiveSession:
         working while the robot walks, and acquisition hangs off that call -- the RGB and thermal writer
         callbacks fire inside it and the LiDAR scans arrive through it. Driving the app directly left all
         nine instruments idle through a mission, the five cameras included (2026-12-18).
+
+        While the dispatch happened mid-pass the CART also keeps moving: the alert that sent the robot
+        out was raised while the cart was still passing, and stopping it there would end the pass the
+        recording belongs to. So the pose is advanced and the pass's counters are kept exactly as _step
+        keeps them, and the cart reaches the end of its window while the robot walks.
         """
         with profiling.get().span('mission_step', cat='sim'):
+            p = self.pass_ if self.continuous_mission else None
+            if p is not None and p['updates'] < p['n_updates']:
+                with profiling.get().span('pose', cat='sim'):
+                    x = self.plan.cart_x(self._sim_t() + self.plan.dt)
+                    if self.cap.probe is not None:
+                        # The warm-up probe still owns the cart's pose. A dispatch cannot normally land
+                        # this early (fusion needs scans before it can raise an alert), but if one does,
+                        # the probe's offset must still be applied or its pose changes never happen and
+                        # the pass fails its latency measurement.
+                        x += self.cap.probe.offset(p['updates'])
+                        self.cap._probe_step = (p['updates'],
+                                                float(self.timeline.get_current_time()) + self.plan.dt)
+                    self._set_pose(x)
             self.cap.timed_update(self.app.update)
+            if p is not None:
+                if p['updates'] < p['n_updates']:
+                    p['traj'].append((self._sim_t(), self.cart_x))
+                    p['updates'] += 1
+                else:
+                    p['flush'] += 1
             if self.mission is not None and not self.mission.step():
+                continuous = self.continuous_mission
                 summary = self.mission.close()
                 self.mission = None
                 summary['acquisition'] = self._finish_mission_capture()
+                self._restore_view_after_mission()
                 self.state = next_state(self.state, MISSION_COMPLETE)
                 print(f'[live] mission over: {summary.get("outcomes")}'
                       f'{"; " + summary["failure"] if summary.get("failure") else ""}', flush=True)
+                # The demonstration's one pass is written HERE: the loop's RUNNING branch, which
+                # normally writes it, is not reached from MISSION. Only once the CART is also done --
+                # the robot walking for minutes outlasts the cart's ~75 s window, so this is what
+                # happens; but a robot that came home first must not cut the cart's pass short, so the
+                # pass goes back to RUNNING and the loop finishes it the ordinary way.
+                if continuous and self.pass_ is not None:
+                    p = self.pass_
+                    if p['updates'] >= p['n_updates'] and p['flush'] >= FLUSH_UPDATES:
+                        _, error = self._finish_pass('completed')
+                        if error:
+                            print(f'[live] {self.pass_id}: pass written with errors: {error}', flush=True)
+                    else:
+                        self.state = RUNNING
+                        self.pacer.reanchor()
+                        print(f'[live] {self.pass_id}: robot home; the cart finishes its window '
+                              f'({p["updates"]}/{p["n_updates"]} updates)', flush=True)
                 self._publish_status(force=True)
 
     def _finish_mission_capture(self) -> dict:
@@ -502,6 +688,18 @@ class LiveSession:
         simply has no writer to hand them.
         """
         cap = self.cap
+        if self.continuous_mission:
+            # The recording is the pass's and the pass is still open: the robot coming home does not end
+            # it. Leave `capturing`, the writer and the captures alone; the pass writes its one manifest
+            # when the cart's window is done, covering the whole demonstration. Only the posed-body
+            # return processing goes, because the robot is parked again.
+            self.continuous_mission = False
+            cap.mission_mode = False
+            cap.returns = ReturnProcessor.from_config(cap.cap['lidar']['return_processing'], cap.cap['lidar'],
+                                                      cap.lidar_cfg, seed=self.config.runtime.seed,
+                                                      raycast=self.raycast, bodies=self.bodies)
+            print(f'[live] mission over inside {self.pass_id}; the pass keeps recording', flush=True)
+            return dict(continuous=True, pass_id=self.pass_id, written=None)
         cap.capturing = False
         cap.mission_mode = False
         cap.returns = None            # the posed-body context belongs to this mission only
@@ -589,6 +787,7 @@ class LiveSession:
             if self.timeline.is_playing():
                 self.timeline.pause()
             self.cap.capturing = False
+            self.cap.start_streaming(None)
             logger.info('[live] %s: not saved (start was not given save: true)', self.pass_id)
             return None, None
         try:
@@ -656,6 +855,7 @@ class LiveSession:
             step_wall_note='wall time of whole loop steps (pose, update, RGB check, presentation grab); excludes pacing, '
                            'control and status between steps')
         path = writer.finish(manifest)
+        cap.start_streaming(None)                  # this pass is written; the next one arms its own
         kept = {s: d['scans_kept'] for s, d in diagnostics.items() if 'scans_kept' in d}
         print(f'[live] epoch {self.epoch}: {self.pass_id} {end_reason}; wrote {display_path(path, self.root)}; scans kept {kept}; '
               f'sim {traj[-1, 0]:.2f} s in {wall:.1f} s active wall', flush=True)
@@ -688,6 +888,8 @@ class LiveSession:
             if self.mission is not None:
                 applied['mission'] = self.mission.close()
                 self.mission = None
+                self.continuous_mission = False
+                self._restore_view_after_mission()
             if cmd.cmd == 'reset':
                 self.epoch += 1                             # new epoch: clean queues, no pass until start
                 self.pass_id, self.pass_ = None, None
@@ -706,7 +908,12 @@ class LiveSession:
             self._set_pose(self.cart_x)
             applied['camera'] = dict(self.free_cam)
         self.state = new
-        if new != RUNNING and new != STOPPED and cmd.cmd in ('reset', 'view', 'pause', 'camera'):
+        # A still render PAUSES the timeline, which is right when time is not advancing and fatal while
+        # the robot is out: PhysX stops stepping and the gait freezes where it stood, permanently --
+        # measured 2026-12-18, the robot stopped mid-transit after capturing both waypoints because the
+        # view was being dragged, and physics_steps never moved again. MISSION is a state where time
+        # advances, exactly like RUNNING, so it gets a moving frame rather than a still one.
+        if new not in (RUNNING, MISSION, STOPPED) and cmd.cmd in ('reset', 'view', 'pause', 'camera'):
             drag = cmd.cmd == 'camera' and not cmd.args['settle']
             self._render_still(self.pc['free_camera']['drag_still_updates'] if drag else None)
         return applied
@@ -760,6 +967,8 @@ class LiveSession:
                         if self.mission is not None:
                             self.mission.close()
                             self.mission = None
+                        self.continuous_mission = False
+                        self._restore_view_after_mission()
                         self.state = next_state(self.state, MISSION_COMPLETE)
                         print(f'[live] mission ended by error: {exc}', flush=True)
                         self._publish_status(force=True)

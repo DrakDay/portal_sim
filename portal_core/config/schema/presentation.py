@@ -13,7 +13,12 @@ class PresentationPreset:
     eye: Vec3
     target: Vec3
     focal_mm: Positive
-    follow_cart: bool = False  # stationary camera
+    follow_cart: bool = False  # stationary camera; True offsets eye and target along +X by the cart's x
+    # Follow the inspection robot instead: eye and target are offsets from the robot's own position, so
+    # the camera travels with it in X and Y (the cart only moves in X, which is why follow_cart is a
+    # scalar). For the demonstration view the user asked for, 2026-12-18. Mutually exclusive with
+    # follow_cart; with no robot on the stage the preset holds at the dock.
+    follow_robot: bool = False
 
 
 @dataclass(frozen=True)

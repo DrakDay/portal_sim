@@ -165,6 +165,15 @@ def _validate_views_and_viewer(cfg: Config) -> None:
     for key, views in (('presentation.presets', cfg.presentation.presets), ('cart_validation.views', cfg.cart_validation.views)):
         for name, view in views.items():
             require(view.eye != view.target, f'{key}.{name}.target', 'must differ from eye')
+    # A preset follows one thing or nothing: the cart moves along +X and the robot moves in X and Y, so
+    # "both" has no meaning and would silently pick one.
+    for name, preset in cfg.presentation.presets.items():
+        require(not (preset.follow_cart and getattr(preset, 'follow_robot', False)),
+                f'presentation.presets.{name}.follow_robot',
+                'a preset follows the cart or the robot, not both')
+        if getattr(preset, 'follow_robot', False):
+            require(cfg.robot.enabled, f'presentation.presets.{name}.follow_robot',
+                    'follows the inspection robot, which robot.enabled turns off')
 
 
 def _validate_cart_model(cfg: Config) -> None:
@@ -508,6 +517,18 @@ def _validate_robot(cfg: Config) -> None:
             'must exceed arrive_tolerance_m, otherwise refining never starts')
     require(r.mission.mission_timeout_s > r.mission.arrive_timeout_s * len(r.waypoints),
             'robot.mission.mission_timeout_s', 'must exceed arrive_timeout_s times the number of waypoints')
+    # The wall ceiling only exists to stop a stuck robot holding the session, so it must be no tighter
+    # than the simulated budget: a live pass renders nine instruments and runs well below real time, so
+    # a wall budget under the simulated one ends healthy missions mid-route (measured 2026-12-18).
+    require(r.mission.mission_wall_timeout_s >= r.mission.mission_timeout_s,
+            'robot.mission.mission_wall_timeout_s',
+            'must be at least mission_timeout_s: the simulation runs slower than real time, so a '
+            'tighter wall budget ends missions that are progressing normally')
+    # The payload video samples whole timeline updates, so a rate above the timeline's own cannot be
+    # delivered: it would silently record at updates_hz and the manifest would claim otherwise.
+    require(r.ptz.video.rate_hz <= cfg.capture.timeline.updates_hz, 'robot.ptz.video.rate_hz',
+            f'cannot exceed capture.timeline.updates_hz ({cfg.capture.timeline.updates_hz:g} Hz): the '
+            'video samples whole timeline updates')
     # The bundled policy was trained at 500 Hz (physx_env.yaml dt = 0.002, measured 2026-12-17). 500 does not
     # divide the 60 Hz timeline, so the rate is necessarily approximate; keep it within 10 % of what the policy
     # expects, and record the deviation rather than let it drift silently.

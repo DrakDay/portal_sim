@@ -152,5 +152,56 @@ class GroupTests(unittest.TestCase):
         self.assertIn('rails', str(caught.exception))
 
 
+class ColliderTests(unittest.TestCase):
+    """Applying the room's collision APIs and taking them back off again.
+
+    The rollback matters: a dispatch that fails has to leave the stage as it found it, and
+    `add_collision_apis` reporting a count is only meaningful if a previous dispatch's APIs are gone.
+    """
+
+    def test_collision_apis_are_applied_and_stripped(self):
+        pxr = load_pxr()
+        if pxr is None:
+            self.skipTest('pxr (omni.usd.libs) not available')
+        Sdf, Usd, UsdGeom, UsdLux = pxr
+        from pxr import UsdPhysics
+        from sim.scene_builder.environment import room_unified
+
+        ctx = _ctx()
+        stage = Usd.Stage.CreateInMemory()
+        root = ctx.paths.room_unified_room()
+        UsdGeom.Xform.Define(stage, root)
+        meshes = []
+        for name in ('wall', 'floor'):
+            mesh = UsdGeom.Mesh.Define(stage, f'{root}/{name}')
+            mesh.CreateFaceVertexCountsAttr().Set([3, 3])
+            meshes.append(mesh.GetPrim())
+
+        counts = room_unified.add_collision_apis(stage, ctx)
+        self.assertEqual(len(counts), 2)
+        self.assertEqual(sum(counts.values()), 4)
+        self.assertTrue(all(m.HasAPI(UsdPhysics.CollisionAPI) for m in meshes))
+
+        stripped = room_unified.remove_collision_apis(stage, ctx)
+        self.assertEqual(stripped, 2)
+        self.assertFalse(any(m.HasAPI(UsdPhysics.CollisionAPI) for m in meshes))
+        self.assertFalse(any(m.HasAPI(UsdPhysics.MeshCollisionAPI) for m in meshes))
+
+        # A second dispatch applies them again and reports the same count, which is the point of
+        # stripping: a stale API would make the count say nothing about what this call did.
+        self.assertEqual(sum(room_unified.add_collision_apis(stage, ctx).values()), 4)
+
+    def test_stripping_an_absent_room_is_not_an_error(self):
+        """Teardown runs on half-built dispatches; it must not raise on a stage without a room."""
+        pxr = load_pxr()
+        if pxr is None:
+            self.skipTest('pxr (omni.usd.libs) not available')
+        Sdf, Usd, UsdGeom, UsdLux = pxr
+        from sim.scene_builder.environment import room_unified
+
+        stage = Usd.Stage.CreateInMemory()
+        self.assertEqual(room_unified.remove_collision_apis(stage, _ctx()), 0)
+
+
 if __name__ == '__main__':
     unittest.main()

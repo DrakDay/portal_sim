@@ -185,10 +185,17 @@ def main(argv=None) -> int:
                                                 want_removed_bg=lambda: gateway is not None and bool(gateway.removed_bg_requested))
                            if viewer.fusion.enabled else (None, None))
     instruments = [dict(id=i.id, type=i.type, frame=i.frame) for i in app_cfg.sensors.instances]
-    presets = {k: dict(label=v.label, follow_cart=v.follow_cart) for k, v in app_cfg.presentation.presets.items()}
+    presets = {k: dict(label=v.label, follow_cart=v.follow_cart,
+                       follow_robot=getattr(v, 'follow_robot', False))
+               for k, v in app_cfg.presentation.presets.items()}
     source_kind = LIVE if a.live else REPLAY
     gateway = Gateway(source_kind, viewer_cfg=viewer, presets=presets, instruments=instruments, fusion_factory=factory,
                       free_camera=free_camera_limits(app_cfg.presentation.free_camera))
+    # Automatic dispatch of the inspection robot. Live only: a recorded pass has no robot to send, and
+    # replaying one that alerts must not try. `off` and `manual` leave the decision to the operator.
+    if source_kind == LIVE and app_cfg.robot.enabled and app_cfg.robot.mission.trigger == 'on_alert':
+        gateway.robot_trigger = app_cfg.robot.mission.trigger
+        print(f'[robot] automatic dispatch armed: trigger {app_cfg.robot.mission.trigger}')
     make_source = source_factory(app_cfg, rate=a.rate, background_pass=bg_pass if background else None)
     gateway.set_source_factory(make_source)
     if viewer.sim_launch.enabled:

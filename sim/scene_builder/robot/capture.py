@@ -27,9 +27,12 @@ that caveat belongs to both.
 """
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 import numpy as np
+
+logger = logging.getLogger(__name__)
 
 SEGMENTATION = 'instance_id_segmentation_fast'
 
@@ -48,6 +51,12 @@ class PayloadCapture:
         self.ctx = ctx
         self.settle_updates = settle_updates
         self.channels: dict[str, dict] = {}
+        self.videos: dict[str, object] = {}       # set by start_video(); close() is safe without it
+        self.video_frames = 0
+        self.video_synth = None                   # thermal synthesiser for the palette video
+        self.video_id_to_path: dict = {}
+        self.video_thermal_cfg: dict = {}
+        self.video_resolution = None
         ptz = ctx.robot['ptz']
         if not ptz['enabled']:
             return
@@ -151,7 +160,111 @@ class PayloadCapture:
         written['pose'] = pose
         return written
 
+    # ---------------------------------------------------------------- continuous video
+    def start_video(self, out_dir: Path, video_cfg: dict, thermal_cfg: dict | None, fps: float) -> dict:
+        """Begin recording both payload cameras to MP4. Returns {which: path} for what was started.
+
+        The robot's own view of the inspection, continuously, for the whole dispatch -- the same rule the
+        portal cameras follow: high-bitrate video is the main storage stream, and the stills taken at a
+        waypoint stay lossless because they are the trigger evidence (the user's rule, 2026-12-18,
+        PROJECT_SPEC "相机数据的两条流"). The 4K stills written by `read()` are untouched.
+
+        `thermal_cfg` supplies the palette and range the thermal video is rendered with; without it only
+        the RGB camera records, because an 8-bit thermal video needs a palette to mean anything.
+        """
+        from portal_core.sensors import video_stream
+
+        from sim.scene_builder.robot import payload
+
+        self.videos = {}
+        self.video_frames = 0
+        if not self.enabled or not video_cfg.get('enabled'):
+            return {}
+        ok, detail = video_stream.encoder_available()
+        if not ok:
+            logger.warning('robot payload video is configured but no encoder is available (%s)', detail)
+            return {}
+        codec, why = video_stream.resolve_codec(video_cfg['codec'], video_cfg['fallback_codec'])
+        if why != 'configured':
+            logger.warning('robot payload video: %s; recording with %s', why, codec)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        started = {}
+        for which in self.channels:
+            if which == payload.THERMAL and not thermal_cfg:
+                continue
+            # `which` is already 'ptz_rgb' / 'ptz_thermal' (payload.RGB / payload.THERMAL), so the
+            # name is used as it stands -- prefixing it again gave ptz_ptz_rgb.mp4 (measured 2026-12-18).
+            path = out_dir / f'{which}{video_stream.SUFFIX}'
+            self.videos[which] = video_stream.VideoStream(
+                path, fps, quality=video_cfg['quality'], max_queue=video_cfg['max_queue'], codec=codec,
+                output_params=list(video_cfg['nvenc_params']) if codec.endswith('nvenc') else None)
+            started[which] = str(path)
+        self.video_thermal_cfg = dict(thermal_cfg or {})
+        self.video_resolution = video_cfg.get('resolution')
+        return started
+
+    def record_video_frame(self, entry: dict | None = None) -> None:
+        """Read both cameras once and append a frame to each video. Never raises.
+
+        Called every update of a dispatch, so the video follows the robot rather than jumping between
+        the two waypoints. Reading an annotator is the cost here, not the encode (which is on a worker),
+        and it is the same read `read()` performs at a capture.
+        """
+        if not getattr(self, 'videos', None):
+            return
+        from sim.scene_builder.robot import payload
+        for which, video in self.videos.items():
+            try:
+                raw = np.asarray(self.channels[which]['annotator'].get_data())
+                if not raw.size:
+                    continue
+                frame = self._video_rgb(which, raw)
+                if frame is None:
+                    continue
+                video.submit(self._video_scaled(frame), entry)
+            except Exception:  # noqa: BLE001 - the video must never cost the mission its stills
+                logger.exception('robot payload: %s video frame rejected; the dispatch continues', which)
+        self.video_frames += 1
+
+    def _video_rgb(self, which: str, raw: np.ndarray):
+        """One camera's frame as 8-bit RGB, or None when it cannot be rendered as a picture.
+
+        The thermal camera delivers an instance image, not temperatures; it is synthesised and
+        colourised with the configured palette, exactly as the portal's thermal video is. The radiometric
+        frame is NOT produced here -- that belongs to a waypoint capture, where it is written losslessly.
+        """
+        from sim.scene_builder.robot import payload
+        if which == payload.RGB:
+            return raw[..., :3].astype('uint8')
+        synth = getattr(self, 'video_synth', None)
+        if synth is None:
+            return None
+        from portal_core.sensors.thermal import colourise
+        frame = synth.frame(raw, getattr(self, 'video_id_to_path', {}) or {}, self.video_frames)
+        cfg = self.video_thermal_cfg
+        return colourise(frame.observed_c, cfg['range_c'], cfg['palette_stops'])
+
+    def _video_scaled(self, frame: np.ndarray) -> np.ndarray:
+        """The configured video resolution; the stills keep the camera's own (4K for the RGB)."""
+        size = getattr(self, 'video_resolution', None)
+        if not size:
+            return frame
+        w, h = int(size[0]), int(size[1])
+        if (frame.shape[1], frame.shape[0]) == (w, h):
+            return frame
+        import cv2
+        return cv2.resize(frame, (w, h), interpolation=cv2.INTER_AREA)
+
+    def close_video(self) -> dict:
+        """Finish both videos and return what each recorded."""
+        out = {}
+        for which, video in (getattr(self, 'videos', None) or {}).items():
+            out[which] = video.close()
+        self.videos = {}
+        return out
+
     def close(self) -> None:
+        self.close_video()
         for channel in self.channels.values():
             channel['annotator'].detach()
             channel['product'].destroy()

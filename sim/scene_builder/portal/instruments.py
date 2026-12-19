@@ -37,7 +37,13 @@ def camera_frame_matrix() -> Gf.Matrix4d:
 def add_camera(stage, camera_path, width, height, hfov_deg, camera_defaults, horizontal_aperture_mm=None):
     """horizontal_aperture_mm: physical sensor width (RGB); default camera_defaults (FOV-only cameras)."""
     cam = UsdGeom.Camera.Define(stage, camera_path)
-    cam.AddTransformOp().Set(camera_frame_matrix())
+    # Reuse the transform op if this camera is already on the stage. AddXformOp RAISES on a second call
+    # ("The xformOp 'xformOp:transform' already exists in xformOpOrder"), which broke every retried
+    # robot dispatch after the first (measured 2026-12-18): the payload cameras survive a dispatch, so
+    # the next one re-defines them.
+    ops = UsdGeom.Xformable(cam.GetPrim()).GetOrderedXformOps()
+    op = ops[0] if ops else cam.AddTransformOp()
+    op.Set(camera_frame_matrix())
     ha = horizontal_aperture_mm or camera_defaults["horizontal_aperture_mm"]
     cam.CreateHorizontalApertureAttr(ha)
     cam.CreateVerticalApertureAttr(ha * height / width)

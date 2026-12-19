@@ -10,10 +10,12 @@ photographs, with no plan, no window and no instruments. Bending the pass abstra
 have bought nothing. Sharing the session instead keeps the one thing that matters -- one timeline, one
 stage, one physics scene -- so the robot walks through the same room the cart was just photographed in.
 
-Dispatch is manual, from the interface, and that is the design rather than a shortcut: the simulator
-sends its alerts out to the operator's AI agent, and the agent decides whether to send the robot (the
-user's architecture, 2026-12-18). A simulator that dispatched on its own alert would be deciding
-something that is not its to decide.
+The simulator never dispatches on its own alert, and that is the design rather than a shortcut: it sends
+its alerts out, and whoever acts on them decides whether to send the robot (the user's architecture,
+2026-12-18). A simulator that dispatched on its own alert would be deciding something that is not its to
+decide. The decision is taken in the gateway, which is where fusion runs and where an operator's AI agent
+would sit: `backend/app.py` `_maybe_dispatch_robot` issues this command on an alerting pass when
+`robot.mission.trigger` is `on_alert`, and the interface's button issues exactly the same command by hand.
 """
 from __future__ import annotations
 
@@ -44,7 +46,7 @@ def world_from_body(x, y, z, yaw_rad) -> np.ndarray:
 
 # What the viewer is told about the robot, published inside the session's status.
 STATUS_KEYS = ('active', 'phase', 'waypoint', 'position_xyz_m', 'yaw_deg', 'outcomes', 'captures',
-               'finished', 'failure', 'dispatched_reason')
+               'finished', 'failure', 'physics', 'saved')
 
 
 class MissionPhase:
@@ -73,10 +75,31 @@ class MissionPhase:
         self.collection_pose = np.eye(4)
         self.started_wall = time.time()
         self.updates = 0
+        # What start() authored on the stage, so a failed dispatch can take it back off. A PhysicsScene
+        # left behind fails every later pass of this process (measured 2026-12-18); see close().
+        self.physics_built = False
+        self.room_colliders_built = False
+        self.callback_id = None
+        self.configured_substeps = 0
+        self.video_every = 1            # updates between payload video frames; set by _start_payload_video
 
     # ---------------------------------------------------------------- setup
     def start(self) -> dict:
-        """Spawn the robot, plan the route and begin. Returns what the ack reports."""
+        """Spawn the robot, plan the route and begin. Returns what the ack reports.
+
+        Rolls back on failure. Everything this authors -- the PhysicsScene above all -- has to come back
+        off the stage if the dispatch does not complete, because the session goes on serving passes after
+        it (measured 2026-12-18: one dispatch that failed after the physics existed cost that process
+        every pass it ran afterwards).
+        """
+        try:
+            return self._start()
+        except Exception:
+            logger.exception('[live] mission: dispatch failed; rolling back what it built')
+            self.close()
+            raise
+
+    def _start(self) -> dict:
         s = self.session
         cfg = s.config
         d = cfg.as_dict()
@@ -102,10 +125,37 @@ class MissionPhase:
 
         ctx = s.ctx_for_robot()
         physics_dt = physics_stage.build_physics_scene(s.stage, ctx)
+        self.physics_built = True
         collider_faces = room_unified.add_collision_apis(s.stage, ctx)
+        self.room_colliders_built = True
         rp = robot['physics']
         substeps = rp['substeps_per_update']
-        logger.info('[live] mission: physics %.0f Hz (%d substeps), room colliders %d meshes / %d faces',
+
+        # Hand the new PhysicsScene to the physics engine and build the simulation view the
+        # articulation needs. This is the crux of the whole dispatch path, measured 2026-12-18:
+        #
+        #  * `SimulationManager.set_physics_dt` is refused outright, because PhysX counts a PAUSED
+        #    timeline as running/playing ("The physics dt cannot be set while the simulation is
+        #    running/playing") and a dispatch happens after or during a pass, never from a stopped
+        #    timeline. `setup_simulation(dt=...)` sets the dt on each physics scene OBJECT instead,
+        #    which the running timeline does not refuse.
+        #  * Playing the timeline is NOT what creates the physics tensor views: `initialize_physics`
+        #    is, and the timeline only calls it while `_warmup_needed` is set. This session played at
+        #    the pass's start, when no PhysicsScene existed, so the warm-up was spent on nothing and
+        #    the articulation came up with "Instance's physics tensor entity is not valid" however many
+        #    passes had run. `invalidate_physics()` re-arms the warm-up and `initialize_physics()` then
+        #    loads physics from USD and creates the views -- the manual initialisation both methods'
+        #    own documentation describes ("not intended to be called directly unless a manual
+        #    initialization is desired/required"). This is what the working wip/explore/run_mission.py
+        #    got for free by building its physics before the first play().
+        SimulationManager.setup_simulation(dt=physics_dt, device=self.session.config.runtime.gpu_device)
+        SimulationManager.invalidate_physics()     # re-arm the warm-up: the scene below is new
+        SimulationManager.initialize_physics()     # load it from USD and create the simulation views
+        logger.info('[live] mission: physics initialised, simulation view %s',
+                    'created' if SimulationManager.get_physics_simulation_view() is not None else 'MISSING')
+        self.configured_substeps = substeps
+        logger.info('[live] mission: physics %.0f Hz (%d substeps per update, from USD '
+                    'PhysxSceneAPI.timeStepsPerSecond), room colliders %d meshes / %d faces',
                     1 / physics_dt, substeps, len(collider_faces), sum(collider_faces.values()))
 
         # The route, from the same occupancy map the physics collides with. Without it the robot walks
@@ -129,7 +179,6 @@ class MissionPhase:
                                         position=[dx, dy, dz + dock['spawn_height_m']],
                                         orientation=[math.cos(half_yaw), 0.0, 0.0, math.sin(half_yaw)])
         self.runner.spawn()
-        SimulationManager.set_physics_dt(physics_dt)
 
         self.payload_info = payload.add_payload(s.stage, ctx)
         if self.payload_info:
@@ -140,6 +189,7 @@ class MissionPhase:
                     temperatures=d['temperatures'], scene_paths=d['scene']['paths'],
                     thermal=d['sensors']['thermal'], seed=d['runtime']['seed'], stream='ptz_thermal',
                     defects=d['capture']['pass']['defects'])
+            self._start_payload_video(d)
 
         self.driver = MissionDriver(runner=self.runner, plan=plan, physics_dt=physics_dt, substeps=substeps)
         # The policy must advance once per physics tick, from the physics callback: driving it from the
@@ -154,6 +204,44 @@ class MissionPhase:
         return dict(phases=len(plan.phases), route_corners=transits, save=self.save,
                     waypoints=[w.id for w in cfg.robot.waypoints],
                     physics_hz=round(1 / physics_dt), room_collider_faces=sum(collider_faces.values()))
+
+    def _start_payload_video(self, d: dict) -> None:
+        """Record the robot's own two cameras continuously for this dispatch (user's request, 2026-12-18).
+
+        What the robot saw on the way, not only at the two waypoints: the same rule the portal cameras
+        follow -- video is the main storage stream, and the 4K stills at a waypoint stay lossless because
+        they are the trigger evidence. Only when the dispatch is being saved; an unsaved one has no
+        directory to write into.
+        """
+        if not self.save or self.capture is None:
+            return
+        ptz_video = d['robot']['ptz'].get('video') or {}
+        if not ptz_video.get('enabled', True):
+            return
+        video_cfg = d['sensors']['rgb'].get('video') or {}
+        thermal_cfg = None
+        if self.synthesizer is not None:
+            pv = d['sensors']['thermal']['preview']
+            thermal_cfg = dict(range_c=list(pv['range_c']),
+                               palette_stops=d['sensors']['thermal']['palettes'][pv['palette']],
+                               palette=pv['palette'])
+            self.capture.video_synth = self.synthesizer
+        # Sample at the configured rate, not every update: the RGB camera is 4K and reading its
+        # annotator 60 times a second costs more than the encode does, while the video is downscaled.
+        rate = float(ptz_video.get('rate_hz') or self.session.plan.updates_hz)
+        self.video_every = max(1, round(self.session.plan.updates_hz / rate))
+        try:
+            started = self.capture.start_video(self._capture_dir('video'), video_cfg, thermal_cfg,
+                                               self.session.plan.updates_hz / self.video_every)
+        except Exception:  # noqa: BLE001 - a dispatch must not fail because a video could not open
+            logger.exception('[live] mission: starting the payload video failed; stills are unaffected')
+            return
+        # Printed, not logged: this module's logger does not reach the simulator's log file, which is
+        # what made the missing thermal video undiagnosable on 2026-12-18.
+        print(f'[live] mission: payload video {sorted(started) or "nothing"} '
+              f'at {self.session.plan.updates_hz / self.video_every:.1f} Hz '
+              f'(cameras {sorted(self.capture.channels)}, '
+              f'thermal {"on" if thermal_cfg else "off"})', flush=True)
 
     # ---------------------------------------------------------------- per update
     def step(self) -> bool:
@@ -188,6 +276,11 @@ class MissionPhase:
             ptz = phase.ptz if (phase is not None and phase.waypoint_id) else (0.0, 0.0, 1.0)
             payload.aim(self.session.stage, self.session.ctx_for_robot(), body_xyz=position,
                         body_yaw_deg=yaw, pan_deg=ptz[0], tilt_deg=ptz[1], zoom=ptz[2])
+            # The payload's own video follows the robot, so it records where the cameras are now --
+            # after the aim above, before the renderer moves on.
+            if self.capture is not None and self.updates % self.video_every == 0:
+                self.capture.record_video_frame(dict(seq=self.capture.video_frames, sim_t=self._acq_t(),
+                                                     rendered_wall=time.time()))
 
         taken = self.driver.take_capture()
         if taken is not None and self.capture is not None:
@@ -195,9 +288,16 @@ class MissionPhase:
 
         if self.driver.finished:
             return False
-        if time.time() - self.started_wall > self.session.config.robot.mission.mission_timeout_s:
-            self.failure = 'mission timeout'
-            logger.warning('[live] mission: timed out after %.0f s wall', time.time() - self.started_wall)
+        # WALL-clock ceiling, so a stuck robot cannot hold the session; the state machine enforces
+        # mission_timeout_s on the SIMULATION clock. Two clocks, two budgets: a live pass renders nine
+        # instruments while the gait runs, so one simulated second costs several wall seconds, and
+        # applying the simulated budget to wall time ended a mission mid-route (measured 2026-12-18:
+        # wp_1 captured, wp_2 still ahead, 'mission timeout' at 300 s wall).
+        wall = time.time() - self.started_wall
+        if wall > self.session.config.robot.mission.mission_wall_timeout_s:
+            self.failure = 'mission wall-clock timeout'
+            logger.warning('[live] mission: timed out after %.0f s wall (budget %.0f s)', wall,
+                           self.session.config.robot.mission.mission_wall_timeout_s)
             return False
         return True
 
@@ -230,11 +330,15 @@ class MissionPhase:
         logger.info('[live] mission: %s photographed (yaw error %+.1f deg, gimbal pan %+.1f)',
                     taken.waypoint_id, note['yaw_error_deg'], pan)
 
-    def _capture_dir(self, waypoint_id: str) -> Path:
-        """Where full-resolution frames go. Only written when the dispatch asked to be saved."""
+    def _capture_dir(self, name: str) -> Path:
+        """A directory under this dispatch's robot/ folder: a waypoint's stills, or 'video'.
+
+        Everything a dispatch writes lands under runs/<pass_id>/robot/, beside mission.json, so one
+        demonstration is one directory. Only written when the dispatch asked to be saved.
+        """
         s = self.session
         root = s.config.resources.output / (s.pass_id or 'mission') / 'robot'
-        return s.config.resources.writable(root / waypoint_id)
+        return s.config.resources.writable(root / name)
 
     def _publish_frames(self, waypoint_id: str, shots: dict) -> None:
         """Send each frame to the viewer as a reduced JPEG; the full-resolution PNG stays on disk.
@@ -319,22 +423,52 @@ class MissionPhase:
                     waypoint=phase.waypoint_id if phase is not None else None,
                     position_xyz_m=[round(float(v), 4) for v in position], yaw_deg=round(float(yaw), 2),
                     outcomes=dict(state.outcomes), finished=bool(state.finished), failure=self.failure,
+                    physics=self.physics_rate(),
                     captures={k: {kk: vv for kk, vv in v.items() if kk != 'pose'}
                               for k, v in self.captures.items()},
                     saved=self.save)
 
-    def close(self) -> dict:
-        """Stop the robot and release what the dispatch created. Returns a summary for the ack."""
-        from isaacsim.core.simulation_manager import SimulationManager
+    def physics_rate(self) -> dict:
+        """PhysX steps actually taken per timeline update, against the configured substeps.
 
+        The evidence that the rate reached PhysX. The dt is NOT set through SimulationManager (a paused
+        timeline refuses it); it comes from USD, so whether PhysX honoured it has to be measured rather
+        than assumed. steps_per_update well below the configured substeps means it did not.
+        """
+        steps = getattr(self.driver, 'steps', 0) if self.driver is not None else 0
+        return dict(substeps_configured=self.configured_substeps, physics_steps=int(steps),
+                    updates=self.updates,
+                    steps_per_update=round(steps / self.updates, 3) if self.updates else None)
+
+    def close(self) -> dict:
+        """Stop the robot and release what the dispatch created. Returns a summary for the ack.
+
+        Takes the PhysicsScene and the room colliders back off the stage as well. Leaving the scene on
+        makes PhysX step substeps inside every app.update(), which shifts the render-latency probe off
+        the integer-update grid and fails every pass the process runs afterwards (measured 2026-12-18:
+        four probe failures and zero scans kept, in the one process whose dispatch got as far as
+        building the physics). Safe to call on a half-built dispatch: each step is guarded by the flag
+        start() set when it authored that piece.
+        """
         summary = self.status()
         if getattr(self, 'callback_id', None) is not None:
             try:
+                from isaacsim.core.simulation_manager import SimulationManager
                 SimulationManager.deregister_callback(self.callback_id)
             except Exception:  # noqa: BLE001 - teardown must not end the session
                 logger.exception('[live] mission: deregistering the physics callback failed')
             self.callback_id = None
         if self.capture is not None:
+            try:
+                # Finish the videos first and keep what they recorded: close() destroys the render
+                # products, after which there is nothing left to report.
+                videos = self.capture.close_video()
+                if videos:
+                    summary['payload_video'] = videos
+                    logger.info('[live] mission: payload video %s', ', '.join(
+                        f'{k} {v.get("frames", 0)} frames' for k, v in sorted(videos.items())))
+            except Exception:  # noqa: BLE001 - teardown must not end the session
+                logger.exception('[live] mission: closing the payload video failed')
             try:
                 self.capture.close()
             except Exception:  # noqa: BLE001
@@ -347,4 +481,27 @@ class MissionPhase:
                 logger.exception('[live] mission: closing the policy runner failed')
             self.runner = None
         self.driver = None
+        # Last, and after the runner is gone: the articulation's views reference the scene.
+        if self.room_colliders_built:
+            try:
+                from sim.scene_builder.environment import room_unified
+                stripped = room_unified.remove_collision_apis(self.session.stage,
+                                                              self.session.ctx_for_robot())
+                logger.info('[live] mission: room colliders stripped from %d meshes', stripped)
+            except Exception:  # noqa: BLE001 - teardown must not end the session
+                logger.exception('[live] mission: stripping the room colliders failed')
+            self.room_colliders_built = False
+        if self.physics_built:
+            try:
+                from sim.scene_builder.robot import physics_stage
+                removed = physics_stage.remove_physics_scene(self.session.stage,
+                                                             self.session.ctx_for_robot())
+                logger.info('[live] mission: PhysicsScene removed from the stage (%s)',
+                            'was there' if removed else 'was not there')
+                summary['physics_scene_removed'] = bool(removed)
+            except Exception:  # noqa: BLE001 - teardown must not end the session
+                logger.exception('[live] mission: removing the PhysicsScene failed; '
+                                 'later passes in this process will fail their render-latency probe')
+                summary['physics_scene_removed'] = False
+            self.physics_built = False
         return summary

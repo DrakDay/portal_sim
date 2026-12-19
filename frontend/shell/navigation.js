@@ -16,6 +16,22 @@ function renderTop() {
   play.textContent = seeking() ? '跳转中…' : (a ? a[1] : '▶ 开始');
   play.disabled = !a || S.pending || !S.conn;
   $('btn-reset').disabled = S.pending || !S.conn || !['idle', 'running', 'paused', 'completed'].includes(st);
+  // The save choice is settled before a pass starts and cannot change once it is writing, so the box is
+  // offered only where 'start' is, and shows what the running pass actually decided.
+  const saveBox = $('save-pass');
+  if (saveBox) {
+    const live = S.cfg && S.cfg.source === 'live';
+    const startable = !!a && a[0] === 'start';
+    saveBox.disabled = S.pending || !S.conn || !live || !startable;
+    const label = $('save-pass-label');
+    if (label) {
+      if (!live) label.title = '回放不写盘';
+      else if (!startable) label.title = '保存与否在过车开始前决定；本次已在进行中';
+      else label.title = '勾选后本次过车（含机器狗任务）写入 runs/；不勾只看不写盘';
+    }
+    if (!startable && S.status && typeof S.status.saving === 'boolean'
+        && document.activeElement !== saveBox) saveBox.checked = S.status.saving;
+  }
   const sp = $('speed');
   sp.disabled = S.pending || !S.conn;
   const rate = S.status ? S.status.requested_rate : undefined;

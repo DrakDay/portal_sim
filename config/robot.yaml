@@ -5,7 +5,9 @@
 # 2026-12-17 用户决定：告警后机器狗离开 dock、走到各巡检点、各拍一组 4K RGB + 512 线热像、回 dock。
 # 巡检点位置可配置（见 waypoints），后期按仿真结果调整。
 
-enabled: false              # [CHOICE] 默认关闭；为 false 时九路仪器与既有录制完全不受影响
+# [USER 2026-12-18] 默认开启：机器狗每次都在场景里。模型一直在台上（九路仪器本来就该看得见它），
+# 物理仍然只在派出时才建——有 PhysicsScene 在台上会让渲染延迟探针失败（见 sim/liveview/mission_phase.py）。
+enabled: true
 
 asset: assets/robot/spot/spot.usd   # [THIRD-PARTY] NVIDIA Isaac 资产库的 Boston Dynamics Spot（licence 由用户补充）
 body_size_xyz_m: [1.10, 0.50, 0.70] # [DATASHEET 近似] 仅用于间隙检查，非精确外形
@@ -83,7 +85,11 @@ mission:
   refine_within_m: 0.8
   refine_speed_mps: 0.3
   arrive_timeout_s: 30.0    # 走不到就放弃该点、记录原因、继续下一个；绝不卡死仿真
-  mission_timeout_s: 300.0
+  mission_timeout_s: 300.0  # 仿真秒预算（任务状态机按仿真时钟计）
+  # [MEASURED 2026-12-18] 墙钟上限，单位真实秒，和上面那条量的是两个不同的时钟。
+  # 实时过车要同时渲染九路仪器，所以一个仿真秒要花好几个墙钟秒；此前两条共用 300 这个数，
+  # 结果任务拍完 wp_1、正走向 wp_2 时被 300 s 墙钟掐断。存在的意义只是"机器狗卡住时别占住会话"。
+  mission_wall_timeout_s: 1800.0
   return_to_dock: true
   trigger: on_alert         # on_alert = 过车告警后自动派出；manual = 只从界面触发；off = 不派出
 
@@ -133,6 +139,19 @@ ptz:
     fov_deg: [45.0, 36.0]      # [PLACEHOLDER] H × V，窄于门架 A70 的 95°（巡检相机看局部）
   # zoom 的含义：hfov_eff = hfov_deg / zoom。waypoints 里每个点各自配 zoom。
   zoom_range: [1.0, 8.0]       # [PLACEHOLDER] 允许的变焦范围，校验用
+
+  # [USER 2026-12-18] 云台两台相机全程录 MP4：机器狗一路上看到了什么，不只是两个巡检点。
+  # 编码参数沿用 sensors.rgb.video（同一个 NVENC 配置），这里只定采样率。
+  # 巡检点那两张 4K RGB + 辐射热像仍然无损——它们是触发证据，见
+  # docs/PROJECT_SPEC.md「相机数据的两条流」。
+  video:
+    enabled: true
+    # [USER 2026-12-18] 至少 30 fps，和门架热像（sensors.thermal.fps: 30）一致。
+    # [MEASURED 2026-12-18] 30 Hz 的代价：4K→1224×1024 缩放 5.83 ms/帧（在采集线程上）
+    # + NVENC 编码 5.55 ms/帧、9.6 kB/帧（在工作线程上）。实时 RTF 约 0.2，
+    # 即一个仿真秒摊到约 5 个墙钟秒，两台相机都跟得上。
+    # 60（= updates_hz）就是每次更新都取；再高没有意义，时间轴本身只有 60 Hz。
+    rate_hz: 30
 
 physics:
   enabled: true             # [USER 2026-12-17] 必须跑物理：要验证路径可行性与真实拍照位姿

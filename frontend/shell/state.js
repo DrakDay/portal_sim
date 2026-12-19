@@ -244,7 +244,14 @@ function playAction() {
   if (st === 'idle' || st === 'completed') return ['start', st === 'completed' ? '▶ 重新开始' : '▶ 开始'];
   return null;
 }
-$('btn-play').addEventListener('click', () => { const a = playAction(); if (a) send(a[0]); });
+// Saving is decided before the pass starts, because a pass writes incrementally (a .npy per scan, a
+// PNG per frame). Only 'start' carries it; pause/resume take no arguments.
+$('btn-play').addEventListener('click', () => {
+  const a = playAction();
+  if (!a) return;
+  const save = a[0] === 'start' && !!($('save-pass') && $('save-pass').checked);
+  send(a[0], a[0] === 'start' ? { save } : {});
+});
 $('btn-reset').addEventListener('click', () => send('reset'));
 $('speed').addEventListener('change', e => send('speed', { rate: e.target.value === 'max' ? null : +e.target.value }));
 $('sim-presets').addEventListener('change', e => send('view', { preset: e.target.value }));

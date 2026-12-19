@@ -22,7 +22,9 @@ from isaacsim.core.simulation_manager import SimulationManager
 from portal_core import profiling
 from portal_core.calibration.pinhole import instrument_camera_calibration
 from portal_core.sensors.image_stream import DeliveryGate, FrameSchedule
-from portal_core.sensors.thermal import ENCODING, KIND, live_frame, preview_every, thermal_camera_parameters
+from portal_core.sensors import video_stream
+from portal_core.sensors.thermal import (ENCODING, KIND, colourise, live_frame, preview_every,
+                                          thermal_camera_parameters)
 from synth.thermal import MODEL, MODEL_VERSION, ThermalSynthesizer
 
 LENS_API = 'OmniLensDistortionOpenCvPinholeAPI'
@@ -102,6 +104,7 @@ class ThermalCapture:
         self.stopped = True
         self.closed = False
         self.loop_timing: dict | None = None
+        self.video_summaries: dict[str, dict] = {}
 
     @property
     def tick_rates(self) -> list[float]:
@@ -142,12 +145,14 @@ class ThermalCapture:
                              pass_id=writer.pass_id if writer is not None else pass_id)
         self.failure = None
         self.time_s = dict(callback=0.0, synth=0.0, wait=0.0)
+        self.video_summaries = {}
         every = preview_every(self.th['fps'], self.th['preview']['rate_hz'])
         for stream, ch in self.channels.items():
             ch['schedule'] = FrameSchedule(*self.plan.window, float(self.th['fps']), step=self.plan.dt)
             ch['gate'] = DeliveryGate(ch['schedule'], ch['shape'], self.io['max_consecutive_bad_frames'],
                                       dtype=np.uint32, channels=None)
             ch['counters'] = dict(outside_pass=0, write_failed=0, previews=0)
+            ch['video'] = self._open_video(writer, stream, ch)
             ch['synth'] = ThermalSynthesizer(temperatures=self.cfg['temperatures'], scene_paths=self.cfg['scene']['paths'],
                                              thermal=self.th, seed=self.cfg['runtime']['seed'], stream=stream,
                                              defects=defects)
@@ -176,6 +181,13 @@ class ThermalCapture:
             to_sim_t = SimulationManager._simulation_manager_interface.get_simulation_time_at_time
             lat = self.render_latency_s           # render-state time = delivered reference time - render latency
             kept = ch['gate'].accept(ref, data, lambda r: float(to_sim_t(r)) - self.origin_s - lat)
+            # The palette video is the main storage stream and runs past the cart's window, through the
+            # whole of a robot dispatch; the radiometric PNG16 below stays gated. Two streams, two
+            # purposes: the video is what a person watches, the PNG16 is the measurement (the user's
+            # rule, 2026-12-18, PROJECT_SPEC "相机数据的两条流"). Outside the window only the video is
+            # produced, so the extra cost is one synthesis and one encode, not a second recording.
+            if ch.get('video') is not None and kept is None:
+                self._video_only(stream, ch, data, dict(labels), float(to_sim_t(ref)), lat)
             if kept is None:
                 return
             seq, sim_t = kept
@@ -213,6 +225,7 @@ class ThermalCapture:
             with prof.span('thermal.write', cat='sim', stream=stream):
                 writer.write_thermal_frame(stream, f.raw, entry)
                 writer.write_thermal_mask(stream, entry['sim_t'], f.mask)
+        self._submit_video(ch, f.observed_c, entry)
         if self.publisher is not None and entry['seq'] % ch['preview_every'] == 0:
             with prof.span('thermal.preview', cat='sim', stream=stream):
                 pv = self.th['preview']
@@ -220,6 +233,67 @@ class ThermalCapture:
                                               self.th['palettes'][pv['palette']])
                 self.publisher.publish_frame(live_entry, jpeg)
             ch['counters']['previews'] += 1
+
+    def _open_video(self, writer, stream: str, ch: dict):
+        """The palette video of one thermal camera, or None when this pass records none.
+
+        A VIEWING stream, never data: it is the iron-palette rendering at 8 bits, so temperatures are
+        not recoverable from it. The radiometric PNG16 beside it is the measurement, and nothing that
+        reads temperatures may read this (the user's rule, 2026-12-18). Recorded at the camera's own
+        640x512 -- small enough that the binning the RGB cameras use would cost detail for nothing.
+        """
+        cfg = (self.cfg['sensors']['rgb'].get('video') or {})
+        if writer is None or not cfg.get('enabled'):
+            return None
+        ok, _ = video_stream.encoder_available()
+        if not ok:
+            return None
+        codec, _ = video_stream.resolve_codec(cfg['codec'], cfg['fallback_codec'])
+        return video_stream.VideoStream(
+            writer.dir / f'{stream}{video_stream.SUFFIX}', float(self.th['fps']),
+            quality=cfg['quality'], max_queue=cfg['max_queue'], codec=codec,
+            output_params=list(cfg['nvenc_params']) if codec.endswith('nvenc') else None)
+
+    def _video_only(self, stream: str, ch: dict, data, labels: dict, raw_sim_t: float, lat: float) -> None:
+        """Synthesise and record one palette video frame outside the cart's window. Never raises.
+
+        The temperatures only exist after synthesis, which normally runs behind the gate, so a frame
+        the window rejects has to be synthesised here to reach the video. Done on the same worker pool
+        as the gated frames, so it cannot block the simulation loop; a failure costs this one frame.
+        """
+        entry = dict(self.identity, stream=stream, instrument=True, kind=KIND,
+                     seq=len(ch['video'].index), sim_t=raw_sim_t - self.origin_s - lat,
+                     raw_sim_t=raw_sim_t, delivered_sim_t=raw_sim_t - self.origin_s,
+                     render_latency_s=lat, rendered_wall=time.time())
+        frame = np.array(data, copy=True)
+        try:
+            ch['pool'].submit(self._encode_video_frame, stream, ch, frame,
+                              {int(k): str(v) for k, v in labels.items()}, entry)
+        except Exception:  # noqa: BLE001 - a video frame must never cost the pass
+            logger.exception('thermal %s: queueing a video-only frame failed', stream)
+
+    def _encode_video_frame(self, stream: str, ch: dict, ids, id_to_path: dict, entry: dict) -> None:
+        """Synthesise one frame and send its palette rendering to the video. Worker thread; never raises."""
+        try:
+            f = ch['synth'].frame(ids, id_to_path, entry['seq'])
+            self._submit_video(ch, f.observed_c, entry)
+        except Exception:  # noqa: BLE001
+            logger.exception('thermal %s: video-only frame failed', stream)
+
+    def _submit_video(self, ch: dict, observed_c, entry: dict) -> None:
+        """Colourise degrees C with the configured palette and record it. 8-bit: a picture, not data."""
+        video = ch.get('video')
+        if video is None:
+            return
+        pv = self.th['preview']
+        try:
+            rgb = colourise(observed_c, pv['range_c'], self.th['palettes'][pv['palette']])
+            video.submit(np.ascontiguousarray(rgb), entry)
+            if video.frames == 0 and video.failure is not None:
+                logger.error('thermal %s: the video encoder rejected the first frame: %s',
+                             entry.get('stream'), video.failure)
+        except Exception:  # noqa: BLE001 - the video must never cost the radiometric record
+            logger.exception('thermal %s: video frame rejected; the recording continues', entry.get('stream'))
 
     def writer_ref_or_live(self):
         return self.writer if self.writer is not None else self.writer_ref
@@ -244,6 +318,10 @@ class ThermalCapture:
                     ch['counters']['write_failed'] += 1
             ch['futures'] = []
             ch['pool'].shutdown(wait=True)
+            # After the pool, so every synthesised frame has reached the encoder.
+            if ch.get('video') is not None:
+                self.video_summaries[stream] = ch['video'].close()
+                ch['video'] = None
 
     def finish(self, streams: dict, diagnostics: dict) -> list[str]:
         self.stop()
@@ -265,6 +343,16 @@ class ThermalCapture:
             streams[stream] = dict(kind=KIND, instrument=True, directory=stream, index='frames.json', encoding=ENCODING,
                                    unit='K', kelvin_per_lsb=float(self.th['recording']['kelvin_per_lsb']), frames=len(index),
                                    frames_per_sim_s=float(self.th['fps']), resolution=[ch['shape'][1], ch['shape'][0]])
+            # The palette video beside the radiometric frames: a VIEWING stream covering the whole pass,
+            # the robot's dispatch included. Temperatures are not recoverable from it -- it is 8-bit
+            # colour. Anything that reads temperatures reads the PNG16 above.
+            video = self.video_summaries.get(stream)
+            if video is not None:
+                streams[stream]['video'] = dict(
+                    video, palette=self.th['preview']['palette'],
+                    range_c=list(self.th['preview']['range_c']),
+                    note='continuous palette video for viewing (8-bit, lossy); temperatures come from '
+                         'the radiometric PNG16 frames above, never from this')
             diagnostics[stream] = dict(frames_expected=s.expected, frames_expected_nominal=s.expected_nominal,
                                        frames_kept=len(index), frames_missing=s.expected - len(index),
                                        deliveries=dict(ch['gate'].counters, **ch['counters']))

@@ -693,8 +693,7 @@
     "cart_model": "config/cart_model.yaml",
     "lab_room": "config/lab_room.yaml",
     "presentation": "config/presentation.yaml",
-    "robot": "config/robot.yaml",
-    "environment": "config/env/robot.yaml"
+    "robot": "config/robot.yaml"
   },
   "config_sha256": {
     "portal": "d2130be04b73720f6f18cce72de13a535617a552325b9f6c6148e3c7ad0e1110",
@@ -702,9 +701,8 @@
     "sensors": "e4fc82bce1c7f53483e21e9c70008a3eeddd2a941372e8363ffffa0184323d69",
     "cart_model": "39db5f28dd7fccd03592aa8907a464463c371998a635d104e9b093c78dfc13b4",
     "lab_room": "5eaef26e1dc1ed10598ea5b298ec453a7366a00fc4e315c3f30a2f8dd412047f",
-    "presentation": "80f31ea391f9f5ce0d4dfecad7964a8b140c586f82775c54191e5aa59fca322d",
-    "robot": "bdbb8bac385535560b42b0be8a466403a149a5156e9d10068ab67c44352e872d",
-    "environment": "c763d538c8f1eeaed20939257568f3a00f28b4845360ef3b0c8fdb24e36f7f2f"
+    "presentation": "f58d6b843395d49827ea1de24518b561fae40c6ff75614c2ef5683ba4caf86d4",
+    "robot": "5233566ae7aa22fcd5549db399276a1ee52f3e0b7be36ceadd343db2f4498014"
   },
   "resolved_config": {
     "portal": {
@@ -1352,7 +1350,14 @@
           "profile": "constant",
           "step_m": 0.1
         },
-        "defects": []
+        "defects": [
+          {
+            "type": "hot_bearing",
+            "axle": 1,
+            "side": "left",
+            "delta_c": 40.0
+          }
+        ]
       },
       "timeline": {
         "updates_hz": 60.0
@@ -1372,8 +1377,7 @@
         "gs_returns": "replace",
         "replace_static_roots": [
           "/World/RoomUnified",
-          "/World/Portal",
-          "/World/Robot"
+          "/World/Portal"
         ],
         "replaced_intensity": 0.5,
         "validation_scans": 10,
@@ -2537,7 +2541,8 @@
             0.25
           ],
           "focal_mm": 12.0,
-          "follow_cart": false
+          "follow_cart": false,
+          "follow_robot": false
         },
         "trackside": {
           "label": "轨旁",
@@ -2552,7 +2557,8 @@
             0.25
           ],
           "focal_mm": 12.0,
-          "follow_cart": false
+          "follow_cart": false,
+          "follow_robot": false
         },
         "portal_closeup": {
           "label": "门架近景",
@@ -2567,7 +2573,8 @@
             0.45
           ],
           "focal_mm": 14.0,
-          "follow_cart": false
+          "follow_cart": false,
+          "follow_robot": false
         },
         "cart_follow": {
           "label": "跟随小车",
@@ -2582,7 +2589,24 @@
             0.15
           ],
           "focal_mm": 14.0,
-          "follow_cart": true
+          "follow_cart": true,
+          "follow_robot": false
+        },
+        "robot_follow": {
+          "label": "跟随机器狗",
+          "eye": [
+            -1.6,
+            1.6,
+            1.3
+          ],
+          "target": [
+            0.0,
+            0.0,
+            0.35
+          ],
+          "focal_mm": 16.0,
+          "follow_cart": false,
+          "follow_robot": true
         }
       },
       "live": {
@@ -3276,195 +3300,5 @@
     "./lab/room_unified.usdc",
     "./robot/spot/spot.usd",
     "./source/projectroom/cameras.usda"
-  ],
-  "preview": [
-    {
-      "camera": "rgb_top",
-      "frames": 1,
-      "sim_time": [
-        0,
-        0
-      ],
-      "resolution": [
-        1224,
-        1024
-      ],
-      "classes": {
-        "{'class': 'BACKGROUND'}": 0.0,
-        "{'class': 'UNLABELLED'}": 1.0
-      },
-      "anomalies": [],
-      "png": "preview/final_scene/rgb_top.png"
-    },
-    {
-      "camera": "rgb_left",
-      "frames": 1,
-      "sim_time": [
-        0,
-        0
-      ],
-      "resolution": [
-        1224,
-        1024
-      ],
-      "classes": {
-        "{'class': 'BACKGROUND'}": 0.0,
-        "{'class': 'UNLABELLED'}": 0.4720953648386438,
-        "{'class': 'bearing'}": 0.017769607843137254,
-        "{'class': 'body'}": 0.3031747855392157,
-        "{'class': 'wheel'}": 0.20696024177900327
-      },
-      "anomalies": [],
-      "png": "preview/final_scene/rgb_left.png"
-    },
-    {
-      "camera": "rgb_right",
-      "frames": 1,
-      "sim_time": [
-        0,
-        0
-      ],
-      "resolution": [
-        1224,
-        1024
-      ],
-      "classes": {
-        "{'class': 'BACKGROUND'}": 0.0011927785437091504,
-        "{'class': 'UNLABELLED'}": 0.5907915900735294,
-        "{'class': 'bearing'}": 0.01186874489379085,
-        "{'class': 'body'}": 0.2485933989481209,
-        "{'class': 'wheel'}": 0.14755348754084968
-      },
-      "anomalies": [],
-      "png": "preview/final_scene/rgb_right.png"
-    },
-    {
-      "camera": "thermal_left",
-      "frames": 1,
-      "sim_time": [
-        0,
-        0
-      ],
-      "resolution": [
-        320,
-        240
-      ],
-      "classes": {
-        "{'class': 'BACKGROUND'}": 0.0,
-        "{'class': 'UNLABELLED'}": 0.5783203125,
-        "{'class': 'axle'}": 0.001953125,
-        "{'class': 'bearing'}": 0.015234375,
-        "{'class': 'body'}": 0.23748697916666667,
-        "{'class': 'wheel'}": 0.16700520833333332
-      },
-      "anomalies": [],
-      "png": "preview/final_scene/thermal_left.png"
-    },
-    {
-      "camera": "thermal_right",
-      "frames": 1,
-      "sim_time": [
-        0,
-        0
-      ],
-      "resolution": [
-        320,
-        240
-      ],
-      "classes": {
-        "{'class': 'BACKGROUND'}": 0.0,
-        "{'class': 'UNLABELLED'}": 1.0
-      },
-      "anomalies": [],
-      "png": "preview/final_scene/thermal_right.png"
-    },
-    {
-      "camera": "presentation_overview",
-      "frames": 1,
-      "sim_time": [
-        0,
-        0
-      ],
-      "resolution": [
-        640,
-        360
-      ],
-      "classes": {
-        "{'class': 'BACKGROUND'}": 0.0,
-        "{'class': 'UNLABELLED'}": 0.9773697916666667,
-        "{'class': 'axle'}": 0.0011284722222222221,
-        "{'class': 'bearing'}": 0.00026041666666666666,
-        "{'class': 'body'}": 0.01408420138888889,
-        "{'class': 'wheel'}": 0.0071571180555555555
-      },
-      "anomalies": [],
-      "png": "preview/final_scene/presentation_overview.png"
-    },
-    {
-      "camera": "presentation_trackside",
-      "frames": 1,
-      "sim_time": [
-        0,
-        0
-      ],
-      "resolution": [
-        640,
-        360
-      ],
-      "classes": {
-        "{'class': 'BACKGROUND'}": 0.0,
-        "{'class': 'UNLABELLED'}": 0.9605164930555555,
-        "{'class': 'axle'}": 0.0009027777777777777,
-        "{'class': 'bearing'}": 0.0005512152777777777,
-        "{'class': 'body'}": 0.021341145833333332,
-        "{'class': 'wheel'}": 0.016688368055555555
-      },
-      "anomalies": [],
-      "png": "preview/final_scene/presentation_trackside.png"
-    },
-    {
-      "camera": "presentation_portal_closeup",
-      "frames": 1,
-      "sim_time": [
-        0,
-        0
-      ],
-      "resolution": [
-        640,
-        360
-      ],
-      "classes": {
-        "{'class': 'BACKGROUND'}": 0.0,
-        "{'class': 'UNLABELLED'}": 0.8905121527777777,
-        "{'class': 'axle'}": 0.009978298611111111,
-        "{'class': 'bearing'}": 0.0006032986111111111,
-        "{'class': 'body'}": 0.07491319444444444,
-        "{'class': 'wheel'}": 0.023993055555555556
-      },
-      "anomalies": [],
-      "png": "preview/final_scene/presentation_portal_closeup.png"
-    },
-    {
-      "camera": "presentation_cart_follow",
-      "frames": 1,
-      "sim_time": [
-        0,
-        0
-      ],
-      "resolution": [
-        640,
-        360
-      ],
-      "classes": {
-        "{'class': 'BACKGROUND'}": 0.0,
-        "{'class': 'UNLABELLED'}": 0.8702517361111111,
-        "{'class': 'axle'}": 0.007105034722222223,
-        "{'class': 'bearing'}": 0.0016666666666666668,
-        "{'class': 'body'}": 0.07095486111111111,
-        "{'class': 'wheel'}": 0.05002170138888889
-      },
-      "anomalies": [],
-      "png": "preview/final_scene/presentation_cart_follow.png"
-    }
   ]
 }

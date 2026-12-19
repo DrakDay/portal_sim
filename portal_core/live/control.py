@@ -52,8 +52,13 @@ _TRANSITIONS = {
     'speed': {s: s for s in (IDLE, RUNNING, PAUSED, COMPLETED, MISSION)},
     'view': {s: s for s in (IDLE, RUNNING, PAUSED, COMPLETED, MISSION)},
     'camera': {s: s for s in (IDLE, RUNNING, PAUSED, COMPLETED, MISSION)},
-    # A mission runs after a pass, which is when there is something to inspect and the cart is parked.
-    'mission': {COMPLETED: MISSION, IDLE: MISSION},
+    # A mission runs after a pass (the cart is parked and there is something to inspect) or DURING one.
+    # Dispatching mid-pass is what the demonstration does: fusion raises its alert while the cart is
+    # still passing (fusion/online.py emits one per scan), the gateway dispatches on it, and every
+    # instrument keeps recording through the mission so the whole demonstration lands in one pass rather
+    # than two (user's decision, 2026-12-18). RUNNING is therefore a legal state to dispatch from; the
+    # cart keeps moving to the end of its window while the robot walks.
+    'mission': {COMPLETED: MISSION, IDLE: MISSION, RUNNING: MISSION},
     MISSION_COMPLETE: {MISSION: COMPLETED},
     'shutdown': {s: STOPPED for s in (IDLE, RUNNING, PAUSED, COMPLETED, MISSION)},
     'seek': {s: PAUSED for s in (IDLE, RUNNING, PAUSED, COMPLETED)},   # replay: re-deliver up to t, then hold

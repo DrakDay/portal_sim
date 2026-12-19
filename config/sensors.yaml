@@ -86,6 +86,26 @@ rgb:                        # Shared type parameters: rgb_top, rgb_left, rgb_rig
   camera_overrides: {}      # [CHOICE] 按相机、按 profile 覆盖 resolution / fps，未列出的沿用 profiles。示例：
   #   camera_overrides:
   #     rgb_top: {live: {resolution: [2448, 2048]}}
+
+  # [USER 2026-12-18] 主存储流：连续录制的 H.264 视频，**全程**（过车 + 机器狗任务直到结束）。
+  # 无损 PNG 抓拍不受影响，仍然只在过车窗口内按计划写——两条流各司其职，见
+  # docs/PROJECT_SPEC.md「相机数据的两条流」。视频是给人看与回放的，**不进融合、不做精度评估**。
+  video:
+    enabled: true
+    # [MEASURED 2026-12-18，RTX 5080] 每帧编码耗时 / 码率：
+    #   libx264 CPU  2448x2048  32.9 ms  37.8 kB      ← 跟不上：3 路相机每仿真秒要 2.27 s
+    #   h264_nvenc   2448x2048  11.8 ms  13.4 kB
+    #   h264_nvenc   1224x1024   3.6 ms   5.3 kB      ← 用户选定
+    codec: h264_nvenc         # [USER 2026-12-18] GPU 硬件编码；比 CPU 快 2.8 倍且码率更低
+    fallback_codec: libx264   # [CHOICE] 没有 NVIDIA 卡的机器照常录，只是慢一些
+    # [USER 2026-12-18] 视频用 2×2 合并分辨率录（视场不变、像素 1/4），编码开销再降 3 倍。
+    # 抓拍仍是满分辨率，所以训练与归档样本不受影响。null = 按采集分辨率原样录。
+    resolution: [1224, 1024]
+    # NVENC 的码率控制参数（libx264 不用这些，走下面的 quality）。p1 最快、p7 最省码率；
+    # cq 越小越清晰。p1 + cq 26 实测 3.6 ms/帧、5.3 kB/帧。
+    nvenc_params: ['-preset', 'p1', '-cq', '26', '-rc', 'vbr']
+    quality: 7                # [CHOICE] 仅 libx264 兜底时生效（imageio 的 0–10 标度，越大越清晰）
+    max_queue: 8              # [CHOICE] 每路相机排队待编码的帧数上限；满了就阻塞采集，绝不丢帧
   pixel_format: bayer8      # [DOC]
   distortion: {model: opencv_pinhole, k1: 0.0, k2: 0.0, p1: 0.0, p2: 0.0, k3: 0.0}  # [PLACEHOLDER] 全零 = 理想针孔；镜头选型/标定后填写（侧面见 side_mount）
   coverage_requirement:     # [DOC] 车顶平面，已含 20% 余量（若需覆盖车轮，沿轨应为 0.737×1.2 ≈ 0.89 m）

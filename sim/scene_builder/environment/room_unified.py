@@ -136,3 +136,24 @@ def add_collision_apis(stage, ctx) -> dict:
     if not counts:
         raise ValueError(f'no meshes under {ctx.paths.room_unified_room()}')
     return counts
+
+
+def remove_collision_apis(stage, ctx) -> int:
+    """Strip the room's collision APIs again. Returns how many meshes were stripped.
+
+    The counterpart of `add_collision_apis`, for a dispatch that has to roll back what it authored. The
+    APIs are inert without a PhysicsScene, but leaving them on would make a later `add_collision_apis`
+    report a count that is not what it did.
+    """
+    root = stage.GetPrimAtPath(ctx.paths.room_unified_room())
+    if not root:
+        return 0
+    stripped = 0
+    for prim in Usd.PrimRange(root, Usd.PrimAllPrimsPredicate):
+        if not UsdGeom.Mesh(prim):
+            continue
+        if prim.HasAPI(UsdPhysics.CollisionAPI):
+            prim.RemoveAPI(UsdPhysics.MeshCollisionAPI)
+            prim.RemoveAPI(UsdPhysics.CollisionAPI)
+            stripped += 1
+    return stripped

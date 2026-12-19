@@ -273,3 +273,37 @@ class ViewerConfigValidation(unittest.TestCase):
             load_config(environ={}, overrides={'viewer': {'fusion': {'cloud_max_hz': 0}}})
         with self.assertRaises(ConfigError):
             load_config(environ={}, overrides={'viewer': {'fusion': {'cloud_max_hz': -2.0}}})
+
+
+class PayloadVideoValidation(unittest.TestCase):
+    """robot.ptz.video: the robot's own cameras recorded continuously (user, 2026-12-18)."""
+
+    def test_the_rate_matches_the_fastest_portal_camera(self):
+        """30 Hz is what the user asked for and what the FLIR A70 pair records at. The Basler RGB trio
+        is capped at 23 fps by the sensor itself, so 30 is the highest camera rate in the project."""
+        self.assertEqual(CFG.robot.ptz.video.rate_hz, 30.0)
+        self.assertEqual(CFG.sensors.thermal.fps, 30.0)
+        self.assertTrue(CFG.robot.ptz.video.enabled)
+
+    def test_the_rate_divides_the_timeline_exactly(self):
+        """The video samples whole timeline updates; a rate that does not divide 60 Hz would record an
+        uneven cadence while the manifest claimed a steady one."""
+        updates = CFG.capture.timeline.updates_hz
+        self.assertAlmostEqual(updates % CFG.robot.ptz.video.rate_hz, 0.0)
+
+    def test_a_rate_above_the_timeline_is_refused(self):
+        """It could only ever deliver updates_hz, so accepting it would make the manifest lie."""
+        with self.assertRaisesRegex(ConfigError, 'robot.ptz.video.rate_hz'):
+            load_config(environ={}, overrides={'robot': {'ptz': {'video': {'rate_hz': 61.0}}}})
+
+    def test_recording_every_update_is_allowed(self):
+        cfg = load_config(environ={}, overrides={'robot': {'ptz': {'video': {'rate_hz': 60.0}}}})
+        self.assertEqual(cfg.robot.ptz.video.rate_hz, 60.0)
+
+    def test_the_payload_shares_the_projects_one_encoder_configuration(self):
+        """Encoding parameters live in sensors.rgb.video for every camera, portal and payload alike, so
+        a change to the codec cannot apply to some streams and not others."""
+        v = CFG.sensors.rgb.video
+        self.assertEqual(v.codec, 'h264_nvenc')
+        self.assertEqual(v.fallback_codec, 'libx264')
+        self.assertEqual(tuple(v.resolution), (1224, 1024))

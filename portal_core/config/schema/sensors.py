@@ -122,6 +122,27 @@ class RgbSideMount:
 
 
 @dataclass(frozen=True)
+class VideoRecording:
+    """The continuous H.264 stream of a camera: the main storage stream of a pass (user, 2026-12-18).
+
+    Recorded for the whole pass, the robot's dispatch included, and never a substitute for the lossless
+    frames beside it -- a trigger capture, a radiometric thermal frame and anything bound for training
+    or archive stay PNG. See docs/PROJECT_SPEC.md "相机数据的两条流".
+    """
+
+    enabled: bool
+    codec: str
+    fallback_codec: str
+    # None records at the acquisition resolution; a pair records the video at that size instead, which
+    # is what the project does (2x2 binned: same field of view, a quarter of the pixels, measured 3.6 ms
+    # a frame against 11.8 at full resolution). The lossless captures are unaffected.
+    resolution: Resolution | None
+    nvenc_params: tuple[str, ...]
+    quality: Annotated[int, Bounds(0, 10)]
+    max_queue: PositiveInt
+
+
+@dataclass(frozen=True)
 class Rgb:
     model: str
     purpose: str
@@ -141,6 +162,7 @@ class Rgb:
     png_compress_level: Annotated[int, Bounds(0, 9)]
     profiles: RgbProfiles
     camera_overrides: dict[str, RgbCameraOverride]
+    video: VideoRecording
     side_mount: RgbSideMount
 
 

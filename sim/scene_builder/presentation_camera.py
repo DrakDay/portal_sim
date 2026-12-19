@@ -21,9 +21,21 @@ def look_at_matrix(eye, target, up=(0.0, 0.0, 1.0)) -> Gf.Matrix4d:
     return Gf.Matrix4d(*right, 0, *cam_up, 0, *(-f), 0, *eye, 1)
 
 
-def preset_pose(cfg: dict, name: str, cart_x: float = 0.0):
+def preset_pose(cfg: dict, name: str, cart_x: float = 0.0, robot_xyz=None):
+    """Eye, target and focal length of a preset.
+
+    A preset follows the cart (offset along +X by cart_x), follows the robot (offset by its whole
+    position, because the robot moves in X and Y), or is stationary. `robot_xyz` None on a
+    follow_robot preset leaves it at the configured offsets from the origin, which is what a scene
+    without a robot on it can say.
+    """
     p = cfg["presets"][name]
-    off = np.array([cart_x, 0.0, 0.0]) if p["follow_cart"] else np.zeros(3)
+    if p.get("follow_robot"):
+        off = np.zeros(3) if robot_xyz is None else np.asarray(robot_xyz, float)
+    elif p["follow_cart"]:
+        off = np.array([cart_x, 0.0, 0.0])
+    else:
+        off = np.zeros(3)
     return np.asarray(p["eye"], float) + off, np.asarray(p["target"], float) + off, float(p["focal_mm"])
 
 
@@ -42,8 +54,8 @@ def define_camera(stage, cfg: dict) -> UsdGeom.Camera:
     return cam
 
 
-def set_pose(cam: UsdGeom.Camera, cfg: dict, preset: str, cart_x: float):
-    set_look_at(cam, *preset_pose(cfg, preset, cart_x))
+def set_pose(cam: UsdGeom.Camera, cfg: dict, preset: str, cart_x: float, robot_xyz=None):
+    set_look_at(cam, *preset_pose(cfg, preset, cart_x, robot_xyz))
 
 
 def set_look_at(cam: UsdGeom.Camera, eye, target, focal_mm: float):

@@ -13,6 +13,7 @@ from portal_core.robot.mission import (
     plan_mission,
 )
 from portal_core.robot.trigger import (
+    dispatch_once,
     dispatch_reason,
     mission_record,
     should_dispatch,
@@ -22,4 +23,4 @@ from portal_core.robot.trigger import (
 
 __all__ = ['MissionPlan', 'MissionState', 'Phase', 'PhaseKind', 'CaptureRecord', 'WaypointOutcome', 'plan_mission',
            'BaseCommand', 'CommandLimits', 'command_for',
-           'should_dispatch', 'dispatch_reason', 'mission_record', 'write_mission', 'validate_mission_record']
+           'should_dispatch', 'dispatch_reason', 'dispatch_once', 'mission_record', 'write_mission', 'validate_mission_record']

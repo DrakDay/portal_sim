@@ -64,6 +64,11 @@ class Gateway:
         self.source = None
         self.removed_bg_requested = False
         self.fusion = fusion_factory(self._on_fusion) if fusion_factory is not None and viewer_cfg.fusion.enabled else None
+        # Automatic dispatch of the inspection robot (robot.mission.trigger). Set by the composer with
+        # enable_auto_dispatch(); None leaves every dispatch to the operator.
+        self.robot_trigger: str | None = None
+        self._dispatched_pass: str | None = None      # the pass a dispatch was last issued for
+        self._dispatch_thread: threading.Thread | None = None
         self.counts = dict(scans=0, frames=0, status=0, meta=0, control=0)
         self.profile_panel = viewer_cfg.profile_panel
         self.sim_profile: tuple[dict, float] | None = None    # latest simulator profile snapshot, monotonic receive time
@@ -144,6 +149,10 @@ class Gateway:
                                                 paths={'fusion': 'fusion', 'fusion_cloud': 'fusion_cloud'})
         with self.lock:                                       # obsolete results are rejected under the state lock
             self._publish(self.state.on_fusion(result, cloud, acq), origin)
+        # The alert goes out to whoever acts on it, and here that is the dispatch decision. Outside the
+        # lock and on a thread of its own: source.control blocks until the simulator acks, and the
+        # simulator spends a second or two building the physics and planning the route.
+        self._maybe_dispatch_robot(result)
 
     # ---- browser ---------------------------------------------------------------------------------------------------
     def subscribe(self):
@@ -248,6 +257,65 @@ class Gateway:
         if subs_out is not None:
             resp['subscriptions'] = subs_out
         return 200, resp
+
+    def _maybe_dispatch_robot(self, result: dict | None) -> None:
+        """Send the inspection robot out when fusion's alert says to. Never raises.
+
+        This is the operator's decision taken automatically, and the gateway is where it belongs: the
+        simulator must not dispatch on its own alert (it would be deciding something that is not its to
+        decide -- the user's architecture, 2026-12-18), and fusion runs here rather than in the
+        simulator, so this is the first place that both sees an alert and can send a command.
+
+        Alerts arrive once per LiDAR scan while the cart is still passing, so `dispatch_once` keeps one
+        cart to one dispatch. Dispatching mid-pass is deliberate: every instrument keeps recording
+        through the mission, so the whole demonstration lands in one pass rather than two (user's
+        decision, 2026-12-18).
+        """
+        if self.robot_trigger is None or not isinstance(result, dict):
+            return
+        alert = result.get('alert')
+        if not alert:
+            return
+        from portal_core.robot import dispatch_once
+
+        with self.lock:
+            go, reason = dispatch_once(alert, self.robot_trigger,
+                                       already_dispatched_pass=self._dispatched_pass)
+            if not go:
+                return
+            busy = self._dispatch_thread is not None and self._dispatch_thread.is_alive()
+            if busy:
+                return
+            # Claimed before the thread starts, so the next scan's alert does not dispatch again while
+            # this one is still waiting for the simulator's ack.
+            self._dispatched_pass = alert.get('pass_id')
+            thread = threading.Thread(target=self._dispatch_robot, args=(alert, reason), daemon=True,
+                                      name='robot-dispatch')
+            self._dispatch_thread = thread
+        logger.info('robot dispatch: %s (pass %s)', reason, alert.get('pass_id'))
+        thread.start()
+
+    def _dispatch_robot(self, alert: dict, reason: str) -> None:
+        """Issue the mission command and broadcast its ack. Runs on its own thread; never raises."""
+        request_id = f'auto-dispatch-{time.time_ns()}'
+        try:
+            result = self.source.control('mission', {'save': True}, request_id)
+        except Exception as exc:  # noqa: BLE001 - a failed dispatch must not take the gateway down
+            logger.warning('robot dispatch failed: %s: %s', type(exc).__name__, exc)
+            with self.lock:
+                # Let a later alert of this pass try again: nothing was dispatched.
+                if self._dispatched_pass == alert.get('pass_id'):
+                    self._dispatched_pass = None
+            return
+        if not result.get('ok'):
+            logger.warning('robot dispatch rejected by the simulator: %s', result.get('error'))
+            with self.lock:
+                if self._dispatched_pass == alert.get('pass_id'):
+                    self._dispatched_pass = None
+        else:
+            logger.info('robot dispatched for %s: %s', alert.get('pass_id'), reason)
+        with self.lock:
+            self._publish([('ack', result)])
 
     def control(self, body: dict) -> tuple[int, dict]:
         """Validate a browser command, forward it, return (HTTP status, ack). Replies only after the source confirms."""

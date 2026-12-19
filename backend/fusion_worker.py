@@ -170,8 +170,17 @@ class FusionWorker:
                 raise ValueError('thermal cloud rows differ from the displayed cart cloud')
             src = thermal['layer']
             a = decode_thermal_layer(src)
-            return encode_thermal_layer(a['temperature'][::k], a['p90'][::k], a['observed'][::k], a['observations'][::k],
-                                        range_c=src['range_c'], hotspots=src['hotspots'], streams=src['streams'])
+            out = encode_thermal_layer(a['temperature'][::k], a['p90'][::k], a['observed'][::k], a['observations'][::k],
+                                       range_c=src['range_c'], hotspots=src['hotspots'], streams=src['streams'])
+            # Forward fusion's own thermal summary (frames received/decoded, scans mapped, coverage,
+            # per-camera points, decode errors). Without it a live run that maps no thermal data looks
+            # exactly like one with nothing hot in front of it, and the difference cannot be told from
+            # the browser or an API snapshot -- which is what made the 2026-12-18 live/replay
+            # discrepancy undiagnosable. Diagnostics only; the layer itself is unchanged.
+            summary = thermal.get('summary')
+            if summary is not None:
+                out['summary'] = summary
+            return out
         except Exception as exc:  # noqa: BLE001 - thermal relay error must never drop the geometry cloud
             logger.warning('fusion thermal layer relay failed; cloud without thermal', exc_info=True)
             return dict(available=False, error=f'{type(exc).__name__}: {exc}')

@@ -190,6 +190,41 @@ class PhysicsSceneTests(unittest.TestCase):
         physx = PhysxSchema.PhysxSceneAPI(scene.GetPrim())
         self.assertAlmostEqual(physx.GetTimeStepsPerSecondAttr().Get(), updates_hz * substeps, places=6)
 
+    def test_the_scene_comes_back_off_the_stage(self):
+        """A dispatch that fails after the physics exists must leave none behind.
+
+        Measured 2026-12-18: the one process whose dispatch got as far as building the physics then
+        failed four render-latency probes in a row and kept zero scans, because PhysX kept stepping
+        substeps inside every app.update(). Removal is what the rollback depends on.
+        """
+        self.assertIsNotNone(load_physx_schema())
+        from pxr import Usd, UsdGeom
+        from sim.scene_builder.robot.physics_stage import build_physics_scene, remove_physics_scene
+        cfg = _config()
+        resolved = cfg.as_dict()
+        paths = ScenePaths.from_config(resolved['scene']['paths'])
+        stage = Usd.Stage.CreateInMemory()
+        UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
+        UsdGeom.Xform.Define(stage, paths.world)
+
+        class Ctx:
+            root, cfg, portal = ROOT, resolved, resolved['portal']
+            robot = resolved['robot']
+
+            def __init__(self, paths):
+                self.paths = paths
+
+        ctx = Ctx(paths)
+        # Nothing to remove before anything is built, and saying so is not an error.
+        self.assertFalse(remove_physics_scene(stage, ctx))
+        build_physics_scene(stage, ctx)
+        self.assertTrue(stage.GetPrimAtPath(paths.physics_scene))
+        self.assertTrue(remove_physics_scene(stage, ctx))
+        self.assertFalse(stage.GetPrimAtPath(paths.physics_scene))
+        # Building again after a rollback must work: a second dispatch is the normal case.
+        build_physics_scene(stage, ctx)
+        self.assertTrue(stage.GetPrimAtPath(paths.physics_scene))
+
 
 if __name__ == '__main__':
     unittest.main()

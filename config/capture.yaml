@@ -12,7 +12,13 @@ pass:
   tail_s: 0.3                # 到达 x_end 后继续采集，补完最后一圈扫描
   # [USER 2026-12-14, D9] injected faults of this pass (generation side; manifest plan.defects; temperatures.yaml faults).
   # Example: [{type: hot_bearing, axle: 1, side: left, delta_c: 40.0}]. delta_c must lie in faults.<type>.delta_c.
-  defects: []
+  # [USER 2026-12-18] 默认注入一个热轴承，让演示那趟过车真的有东西可报：热像不再全平 20 °C，
+  # fusion/decision.py 自己判出热点并出 Alert，机器狗响应的是真实推理结果而不是写死的 alert。
+  # 与 pass_0010 同一个缺陷（第 1 轴左侧 +40 °C），所以回放参考与新录制可比。
+  # delta_c 必须落在 temperatures.yaml faults.hot_bearing.delta_c = [20.0, 60.0] 内。
+  # 要录无缺陷基准（虚警统计）时把它清空：defects: []
+  defects:
+    - {type: hot_bearing, axle: 1, side: left, delta_c: 40.0}
   motion:                    # [CHOICE 2026-12-14] constant = constant speed; steps = render-latency regression pass
     profile: constant
     step_m: 0.1              # steps: jump size; hold = step_m / speed_mps (same mean speed and window)

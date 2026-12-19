@@ -20,8 +20,18 @@ class ThermalConfig(unittest.TestCase):
         self.assertEqual((t.recording.format, t.recording.kelvin_per_lsb), ('png16_kelvin', 0.01))
         self.assertEqual((t.preview.rate_hz, t.preview.palette, t.synthesis.bolometer_tau_s), (15.0, 'iron', 0.0))
         self.assertEqual(cfg.temperatures.ambient_c, 20.0)
-        self.assertEqual(cfg.capture.pass_.defects, ())
         self.assertEqual(cfg.temperatures.batch.passes, 10)
+        # The shipped pass injects one hot bearing, so the demonstration has something real to flag:
+        # the thermal cameras see it, fusion judges it and the alert dispatches the robot (user's
+        # decision, 2026-12-18). Pinned here because the thermal defaults are read against it -- a
+        # defect whose delta_c leaves the configured fault range would make this suite's temperatures
+        # mean something else. Clear capture.pass.defects to record a no-defect baseline.
+        defects = cfg.capture.pass_.defects
+        self.assertEqual(len(defects), 1)
+        self.assertEqual((defects[0].type, defects[0].axle, defects[0].side), ('hot_bearing', 1, 'left'))
+        lo, hi = cfg.temperatures.faults['hot_bearing'].delta_c
+        self.assertTrue(lo <= defects[0].delta_c <= hi,
+                        f'{defects[0].delta_c} outside the configured hot_bearing range [{lo}, {hi}]')
         # D2: every temperature / emissivity / overheat value is marked as a placeholder pending the user
         for line in Path(cfg.files['temperatures']).read_text(encoding='utf-8').splitlines():
             if re.search(r'(normal_c|emissivity|delta_c|ambient_c):\s*[-\[\d]', line) or 'normal_c' in line:

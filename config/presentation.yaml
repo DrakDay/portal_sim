@@ -32,6 +32,15 @@ presets:
     eye: [0.55, 1.25, 0.85]       # offsets from the cart origin (mid-axle, rail top); behind the cart (travel -X, 2026-12-16)
     target: [-0.15, 0.0, 0.15]
     focal_mm: 14.0
+  # [USER 2026-12-18] 跟随机器狗：演示里"派狗"这一段的主画面。任务开始时自动切到这里，结束切回。
+  # eye / target 是相对机器狗自身位置的偏移（机器狗在 X 与 Y 两个方向都动，所以不能像 follow_cart
+  # 那样只给一个 x 标量）。机位在狗的斜后上方，看向狗身略高处，这样狗与它前方的路同时在画面里。
+  robot_follow:
+    label: 跟随机器狗
+    follow_robot: true
+    eye: [-1.6, 1.6, 1.3]
+    target: [0.0, 0.0, 0.35]
+    focal_mm: 16.0
 
 # 实时演示画面（V1 live viewer，2026-12-12 用户决定：先做 live）。仿真进程在过车时渲染本相机并 JPEG 编码，
 # 与 LiDAR 一起发布到 live 通道；不计入九路仪器，不写入运行记录。分辨率与 JPEG 质量用上面的 resolution / jpeg_quality

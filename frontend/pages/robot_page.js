@@ -34,9 +34,21 @@ function robotShot(stream) {
   return (S.robotFrames && S.robotFrames[stream]) || null;
 }
 
-// Dispatch the robot from the interface. Manual by design: the simulator sends its alerts to the
-// operator's AI agent and the agent decides whether to send the robot (the user's architecture,
-// 2026-12-18), so the simulator never dispatches on its own alert.
+// Whether this dispatch will be written to disk.
+//
+// Dispatched DURING a pass the mission records into that pass, so the pass's own choice governs and
+// this page must not claim otherwise: the box is disabled and shows what the pass decided. Dispatched
+// from idle or after a completed pass the mission opens a recording of its own, and the box decides.
+function missionWillSave() {
+  const st = S.status && S.status.state;
+  if (st === 'running' || st === 'mission') return !!(S.status && S.status.saving);
+  return !!($('mission-save') && $('mission-save').checked);
+}
+
+// Dispatch the robot from the interface. The simulator still never dispatches on its own alert: the
+// decision is made outside it, by whoever acts on the alert (the user's architecture, 2026-12-18).
+// Since 2026-12-18 the gateway makes it automatically when robot.mission.trigger is on_alert
+// (backend/app.py _maybe_dispatch_robot), and this button is the same command issued by hand.
 function dispatchRobot(save) {
   send('mission', { save: !!save });
 }
@@ -232,20 +244,39 @@ function renderRobot() {
   const btn = $('btn-mission');
   if (btn && !missionBound) {
     missionBound = true;
-    btn.onclick = () => dispatchRobot($('mission-save') && $('mission-save').checked);
+    btn.onclick = () => dispatchRobot(missionWillSave());
   }
   if (btn) {
     const live = robotLive();
     const st = S.status && S.status.state;
-    // A mission runs on the session's timeline after a pass, so it is offered where the cart is not
-    // moving. Live only: a recorded pass has no robot to send.
-    const ready = !!r && !live && !isReplay() && S.conn && ['idle', 'completed'].includes(st);
+    // A mission runs on the session's timeline during or after a pass. Dispatching DURING one is what
+    // the demonstration does (the alert arrives while the cart is still passing, and every instrument
+    // keeps recording through the mission), so 'running' is offered too. Live only: a recorded pass has
+    // no robot to send.
+    // The robot's articulation gets its physics tensor views from timeline.play(); dispatched before
+    // the timeline has ever run it fails with "physics tensor entity is not valid" (measured
+    // 2026-12-18). The session reports when that is behind it, so idle offers no button to fail on.
+    const played = !!(S.status && S.status.mission_ready);
+    const ready = !!r && !live && !isReplay() && S.conn && played
+      && ['idle', 'completed', 'running'].includes(st);
     btn.disabled = !ready || S.pending;
     btn.textContent = live ? '机器狗执行中…' : '派出机器狗';
     btn.title = !r ? '机器狗未启用（config/env/robot.yaml 打开）'
       : isReplay() ? '回放没有机器狗；切换到实时'
       : live ? '一次只能派出一个任务'
-      : ready ? '走到巡检点、拍照、返回 dock' : '需要实时连接，且过车不在进行中';
+      : !played ? '先跑一趟过车：机器狗的物理视图由时间轴播放时建立'
+      : ready ? '走到巡检点、拍照、返回 dock（九路仪器全程继续录制）' : '需要实时连接';
+  }
+  const box = $('mission-save');
+  if (box) {
+    const st = S.status && S.status.state;
+    const inPass = st === 'running' || st === 'mission';
+    box.disabled = inPass || S.pending || !S.conn || isReplay();
+    if (inPass && document.activeElement !== box) box.checked = !!(S.status && S.status.saving);
+    const lbl = box.closest('label');
+    if (lbl) lbl.title = inPass
+      ? '任务记录进当前过车，是否写盘由该次过车决定（顶部「保存本次」）'
+      : '勾选后本次派出写入 runs/<pass>/robot/；不勾只看不写盘';
   }
   const hint = $('robot-plan-hint');
   if (hint) {

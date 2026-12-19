@@ -7,6 +7,7 @@ gets its session as an init argument.
 """
 from __future__ import annotations
 
+import logging
 import time
 import uuid
 from datetime import datetime, timezone
@@ -26,10 +27,13 @@ from portal_core.runs.truth import UNMAPPED_HIT
 from sim import runtime as sim_runtime
 from portal_core.sensors.thermal import preview_streams
 from sim.acquisition.plan import PassPlan, drive_pass, rgb_acquisition_enabled, thermal_acquisition_enabled
+from sim.acquisition.lidar import scan_writing
 from sim.acquisition.lidar.returns import (BodyContext, RaycastContext, ReturnProcessor, body_occluder_ids,
                                            object_id_words, StableIdTable, rtx_hidden_body_ids)
 from sim.acquisition.lidar.rtx_attributes import rtx_range_attributes
 from sim.scene_builder.authoring.prim_paths import ScenePaths
+
+logger = logging.getLogger(__name__)
 
 GENERATOR = 'sim/capture.py'
 
@@ -119,13 +123,55 @@ class CaptureSession:
         self.origin_ns = 0                              # live: epoch origin of the running pass (sim/liveview/session.py)
         from sim.acquisition.lidar.returns import ScanWorker
         self.scan_worker = ScanWorker(self.cap['lidar']['processing_queue']) if self.cap['lidar']['processing_queue'] else None
+        # Incremental recording: when set, each scan is written as it arrives instead of being held to
+        # the end of the pass (see on_scan). None keeps the original behaviour, which every caller that
+        # does not stream still relies on.
+        self.stream_writer: RunWriter | None = None
+        self._scan_period_ns: dict[str, int] = {}     # stream -> scan period (ns), for a scan's end time
+        self._stream_acc: dict[str, dict] = {}        # per-stream counters built while streaming
+        self._stream_hits: dict[str, int] = {}        # hit label -> index, shared by every streamed scan
+        self.stream_errors = 0
         self.reset_step_time()
 
+    def start_streaming(self, writer: RunWriter | None, devices: dict | None = None) -> None:
+        """Write scans as they arrive, into `writer`. None stops streaming (scans are held again).
+
+        `devices` supplies each stream's scan period, which a scan's end time needs; it must be given
+        when streaming starts, because a streamed scan is written long before _write_scans runs.
+        """
+        self.stream_writer = writer
+        self._stream_acc = {}
+        self._stream_hits = scan_writing.new_hit_table()
+        self.stream_errors = 0
+        if devices:
+            self._scan_period_ns = {s: d['scan_period_ns'] for s, d in devices.items()
+                                    if str(s).startswith('lidar_') and 'scan_period_ns' in d}
+
     # ---- writer callback -------------------------------------------------------------------------------------------
+    def keeps_scan(self, sc: dict) -> bool:
+        """Whether this scan belongs to the recording: inside the cart's planned window.
+
+        Overridden by the live session, where a dispatched robot extends a recording past that window:
+        the mission has no plan window of its own (the robot walks until its state machine ends), and
+        every instrument must keep recording through it (the user's requirement, 2026-12-18). Both the
+        per-scan processing above and the write below ask this, so the two cannot disagree -- they did,
+        and mission-period scans were delivered but never processed or written (measured 2026-12-18:
+        pass_20261218_191159 kept 33 scans a side, all of them the cart's).
+        """
+        return self.plan.in_window(sc['ts_ns'], self.period_ns)
+
     def on_scan(self, side: str, sc: dict, stable_ids: dict) -> None:
         """Called by ScanWriter for each delivered scan: process returns once and publish to the live channel, inline or
-        on the scan worker (capture.lidar.processing_queue; same order, so the same points and random numbers)."""
-        in_window = self.plan.in_window(sc['ts_ns'], self.period_ns)
+        on the scan worker (capture.lidar.processing_queue; same order, so the same points and random numbers).
+
+        A scan is also WRITTEN here when the session is recording incrementally (`stream_writer` set): its
+        .npy and its truth hits go to disk as soon as its returns exist, and its raw arrays are dropped.
+        A recording that holds every scan to the end costs time and memory in proportion to its length,
+        which a mission makes long: measured 2026-12-18, a pass that recorded a whole dispatch kept 1270
+        scans a side and spent over five minutes writing them after the robot was already home, with the
+        session unresponsive throughout. Written per scan that cost is paid while the simulation runs.
+        """
+        in_window = self.keeps_scan(sc)
         returns, publisher, period_ns, ids = self.returns, self.publisher, self.period_ns, dict(stable_ids)
         prof = profiling.get()
         t_submit = prof.now_ns()
@@ -146,10 +192,37 @@ class CaptureSession:
                 with prof.span('lidar.publish', cat='sim', side=side):
                     publisher.publish_scan(f'lidar_{side}', dict(t_start=t_start, t_end=t_start + period_ns * 1e-9,
                                                                  ts_ns=sc['ts_ns'], points=int(len(pts))), pts)
+            if self.stream_writer is not None:
+                self._stream_scan(side, sc, in_window)
         if self.scan_worker is None:
             task()
         else:
             self.scan_worker.submit(task)
+
+    def _stream_scan(self, side: str, sc: dict, in_window: bool) -> None:
+        """Write one scan to disk now and release its arrays. Never raises: a pass must survive a bad scan.
+
+        Runs on the scan worker when there is one, so it is serialised with the returns of the same
+        stream and never two writes of one stream at a time. The per-stream accumulators it feeds are
+        what `_write_scans` turns into the manifest, so a streamed pass and a held one describe
+        themselves identically.
+        """
+        stream = f'lidar_{side}'
+        acc = self._stream_acc.setdefault(stream, scan_writing.new_accumulator())
+        acc['received'] += 1
+        scan_writing.record_delivery_lag(acc, sc)
+        try:
+            if not in_window or 'final' not in sc:
+                acc['dropped'] += 1
+                return
+            self._write_one_scan(self.stream_writer, stream, side, sc, acc)
+            acc['kept'] += 1
+        except Exception:  # noqa: BLE001 - one bad scan must not end the pass
+            self.stream_errors += 1
+            logger.exception('writing %s scan at ts_ns=%s failed; the pass continues', stream, sc.get('ts_ns'))
+        finally:
+            # The arrays are on disk (or lost with the error); holding them would defeat the point.
+            scan_writing.release_arrays(sc)
 
     # ---- stage setup -----------------------------------------------------------------------------------------------
     def _hide_sensor_bodies(self, stage, session_layer) -> list[str]:
@@ -501,42 +574,59 @@ class CaptureSession:
             out['other_ms_per_update'] = ms(wall_s - st['app_update_s'] - st['rgb_capture_s'] - st['pose_s'] - st['presentation_s'])
         return out
 
+    def _write_one_scan(self, writer: RunWriter, stream: str, side: str, sc: dict, acc: dict,
+                        stable_ids: dict | None = None, hit_paths: dict | None = None) -> None:
+        """Write one scan and fold it into `acc`; the writing itself is scan_writing.write_scan.
+
+        One implementation for both paths, so a pass written scan-by-scan while it runs and one written
+        in a block at the end produce identical files and the same manifest numbers.
+        """
+        period_ns = self._scan_period_ns.get(stream)
+        if period_ns is None:
+            raise KeyError(f'{stream}: scan period unknown; start_streaming needs the devices mapping')
+        pts, paths = sc['final'] if 'final' in sc else self.returns(sc, side, stable_ids or {})
+        scan_writing.write_scan(writer, stream, sc, pts, paths, period_ns=period_ns, acc=acc,
+                                hit_table=self._stream_hits if hit_paths is None else hit_paths)
+
     def _write_scans(self, writer: RunWriter, sensors: dict, devices: dict) -> tuple[dict, dict]:
+        """Write every held scan and build the manifest's stream entries and diagnostics.
+
+        A streamed pass (start_streaming) has already written its scans and freed their arrays; here it
+        only reports what it wrote, from the accumulators `_stream_scan` filled.
+        """
         stable_ids, diagnostics, streams = {}, {}, {}
-        hit_paths = {UNMAPPED_HIT: 0}
+        hit_paths = dict(self._stream_hits) if self.stream_writer is not None else scan_writing.new_hit_table()
+        streaming = self.stream_writer is not None
+        self._scan_period_ns.update({f'lidar_{side}': devices[f'lidar_{side}']['scan_period_ns']
+                                     for side in sensors})
         for side, s in sensors.items():
             stream = f'lidar_{side}'
-            period_ns = devices[stream]['scan_period_ns']
             stable_ids.update(s['writer'].stable_ids)
-            kept, dropped, last_t, monotonic = 0, 0, -1.0, True
-            ring_el = {}
-            for sc in s['writer'].scans:
-                lat = sc.get('render_latency_s', 0.0)        # window membership stays on the raw device clock
-                t0, t1 = sc['ts_ns'] * 1e-9 - lat, (sc['ts_ns'] + period_ns) * 1e-9 - lat
-                if not self.plan.in_window(sc['ts_ns'], self.period_ns):    # warm-up, boundary-spanning or post-plan scans
-                    dropped += 1
-                    continue
-                pts, paths = sc['final'] if 'final' in sc else self.returns(sc, side, stable_ids)
-                monotonic &= bool(pts['t'][0] > last_t)
-                last_t = float(pts['t'][-1])
-                el = np.degrees(np.arcsin(np.clip(pts['z'] / np.maximum(np.sqrt(pts['x'].astype(float) ** 2 + pts['y'] ** 2 + pts['z'] ** 2), 1e-9), -1, 1)))
-                for ring in np.unique(pts['ring']):
-                    ring_el.setdefault(int(ring), []).append(float(np.median(el[pts['ring'] == ring])))
-                writer.write_lidar_scan(stream, pts, t0, t1, dict(
-                    ts_ns=sc['ts_ns'], frame_start_ns=sc['frame_start_ns'], frame_end_ns=sc['frame_end_ns'],
-                    render_latency_s=lat,
-                    delivered_timeline_s=round(sc['delivered_timeline_s'], 6)))
-                idx = np.array([hit_paths.setdefault(q, len(hit_paths)) for q in paths], np.uint16)   # truth, same order
-                writer.write_lidar_hits(stream, t0, idx)
-                kept += 1
-            ring_elevation = [float(np.median(ring_el[k])) if k in ring_el else None for k in range(devices[stream]['native_channels'])]
+            if streaming:
+                acc = self._stream_acc.get(stream) or scan_writing.new_accumulator()
+            else:
+                acc = scan_writing.new_accumulator()
+                acc['received'] = len(s['writer'].scans)
+                for sc in s['writer'].scans[:scan_writing.MAX_LAG_SAMPLES]:
+                    scan_writing.record_delivery_lag(acc, sc)
+                for sc in s['writer'].scans:
+                    if not self.keeps_scan(sc):          # warm-up, boundary-spanning or post-plan scans
+                        acc['dropped'] += 1
+                        continue
+                    self._write_one_scan(writer, stream, side, sc, acc, stable_ids, hit_paths)
+                    acc['kept'] += 1
+            ring_elevation = scan_writing.ring_elevation_list(acc, devices[stream]['native_channels'])
             devices[stream].update(ring_elevation_deg=ring_elevation,
                                    rings_without_returns=[k for k, v in enumerate(ring_elevation) if v is None])
-            streams[stream] = dict(kind='lidar', scans=kept, directory=stream, dtype=str(LIDAR_DTYPE.descr), frame='sensor')
-            diagnostics[stream] = dict(scans_received=len(s['writer'].scans), scans_kept=kept, scans_dropped_warmup_or_boundary=dropped,
-                                       empty_outputs=s['writer'].empty, times_monotonic=monotonic,
-                                       delivery_lag_s=[round(sc['delivered_timeline_s'] - sc['frame_end_ns'] * 1e-9, 4)
-                                                       for sc in s['writer'].scans[:3]])
+            streams[stream] = dict(kind='lidar', scans=acc['kept'], directory=stream,
+                                   dtype=str(LIDAR_DTYPE.descr), frame='sensor')
+            diagnostics[stream] = dict(scans_received=acc['received'], scans_kept=acc['kept'],
+                                       scans_dropped_warmup_or_boundary=acc['dropped'],
+                                       empty_outputs=s['writer'].empty, times_monotonic=acc['monotonic'],
+                                       delivery_lag_s=acc['lag'])
+            if streaming:
+                diagnostics[stream].update(written='incrementally while the pass ran',
+                                           stream_write_errors=self.stream_errors)
         writer.write_hit_prims({str(v): k for k, v in hit_paths.items()})
         return streams, diagnostics
 

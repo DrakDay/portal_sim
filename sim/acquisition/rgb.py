@@ -20,6 +20,7 @@ from portal_core.calibration.pinhole import distortion_is_zero, instrument_camer
 from portal_core.sensors.instruments import rgb_acquisition_parameters
 from portal_core.sensors.rgb import rgb_device_record
 from portal_core import profiling
+from portal_core.sensors import video_stream
 from portal_core.sensors.image_stream import DeliveryGate, FrameSchedule, JpegPublisher, PngSink
 
 
@@ -79,6 +80,10 @@ class RgbCapture:
         self.profile_name = profile_name
         self.io = config['capture']['rgb_io']
         self.jpeg_quality = sensors['rgb']['jpeg_quality']
+        self.video_cfg = sensors['rgb'].get('video') or {}
+        self.video_codec = None            # the encoder a pass actually used, for the manifest
+        self.video_unavailable = None      # why a pass recorded no video, when it could not
+        self.video_summaries: dict[str, dict] = {}
         self.plan, self.channels = plan, {}
         defaults = sensors['camera_defaults']
         if not _registered:
@@ -140,12 +145,14 @@ class RgbCapture:
                              pass_id=writer.pass_id if writer is not None else pass_id)
         self.png = PngSink(self.io['png_threads'], self.io['max_pending_png']) if writer is not None else None
         self.jpeg = JpegPublisher(publisher, self.jpeg_quality, self.io['live_jpeg_queue']) if publisher is not None else None
-        self.time_s = dict(callback=0.0, copy=0.0, png_submit=0.0, jpeg_submit=0.0)
+        self.time_s = dict(callback=0.0, copy=0.0, png_submit=0.0, jpeg_submit=0.0, video_submit=0.0)
+        self.video_summaries = {}
         self.failure = None
-        for channel in self.channels.values():
+        for stream, channel in self.channels.items():
             channel['schedule'] = FrameSchedule(*self.plan.window, channel['profile']['fps'], step=self.plan.dt)
             channel['gate'] = DeliveryGate(channel['schedule'], channel['shape'], self.io['max_consecutive_bad_frames'])
             channel['counters'] = dict(outside_pass=0, write_failed=0)
+            channel['video'] = self._open_video(writer, stream, channel)
         self.stopped = False
         # Accepting frames is its own state: a pass that is not being saved has no writer but must still
         # deliver, count and publish. Conflating the two skipped the live view along with the PNGs.
@@ -189,6 +196,22 @@ class RgbCapture:
         kept = gate.accept(ref, data, lambda r: float(to_sim_t(r)) - self.origin_s - lat)
         if gate.anomalies != anomalies and (gate.anomalies == 1 or gate.anomalies % 100 == 0):
             logger.warning('RGB %s: delivery skipped (%s); %d anomalous skips this pass', stream, gate.last_skip, gate.anomalies)
+        # The video records BEFORE the gate, because the gate is the cart's plan window and the video is
+        # the main storage stream: it keeps running while the robot walks, long after the cart has
+        # parked. The lossless frames below stay gated, which is the user's rule -- continuous video,
+        # lossless pictures for triggers and training (2026-12-18, PROJECT_SPEC "相机数据的两条流").
+        video = channel.get('video')
+        if video is not None:
+            t_v = time.perf_counter()
+            try:
+                raw = float(to_sim_t(ref))
+                video.submit(self._video_frame(data),
+                             dict(seq=len(video.index), sim_t=raw - self.origin_s - lat, raw_sim_t=raw,
+                                  delivered_sim_t=raw - self.origin_s, render_latency_s=lat,
+                                  exposure_s=channel['profile']['exposure_s'], rendered_wall=time.time()))
+            except Exception:  # noqa: BLE001 - the video must never cost a pass its lossless frames
+                logger.exception('RGB %s: video frame rejected; the recording continues', stream)
+            self.time_s['video_submit'] += time.perf_counter() - t_v
         if kept is None:
             return
         seq, sim_t = kept
@@ -209,6 +232,54 @@ class RgbCapture:
             self.jpeg.submit(rgb, dict(entry, camera=channel['calibration'], width=rgb.shape[1], height=rgb.shape[0]))
             self.time_s['jpeg_submit'] += time.perf_counter() - t3
 
+    def _open_video(self, writer, stream: str, channel: dict):
+        """The continuous video of one camera, or None when this pass records none.
+
+        None when the pass is not being saved (there is no directory to write into), when video is
+        turned off, or when this machine has no encoder -- a pass says so in its manifest rather than
+        failing. The GPU encoder is preferred and the CPU one is the fallback; measured 2026-12-18 at
+        1224x1024 NVENC costs 3.6 ms a frame, which three cameras at 23 fps can afford and libx264's
+        32.9 ms at full resolution could not.
+        """
+        cfg = self.video_cfg
+        if writer is None or not cfg.get('enabled'):
+            return None
+        ok, detail = video_stream.encoder_available()
+        if not ok:
+            if not getattr(self, '_video_warned', False):
+                logger.warning('RGB video recording is configured but no encoder is available (%s); '
+                               'the pass records lossless frames only', detail)
+                self._video_warned = True
+            self.video_unavailable = detail
+            return None
+        codec, why = video_stream.resolve_codec(cfg['codec'], cfg['fallback_codec'])
+        if why != 'configured' and not getattr(self, '_video_warned', False):
+            logger.warning('RGB video: %s; recording with %s', why, codec)
+            self._video_warned = True
+        self.video_codec = codec
+        return video_stream.VideoStream(
+            writer.dir / f'{stream}{video_stream.SUFFIX}', channel['profile']['fps'],
+            quality=cfg['quality'], max_queue=cfg['max_queue'], codec=codec,
+            output_params=list(cfg['nvenc_params']) if codec.endswith('nvenc') else None)
+
+    def _video_frame(self, data):
+        """The 8-bit RGB frame the video records: the configured video resolution, alpha dropped.
+
+        Downscaled here rather than recorded at the acquisition resolution: the video is what a person
+        watches and replays, and 2x2 binning keeps the whole field of view at a quarter of the pixels
+        (the user's choice, 2026-12-18; measured 3.6 ms a frame against 11.8 at 2448x2048). The lossless
+        frames below are untouched, so training samples and evaluation keep full resolution.
+        """
+        a = np.asarray(data)[:, :, :3]
+        size = self.video_cfg.get('resolution')
+        if not size:
+            return a
+        w, h = int(size[0]), int(size[1])
+        if (a.shape[1], a.shape[0]) == (w, h):
+            return a
+        import cv2
+        return cv2.resize(a, (w, h), interpolation=cv2.INTER_AREA)
+
     def check(self) -> None:
         """After each update: re-raise a failure from the writer callback on the simulation loop."""
         if self.failure is not None:
@@ -225,8 +296,18 @@ class RgbCapture:
             if self.png is not None:             # None: the pass was not being saved
                 self.png.close()
         finally:
-            if self.jpeg is not None:
-                self.jpeg.close(self.io['live_jpeg_close_timeout_s'])
+            try:
+                # Close the videos before the live JPEG channel: each flushes its encoder, and a video
+                # left open is a file that cannot be played.
+                for stream, channel in self.channels.items():
+                    video = channel.get('video')
+                    if video is None:
+                        continue
+                    self.video_summaries[stream] = video.close()
+                    channel['video'] = None
+            finally:
+                if self.jpeg is not None:
+                    self.jpeg.close(self.io['live_jpeg_close_timeout_s'])
 
     def finish(self, streams: dict, diagnostics: dict) -> list[str]:
         """Index and diagnostics of the stopped pass. Frames whose PNG failed are removed from the index and counted;
@@ -253,6 +334,16 @@ class RgbCapture:
             streams[stream] = dict(kind='rgb', instrument=True, directory=stream, index='frames.json',
                                    encoding='PNG', frames=kept, frames_per_sim_s=channel['profile']['fps'],
                                    resolution=channel['profile']['resolution'])
+            # The continuous video beside the lossless frames: the main storage stream, covering the
+            # whole pass including a robot dispatch, while `frames` above covers the cart's window only.
+            # Recorded as two keys, never merged, so nothing can mistake one for the other.
+            video = self.video_summaries.get(stream)
+            if video is not None:
+                streams[stream]['video'] = dict(
+                    video, note='continuous main storage stream (H.264, lossy); the PNG frames above '
+                                'are the lossless record used for evaluation and training')
+            elif self.video_unavailable is not None:
+                streams[stream]['video'] = dict(available=False, reason=self.video_unavailable)
             diagnostics[stream] = dict(frames_expected=schedule.expected, frames_expected_nominal=schedule.expected_nominal,
                                        frames_not_renderable=schedule.expected_nominal - schedule.expected, frames_kept=kept,
                                        frames_missing=schedule.expected - kept,

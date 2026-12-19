@@ -170,3 +170,17 @@ def add_robot(stage, ctx) -> dict:
                 joints=len(joints), colliders=len(colliders),
                 collider_types=sorted({p.GetTypeName() for p in colliders}),
                 spawn_xyz_m=[round(v, 6) for v in spawn], dock_yaw_deg=dock['yaw_deg'])
+
+
+def remove_physics_scene(stage, ctx) -> bool:
+    """Take the PhysicsScene back off the stage. Returns whether one was there.
+
+    A dispatch that fails after the scene exists must leave none behind. With a PhysicsScene on the stage
+    PhysX steps substeps inside every app.update(), which shifts the render-latency probe off the
+    integer-update grid and fails EVERY subsequent pass of that process -- measured 2026-12-18, process
+    live_20261218_181054: one failed dispatch, then four probe failures and zero scans kept.
+    """
+    path = ctx.paths.physics_scene
+    if not stage.GetPrimAtPath(path):
+        return False
+    return bool(stage.RemovePrim(path))

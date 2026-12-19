@@ -269,7 +269,8 @@ def build_client_config(app_cfg, *, source_kind: str, bg_pass: str | None, repla
                 else sensor_parameters(sensors_cfg, inst_cfg))
         instruments.append(_replay_instrument(inst, tcfg, replay_manifest or {}) if is_replay
                            else _live_instrument(inst, tcfg, calibration, sensors_cfg))
-    presets = {k: dict(label=v.label, follow_cart=v.follow_cart, eye=list(v.eye),
+    presets = {k: dict(label=v.label, follow_cart=v.follow_cart,
+                       follow_robot=getattr(v, 'follow_robot', False), eye=list(v.eye),
                        target=list(v.target), focal_mm=v.focal_mm)
                for k, v in app_cfg.presentation.presets.items()}
     return dict(

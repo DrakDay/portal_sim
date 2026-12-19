@@ -97,3 +97,21 @@ def validate_mission_record(record: dict) -> None:
     for capture in mission['captures']:
         if capture['waypoint_id'] not in planned:
             raise ValueError(f'mission record: capture at unknown waypoint {capture["waypoint_id"]!r}')
+
+
+def dispatch_once(alert: dict | None, trigger: str, *, already_dispatched_pass: str | None) -> tuple[bool, str]:
+    """Whether THIS alert should dispatch now, and why. (dispatch, reason).
+
+    Alerts arrive once per LiDAR scan while the cart is still passing (fusion/online.py), so an alerting
+    pass produces many of them and all but the first must be ignored: the robot is already out, or has
+    already been out for this cart. `already_dispatched_pass` is the pass_id a dispatch was last issued
+    for; a new pass_id dispatches again, the same one never does.
+
+    Pure, so the decision is testable without a gateway, a simulator or an alert feed.
+    """
+    if not should_dispatch(alert, trigger):
+        return False, dispatch_reason(alert, trigger)
+    pass_id = (alert or {}).get('pass_id')
+    if already_dispatched_pass is not None and already_dispatched_pass == pass_id:
+        return False, f'already dispatched for {pass_id}'
+    return True, dispatch_reason(alert, trigger)
