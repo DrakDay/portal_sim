@@ -11,10 +11,32 @@ import traceback
 from collections.abc import Callable
 
 
+# Renderer gates for per-sensor tick rates. `isaacsim.exp.base.kit` sets both; the app SimulationApp
+# actually runs on, `isaacsim.exp.base.python.kit`, sets NEITHER and does not inherit from it, so every
+# pass of this project ran with multi-tick switched off at the renderer.
+#
+# Measured 2026-12-19 on the real stage, 2 thermal cameras at the configured 30 Hz, timeline played:
+# without these settings the renderer delivered 120 frames in 120 updates (every update, the tick
+# ignored); with them, 60 in 120 -- exactly the configured rate, 6.1 ms/step cheaper. The surplus
+# frames were rendered, read back and then discarded by DeliveryGate, so this changes no sample a pass
+# records: `sensors.thermal.render_mode: rtx_multitick` finally does what it already says.
+#
+# Passed through `extra_args`, which SimulationApp appends to the Kit command line
+# (isaacsim/simulation_app/simulation_app.py `_start_app`). They cannot go in `launch_config` itself:
+# that only accepts the known keys of DEFAULT_LAUNCHER_CONFIG, not raw setting paths.
+#
+# Set here rather than per call site: every entry point (capture, live, scene, tools) goes through
+# this function, and Kit reads these at launch.
+MULTITICK_ARGS = (
+    '--/rtx/hydra/supportMultiTickRate=true',   # honour omni:sensor:tickRate per sensor
+    '--/rtx/rendering/perSensorTickTlas=true',  # per-sensor TLAS updates, required with the above
+)
+
+
 def start_app(*, headless: bool = True):
     """Start Kit. Load and validate configuration before calling this, so config errors fail fast."""
     from isaacsim import SimulationApp
-    return SimulationApp({'headless': headless})
+    return SimulationApp({'headless': headless, 'extra_args': list(MULTITICK_ARGS)})
 
 
 def update(app, count: int) -> None:
