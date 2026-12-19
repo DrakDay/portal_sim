@@ -13,6 +13,8 @@ import numpy as np
 import warp as wp
 from pxr import Usd, UsdGeom
 
+from portal_core import profiling
+
 
 def _triangles(prim, xform: np.ndarray) -> np.ndarray:
     """World (or given frame) triangles of a Mesh or Cube prim, shape (T, 3, 3)."""
@@ -141,12 +143,16 @@ class _Mesh:
         nrm = np.zeros((n, 3))
         if not self.n or not n:
             return t, f, nrm
-        wo = wp.array(o.astype(np.float32), dtype=wp.vec3, device=device)
-        wd = wp.array(d.astype(np.float32), dtype=wp.vec3, device=device)
-        ot, of, on = (wp.zeros(n, dtype=float, device=device), wp.zeros(n, dtype=int, device=device),
-                      wp.zeros(n, dtype=wp.vec3, device=device))
-        wp.launch(_cast, dim=n, inputs=[self.mesh.id, wo, wd, float(max_t), ot, of, on], device=device)
-        return ot.numpy().astype(float), of.numpy(), on.numpy().astype(float)
+        prof = profiling.get()
+        with prof.span('raycast.upload', cat='sim', rays=n):
+            wo = wp.array(o.astype(np.float32), dtype=wp.vec3, device=device)
+            wd = wp.array(d.astype(np.float32), dtype=wp.vec3, device=device)
+            ot, of, on = (wp.zeros(n, dtype=float, device=device), wp.zeros(n, dtype=int, device=device),
+                          wp.zeros(n, dtype=wp.vec3, device=device))
+        with prof.span('raycast.launch', cat='sim', rays=n):
+            wp.launch(_cast, dim=n, inputs=[self.mesh.id, wo, wd, float(max_t), ot, of, on], device=device)
+        with prof.span('raycast.download', cat='sim', rays=n):
+            return ot.numpy().astype(float), of.numpy(), on.numpy().astype(float)
 
 
 class SceneRaycaster:
@@ -195,6 +201,11 @@ class SceneRaycaster:
             btris, self.body_paths, self.body_owner = collect(stage, [], to_frame=to_body,
                                                               explicit_paths=body_paths)
             self.body = _Mesh(btris, device)
+        # Path lookup tables, built once. cast() runs per scan and used to rebuild these object arrays
+        # every time (measured 2026-12-19: the cart's is rebuilt on every scan of a pass).
+        self._static_path_table = np.array(self.static_paths, dtype=object)
+        self._cart_path_table = np.array(self.cart_paths, dtype=object)
+        self._body_path_table = np.array(self.body_paths, dtype=object)
 
     def cast(self, origin: np.ndarray, dirs: np.ndarray, cart_x: np.ndarray | None, max_t: float,
              body_pose: np.ndarray | None = None):
@@ -204,19 +215,22 @@ class SceneRaycaster:
         taken into the body's frame, intersected there, and its normal brought back -- the same trick the
         cart uses, with a rotation to undo as well as a translation.
         """
+        prof = profiling.get()
         o = np.broadcast_to(origin, dirs.shape)
-        ts, fs, ns = self.static.cast(o, dirs, max_t, self.device)
+        with prof.span('raycast.static', cat='sim'):
+            ts, fs, ns = self.static.cast(o, dirs, max_t, self.device)
         rng, nrm = ts.copy(), ns.copy()
-        path = np.full(len(rng), '', dtype=object)
-        hit = fs >= 0
-        path[hit] = np.array(self.static_paths, dtype=object)[self.static_owner[fs[hit]]]
+        with prof.span('raycast.paths', cat='sim'):
+            path = np.full(len(rng), '', dtype=object)
+            hit = fs >= 0
+            path[hit] = self._static_path_table[self.static_owner[fs[hit]]]
         if cart_x is not None and self.cart.n:
-            oc = o.copy(); oc[:, 0] -= cart_x
-            tc, fc, nc = self.cart.cast(oc, dirs, max_t, self.device)
-            better = (tc >= 0) & ((rng < 0) | (tc < rng))
-            rng[better], nrm[better] = tc[better], nc[better]
-            cp = np.array(self.cart_paths, dtype=object)
-            path[better] = cp[self.cart_owner[fc[better]]]
+            with prof.span('raycast.cart', cat='sim'):
+                oc = o.copy(); oc[:, 0] -= cart_x
+                tc, fc, nc = self.cart.cast(oc, dirs, max_t, self.device)
+                better = (tc >= 0) & ((rng < 0) | (tc < rng))
+                rng[better], nrm[better] = tc[better], nc[better]
+                path[better] = self._cart_path_table[self.cart_owner[fc[better]]]
         if body_pose is not None and self.body.n:
             rng, nrm, path = self._cast_body(o, dirs, body_pose, max_t, rng, nrm, path)
         return rng, nrm, path
@@ -230,8 +244,7 @@ class SceneRaycaster:
             rng = rng.copy(); nrm = nrm.copy()
             rng[better] = tb[better]
             nrm[better] = normals_into_world(nb[better], pose[better])
-            bp = np.array(self.body_paths, dtype=object)
-            path[better] = bp[self.body_owner[fb[better]]]
+            path[better] = self._body_path_table[self.body_owner[fb[better]]]
         return rng, nrm, path
 
 
@@ -241,18 +254,21 @@ class BodyOccluders:
     def __init__(self, stage, roots_by_side: dict[str, list[str]], device: str):
         self.device = device
         self.meshes, self.paths, self.owner, self.roots = {}, {}, {}, dict(roots_by_side)
+        self._path_table = {}
         for side, roots in roots_by_side.items():
             tris, self.paths[side], self.owner[side] = collect(stage, roots, include_invisible=True)
             self.meshes[side] = _Mesh(tris, device)
+            self._path_table[side] = np.array(self.paths[side], dtype=object)   # built once, used per scan
 
     def summary(self) -> dict:
         return {side: dict(roots=self.roots[side], prims=self.paths[side], triangles=self.meshes[side].n) for side in self.meshes}
 
     def cast(self, side: str, origin: np.ndarray, dirs: np.ndarray, max_t: float):
         """Closest body hit per ray for that LiDAR. Returns range (-1 = no hit), unit normal, prim path ('' = no hit)."""
-        o = np.broadcast_to(origin, dirs.shape)
-        t, f, nrm = self.meshes[side].cast(o, dirs, max_t, self.device)
-        path = np.full(len(t), '', dtype=object)
-        hit = f >= 0
-        path[hit] = np.array(self.paths[side], dtype=object)[self.owner[side][f[hit]]]
-        return t, nrm, path
+        with profiling.get().span('raycast.bodies', cat='sim', side=side):
+            o = np.broadcast_to(origin, dirs.shape)
+            t, f, nrm = self.meshes[side].cast(o, dirs, max_t, self.device)
+            path = np.full(len(t), '', dtype=object)
+            hit = f >= 0
+            path[hit] = self._path_table[side][self.owner[side][f[hit]]]
+            return t, nrm, path

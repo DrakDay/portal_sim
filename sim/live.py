@@ -27,9 +27,11 @@ def parse_args(argv=None) -> argparse.Namespace:
                     help='inject a thermal fault in every pass (capture.pass.defects), e.g. hot_bearing:1:left:40')
     ap.add_argument('--speed', type=float, metavar='MPS', help='override capture.pass.speed_mps (cart speed, m/s)')
     ap.add_argument('--rgb', choices=['on', 'off'], help='override capture.rgb_enabled (off = no RGB instruments)')
+    # runtime.profiling.enabled defaults to true (user 2026-12-19), so recording is the default and this
+    # flag only re-asserts it. The gateway turns it off for one run with PORTAL_SIM_PROFILING_ENABLED=0.
     ap.add_argument('--profile', action='store_true',
-                    help='record a timeline profile (runtime.profiling, default off; also on when the gateway that launched '
-                         'this simulator profiles; report: tools/profile_report.py)')
+                    help='record a timeline profile (the default; runtime.profiling. Off for one run with '
+                         'PORTAL_SIM_PROFILING_ENABLED=0; report: tools/profile_report.py)')
     args, _ = ap.parse_known_args(argv)
     return args
 
