@@ -61,6 +61,11 @@ _registered = False
 
 
 class ThermalCapture:
+    # [USER 2026-12-20] Set when the gantry's recording is sealed; see RgbCapture.sealed and
+    # sim/liveview/session.py _LiveCapture.sealed. Gated in _submit_video, which both the gated path and
+    # the synthesised video-only path go through, so one check covers the whole palette video.
+    sealed = False
+
     def __init__(self, stage, config: dict, paths, plan, matrix_col):
         global _registered
         from isaacsim.sensors.experimental.rtx import CameraSensor, RtxCamera
@@ -181,12 +186,13 @@ class ThermalCapture:
             to_sim_t = SimulationManager._simulation_manager_interface.get_simulation_time_at_time
             lat = self.render_latency_s           # render-state time = delivered reference time - render latency
             kept = ch['gate'].accept(ref, data, lambda r: float(to_sim_t(r)) - self.origin_s - lat)
-            # The palette video is the main storage stream and runs past the cart's window, through the
-            # whole of a robot dispatch; the radiometric PNG16 below stays gated. Two streams, two
-            # purposes: the video is what a person watches, the PNG16 is the measurement (the user's
-            # rule, 2026-12-18, PROJECT_SPEC "相机数据的两条流"). Outside the window only the video is
-            # produced, so the extra cost is one synthesis and one encode, not a second recording.
-            if ch.get('video') is not None and kept is None:
+            # The palette video is the main storage stream and runs past the cart's window; the
+            # radiometric PNG16 below stays gated. Two streams, two purposes: the video is what a person
+            # watches, the PNG16 is the measurement (the user's rule, 2026-12-18, PROJECT_SPEC
+            # "相机数据的两条流"). Outside the window only the video is produced, so the extra cost is one
+            # synthesis and one encode, not a second recording -- and once sealed, not even that: the
+            # synthesis is skipped here rather than thrown away in _submit_video.
+            if ch.get('video') is not None and kept is None and not self.sealed:
                 self._video_only(stream, ch, data, dict(labels), float(to_sim_t(ref)), lat)
             if kept is None:
                 return
@@ -301,8 +307,8 @@ class ThermalCapture:
     def _submit_video(self, ch: dict, observed_c, entry: dict) -> None:
         """Colourise degrees C with the configured palette and record it. 8-bit: a picture, not data."""
         video = ch.get('video')
-        if video is None:
-            return
+        if video is None or self.sealed:
+            return                # sealed: the cart is parked and the robot's own video is the record
         pv = self.th['preview']
         try:
             rgb = colourise(observed_c, pv['range_c'], self.th['palettes'][pv['palette']])

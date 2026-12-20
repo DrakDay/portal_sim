@@ -64,6 +64,17 @@ class _LiveCapture(CaptureSession):
     # takes is not known when it starts. The pass window exists to drop scans that straddle the ends of a
     # planned pass; during a mission every scan while `capturing` belongs to it (2026-12-18).
     mission_mode = False
+    # [USER 2026-12-20] The gantry's recording is SEALED when the cart's pass window ends or a mission is
+    # dispatched: from then on the five portal cameras stop writing video and the two gantry LiDAR stop
+    # writing scans, because the cart is parked and everything after it is the robot's to record. Before
+    # this, pass_20261219_182725 dragged tens of seconds of still fast-forward onto the end of every
+    # gantry video and wrote 1274 standing scans a side -- enough that offline fusion replay concluded no
+    # cart had passed at all (v_est_final -0.002 m/s, defects []).
+    #
+    # Disk only. The LiDAR returns go on being computed and published, so the browser's 3-D point cloud
+    # still shows the robot walking through the portal (the user's explicit requirement).
+    sealed = False
+    sealed_scans = 0                   # scans published but deliberately not written, per sealed recording
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -82,10 +93,23 @@ class _LiveCapture(CaptureSession):
         there would drop every scan the mission recorded -- which is exactly what happened in
         pass_20261218_191159 (33 scans a side kept, all of them the cart's).
         """
+        # Sealed first, and it overrides `mission_mode`: sealing happens AT the dispatch, so no scan is
+        # stamped `mission` before it, and a sealed recording writes nothing whatever the mode says.
+        # Stamped for the same reason the mission claim is: `_write_scans` asks again at the end of the
+        # pass, when `sealed` may have been reset by the next pass's start.
+        if self.sealed:
+            sc['sealed'] = True
+        if sc.get('sealed'):
+            return False
         if sc.get('mission') or self.mission_mode:
             sc['mission'] = True
             return True
         return super().keeps_scan(sc)
+
+    def processes_scan(self, sc: dict) -> bool:
+        """A sealed scan is still turned into points: the live 3-D view is fed from them, and only the
+        disk write stops (the user's requirement, 2026-12-20). Everything else follows `keeps_scan`."""
+        return bool(sc.get('sealed')) or self.keeps_scan(sc)
 
     def on_scan(self, side: str, sc: dict, stable_ids: dict) -> None:
         rebase_scan(sc, self.origin_ns)
@@ -95,6 +119,8 @@ class _LiveCapture(CaptureSession):
         super().on_scan(side, sc, stable_ids)
         if self.keeps_scan(sc):
             self.published[side] = self.published.get(side, 0) + 1
+        elif sc.get('sealed'):
+            self.sealed_scans += 1
 
 
 class _RobotCtx:
@@ -410,6 +436,7 @@ class LiveSession:
                           started_wall=time.time(), frames0=self.frames_rendered, encode_dropped0=self.encoder.dropped,
                           live_dropped0=dict(self.publisher.dropped_by_kind))
         cap.origin_ns, cap.published = origin, {}
+        self._unseal_recording()           # a new pass records again, whatever the last one sealed
         cap.reset_step_time()
         if cap.render_latency is not None and cap.render_latency.get('enabled'):
             self.last_render_latency = cap.render_latency
@@ -553,6 +580,10 @@ class LiveSession:
                                                       cap.lidar_cfg, seed=self.config.runtime.seed,
                                                       raycast=self._mission_raycast(), bodies=self.bodies)
             cap.mission_mode = True        # scans after the cart's window still belong to this recording
+            # [USER 2026-12-20] Dispatching ends the gantry's recording even if the cart is still inside
+            # its window: the alert has been raised, the robot is on its way, and what the five gantry
+            # cameras record from here is a cart rolling to a stop. The frames already written stay.
+            self._seal_recording('the robot was dispatched')
             print(f'[live] mission acquisition continues inside {self.pass_id} '
                   f'(one pass, one manifest; saving={self.saving})', flush=True)
             return
@@ -571,6 +602,9 @@ class LiveSession:
                                                   cap.lidar_cfg, seed=self.config.runtime.seed,
                                                   raycast=self._mission_raycast(), bodies=self.bodies)
         cap.origin_ns, cap.published = origin, {}
+        # A mission dispatched after a pass opens a recording of its OWN under the pass directory, so the
+        # seal the finished pass left behind must not silence it: this writer has not recorded anything yet.
+        self._unseal_recording()
         cap.reset_step_time()
         cap.mission_mode = True            # no plan window: the mission runs until its state machine ends
         mission_id = writer.pass_id if writer is not None else f'mission_{self.pass_id}'
@@ -658,6 +692,7 @@ class LiveSession:
                     p['updates'] += 1
                 else:
                     p['flush'] += 1
+                    self._seal_recording('the cart finished its window')
             if self.mission is not None and not self.mission.step():
                 continuous = self.continuous_mission
                 summary = self.mission.close()
@@ -765,11 +800,43 @@ class LiveSession:
             p['updates'] += 1
         else:
             p['flush'] += 1
+            self._seal_recording('the cart finished its window')
         self.rtf.add(sim_t, time.perf_counter())
         if (p['updates'] + p['flush']) % self.frame_every == 0:
             t1 = time.perf_counter()
             self._grab_frame(playing=True)
             self.cap.step_time['presentation_s'] += time.perf_counter() - t1
+
+    def _seal_recording(self, why: str) -> None:
+        """Stop the gantry's recording to disk: the cart's window is over, or the robot has been dispatched.
+
+        [USER 2026-12-20] From here the five portal cameras write no more video and the two gantry LiDAR
+        write no more scans. What follows is the robot's to record, and recording it from the gantry cost
+        the pass its interpretation: pass_20261219_182725 ended with tens of seconds of parked-cart stills
+        on every gantry video and 1274 standing scans a side, which made offline fusion replay conclude no
+        cart had passed (v_est_final -0.002 m/s, defects []).
+
+        The LiDAR keeps PUBLISHING. Its returns are still computed and still pushed to the live channel,
+        so the browser's 3-D point cloud shows the robot walking through the portal for the whole mission
+        (`_LiveCapture.processes_scan`). Only the write stops. Idempotent: the two triggers overlap.
+        """
+        cap = self.cap
+        if cap.sealed:
+            return
+        cap.sealed = True
+        for capture in (cap.rgb_capture, cap.thermal_capture):
+            if capture is not None:
+                capture.sealed = True
+        print(f'[live] {self.pass_id}: gantry recording sealed ({why}); '
+              f'the LiDAR keeps streaming to the viewer', flush=True)
+
+    def _unseal_recording(self) -> None:
+        """Let the gantry record again: a new recording is opening. The counterpart of `_seal_recording`."""
+        cap = self.cap
+        cap.sealed, cap.sealed_scans = False, 0
+        for capture in (cap.rgb_capture, cap.thermal_capture):
+            if capture is not None:
+                capture.sealed = False
 
     def _finish_pass(self, end_reason: str) -> tuple[Path, str | None]:
         """End the pass and leave the timeline paused. Returns (path, error); path is None when the pass
@@ -849,7 +916,11 @@ class LiveSession:
             wall_time_s_note='wall time of timeline updates while running (pauses and still renders excluded)',
             live_dropped_by_kind=live_dropped, presentation_frames_rendered=self.frames_rendered - p['frames0'],
             presentation_frames_dropped_encode=self.encoder.dropped - p['encode_dropped0'],
-            presentation_note='live only, not recorded (V1); rendered frames include still frames while paused')
+            presentation_note='live only, not recorded (V1); rendered frames include still frames while paused',
+            gantry_sealed=bool(cap.sealed), gantry_sealed_scans_published_not_written=int(cap.sealed_scans),
+            gantry_sealed_note='[USER 2026-12-20] the gantry stops writing video and scans once the cart leaves '
+                               'its window or the robot is dispatched; the scans counted here were still '
+                               'processed and published to the live viewer, only not written')
         if rgb_errors:
             manifest['capture_diagnostics'].update(completed=False, rgb_errors=rgb_errors)
         step_wall = max(p['wall_step'], 1e-9)

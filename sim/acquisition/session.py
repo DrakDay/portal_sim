@@ -160,6 +160,16 @@ class CaptureSession:
         """
         return self.plan.in_window(sc['ts_ns'], self.period_ns)
 
+    def processes_scan(self, sc: dict) -> bool:
+        """Whether this scan's returns are computed at all, which is what the live point cloud is made of.
+
+        Separate from `keeps_scan` because the two questions came apart [USER 2026-12-20]: a sealed
+        recording stops writing scans to disk but must GO ON publishing them, so the browser's 3-D view
+        still shows the robot walking. Here they are the same question -- an offline pass has no viewer
+        to feed and computing returns it will not write is wasted work. The live session overrides it.
+        """
+        return self.keeps_scan(sc)
+
     def on_scan(self, side: str, sc: dict, stable_ids: dict) -> None:
         """Called by ScanWriter for each delivered scan: process returns once and publish to the live channel, inline or
         on the scan worker (capture.lidar.processing_queue; same order, so the same points and random numbers).
@@ -172,6 +182,7 @@ class CaptureSession:
         session unresponsive throughout. Written per scan that cost is paid while the simulation runs.
         """
         in_window = self.keeps_scan(sc)
+        process = in_window or self.processes_scan(sc)
         returns, publisher, period_ns, ids = self.returns, self.publisher, self.period_ns, dict(stable_ids)
         prof = profiling.get()
         t_submit = prof.now_ns()
@@ -180,7 +191,7 @@ class CaptureSession:
         def task():
             if queued and prof.enabled:
                 prof.interval('lidar.queue_wait', t_submit, cat='sim', side=side)
-            if in_window:
+            if process:
                 t0 = time.perf_counter()
                 with prof.span('lidar.returns', cat='sim', side=side):
                     sc['final'] = returns(sc, side, ids)              # once; reused when writing files

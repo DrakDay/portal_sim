@@ -72,6 +72,11 @@ _registered = False
 
 
 class RgbCapture:
+    # [USER 2026-12-20] Set when the gantry's recording is sealed: the cart has left its window or the
+    # robot has been dispatched, and the video stops there rather than recording the parked cart for the
+    # minutes the robot walks. See sim/liveview/session.py _LiveCapture.sealed for why.
+    sealed = False
+
     def __init__(self, stage, config: dict, paths, plan, matrix_col, *, profile_name='dataset'):
         global _registered
         from isaacsim.sensors.experimental.rtx import CameraSensor, RtxCamera
@@ -221,10 +226,14 @@ class RgbCapture:
         if gate.anomalies != anomalies and (gate.anomalies == 1 or gate.anomalies % 100 == 0):
             logger.warning('RGB %s: delivery skipped (%s); %d anomalous skips this pass', stream, gate.last_skip, gate.anomalies)
         # The video records BEFORE the gate, because the gate is the cart's plan window and the video is
-        # the main storage stream: it keeps running while the robot walks, long after the cart has
-        # parked. The lossless frames below stay gated, which is the user's rule -- continuous video,
-        # lossless pictures for triggers and training (2026-12-18, PROJECT_SPEC "相机数据的两条流").
-        video = channel.get('video')
+        # the main storage stream: it covers the whole pass, not just the frames kept as lossless
+        # pictures for triggers and training (2026-12-18, PROJECT_SPEC "相机数据的两条流").
+        #
+        # It stops at the seal, though [USER 2026-12-20]. A gantry camera watching a parked cart for the
+        # minutes a mission takes added tens of seconds of identical frames to the end of every video,
+        # which at the playback rate reads as fast-forwarded stills. From the seal on, the robot's own
+        # ptz_*.mp4 is the record of what happens; these five have nothing left to see.
+        video = channel.get('video') if not self.sealed else None
         if video is not None:
             t_v = time.perf_counter()
             try:
