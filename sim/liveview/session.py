@@ -16,6 +16,7 @@ end_reason=reset) and starts a new epoch with clean queues. Nothing is saved bac
 """
 from __future__ import annotations
 
+import json
 import logging
 import time
 import uuid
@@ -38,6 +39,7 @@ from portal_core.live.control import (COMMANDS, CommandRejected, ControlServer, 
                                       parse_command)
 from portal_core.live.metrics import RtfMeter
 from portal_core.profiling import live_stats
+from portal_core.robot.trigger import MISSION_DIR, MISSION_FILE
 from portal_core.sensors.thermal import preview_streams
 from sim import runtime as sim_runtime
 from sim.acquisition.lidar.returns import ReturnProcessor
@@ -161,6 +163,7 @@ class LiveSession:
         self.saving = False               # set per pass by _start_pass(save=...)
         self.mission = None               # MissionPhase while the robot is out
         self.mission_writer = None        # set while a saved mission records in a writer of its own
+        self.last_mission_summary = None  # the dispatch this pass carried, folded into its manifest
         # True while a mission is recording INSIDE a still-running pass: one pass, one manifest, one
         # acquisition clock for the whole demonstration (user's decision, 2026-12-18). False for a
         # mission dispatched after a pass was written, which records into a writer of its own.
@@ -698,6 +701,10 @@ class LiveSession:
                 summary = self.mission.close()
                 self.mission = None
                 summary['acquisition'] = self._finish_mission_capture()
+                # Kept for the manifest: this pass is written further down (or back in the RUNNING
+                # branch), by which time the mission object is gone. [USER 2026-12-20] Without it the
+                # manifest of a pass that carried a whole dispatch said nothing about the robot at all.
+                self.last_mission_summary = summary
                 self._restore_view_after_mission()
                 self.state = next_state(self.state, MISSION_COMPLETE)
                 print(f'[live] mission over: {summary.get("outcomes")}'
@@ -929,6 +936,23 @@ class LiveSession:
             realtime_factor_step_wall=round(traj[-1, 0] / step_wall, 3),
             step_wall_note='wall time of whole loop steps (pose, update, RGB check, presentation grab); excludes pacing, '
                            'control and status between steps')
+        if self.last_mission_summary is not None:
+            # [USER 2026-12-20] The pass that carried a dispatch now says so. The full account is
+            # robot/mission.json (written by MissionPhase.close); this is the pointer and the summary, so
+            # a reader of the manifest alone knows the robot went out and where to look.
+            robot = dict(self.last_mission_summary,
+                         record=f'{MISSION_DIR}/{MISSION_FILE}' if (writer.dir / MISSION_DIR
+                                                                    / MISSION_FILE).exists() else None)
+            self.last_mission_summary = None
+            try:
+                json.dumps(robot)           # the manifest is written without a fallback encoder
+            except TypeError:
+                # A reporting field must never cost the pass its manifest. Reduced to what is certainly
+                # serialisable rather than dropped, so the dispatch is still recorded.
+                logger.exception('[live] the mission summary is not JSON-serialisable; reporting a reduced form')
+                robot = dict(record=robot.get('record'), outcomes=str(robot.get('outcomes')),
+                             note='the full summary could not be serialised; see robot/mission.json')
+            manifest['robot'] = robot
         path = writer.finish(manifest)
         cap.start_streaming(None)                  # this pass is written; the next one arms its own
         kept = {s: d['scans_kept'] for s, d in diagnostics.items() if 'scans_kept' in d}

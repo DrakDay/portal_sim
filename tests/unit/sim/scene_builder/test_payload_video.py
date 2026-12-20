@@ -208,6 +208,78 @@ class FrameAccounting(unittest.TestCase):
         self.assertEqual(cap.video_diagnostics(), {})
 
 
+class SegmentationPayload(unittest.TestCase):
+    """The thermal annotator answers a dict, and it has to be unwrapped like read() unwraps it.
+
+    [USER 2026-12-20] Measured in pass_20261219_203305: ptz_thermal recorded 0 of 607 frames, every one
+    counted `rejected`, with "instance image must be (H, W), got ()". `np.asarray` on the
+    {'data': ids, 'info': {...}} payload makes a 0-d object array -- whose `.size` is 1, so it slipped
+    past the emptiness guard and failed inside the synthesiser instead. The stills were never affected:
+    read() unwraps it correctly, and only the video path did not.
+
+    The mapping matters as much as the shape. `video_id_to_path` was initialised empty and never filled,
+    so even with the right ids the synthesiser could not tell which instance was the hot bearing.
+    """
+
+    def setUp(self):
+        module, stubbed = _capture_module()
+        if stubbed is not None:
+            self.addCleanup(sys.modules.pop, stubbed, None)
+        self.module = module
+
+    def _ids(self):
+        return np.arange(16, dtype=np.uint32).reshape(4, 4)
+
+    def _capture_with(self, payload):
+        cap = _capture({THERMAL: [payload]}, self.module)
+        seen = {}
+
+        class _Synth:
+            def frame(self, raw, id_to_path, seq):
+                seen['shape'], seen['paths'] = np.asarray(raw).shape, dict(id_to_path)
+                return types.SimpleNamespace(observed_c=np.zeros(raw.shape, dtype=np.float32))
+
+        cap.video_synth = _Synth()
+        cap.video_thermal_cfg = dict(range_c=[15.0, 85.0], palette_stops=[[0.0, 0, 0, 0], [1.0, 255, 255, 255]])
+        return cap, seen
+
+    def test_a_dict_payload_reaches_the_synthesiser_as_an_image(self):
+        cap, seen = self._capture_with({'data': self._ids(),
+                                        'info': {'idToLabels': {'3': '/World/Cart/bearing'}}})
+        cap.record_video_frame()
+
+        self.assertEqual(cap.video_diagnostics()[THERMAL]['rejected'], 0,
+                         'the dict payload must not reach the synthesiser as a 0-d object array')
+        self.assertEqual(cap.video_diagnostics()[THERMAL]['recorded'], 1)
+        self.assertEqual(seen['shape'], (4, 4), 'the synthesiser needs the (H, W) instance image')
+
+    def test_the_instance_mapping_is_taken_from_the_same_payload(self):
+        """Without it the synthesiser cannot match prim paths, and nothing in the frame is hot."""
+        cap, seen = self._capture_with({'data': self._ids(),
+                                        'info': {'idToLabels': {'3': '/World/Cart/bearing', '4': 'BACKGROUND'}}})
+        cap.record_video_frame()
+
+        self.assertEqual(seen['paths'], {3: '/World/Cart/bearing'},
+                         'only prim paths are kept, as read() keeps them')
+        self.assertEqual(cap.video_id_to_path, {3: '/World/Cart/bearing'})
+
+    def test_an_empty_dict_payload_is_still_counted_as_an_empty_buffer(self):
+        """The 0-d trap in reverse: an unwrapped empty buffer must reach the empty_buffer counter, not
+        the synthesiser."""
+        cap, _ = self._capture_with({'data': np.zeros(0), 'info': {}})
+        cap.record_video_frame()
+
+        counters = cap.video_diagnostics()[THERMAL]
+        self.assertEqual((counters['empty_buffer'], counters['rejected'], counters['recorded']), (1, 0, 0))
+
+    def test_a_bare_array_payload_still_works(self):
+        """The RGB annotator answers a plain array; unwrapping must not break it."""
+        cap = _capture({RGB: [_frame()]}, self.module)
+        cap.record_video_frame()
+
+        self.assertEqual(cap.video_diagnostics()[RGB]['recorded'], 1)
+
+
 class Wiring(unittest.TestCase):
     """What needs Isaac to execute, read off the syntax tree instead."""
 

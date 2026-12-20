@@ -242,7 +242,23 @@ class PayloadCapture:
             counters = self.video_counters.setdefault(
                 which, dict(recorded=0, empty_buffer=0, not_renderable=0, rejected=0))
             try:
-                raw = np.asarray(self.channels[which]['annotator'].get_data())
+                # The segmentation annotator answers {'data': ids, 'info': {...}}, the RGB one a bare
+                # array. Unwrapped the same way `read()` does: np.asarray on the dict itself makes a
+                # 0-d object array, whose `.size` is 1, so it passed the emptiness guard below and then
+                # failed in the synthesiser -- which lost ptz_thermal every frame of its video
+                # (measured 2026-12-20, pass_20261219_203305: 607/607 rejected, "instance image must be
+                # (H, W), got ()"). The stills were unaffected; only this path was wrong.
+                data = self.channels[which]['annotator'].get_data()
+                raw = np.asarray(data.get('data') if isinstance(data, dict) else data)
+                if isinstance(data, dict):
+                    # The instance ids are per frame and mean nothing without this frame's mapping: the
+                    # synthesiser matches prim paths to decide what is hot. Taken from the same payload
+                    # the ids came in, as read() does -- it was initialised empty here and never filled,
+                    # so even once the ids had the right shape the bearing would not have been warm.
+                    paths = {int(k): v for k, v in ((data.get('info') or {}).get('idToLabels') or {}).items()
+                             if str(v).startswith('/')}
+                    if paths:
+                        self.video_id_to_path = paths
                 if not raw.size:
                     # Counted, never silent: this is the drop that cost the 2026-12-19 mission 83 % of
                     # its video. A frame cannot be invented here (the renderer has not produced one), so

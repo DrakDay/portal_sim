@@ -74,6 +74,34 @@ class TheCallExists(unittest.TestCase):
         self.assertIn("summary['mission_record']", _source('close'))
 
 
+class TheManifestNamesTheDispatch(unittest.TestCase):
+    """[USER 2026-12-20] The manifest of a pass that carried a whole dispatch said nothing about the robot.
+
+    The full account is robot/mission.json; the manifest carries the summary and a pointer to it, so a
+    reader of the manifest alone can tell the robot went out.
+    """
+
+    def setUp(self):
+        self.session = (ROOT / 'sim' / 'liveview' / 'session.py').read_text(encoding='utf-8')
+
+    def test_the_summary_is_kept_for_the_manifest(self):
+        """The pass is written after the mission object is gone, so the summary has to outlive it."""
+        self.assertIn('self.last_mission_summary = summary', self.session)
+
+    def test_the_manifest_gets_a_robot_key(self):
+        self.assertIn("manifest['robot'] = robot", self.session)
+
+    def test_it_points_at_the_record(self):
+        self.assertIn('MISSION_DIR', self.session)
+        self.assertIn('MISSION_FILE', self.session)
+
+    def test_a_bad_summary_cannot_cost_the_pass_its_manifest(self):
+        """The manifest is written with no fallback encoder: one unserialisable value would raise inside
+        writer.finish and lose the whole pass. A reporting field must not be able to do that."""
+        self.assertIn('json.dumps(robot)', self.session)
+        self.assertIn('except TypeError:', self.session)
+
+
 class TheArgumentsAreAccepted(unittest.TestCase):
     """What the mission phase passes, the validator takes -- exercised for real, no Isaac needed."""
 
