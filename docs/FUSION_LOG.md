@@ -60,8 +60,8 @@ Headless 下 Kit 仍创建一个 1280×720 的 active viewport，并每次 app u
 图像 0 黑帧、抽样全部互异、均值与标准差相差 < 0.3 %。单测 **730 通过、9 跳过**（新增 3 条钉住
 `disable_viewport_updates`、`extra_args` 与 `headless` 透传）。
 
-**未验证**：机器狗 mission。它只在 live viewer 会话（`sim/live.py` → `LiveSession`）里跑，需等浏览器指令、
-自身不会结束，本轮 headless 过车均未走到。演示相机已由探针 get_data 路径覆盖。
+机器狗 mission 当时未验证（只在 live 会话里跑，headless 过车走不到），**已于同日 live 实测补齐**，见下节
+「关闭默认 Viewport 的 live 会话实测」。演示相机已由探针 get_data 路径覆盖。
 
 #### 5. 结论
 
@@ -69,6 +69,78 @@ Headless 下 Kit 仍创建一个 1280×720 的 active viewport，并每次 app u
 且 live 会话（由查看器而非 LiDAR 定节拍）正是真正会受益的渲染瓶颈场景。p95 代价已写入
 `docs/SENSOR_FUSION.md`、本页与 `sim/runtime.py` 的注释，`tests/unit/sim/test_runtime.py` 钉住开关，
 以免日后仅凭过车数字又把它去掉。详细记录见 `wip/explore/FINDINGS_default_viewport.md`。
+
+
+### 2026-12-19（续 5）关闭默认 Viewport 的 live 会话实测：机器狗 mission 验证补齐
+
+[USER 2026-12-20] 要求补上上节列为「未验证」的机器狗 mission。`pass_20261219_182725`，1095 s，`save=true`，
+提交 `4550555` 的代码（默认 Viewport 已关），本地未 push。
+
+#### 1. 不需要浏览器
+
+控制通道（`127.0.0.1:8766`，`portal_core/live/control.py`）按行收 JSON 命令，`mission` 是其中之一，
+gateway 只是中继。整套演示可由脚本驱动：`start(save=true)` → 45 s 后**过车中途** `mission(save=true)`
+→ 等回坞 → `shutdown`。脚本 `wip/explore/drive_mission.py`（驱动）与 `watch_mission.py`（重连已在进行中的
+会话并等待结束，不会误发 start/dispatch）。此后复现该演示无需人工点击。
+
+#### 2. 启动即确认两项改动生效
+
+```
+[57.307s] Viewport updates disabled
+[capture] RTX render latency 2 updates (33.3 ms) writer path, 1 updates get_data path,
+          2 updates multi-tick 20 Hz, 2 updates multi-tick 30 Hz
+```
+
+第二行补齐了上节最后一块拼图：**`get_data` 路径即演示相机路径**，在关掉默认 Viewport 的 live 会话中
+仍稳定 1 次更新。
+
+#### 3. mission 全链路走通
+
+```
+[live] mission: payload video ['ptz_rgb','ptz_thermal'] at 30.0 Hz
+[live] presentation view -> robot_follow (following the robot)
+[live] mission: LiDAR re-cast with the robot as a posed body (49999 triangles over 13 prims)
+[live] mission over: {'wp_1': 'captured', 'wp_2': 'captured'}
+```
+
+状态机 `MISSION → COMPLETED` 正常，机器狗自行回坞，**全程 1095 s 零 Traceback、零 Error**，`shutdown` 后干净退出。
+
+航点出图逐张目视确认，非黑帧、非同一机位重复：wp_1 为转向架特写（轮对、轴箱、悬挂摆臂，背景 3DGS 实景与枕木），
+wp_2 为整根车轴侧视（背后可见实验室门、管路、设备）；两张均 3840×2160，RGB 标准差 77.7 / 63.2，245+ 个不同取值。
+
+云台热像独立复现故障判别（16 bit 辐射 PNG，640×512）：
+
+| 航点 | 背景 | 峰值 | 判读 |
+|---|---|---|---|
+| wp_1 | 29289 | **34393** | 约 5100 counts 热斑 = 过热轴承 |
+| wp_2 | 29289 | 30680 | 正常轴，无故障 |
+
+两航点查两个不同目标，只有一个是热的。
+
+#### 4. 各路数据流（manifest）
+
+3 路 RGB `fps=20.0`、1224×1024、时间戳严格 0.05 s 步进；2 路热像 `fps=30.0`、640×480；
+2 路 LiDAR 各 1274 圈、**`empty_outputs: 0`**、`times_monotonic: true`、`stream_write_errors: 0`；
+演示相机 1280×720 JPEG q80 并按 `robot_follow` 跟拍；5 个 mp4 与 `robot/video/ptz_rgb.mp4`（10.5 MB）全部写出。
+单测 **730 通过、9 跳过**。
+
+#### 5. 两项如实说明：均非 Viewport 回归
+
+- **RGB `frames_missing: 19`、热像 `30`**：跳帧原因**全部是 `outside_window`**，而
+  `frames_not_renderable` / `empty_buffer` / `shape_mismatch` / `same_slot` / `write_failed` **全为 0** ——
+  帧渲染正常，只是落在过车窗口之外。五台相机丢的是**同一段尾部约 0.65 s**（RGB 保 5.75 s / 6.4 s，热像 5.70 s），
+  成因是本次在过车进行到 45 s 时中途派狗，`robot_follow` 切视角与 LiDAR 重建耗掉了剩余窗口。
+  无 mission 的 headless 过车为 134/134、201/201。**这是驱动方式所致，不是缺陷。**
+- **fusion replay 数字退化**（`accumulated_points: 1596`、`scans_mapped: 1`、`defects: []`）：
+  2548 圈里绝大多数来自机器狗走动的约 10 分钟，其间车是停着的（`v_est_final: -0.002 m/s`），
+  车辆跟踪器判定无车通过，故不累积点云、不跑缺陷检测。错误计数全 0（`colour_errors` / `decode_errors` /
+  `thermal_errors` 均 0，`periods_over_budget: 0`）。**含 mission 的 pass 不是 fusion replay 的合适输入**；
+  本 pass 的故障证据在机器狗航点热像（上表），整遍过车的融合指标见「续 3」。
+
+#### 6. 结论
+
+关闭默认 Viewport 在 live + mission 路径上**无任何副作用**。上节的「未验证」项就此撤销；
+本轮性能优化正式收尾。
 
 
 ### 2026-12-19（续 3）渲染器 gate 修复；RGB 采集改 20 Hz 多 tick，整遍 RTF +37 %
