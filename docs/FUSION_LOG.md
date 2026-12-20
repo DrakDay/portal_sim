@@ -15,6 +15,8 @@ FUSION_STATE "待办".
 ### 2026-12-19（续 3）渲染器 gate 修复；RGB 采集改 20 Hz 多 tick，整遍 RTF +37 %
 
 分支 `perf/rgb-multitick`（从 `main` 切出，全程本地，未 push）。承接“续 2”里“RGB 多 tick 无收益”的错误结论。
+两个提交：`32e68a5`（渲染器 gate，热像 30 Hz 从此真正生效）与 `a43e62c`（RGB 20 Hz 多 tick）。
+[USER 2026-12-19] 性能优化到此收尾（演示相机约 7 ms 与画质取舍项均不做），已 fast-forward 合并进本地 `main`。
 
 #### 1. 两个渲染器 gate 从未打开（生产缺陷，提交 `32e68a5`）
 
