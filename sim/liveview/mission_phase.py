@@ -20,14 +20,15 @@ would sit: `backend/app.py` `_maybe_dispatch_robot` issues this command on an al
 from __future__ import annotations
 
 import logging
-import math
 import time
 from pathlib import Path
 
 import numpy as np
 
 from portal_core.config.video import resolve_video_mapping
+from sim.liveview.physics_lifecycle import MissionPhysicsScope
 from sim.liveview.pose_track import PoseTrack, world_from_body
+from sim.liveview.robot_runners import spawn_runner
 
 logger = logging.getLogger(__name__)
 
@@ -63,8 +64,7 @@ class MissionPhase:
         self.updates = 0
         # What start() authored on the stage, so a failed dispatch can take it back off. A PhysicsScene
         # left behind fails every later pass of this process (measured 2026-12-18); see close().
-        self.physics_built = False
-        self.room_colliders_built = False
+        self.physics = MissionPhysicsScope(session)
         self.callback_id = None
         self.configured_substeps = 0
         self.video_every = 1            # updates between payload video frames; set by _start_payload_video
@@ -95,56 +95,19 @@ class MissionPhase:
 
         from isaacsim.core.simulation_manager import SimulationManager
         from isaacsim.core.simulation_manager.impl.isaac_events import IsaacEvents
-        from isaacsim.robot.policy.examples import RobotPolicyRunner, get_spot_spec
-
         from portal_core.robot.mission import plan_mission
         from sim.scene_builder.robot import capture as robot_capture
         from sim.scene_builder.robot import payload
         from sim.scene_builder.robot.mission_driver import MissionDriver
 
-        # Build the physics here, not when the scene was built. A PhysicsScene on the stage makes PhysX
-        # step 8 substeps inside every app.update(), which shifted the render-latency probe off the
-        # integer-update grid and failed every live pass (measured 2026-12-18). The robot's model has
-        # been on the stage all along so the instruments could see it; only the physics waits for this.
-        from sim.scene_builder.environment import room_unified
-        from sim.scene_builder.robot import physics_stage
-
+        # The PhysicsScene, the room colliders and the simulation views PhysX needs, as one scope that
+        # knows how to undo itself (sim/liveview/physics_lifecycle.py explains why none of it was built
+        # with the scene, and why removing it matters as much as adding it).
         ctx = s.ctx_for_robot()
-        physics_dt = physics_stage.build_physics_scene(s.stage, ctx)
-        self.physics_built = True
-        collider_faces = room_unified.add_collision_apis(s.stage, ctx)
-        self.room_colliders_built = True
-        # Re-enable the original articulated asset only after its floor exists, before PhysX parses it.
-        s.docked_robot.release()
         rp = robot['physics']
         substeps = rp['substeps_per_update']
-
-        # Hand the new PhysicsScene to the physics engine and build the simulation view the
-        # articulation needs. This is the crux of the whole dispatch path, measured 2026-12-18:
-        #
-        #  * `SimulationManager.set_physics_dt` is refused outright, because PhysX counts a PAUSED
-        #    timeline as running/playing ("The physics dt cannot be set while the simulation is
-        #    running/playing") and a dispatch happens after or during a pass, never from a stopped
-        #    timeline. `setup_simulation(dt=...)` sets the dt on each physics scene OBJECT instead,
-        #    which the running timeline does not refuse.
-        #  * Playing the timeline is NOT what creates the physics tensor views: `initialize_physics`
-        #    is, and the timeline only calls it while `_warmup_needed` is set. This session played at
-        #    the pass's start, when no PhysicsScene existed, so the warm-up was spent on nothing and
-        #    the articulation came up with "Instance's physics tensor entity is not valid" however many
-        #    passes had run. `invalidate_physics()` re-arms the warm-up and `initialize_physics()` then
-        #    loads physics from USD and creates the views -- the manual initialisation both methods'
-        #    own documentation describes ("not intended to be called directly unless a manual
-        #    initialization is desired/required"). This is what the working wip/explore/run_mission.py
-        #    got for free by building its physics before the first play().
-        SimulationManager.setup_simulation(dt=physics_dt, device=self.session.config.runtime.gpu_device)
-        SimulationManager.invalidate_physics()     # re-arm the warm-up: the scene below is new
-        SimulationManager.initialize_physics()     # load it from USD and create the simulation views
-        logger.info('[live] mission: physics initialised, simulation view %s',
-                    'created' if SimulationManager.get_physics_simulation_view() is not None else 'MISSING')
+        physics_dt = self.physics.enter(substeps=substeps)
         self.configured_substeps = substeps
-        logger.info('[live] mission: physics %.0f Hz (%d substeps per update, from USD '
-                    'PhysxSceneAPI.timeStepsPerSecond), room colliders %d meshes / %d faces',
-                    1 / physics_dt, substeps, len(collider_faces), sum(collider_faces.values()))
 
         # The route, from the same occupancy map the physics collides with. Without it the robot walks
         # straight at each waypoint and into the track bed (measured 2026-12-18).
@@ -157,16 +120,9 @@ class MissionPhase:
             grid = occupancy.planning_grid(room, ctx)
         plan = plan_mission(cfg.robot, grid=grid)
 
-        # The policy runner authors the robot itself; the dock pose must go to its CONSTRUCTOR, because
-        # restart_from_default_state() restores the spawn-time default and discards a later set_world_poses
-        # (measured 2026-12-17). Spawn above the floor with the legs hanging, as its own env config does.
-        dock = robot['dock']
-        half_yaw = math.radians(dock['yaw_deg']) / 2.0
-        dx, dy, dz = dock['position_xyz_m']
-        self.runner = RobotPolicyRunner(get_spot_spec(), prim_path=s.cap.paths.robot,
-                                        position=[dx, dy, dz + dock['spawn_height_m']],
-                                        orientation=[math.cos(half_yaw), 0.0, 0.0, math.sin(half_yaw)])
-        self.runner.spawn()
+        # The policy runner authors the robot itself. Which runner, and the spawn-pose rule it has to
+        # obey, live in sim/liveview/robot_runners.py -- this phase does not name a vendor.
+        self.runner = spawn_runner(robot['asset'], prim_path=s.cap.paths.robot, dock=robot['dock'])
 
         self.payload_info = payload.add_payload(s.stage, ctx)
         if self.payload_info:
@@ -532,27 +488,6 @@ class MissionPhase:
             summary['mission_record'] = str(written)
         self.driver = None
         # Last, and after the runner is gone: the articulation's views reference the scene.
-        if self.room_colliders_built:
-            try:
-                from sim.scene_builder.environment import room_unified
-                stripped = room_unified.remove_collision_apis(self.session.stage,
-                                                              self.session.ctx_for_robot())
-                logger.info('[live] mission: room colliders stripped from %d meshes', stripped)
-            except Exception:  # noqa: BLE001 - teardown must not end the session
-                logger.exception('[live] mission: stripping the room colliders failed')
-            self.room_colliders_built = False
-        if self.physics_built:
-            try:
-                from sim.scene_builder.robot import physics_stage
-                removed = physics_stage.remove_physics_scene(self.session.stage,
-                                                             self.session.ctx_for_robot())
-                logger.info('[live] mission: PhysicsScene removed from the stage (%s)',
-                            'was there' if removed else 'was not there')
-                summary['physics_scene_removed'] = bool(removed)
-            except Exception:  # noqa: BLE001 - teardown must not end the session
-                logger.exception('[live] mission: removing the PhysicsScene failed; '
-                                 'later passes in this process will fail their render-latency probe')
-                summary['physics_scene_removed'] = False
-            self.physics_built = False
+        self.physics.exit(summary)
         self.session.docked_robot.hold()
         return summary

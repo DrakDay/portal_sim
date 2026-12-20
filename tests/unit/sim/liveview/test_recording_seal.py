@@ -25,6 +25,7 @@ from sim.liveview.recording import LiveRecordingController
 from tests.fixtures.repository import ROOT
 
 LIVE = ROOT / 'sim' / 'liveview' / 'session.py'
+COORD = ROOT / 'sim' / 'liveview' / 'mission_coordinator.py'
 ACQ = ROOT / 'sim' / 'acquisition' / 'session.py'
 RGB = ROOT / 'sim' / 'acquisition' / 'rgb.py'
 THERMAL = ROOT / 'sim' / 'acquisition' / 'thermal.py'
@@ -316,21 +317,32 @@ class SealWiring(unittest.TestCase):
         self.assertLessEqual({'_seal_recording', '_unseal_recording'}, names)
 
     def test_dispatching_seals_even_mid_window(self):
-        src = _source(LIVE, 'LiveSession', '_start_mission_capture')
+        """The dispatch path seals: the alert is raised and what the gantry sees next is a cart stopping.
+
+        In `MissionCoordinator.start_capture` since the 2.3b extraction -- the call site moved out of
+        session.py, the moment it fires did not.
+        """
+        src = _source(COORD, 'MissionCoordinator', 'start_capture')
         self.assertIn("_seal_recording('the robot was dispatched')", src)
 
     def test_the_cart_leaving_its_window_seals_on_both_step_paths(self):
-        """A pass runs through _step_body, a pass carrying a mission through the MISSION branch. The cart
-        finishes its window on whichever is current, so both have to seal or the seal depends on timing."""
-        for method in ('_step_body', '_step_mission'):
-            with self.subTest(method=method):
-                src = _source(LIVE, 'LiveSession', method)
+        """A pass runs through _step_body, a pass carrying a mission through the coordinator's step. The
+        cart finishes its window on whichever is current, so both have to seal or the seal depends on
+        timing."""
+        for path, cls, method in ((LIVE, 'LiveSession', '_step_body'),
+                                  (COORD, 'MissionCoordinator', 'step')):
+            with self.subTest(method=f'{cls}.{method}'):
+                src = _source(path, cls, method)
                 self.assertIn("_seal_recording('the cart finished its window')", src)
 
     def test_both_recording_starts_unseal(self):
         """A pass start and a post-pass mission each open a recording that has written nothing yet; a seal
         left over from the previous one would silence it completely."""
-        self.assertGreaterEqual(len(self._calls('_unseal_recording')), 2)
+        calls = self._calls('_unseal_recording') + [
+            n.lineno for n in ast.walk(_class(COORD, 'MissionCoordinator'))
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+            and n.func.attr == '_unseal_recording']
+        self.assertGreaterEqual(len(calls), 2)
 
     def test_the_session_delegates_to_the_controller(self):
         """The seal rules live in sim/liveview/recording.py, which is executable without Isaac;
@@ -340,10 +352,36 @@ class SealWiring(unittest.TestCase):
                 self.assertIn('self.recording.', _source(LIVE, 'LiveSession', method))
 
     def test_the_manifest_reports_what_the_seal_withheld(self):
-        """A reader of the manifest must be able to tell a sealed recording from a broken one."""
-        self.assertIn('gantry_sealed', self.text)
-        self.assertIn('gantry_sealed_scans_published_not_written', self.text)
-        self.assertIn('gantry_seal=self.recording.status()', self.text)
+        """A reader of the manifest must be able to tell a sealed recording from a broken one.
+
+        Built in sim/liveview/manifest.py since the 2.3b extraction, which is pure Python -- so this
+        drives the real function instead of reading it.
+        """
+        from sim.liveview import manifest as live_manifest
+
+        d = live_manifest.live_diagnostics(
+            end_reason='completed', epoch=3, generation='abc', live_dropped=dict(scan=0),
+            presentation_frames=10, presentation_dropped=0, sealed=True, sealed_scans=580,
+            seal_status=dict(sealed=True, seal_configured=True, pause_configured=False))
+        self.assertTrue(d['gantry_sealed'])
+        self.assertEqual(d['gantry_sealed_scans_published_not_written'], 580)
+        self.assertIn('processed and published', d['gantry_sealed_note'])
+        self.assertEqual(d['gantry_seal']['seal_configured'], True)
+
+    def test_an_unsealed_pass_says_so_rather_than_omitting_it(self):
+        """Absent keys and false keys read the same to a human and differently to a script."""
+        from sim.liveview import manifest as live_manifest
+
+        d = live_manifest.live_diagnostics(
+            end_reason='reset', epoch=1, generation='abc', live_dropped=dict(scan=2),
+            presentation_frames=0, presentation_dropped=0, sealed=False, sealed_scans=0,
+            seal_status=dict(sealed=False, seal_configured=True, pause_configured=False))
+        self.assertEqual((d['gantry_sealed'], d['gantry_sealed_scans_published_not_written']), (False, 0))
+        self.assertFalse(d['completed'], 'only end_reason "completed" completes a pass')
+
+    def test_the_session_feeds_the_live_seal_status_into_the_manifest(self):
+        """The builder above is only as good as what the session hands it."""
+        self.assertIn('seal_status=self.recording.status()', self.text)
 
 
 class _Capture:

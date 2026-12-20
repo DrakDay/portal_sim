@@ -83,23 +83,47 @@ class TheManifestNamesTheDispatch(unittest.TestCase):
 
     def setUp(self):
         self.session = (ROOT / 'sim' / 'liveview' / 'session.py').read_text(encoding='utf-8')
+        # The dispatch sequence moved to the coordinator in the 2.3b extraction; the pass is still
+        # written from session.py, so the two halves of this requirement now live in two files.
+        self.coordinator = (ROOT / 'sim' / 'liveview' / 'mission_coordinator.py').read_text(encoding='utf-8')
 
     def test_the_summary_is_kept_for_the_manifest(self):
         """The pass is written after the mission object is gone, so the summary has to outlive it."""
-        self.assertIn('self.last_mission_summary = summary', self.session)
+        self.assertIn('last_mission_summary = summary', self.session + self.coordinator)
 
     def test_the_manifest_gets_a_robot_key(self):
-        self.assertIn("manifest['robot'] = robot", self.session)
+        self.assertIn("manifest['robot'] = live_manifest.robot_block(", self.session)
 
     def test_it_points_at_the_record(self):
-        self.assertIn('MISSION_DIR', self.session)
-        self.assertIn('MISSION_FILE', self.session)
+        """The block names robot/mission.json when it exists, and says None when it does not.
+
+        Built in sim/liveview/manifest.py since the 2.3b extraction, which is pure Python -- so these
+        three cases drive the real function instead of reading the source for its spelling.
+        """
+        from sim.liveview import manifest as live_manifest
+
+        self.assertEqual(live_manifest.robot_block(dict(outcomes={}), record_exists=True)['record'],
+                         'robot/mission.json')
+        self.assertIsNone(live_manifest.robot_block(dict(outcomes={}), record_exists=False)['record'])
 
     def test_a_bad_summary_cannot_cost_the_pass_its_manifest(self):
         """The manifest is written with no fallback encoder: one unserialisable value would raise inside
         writer.finish and lose the whole pass. A reporting field must not be able to do that."""
-        self.assertIn('json.dumps(robot)', self.session)
-        self.assertIn('except TypeError:', self.session)
+        import json
+
+        from sim.liveview import manifest as live_manifest
+
+        summary = dict(outcomes={'wp_1': 'captured'}, oops=object())      # not JSON-serialisable
+        with self.assertLogs('sim.liveview.manifest', 'ERROR'):
+            block = live_manifest.robot_block(summary, record_exists=True)
+        json.dumps(block)                                  # the whole point: this must not raise
+        self.assertEqual(block['record'], 'robot/mission.json')
+        self.assertIn('wp_1', block['outcomes'], 'the reduced form still reports what the robot did')
+        self.assertIn('mission.json', block['note'])
+        # A good summary is passed through untouched, keys and all.
+        good = dict(outcomes={'wp_1': 'captured'}, steps=288)
+        self.assertEqual(live_manifest.robot_block(good, record_exists=False),
+                         dict(good, record=None))
 
 
 class TheArgumentsAreAccepted(unittest.TestCase):
