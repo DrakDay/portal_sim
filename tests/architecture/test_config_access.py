@@ -12,8 +12,12 @@ from tests.fixtures.repository import ROOT
 
 
 SCANNED = ('portal_core', 'sim', 'synth', 'fusion', 'evaluation', 'backend', 'tools', 'tests')
-# The loader's own tests write YAML into a temporary copy of config/ to exercise it.
+# Tests that are ABOUT specific configuration files, and so must name them. The loader's own tests write
+# YAML into a temporary copy of config/ to exercise it; the fast_smoke test reads that one overlay's text
+# to check which sections it touches. They may name the files -- they still may not PARSE them, which the
+# yaml import and safe_load checks below continue to enforce everywhere.
 LOADER_TESTS = 'tests/unit/portal_core/config/test_loader.py'
+CONFIG_FILE_TESTS = (LOADER_TESTS, 'tests/unit/portal_core/config/test_fast_smoke_env.py')
 
 
 def sources():
@@ -25,16 +29,22 @@ def sources():
 class SourceContractTests(unittest.TestCase):
     def test_only_loader_can_read_yaml_or_build_yaml_paths(self):
         for path, tree in sources():
-            if path in ('portal_core/config/loader.py', LOADER_TESTS):
+            if path == 'portal_core/config/loader.py':
                 continue
+            # These may NAME a config file; they still may not parse one, so the yaml checks run on them
+            # and only the path-building check is skipped.
+            may_name_config_files = path in CONFIG_FILE_TESTS
             with self.subTest(path=path):
                 for node in ast.walk(tree):
                     if isinstance(node, (ast.Import, ast.ImportFrom)):
                         names = [a.name for a in node.names] if isinstance(node, ast.Import) else [node.module]
                         self.assertNotIn('yaml', names)
+                    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+                        self.assertNotEqual(node.func.attr, 'safe_load', path)
+                    if may_name_config_files:
+                        continue
                     if isinstance(node, ast.Call):
                         func = node.func
-                        self.assertFalse(isinstance(func, ast.Attribute) and func.attr == 'safe_load', path)
                         is_path = (isinstance(func, ast.Name) and func.id == 'Path'
                                    or isinstance(func, ast.Attribute) and func.attr == 'joinpath')
                     else:

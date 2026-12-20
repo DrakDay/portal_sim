@@ -25,7 +25,8 @@ from tests.fixtures.source_tree import PURE_SIM_MODULES, module_name, package_fi
 # Entry points that parse their arguments before starting Isaac Sim: --help must work without it.
 ENTRY_POINTS = ('sim/scene.py', 'sim/capture.py', 'sim/live.py', 'tools/run_fusion.py', 'tools/pointcloud_view.py',
                 'tools/bench_fusion.py', 'tools/profile_report.py', 'tools/check_render_latency.py',
-                'tools/thermal_batch.py', 'tools/export_colour_reference.py', 'tools/validate_cart.py')
+                'tools/thermal_batch.py', 'tools/export_colour_reference.py', 'tools/validate_cart.py',
+                'tools/sim_probe.py')
 # Scripts that run at import time. Empty since 2026-12-20: validate_cart.py was the last one, and it now
 # parses arguments and starts Isaac inside main(), so importing it starts nothing.
 RUNS_AT_IMPORT: set[str] = set()

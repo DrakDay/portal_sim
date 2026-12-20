@@ -33,7 +33,7 @@ MULTITICK_ARGS = (
 )
 
 
-def start_app(*, headless: bool = True):
+def start_app(*, headless: bool = True, kit_log_path=None):
     """Start Kit. Load and validate configuration before calling this, so config errors fail fast.
 
     `disable_viewport_updates` switches off Kit's default 1280x720 Viewport, which otherwise renders
@@ -56,9 +56,19 @@ def start_app(*, headless: bool = True):
     [USER 2026-12-20] kept it anyway: not rendering what nothing reads is correct in itself, the GUI
     cannot be affected, and a live viewer session -- paced by the viewer rather than by LiDAR -- is
     the render-bound case that should benefit. See wip/explore/FINDINGS_default_viewport.md.
+
+    `kit_log_path` writes Kit's own log there instead of into the user profile
+    (~/.nvidia-omniverse/logs/...), so it lands beside what the run produced and
+    `portal_core.diagnostics.kit_log.scan_kit_log` can summarise it when the run ends. That log is the
+    only channel carrying a 3DGS asset that failed to load, a VRAM ceiling, an RTX fallback or PhysX's
+    complaints about the stage, and nothing here read it before 2026-12-20.
     """
     from isaacsim import SimulationApp
-    return SimulationApp({'headless': headless, 'extra_args': list(MULTITICK_ARGS),
+    extra_args = list(MULTITICK_ARGS)
+    if kit_log_path is not None:
+        from portal_core.diagnostics.kit_log import kit_log_args
+        extra_args += kit_log_args(kit_log_path)
+    return SimulationApp({'headless': headless, 'extra_args': extra_args,
                           'disable_viewport_updates': True})
 
 
