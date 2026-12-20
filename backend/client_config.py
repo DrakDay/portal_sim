@@ -8,13 +8,53 @@ from __future__ import annotations
 
 import math
 
-from portal_core.calibration.pinhole import camera_intrinsics, rotmat_to_rpy_deg
+from backend.calibration_meta import camera_fov_deg, lidar_fov_deg, placement, vfov_bounds_deg
+from portal_core.calibration.pinhole import camera_intrinsics
 from portal_core.calibration.presentation import all_presentation_presets_calibration
 from portal_core.calibration.scene_baseline import load_scene_calibration
 from portal_core.live.control import free_camera_limits
 from portal_core.profiling.live_stats import SEGMENT_KEYS, STACK_KEYS
 from portal_core.sensors.instruments import rgb_acquisition_parameters, sensor_parameters
+from portal_core.sensors.payload_streams import CHANNEL_KINDS, payload_channels, stream_name
 from portal_core.sensors.thermal import thermal_intrinsics
+
+
+def _replay_lidar(mcal: dict | None, mdev: dict) -> dict:
+    """A recorded LiDAR's optics: the vertical span its rings actually covered."""
+    return dict(fov_deg=lidar_fov_deg(mdev) if mdev else None,
+                vfov_bounds_deg=vfov_bounds_deg(mdev) if mdev else None,
+                nominal_hz=(mdev.get('hardware') or {}).get('rotation_hz'), resolution=None, synthesis=None)
+
+
+def _replay_rgb(mcal: dict | None, mdev: dict) -> dict:
+    """A recorded RGB camera's optics: FOV from the recorded intrinsics, rate and frame from its profile."""
+    profile = mdev.get('profile')
+    if not profile:
+        return _replay_other(mcal, mdev)
+    return dict(fov_deg=camera_fov_deg((mcal or {}).get('intrinsics')), vfov_bounds_deg=None,
+                nominal_hz=profile['fps'], resolution=profile['resolution'], synthesis=None)
+
+
+def _replay_thermal(mcal: dict | None, mdev: dict) -> dict:
+    """A recorded thermal camera's optics: the effective block it was synthesised at, else its intrinsics."""
+    eff = mdev.get('effective')
+    if not eff:
+        return dict(_replay_other(mcal, mdev), synthesis=mdev.get('synthesis'))
+    return dict(fov_deg=camera_fov_deg(eff) or camera_fov_deg((mcal or {}).get('intrinsics')),
+                vfov_bounds_deg=None, nominal_hz=eff.get('fps'), resolution=eff.get('resolution'),
+                synthesis=mdev.get('synthesis'))
+
+
+def _replay_other(mcal: dict | None, mdev: dict) -> dict:
+    """A modality with no recorded optics of its own (acoustic): rate only, nothing invented."""
+    return dict(fov_deg=None, vfov_bounds_deg=None, nominal_hz=(mdev.get('hardware') or {}).get('rotation_hz'),
+                resolution=None, synthesis=None)
+
+
+# Where each modality's recorded optics come from. A table rather than the if/elif chain this replaces
+# (Commit 4.1, 2026-12-20): an instrument of a new kind gets an entry here instead of another branch,
+# and until it has one `_replay_other` reports no optics rather than borrowing another modality's.
+_INSTRUMENT_PROJECTORS = dict(lidar=_replay_lidar, rgb=_replay_rgb, thermal=_replay_thermal)
 
 
 def _replay_instrument(inst, tcfg: dict, manifest: dict) -> dict:
@@ -22,52 +62,24 @@ def _replay_instrument(inst, tcfg: dict, manifest: dict) -> dict:
     mcal = (manifest.get('calibration') or {}).get(inst.id)
     mdev = (manifest.get('devices') or {}).get(inst.id) or {}
     hw = mdev.get('hardware') or {}
-    T = (mcal or {}).get('sensor_to_portal')
-    origin = (mcal or {}).get('origin')
-    rpy_deg = (mcal or {}).get('rpy_deg')
-    if T is not None and len(T) >= 3:
-        if origin is None:
-            origin = [float(T[0][3]), float(T[1][3]), float(T[2][3])]
-        if rpy_deg is None:
-            rpy_deg = rotmat_to_rpy_deg(T)
-    frame_id = (mcal or {}).get('frame_id') or inst.frame
-    fov_deg = None
-    vfov_bounds_deg = None
-    if inst.type == 'lidar' and mdev:
-        raw_elev = mdev.get('emitter_elevation_deg_attr') or mdev.get('ring_elevation_deg') or []
-        elev = [float(v) for v in raw_elev if v is not None]
-        if len(elev) >= 2:
-            vfov_bounds_deg = [round(min(elev), 2), round(max(elev), 2)]
-            fov_deg = [360.0, round(max(elev) - min(elev), 1)]
-    nominal_hz = hw.get('rotation_hz')
-    rgb_profile = mdev.get('profile') if inst.type == 'rgb' else None
-    th_eff = mdev.get('effective') if inst.type == 'thermal' else None
-    if rgb_profile:
-        nominal_hz = rgb_profile['fps']
-        intr = mcal['intrinsics']
-        fov_deg = [intr['hfov_deg'], math.degrees(2 * math.atan(intr['height'] / (2 * intr['fy'])))]
-    elif th_eff:
-        nominal_hz = th_eff.get('fps')
-        if th_eff.get('hfov_deg') is not None and th_eff.get('vfov_deg') is not None:
-            fov_deg = [float(th_eff['hfov_deg']), float(th_eff['vfov_deg'])]
-        elif mcal and mcal.get('intrinsics'):
-            intr = mcal['intrinsics']
-            if intr.get('hfov_deg') is not None and intr.get('vfov_deg') is not None:
-                fov_deg = [float(intr['hfov_deg']), float(intr['vfov_deg'])]
+    origin, rpy_deg = placement(mcal)
+    optics = _INSTRUMENT_PROJECTORS.get(inst.type, _replay_other)(mcal, mdev)
+    nominal_hz = optics['nominal_hz']
     if nominal_hz is None and mdev.get('scan_period_ns'):
         nominal_hz = 1e9 / float(mdev['scan_period_ns'])
     return dict(
-        id=inst.id, type=inst.type, frame=frame_id, mount=inst.mount, side=inst.side,
+        id=inst.id, type=inst.type, frame=(mcal or {}).get('frame_id') or inst.frame,
+        mount=inst.mount, side=inst.side,
         model=mdev.get('model') or tcfg.get('model'), purpose=tcfg.get('purpose'),
         origin=origin, rpy_deg=rpy_deg,
         intrinsics=(mcal or {}).get('intrinsics'), pose=(mcal or {}).get('pose'),
         calibration_source='manifest' if mcal is not None else 'not_recorded',
-        fov_deg=fov_deg, vfov_bounds_deg=vfov_bounds_deg,
-        resolution=rgb_profile['resolution'] if rgb_profile else (th_eff.get('resolution') if th_eff else None),
+        fov_deg=optics['fov_deg'], vfov_bounds_deg=optics['vfov_bounds_deg'],
+        resolution=optics['resolution'],
         nominal_hz=nominal_hz, min_range_m=hw.get('min_range_m'),
         channels=hw.get('channels'), sample_rate_hz=None,
         bracket_offset_xyz=None,
-        synthesis=mdev.get('synthesis') if inst.type == 'thermal' else None,
+        synthesis=optics['synthesis'],
     )
 
 
@@ -162,8 +174,27 @@ def _robot_config(app_cfg) -> dict | None:
                  zoom_range=list(ptz.zoom_range),
                  rgb=dict(resolution=list(ptz.rgb.resolution), hfov_deg=ptz.rgb.hfov_deg),
                  thermal=dict(resolution=list(ptz.thermal.resolution),
-                              fov_deg=list(ptz.thermal.fov_deg) if ptz.thermal.fov_deg else None)),
+                              fov_deg=list(ptz.thermal.fov_deg) if ptz.thermal.fov_deg else None),
+                 streams=_ptz_streams(ptz)),
     )
+
+
+def _ptz_streams(ptz) -> list[dict]:
+    """The payload heads the robot page should draw a tile for, in configuration order.
+
+    Added with Commit 4.1 (2026-12-20) alongside the gateway's dynamic registration, so the page can
+    render from this list instead of naming ptz_rgb and ptz_thermal in its markup (Phase 5). The `rgb`
+    and `thermal` blocks above are untouched: /api/config is a published interface and the viewer reads
+    `robot.ptz.rgb.resolution` today. Each entry carries only what a tile needs -- the live-channel
+    stream name, the channel it belongs to, its kind and the frame size to size the element by.
+    """
+    out = []
+    for channel in payload_channels(ptz):
+        head = getattr(ptz, channel)
+        out.append(dict(stream=stream_name(channel), channel=channel,
+                        kind=CHANNEL_KINDS.get(channel, 'robot'),
+                        resolution=[int(v) for v in head.resolution]))
+    return out
 
 
 def _display_config(app_cfg) -> dict:

@@ -18,7 +18,9 @@ from portal_core.live import acquisition
 from portal_core.live.control import BROWSER_COMMANDS, CommandRejected, ack, parse_command
 
 from backend.api.hub import BrowserHub
+from backend.robot_dispatch import RobotDispatcher
 from backend.state import LIVE, REPLAY, GatewayState
+from backend.subscriptions import SUBSCRIPTION_KEYS, newly_enabled, validate_subscription_request
 
 logger = logging.getLogger(__name__)
 
@@ -46,11 +48,13 @@ def message_origin(msg: dict) -> dict | None:
 
 class Gateway:
     def __init__(self, source_kind: str, *, viewer_cfg, presets: dict, instruments: list[dict], fusion_factory=None,
-                 free_camera: dict | None = None):
-        """free_camera: portal_core.live.control.free_camera_limits(presentation.free_camera); None rejects 'camera'."""
+                 free_camera: dict | None = None, robot_streams: list[str] | None = None):
+        """free_camera: portal_core.live.control.free_camera_limits(presentation.free_camera); None rejects 'camera'.
+        robot_streams: payload heads to report health for, from payload_streams(sensors.ptz)."""
         self.cfg, self.presets, self.instruments = viewer_cfg, presets, instruments
         self.free_camera = free_camera
-        self.state = GatewayState(source_kind, instruments, viewer_cfg=viewer_cfg)
+        self.robot_streams = robot_streams
+        self.state = GatewayState(source_kind, instruments, viewer_cfg=viewer_cfg, robot_streams=robot_streams)
         self.client_config: dict | None = None        # /api/config of the current source (set by the composer)
         self.replay_pass: str | None = None
         self._source_factory = None                   # (kind, pass, on_message, on_connection) -> (source, client_config)
@@ -64,11 +68,12 @@ class Gateway:
         self.source = None
         self.removed_bg_requested = False
         self.fusion = fusion_factory(self._on_fusion) if fusion_factory is not None and viewer_cfg.fusion.enabled else None
-        # Automatic dispatch of the inspection robot (robot.mission.trigger). Set by the composer with
-        # enable_auto_dispatch(); None leaves every dispatch to the operator.
-        self.robot_trigger: str | None = None
-        self._dispatched_pass: str | None = None      # the pass a dispatch was last issued for
-        self._dispatch_thread: threading.Thread | None = None
+        # Automatic dispatch of the inspection robot (backend/robot_dispatch.py). The composer sets the
+        # configured trigger with arm_robot_dispatch(); until then nothing dispatches. `control` is
+        # late-bound through a lambda so a source switch is picked up without rebuilding the dispatcher.
+        self.robot = RobotDispatcher(trigger=None, source=source_kind,
+                                     control=lambda *a: self.source.control(*a),
+                                     publish_ack=self._publish_dispatch_ack)
         self.counts = dict(scans=0, frames=0, status=0, meta=0, control=0)
         self.profile_panel = viewer_cfg.profile_panel
         self.sim_profile: tuple[dict, float] | None = None    # latest simulator profile snapshot, monotonic receive time
@@ -121,7 +126,11 @@ class Gateway:
                 stream = entry.get('stream', 'presentation')
                 inst_flag = bool(entry.get('instrument'))
                 is_cur = self.state.is_current(msg.get('acq')) and stream in self.state.devices
-                events = self.state.on_frame(msg, include_jpeg=self.hub.any_wants_frame(stream, inst_flag, kind=entry.get('kind')))
+                # `robot` travels with the probe: the robot's payload cameras are neither an instrument
+                # nor the presentation camera, and the hub cannot tell them apart by stream name
+                # (sim/liveview/mission_phase.py publishes them with instrument=False, robot=True).
+                events = self.state.on_frame(msg, include_jpeg=self.hub.any_wants_frame(
+                    stream, inst_flag, kind=entry.get('kind'), robot=bool(entry.get('robot'))))
                 # Every current instrument frame feeds fusion. A thermal frame published between
                 # previews carries its radiometric grid and NO palette JPEG, so the JPEG cannot be the
                 # test: requiring one fed fusion only the 15 Hz preview subsample, which halved its
@@ -160,7 +169,21 @@ class Gateway:
         # The alert goes out to whoever acts on it, and here that is the dispatch decision. Outside the
         # lock and on a thread of its own: source.control blocks until the simulator acks, and the
         # simulator spends a second or two building the physics and planning the route.
-        self._maybe_dispatch_robot(result)
+        self.robot.on_result(result)
+
+    def _publish_dispatch_ack(self, result: dict) -> None:
+        """Broadcast an automatic dispatch's acknowledgement, under the state lock like any other ack."""
+        with self.lock:
+            self._publish([('ack', result)])
+
+    def arm_robot_dispatch(self, trigger: str | None) -> None:
+        """Configure automatic dispatch (robot.mission.trigger), whatever source this gateway started on.
+
+        Unconditionally: the dispatcher itself refuses to dispatch unless the source is live, and a
+        browser can switch the source at any moment. Arming only at startup meant a gateway started in
+        replay never armed even after switching to live (2026-12-20).
+        """
+        self.robot.trigger = trigger
 
     # ---- browser ---------------------------------------------------------------------------------------------------
     def subscribe(self):
@@ -173,45 +196,44 @@ class Gateway:
             return snap, client
 
     ALLOWED_DISPLAY_KEYS = frozenset({'removed_bg', 'max_points_per_scan', 'client_id', 'subscriptions'})
-    ALLOWED_SUBSCRIPTION_KEYS = frozenset({'presentation', 'scans', 'rgb_streams', 'thermal_streams', 'robot'})
+    ALLOWED_SUBSCRIPTION_KEYS = SUBSCRIPTION_KEYS      # backend/subscriptions.py; kept as an alias
 
-    def set_display_options(self, body: dict) -> tuple[int, dict]:
-        """Update display-only gateway preferences & per-client SSE stream subscriptions (never alters fusion)."""
+    def _validate_display_body(self, body: dict) -> str | None:
+        """Why this POST /api/display body cannot be applied, or None when it can.
+
+        The messages are the ones the API returned before Commit 4.1 (2026-12-20) word for word; the
+        subscription half now comes from backend/subscriptions.py, so the gateway and the hub cannot
+        disagree about which keys exist.
+        """
         if not isinstance(body, dict) or not body:
-            return 400, dict(ok=False, error='expected non-empty JSON object with display options')
+            return 'expected non-empty JSON object with display options'
         unknown = sorted(set(body) - self.ALLOWED_DISPLAY_KEYS)
         if unknown:
-            return 400, dict(ok=False, error=f'unknown display option(s): {", ".join(unknown)}')
+            return f'unknown display option(s): {", ".join(unknown)}'
         if 'removed_bg' in body and not isinstance(body['removed_bg'], bool):
-            return 400, dict(ok=False, error='removed_bg must be a boolean')
+            return 'removed_bg must be a boolean'
         if 'max_points_per_scan' in body:
             val = body['max_points_per_scan']
             lo = int(self.cfg.browser.min_points_per_scan)
             hi = int(self.cfg.browser.max_points_per_scan_cap)
             if type(val) is not int or not (lo <= val <= hi):
-                return 400, dict(ok=False, error=f'max_points_per_scan must be an integer in [{lo}, {hi}]')
-        sub_spec = None
-        client_id = None
+                return f'max_points_per_scan must be an integer in [{lo}, {hi}]'
         if 'client_id' in body and 'subscriptions' not in body:
-            return 400, dict(ok=False, error='client_id requires subscriptions')
+            return 'client_id requires subscriptions'
         if 'subscriptions' in body:
             cid = body.get('client_id')
             if not isinstance(cid, str) or not cid:
-                return 400, dict(ok=False, error='subscriptions requires a non-empty string client_id')
-            sub = body['subscriptions']
-            if not isinstance(sub, dict) or not sub:
-                return 400, dict(ok=False, error='subscriptions must be a non-empty JSON object')
-            bad_sub = sorted(set(sub) - self.ALLOWED_SUBSCRIPTION_KEYS)
-            if bad_sub:
-                return 400, dict(ok=False, error=f'unknown subscription key(s): {", ".join(bad_sub)}')
-            for key in ('presentation', 'scans'):
-                if key in sub and not isinstance(sub[key], bool):
-                    return 400, dict(ok=False, error=f'subscriptions.{key} must be a boolean')
-            for key in ('rgb_streams', 'thermal_streams'):
-                names = sub.get(key)
-                if names is not None and (not isinstance(names, list) or not all(isinstance(s, str) and s for s in names)):
-                    return 400, dict(ok=False, error=f'subscriptions.{key} must be a list of non-empty strings or null')
-            client_id, sub_spec = cid, sub
+                return 'subscriptions requires a non-empty string client_id'
+            return validate_subscription_request(body['subscriptions'])
+        return None
+
+    def set_display_options(self, body: dict) -> tuple[int, dict]:
+        """Update display-only gateway preferences & per-client SSE stream subscriptions (never alters fusion)."""
+        error = self._validate_display_body(body)
+        if error is not None:
+            return 400, dict(ok=False, error=error)
+        sub_spec = body.get('subscriptions')
+        client_id = body.get('client_id') if sub_spec is not None else None
         with self.lock:
             client = None
             if client_id is not None:
@@ -248,15 +270,8 @@ class Gateway:
                 frame_streams = sorted(set(self.state.last_frames) | set(self.state._last_raw_frames))
                 thermal = [s for s in frame_streams if self.state.devices.get(s) and self.state.devices[s].kind == 'thermal']
                 rgb = [s for s in frame_streams if s != 'presentation' and s not in thermal]
-
-                def newly_enabled(key: str, available: list) -> list:
-                    """Streams this request turned on. A subscription of None means every stream of that kind."""
-                    new, old = subs_out.get(key), prev[key]
-                    if old is None:                       # already received every stream of this kind
-                        return []
-                    return [s for s in (available if new is None else new) if s not in old]
-
-                for s in newly_enabled('rgb_streams', rgb) + newly_enabled('thermal_streams', thermal):
+                for s in (newly_enabled('rgb_streams', rgb, subs_out, prev)
+                          + newly_enabled('thermal_streams', thermal, subs_out, prev)):
                     p = self.state.latest_frame_payload(s)
                     if p is not None:
                         client.push('frame', p)
@@ -265,65 +280,6 @@ class Gateway:
         if subs_out is not None:
             resp['subscriptions'] = subs_out
         return 200, resp
-
-    def _maybe_dispatch_robot(self, result: dict | None) -> None:
-        """Send the inspection robot out when fusion's alert says to. Never raises.
-
-        This is the operator's decision taken automatically, and the gateway is where it belongs: the
-        simulator must not dispatch on its own alert (it would be deciding something that is not its to
-        decide -- the user's architecture, 2026-12-18), and fusion runs here rather than in the
-        simulator, so this is the first place that both sees an alert and can send a command.
-
-        Alerts arrive once per LiDAR scan while the cart is still passing, so `dispatch_once` keeps one
-        cart to one dispatch. Dispatching mid-pass is deliberate: every instrument keeps recording
-        through the mission, so the whole demonstration lands in one pass rather than two (user's
-        decision, 2026-12-18).
-        """
-        if self.robot_trigger is None or not isinstance(result, dict):
-            return
-        alert = result.get('alert')
-        if not alert:
-            return
-        from portal_core.robot import dispatch_once
-
-        with self.lock:
-            go, reason = dispatch_once(alert, self.robot_trigger,
-                                       already_dispatched_pass=self._dispatched_pass)
-            if not go:
-                return
-            busy = self._dispatch_thread is not None and self._dispatch_thread.is_alive()
-            if busy:
-                return
-            # Claimed before the thread starts, so the next scan's alert does not dispatch again while
-            # this one is still waiting for the simulator's ack.
-            self._dispatched_pass = alert.get('pass_id')
-            thread = threading.Thread(target=self._dispatch_robot, args=(alert, reason), daemon=True,
-                                      name='robot-dispatch')
-            self._dispatch_thread = thread
-        logger.info('robot dispatch: %s (pass %s)', reason, alert.get('pass_id'))
-        thread.start()
-
-    def _dispatch_robot(self, alert: dict, reason: str) -> None:
-        """Issue the mission command and broadcast its ack. Runs on its own thread; never raises."""
-        request_id = f'auto-dispatch-{time.time_ns()}'
-        try:
-            result = self.source.control('mission', {'save': True}, request_id)
-        except Exception as exc:  # noqa: BLE001 - a failed dispatch must not take the gateway down
-            logger.warning('robot dispatch failed: %s: %s', type(exc).__name__, exc)
-            with self.lock:
-                # Let a later alert of this pass try again: nothing was dispatched.
-                if self._dispatched_pass == alert.get('pass_id'):
-                    self._dispatched_pass = None
-            return
-        if not result.get('ok'):
-            logger.warning('robot dispatch rejected by the simulator: %s', result.get('error'))
-            with self.lock:
-                if self._dispatched_pass == alert.get('pass_id'):
-                    self._dispatched_pass = None
-        else:
-            logger.info('robot dispatched for %s: %s', alert.get('pass_id'), reason)
-        with self.lock:
-            self._publish([('ack', result)])
 
     def control(self, body: dict) -> tuple[int, dict]:
         """Validate a browser command, forward it, return (HTTP status, ack). Replies only after the source confirms."""
@@ -465,9 +421,13 @@ class Gateway:
             if old is not None:
                 old.close()
             with self.lock:
-                self.state = GatewayState(kind, self.instruments, viewer_cfg=self.cfg)
+                self.state = GatewayState(kind, self.instruments, viewer_cfg=self.cfg,
+                                          robot_streams=self.robot_streams)
                 self.client_config, self.replay_pass = client_config, (pass_name if kind == REPLAY else None)
                 self.removed_bg_requested = False
+                # The dispatcher gates on the source, so it has to be told: switching to replay must
+                # disarm it, switching to live must arm it, and either way the new source is a new pass.
+                self.robot.switch_source(kind)
                 self._publish([('source', dict(source=kind, replay_pass=self.replay_pass))])
             self.source = source
             source.start()

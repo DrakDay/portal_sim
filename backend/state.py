@@ -13,8 +13,9 @@ import time
 
 import numpy as np
 
-from portal_core.calibration.pinhole import rotmat_to_rpy_deg
+from backend.calibration_meta import placement, vfov_bounds_deg
 from portal_core.live.metrics import RateMeter, missing_periods
+from portal_core.sensors.payload_streams import default_streams
 
 LIVE, REPLAY = 'live', 'replay'
 
@@ -110,10 +111,15 @@ class DeviceHealth:
 class GatewayState:
     """Routing: on_* methods return a list of (event, payload) for the browser hub."""
 
-    def __init__(self, source: str, instruments: list[dict], *, viewer_cfg, now=time.time):
+    def __init__(self, source: str, instruments: list[dict], *, viewer_cfg, now=time.time,
+                 robot_streams: list[str] | None = None):
+        """robot_streams: the payload heads to register devices for, from `payload_streams(sensors.ptz)`.
+        None keeps the pair the gateway used to hard-code, so a caller that has no PTZ configuration
+        (a test fixture, an old manifest replayed) behaves as before."""
         if source not in (LIVE, REPLAY):
             raise ValueError(f'unknown source {source!r}')
         self.source, self.instruments, self.cfg, self.now = source, instruments, viewer_cfg, now
+        self.robot_streams = list(default_streams() if robot_streams is None else robot_streams)
         self.epoch, self.generation, self.pass_id, self.meta = None, None, None, None
         self.rejected = dict(scan=0, frame=0, fusion=0)      # samples of an obsolete acquisition
         self.status: dict | None = None
@@ -164,11 +170,11 @@ class GatewayState:
             rate = pres.get('frames_per_sim_s')
             self.devices['presentation'] = DeviceHealth('presentation', 'presentation', w, instrument=False,
                                                         nominal_period_s=1.0 / rate if rate else None)
-        # The inspection robot's payload cameras (2026-12-18). Registered unconditionally rather than from
-        # meta: they are not instruments and not part of a pass, so no stream of theirs appears there. A
-        # mission takes one frame per camera per inspection point, so there is no nominal rate to hold
-        # them to -- a gap between dispatches is not a dropped frame.
-        for stream in ('ptz_rgb', 'ptz_thermal'):
+        # The inspection robot's payload cameras (2026-12-18). Registered from `self.robot_streams`
+        # rather than from meta: they are not instruments and not part of a pass, so no stream of theirs
+        # appears there. A mission takes one frame per camera per inspection point, so there is no
+        # nominal rate to hold them to -- a gap between dispatches is not a dropped frame.
+        for stream in self.robot_streams:
             self.devices.setdefault(stream, DeviceHealth(stream, 'robot', w, instrument=False))
 
     def envelope(self) -> dict:
@@ -185,22 +191,12 @@ class GatewayState:
         for stream, dev in (self.meta.get('devices') or {}).items():
             hw = dev.get('hardware') or {}
             cal = calibs.get(stream) or {}
-            T = cal.get('sensor_to_portal')
-            origin = cal.get('origin')
-            rpy_deg = cal.get('rpy_deg')
-            if T is not None and len(T) >= 3:
-                if origin is None:
-                    origin = [float(T[0][3]), float(T[1][3]), float(T[2][3])]
-                if rpy_deg is None:
-                    rpy_deg = rotmat_to_rpy_deg(T)
-            raw_elev = dev.get('emitter_elevation_deg_attr') or dev.get('ring_elevation_deg') or []
-            elev = [float(v) for v in raw_elev if v is not None]
-            vfov_bounds_deg = [round(min(elev), 2), round(max(elev), 2)] if len(elev) >= 2 else None
+            origin, rpy_deg = placement(cal)
             out[stream] = dict(kind=dev.get('kind'), frame_id=cal.get('frame_id'),
                                model=dev.get('model'), profile=dev.get('profile'),
                                effective=dev.get('effective'), synthesis=dev.get('synthesis'),
                                intrinsics=cal.get('intrinsics'), pose=cal.get('pose'),
-                               origin=origin, rpy_deg=rpy_deg, vfov_bounds_deg=vfov_bounds_deg,
+                               origin=origin, rpy_deg=rpy_deg, vfov_bounds_deg=vfov_bounds_deg(dev),
                                native_channels=dev.get('native_channels'), scan_period_ns=dev.get('scan_period_ns'),
                                revision=hw.get('revision'), channels=hw.get('channels'), rotation_hz=hw.get('rotation_hz'),
                                horizontal_resolution=hw.get('horizontal_resolution'), min_range_m=hw.get('min_range_m'))

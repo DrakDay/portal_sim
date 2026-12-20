@@ -5,7 +5,8 @@ import socket
 import threading
 import time
 
-from portal_core.live import LiveSource, acquisition
+from backend.sources.protocol import meta_message, rejected_ack
+from portal_core.live import LiveSource
 from portal_core.live.control import ControlClient, REPLAY_COMMANDS
 
 
@@ -38,8 +39,7 @@ class LiveLink:
                 return
             self._src = src
             self.on_connection(True, None)
-            self.on_message(dict(type='meta', meta=src.manifest, epoch=src.epoch, generation=src.generation,
-                                 acq=acquisition(src.generation, src.epoch), received_wall=time.time()))
+            self.on_message(meta_message(src.manifest, src.generation, src.epoch))
             reason = 'simulator closed the live channel'
             try:
                 for msg in src.iter_messages():
@@ -50,8 +50,7 @@ class LiveLink:
 
     def control(self, cmd: str, args: dict, request_id: str) -> dict:
         if cmd in REPLAY_COMMANDS:                     # never forwarded: the simulator cannot jump in time
-            return dict(type='ack', id=request_id, cmd=cmd, ok=False, state=None, epoch=None, pass_id=None,
-                        error=f'{cmd} is only available when replaying a recorded pass', applied={})
+            return rejected_ack(cmd, request_id, f'{cmd} is only available when replaying a recorded pass')
         return self.control_client.request(cmd, args, timeout_s=self.ack_timeout_s, request_id=request_id)
 
     def close(self):

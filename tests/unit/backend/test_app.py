@@ -7,7 +7,8 @@ import unittest
 from pathlib import Path
 
 from backend.app import Gateway
-from backend.sources.replay import ReplaySource, discover_runs
+from backend.sources.discovery import discover_runs
+from backend.sources.replay import ReplaySource
 from portal_core.live.control import PAUSED, RUNNING
 from tests.fixtures.free_camera import CAMERA_LIMITS, COMMAND_LIMITS, VALID_CAMERA
 from tests.fixtures.live_session import FakeSource, PRESETS, instruments, synthetic_run, wait_until

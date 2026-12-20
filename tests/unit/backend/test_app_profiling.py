@@ -79,7 +79,7 @@ class GatewayProfiling(unittest.TestCase):
         from backend.app import Gateway
 
         class FakeFusion:
-            _source_index = {'lidar_left': 0}
+            source_names = ['lidar_left']
 
             def __init__(self, *a, **k):
                 pass

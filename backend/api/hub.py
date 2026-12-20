@@ -8,6 +8,8 @@ import time
 from portal_core import profiling
 from portal_core.live import SubscriberQueue
 
+from backend.subscriptions import default_subscriptions, frame_probe, wants_event
+
 # Events not listed in browser.queues (meta, health, connection, ack) are small and always delivered.
 QUEUED_KINDS = ('scan', 'frame', 'fusion', 'status')
 
@@ -26,8 +28,7 @@ class BrowserClient:
         self.closed = False
         # Display-only per-client stream filter (default = all streams, backwards-compatible).
         # Fusion, recording, and device health are completely unaffected by browser subscriptions.
-        self._subs: dict = dict(presentation=True, scans=True, rgb_streams=None, thermal_streams=None,
-                                robot=True)
+        self._subs: dict = default_subscriptions()
 
     def set_subscription(self, *, presentation: bool | None = None, scans: bool | None = None,
                          rgb_streams: set[str] | frozenset[str] | None = ...,
@@ -59,23 +60,9 @@ class BrowserClient:
             return out
 
     def wants(self, event: str, payload) -> bool:
+        """Whether this browser asked for this event (backend/subscriptions.py, the one classifier)."""
         with self.cv:
-            if event == 'scan':
-                return bool(self._subs['scans'])
-            if event == 'frame' and isinstance(payload, dict):
-                # The inspection robot's payload frames are neither an instrument nor the presentation
-                # camera; without their own key they were gated by the presentation subscription, so a
-                # browser on the robot page with presentation off would never see them.
-                if payload.get('robot'):
-                    return bool(self._subs['robot'])
-                if payload.get('instrument'):
-                    if payload.get('kind') == 'thermal':
-                        ts = self._subs['thermal_streams']
-                        return ts is None or payload.get('stream') in ts
-                    rs = self._subs['rgb_streams']
-                    return rs is None or payload.get('stream') in rs
-                return bool(self._subs['presentation'])
-            return True
+            return wants_event(self._subs, event, payload)
 
     def push(self, event: str, payload: dict, origin: dict | None = None) -> None:
         """origin: Gateway.message_origin() stamps this event descends from (profiling only): the SSE writer records
@@ -89,20 +76,11 @@ class BrowserClient:
         else:
             key = event
         with self.cv:
-            if event == 'scan' and not self._subs['scans']:
+            # The same question `wants()` answers, asked once rather than re-derived here. The inline
+            # copy this replaces had no robot branch, so a robot PTZ frame reached a browser only when
+            # it also had the presentation stream on -- which the robot page does not (2026-12-20).
+            if not wants_event(self._subs, event, payload):
                 return
-            if event == 'frame' and isinstance(payload, dict):
-                if payload.get('instrument'):
-                    if payload.get('kind') == 'thermal':
-                        ts = self._subs['thermal_streams']
-                        if ts is not None and payload.get('stream') not in ts:
-                            return
-                    else:
-                        rs = self._subs['rgb_streams']
-                        if rs is not None and payload.get('stream') not in rs:
-                            return
-                elif not self._subs['presentation']:
-                    return
             header = dict(type=kind if kind in self.q.limits else 'other', event=event)
             prof = profiling.get()
             if prof.enabled:
@@ -175,13 +153,21 @@ class BrowserHub:
             return no_ever
         return any(c.wants('scan', None) for c in clients)
 
-    def any_wants_frame(self, stream: str, instrument: bool, kind: str | None = None) -> bool:
+    def any_wants_frame(self, stream: str, instrument: bool, kind: str | None = None, *,
+                        robot: bool = False) -> bool:
+        """Whether any connected browser wants this stream's pictures, asked before one is encoded.
+
+        `robot` must be passed for the inspection robot's payload cameras: the gateway cannot tell a PTZ
+        stream from an instrument one by name, and without the flag the probe was gated by the
+        presentation subscription, so a robot page with presentation off reported "nobody wants it" and
+        the frames were never encoded (2026-12-20).
+        """
         with self.lock:
             clients = list(self.clients)
             no_ever = self.connects == 0
         if not clients:
             return no_ever
-        probe = dict(stream=stream, instrument=instrument, kind=kind)
+        probe = frame_probe(stream, instrument, kind, robot=robot)
         return any(c.wants('frame', probe) for c in clients)
 
     def broadcast(self, events, origin: tuple | None = None) -> None:

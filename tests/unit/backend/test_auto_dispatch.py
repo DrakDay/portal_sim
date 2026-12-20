@@ -1,4 +1,4 @@
-"""backend/app.py: sending the inspection robot out when fusion's alert says to.
+"""backend/robot_dispatch.py: sending the inspection robot out when fusion's alert says to.
 
 Why the gateway and not the simulator. The simulator must not dispatch on its own alert -- that would be
 deciding something that is not its to decide (the user's architecture, 2026-12-18) -- and fusion runs in
@@ -32,10 +32,10 @@ def fusion_result(alert_obj):
 
 
 class AutoDispatchTests(unittest.TestCase):
-    def gateway(self, source, *, trigger='on_alert'):
-        g = Gateway('live', viewer_cfg=CFG.viewer, presets=PRESETS, instruments=instruments())
+    def gateway(self, source, *, trigger='on_alert', source_kind='live'):
+        g = Gateway(source_kind, viewer_cfg=CFG.viewer, presets=PRESETS, instruments=instruments())
         g.source = source
-        g.robot_trigger = trigger
+        g.arm_robot_dispatch(trigger)
         return g
 
     def dispatched(self, src):
@@ -60,8 +60,8 @@ class AutoDispatchTests(unittest.TestCase):
         for _ in range(25):
             g._on_fusion(fusion_result(alert()), None, {})
         self.dispatched(src)
-        if g._dispatch_thread is not None:
-            g._dispatch_thread.join(timeout=5.0)
+        if g.robot.thread is not None:
+            g.robot.thread.join(timeout=5.0)
         self.assertEqual(len([c for c in src.calls if c[0] == 'mission']), 1)
 
     def test_the_next_cart_dispatches_again(self):
@@ -69,7 +69,7 @@ class AutoDispatchTests(unittest.TestCase):
         g = self.gateway(src)
         g._on_fusion(fusion_result(alert(pass_id='pass_0042')), None, {})
         self.dispatched(src)
-        g._dispatch_thread.join(timeout=5.0)
+        g.robot.thread.join(timeout=5.0)
         g._on_fusion(fusion_result(alert(pass_id='pass_0043')), None, {})
         wait_until(lambda: len([c for c in src.calls if c[0] == 'mission']) == 2, timeout=5.0)
         self.assertEqual(len([c for c in src.calls if c[0] == 'mission']), 2)
@@ -95,7 +95,7 @@ class AutoDispatchTests(unittest.TestCase):
                 self.assertEqual(src.calls, [])
 
     def test_a_gateway_that_was_never_armed_does_not_dispatch(self):
-        """Replay, or a configuration with the robot off: robot_trigger stays None."""
+        """A configuration with the robot off: the trigger stays None."""
         src = FakeSource(dict(ok=True, state=COMPLETED))
         g = self.gateway(src, trigger=None)
         g._on_fusion(fusion_result(alert()), None, {})
@@ -108,8 +108,8 @@ class AutoDispatchTests(unittest.TestCase):
         g = self.gateway(src)
         g._on_fusion(fusion_result(alert()), None, {})
         self.dispatched(src)
-        g._dispatch_thread.join(timeout=5.0)
-        self.assertIsNone(g._dispatched_pass)
+        g.robot.thread.join(timeout=5.0)
+        self.assertIsNone(g.robot.dispatched_pass)
         g._on_fusion(fusion_result(alert()), None, {})
         wait_until(lambda: len([c for c in src.calls if c[0] == 'mission']) == 2, timeout=5.0)
         self.assertEqual(len([c for c in src.calls if c[0] == 'mission']), 2)
@@ -119,8 +119,75 @@ class AutoDispatchTests(unittest.TestCase):
         g = self.gateway(src)
         g._on_fusion(fusion_result(alert()), None, {})
         self.dispatched(src)
-        g._dispatch_thread.join(timeout=5.0)
-        self.assertIsNone(g._dispatched_pass)      # nothing went out; a later alert may try again
+        g.robot.thread.join(timeout=5.0)
+        self.assertIsNone(g.robot.dispatched_pass)      # nothing went out; a later alert may try again
+
+
+class SourceGateTests(unittest.TestCase):
+    """A replay must never dispatch, however real its recorded alert is (defect fixed 2026-12-20).
+
+    The decision used to read the trigger alone. Replaying a pass that alerted therefore sent the robot
+    out for a cart that went by hours ago -- and because the composer armed the trigger only when the
+    process STARTED live, the same bug cut the other way: a gateway started in replay and switched to
+    live never dispatched at all.
+    """
+
+    def gateway(self, source, *, trigger='on_alert', source_kind='live'):
+        g = Gateway(source_kind, viewer_cfg=CFG.viewer, presets=PRESETS, instruments=instruments())
+        g.source = source
+        g.arm_robot_dispatch(trigger)
+        return g
+
+    def test_a_replay_gateway_does_not_dispatch_on_a_recorded_alert(self):
+        src = FakeSource(dict(ok=True, state=COMPLETED, epoch=1, pass_id='pass_0042'))
+        g = self.gateway(src, source_kind='replay')
+        self.assertEqual(g.robot.trigger, 'on_alert', 'the trigger is configured even in replay')
+        self.assertFalse(g.robot.armed(), 'but it is not armed: the source is not live')
+        g._on_fusion(fusion_result(alert()), None, {})
+        self.assertEqual(src.calls, [])
+        self.assertEqual(g.robot.refused_not_live, 1, 'and the refusal is counted, not silent')
+
+    def test_switching_to_live_arms_a_gateway_that_started_in_replay(self):
+        g = self.gateway(FakeSource(dict(ok=True, state=COMPLETED)), source_kind='replay')
+        self.assertFalse(g.robot.armed())
+        g.robot.switch_source('live')
+        self.assertTrue(g.robot.armed(), 'a browser switching to live must arm the dispatch')
+
+    def test_switching_to_replay_disarms_a_gateway_that_started_live(self):
+        src = FakeSource(dict(ok=True, state=COMPLETED, epoch=1, pass_id='pass_0042'))
+        g = self.gateway(src)
+        self.assertTrue(g.robot.armed())
+        g.robot.switch_source('replay')
+        self.assertFalse(g.robot.armed())
+        g._on_fusion(fusion_result(alert()), None, {})
+        self.assertEqual(src.calls, [], 'the recorded alert of the replay sends nothing')
+
+    def test_a_source_switch_forgets_which_pass_was_dispatched(self):
+        """A new source is a new pass; the old pass id must not be able to refuse the new one a dispatch."""
+        src = FakeSource(dict(ok=True, state=COMPLETED, epoch=1, pass_id='pass_0042'))
+        g = self.gateway(src)
+        g._on_fusion(fusion_result(alert(pass_id='pass_0042')), None, {})
+        self.dispatched(src)
+        g.robot.thread.join(timeout=5.0)
+        self.assertEqual(g.robot.dispatched_pass, 'pass_0042')
+        g.robot.switch_source('live')                    # a restarted simulator, same pass numbering
+        self.assertIsNone(g.robot.dispatched_pass)
+        g._on_fusion(fusion_result(alert(pass_id='pass_0042')), None, {})
+        wait_until(lambda: len([c for c in src.calls if c[0] == 'mission']) == 2, timeout=5.0)
+        self.assertEqual(len([c for c in src.calls if c[0] == 'mission']), 2)
+
+    def test_switch_source_tells_the_dispatcher(self):
+        """The gateway's own switch path, not just the dispatcher's method."""
+        g = self.gateway(FakeSource(dict(ok=True, state=COMPLETED)))
+        g.set_source_factory(lambda kind, p, om, oc: (FakeSource(dict(ok=True, state=COMPLETED)), {}))
+        code, _ = g.switch_source(dict(kind='replay', **{'pass': 'pass_0001'}))
+        self.assertEqual(code, 200)
+        self.assertEqual(g.robot.source, 'replay')
+        self.assertFalse(g.robot.armed())
+
+    def dispatched(self, src):
+        wait_until(lambda: [c for c in src.calls if c[0] == 'mission'], timeout=5.0)
+        return [c for c in src.calls if c[0] == 'mission']
 
 
 if __name__ == '__main__':

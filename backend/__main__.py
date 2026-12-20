@@ -23,8 +23,9 @@ from backend.client_config import build_client_config
 from backend.fusion_worker import FusionWorker
 from backend.profile_history import ProfileHistory
 from backend.sim_launcher import SimLauncher
+from backend.sources.discovery import discover_runs
 from backend.sources.live import LiveLink
-from backend.sources.replay import ReplaySource, discover_runs
+from backend.sources.replay import ReplaySource
 from backend.state import LIVE, REPLAY
 from fusion.lidar.background import Background
 from portal_core import Run, profiling
@@ -32,6 +33,7 @@ from portal_core.config import load_config
 from portal_core.config.views import fusion_portal_config
 from portal_core.live.control import ControlClient, free_camera_limits
 from portal_core.profiling import live_stats
+from portal_core.sensors.payload_streams import payload_streams
 from portal_core.simulator_cli import launch_schema
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -192,13 +194,22 @@ def main(argv=None) -> int:
                        follow_robot=getattr(v, 'follow_robot', False))
                for k, v in app_cfg.presentation.presets.items()}
     source_kind = LIVE if a.live else REPLAY
+    # Which payload heads report health, from config rather than a literal pair: a disabled payload
+    # registers no device at all, and a head added to sensors.ptz appears without touching the gateway.
+    robot_streams = payload_streams(app_cfg.sensors.ptz) if app_cfg.robot.enabled else []
     gateway = Gateway(source_kind, viewer_cfg=viewer, presets=presets, instruments=instruments, fusion_factory=factory,
-                      free_camera=free_camera_limits(app_cfg.presentation.free_camera))
-    # Automatic dispatch of the inspection robot. Live only: a recorded pass has no robot to send, and
-    # replaying one that alerts must not try. `off` and `manual` leave the decision to the operator.
-    if source_kind == LIVE and app_cfg.robot.enabled and app_cfg.robot.mission.trigger == 'on_alert':
-        gateway.robot_trigger = app_cfg.robot.mission.trigger
-        print(f'[robot] automatic dispatch armed: trigger {app_cfg.robot.mission.trigger}')
+                      free_camera=free_camera_limits(app_cfg.presentation.free_camera),
+                      robot_streams=robot_streams)
+    # Automatic dispatch of the inspection robot, configured unconditionally. Live only remains the
+    # rule, but backend/robot_dispatch.py enforces it per alert rather than here per process: a browser
+    # can switch the source at any time, and arming only at startup meant a gateway started in replay
+    # never dispatched even after switching to live, while one started live stayed armed through a
+    # switch to replay (2026-12-20). `off` and `manual` leave every dispatch to the operator.
+    trigger = app_cfg.robot.mission.trigger if app_cfg.robot.enabled else None
+    gateway.arm_robot_dispatch(trigger)
+    if gateway.robot.trigger == 'on_alert':
+        armed = 'armed' if gateway.robot.armed() else f'configured (idle while the source is {source_kind})'
+        print(f'[robot] automatic dispatch {armed}: trigger {trigger}')
     make_source = source_factory(app_cfg, rate=a.rate, background_pass=bg_pass if background else None)
     gateway.set_source_factory(make_source)
     if viewer.sim_launch.enabled:

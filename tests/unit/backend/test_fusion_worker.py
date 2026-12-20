@@ -124,7 +124,7 @@ class FusionWorkerTests(unittest.TestCase):
 
         class FakeFusion:
             def __init__(self):
-                self._source_index = ['lidar_left']
+                self.source_names = ['lidar_left']
                 self.n = 0
 
             def process(self, scan):
@@ -175,7 +175,7 @@ class FusionWorkerTests(unittest.TestCase):
         published, state = [], dict(pending=0, drained=0, discarded=0)
 
         class FakeFusion:
-            _source_index = {'lidar_left': 0}
+            source_names = ['lidar_left']
 
             def __init__(self, *a, **k):
                 pass
@@ -269,7 +269,7 @@ class ObsoleteFusionResultTests(unittest.TestCase):
         entered, release = threading.Event(), threading.Event()
 
         class BlockingFusion:                              # stands in for OnlineLidarFusion; blocks inside process()
-            _source_index = {'lidar_left': 0}
+            source_names = ['lidar_left']
 
             def __init__(self, *a, **k):
                 pass
@@ -317,7 +317,7 @@ class RemovedBackgroundLayer(unittest.TestCase):
                               on_result=lambda res, cloud, acq: emitted.append((res, cloud, acq)))
         try:
             class _StubFusion:
-                _source_index = {'lidar_left': 0}
+                source_names = ['lidar_left']
 
                 def process(self, scan):
                     return dict(stream=scan['stream'], t_start=1.0, t_end=1.1, points=100, foreground=42,
@@ -371,7 +371,7 @@ class RemovedBackgroundLayer(unittest.TestCase):
                               on_result=lambda res, cloud, acq: emitted.append(res))
         try:
             class _StubFusion:
-                _source_index = {'lidar_left': 0}
+                source_names = ['lidar_left']
 
                 def process(self, scan):
                     return dict(stream=scan['stream'], t_start=1.0, t_end=1.1, points=10, foreground=5,
@@ -422,7 +422,7 @@ class ColourRelay(unittest.TestCase):
         seen, done = [], []
 
         class FakeFusion:
-            _source_index = {'lidar_left': 0}
+            source_names = ['lidar_left']
 
             def __init__(self, *a, **k):
                 pass
@@ -475,7 +475,7 @@ class ColourRelay(unittest.TestCase):
         done = []
 
         class FailingColourCloudFusion:
-            _source_index = {'lidar_left': 0}
+            source_names = ['lidar_left']
 
             def __init__(self, *a, **k):
                 pass
@@ -603,7 +603,7 @@ class AlertRelay(unittest.TestCase):
         produced, done = [alert, None], []
 
         class FakeFusion:
-            _source_index = {'lidar_left': 0}
+            source_names = ['lidar_left']
 
             def __init__(self, *a, **k):
                 pass
@@ -639,23 +639,70 @@ class AlertRelay(unittest.TestCase):
 
 
 class ThermalLayerRelay(unittest.TestCase):
-    def test_layer_is_strided_like_the_cloud(self):
-        from backend.fusion_worker import FusionWorker
-        n = 10
-        rows = np.c_[np.arange(n * 3, dtype=np.float32).reshape(n, 3), np.zeros(n, np.float32)]
+    """What the worker sends is fusion's thermal layer, strided to the display cloud and nothing else.
+
+    `fusion/thermal/mapping.py` cloud_thermal() returns both the encoded `layer` and the arrays it was
+    built from. Commit 4.1 (2026-12-20) strides the arrays; before it, the worker decoded the layer's
+    base64 back into those same arrays first. The result is the same bytes, which the second test pins.
+    """
+
+    N = 10
+
+    def fake(self, rows, *, arrays=True):
+        n = len(rows)
         temp = np.arange(n, dtype=np.float32)
-        layer = th.encode_thermal_layer(temp, temp + 1, np.ones(n, bool), np.full(n, 3), range_c=[0, 9], hotspots=[],
-                                        streams=['thermal_left'])
+        p90, observed, observations = temp + 1, np.ones(n, bool), np.full(n, 3)
+        layer = th.encode_thermal_layer(temp, p90, observed, observations, range_c=[0, float(n - 1)],
+                                        hotspots=[], streams=['thermal_left'])
+        payload = dict(layer=layer, summary={})
+        if arrays:
+            payload.update(temperature=temp, p90=p90, observed=observed, observations=observations)
 
         class Fake:
             thermal_cameras = ['thermal_left']
 
             def thermal_cart_cloud(self):
-                return rows, dict(layer=layer, summary={})
-        worker = FusionWorker.__new__(FusionWorker)
-        worker.fusion = Fake()
+                return rows, payload
+        return Fake(), temp
+
+    def worker(self, fusion):
+        from backend.fusion_worker import FusionWorker
+        w = FusionWorker.__new__(FusionWorker)
+        w.fusion = fusion
+        return w
+
+    def rows(self, n):
+        return np.c_[np.arange(n * 3, dtype=np.float32).reshape(n, 3), np.zeros(n, np.float32)]
+
+    def test_layer_is_strided_like_the_cloud(self):
+        rows = self.rows(self.N)
+        fusion, temp = self.fake(rows)
+        worker = self.worker(fusion)
         out = worker._thermal_layer(rows, 3)
         th.validate_thermal_layer(out, len(rows[::3]))
         np.testing.assert_array_equal(th.decode_thermal_layer(out)['temperature'], temp[::3])
         bad = worker._thermal_layer(rows[:5], 1)                                # rows differ: reported, cloud kept
         self.assertFalse(bad['available'])
+
+    def test_the_relayed_layer_is_what_decoding_fusions_own_layer_would_have_given(self):
+        """The equivalence Commit 4.1 rests on, at every stride the display budget can choose."""
+        rows = self.rows(self.N)
+        fusion, _ = self.fake(rows)
+        src = fusion.thermal_cart_cloud()[1]['layer']
+        a = th.decode_thermal_layer(src)
+        for k in (1, 2, 3, 5, 7, self.N, self.N + 4):
+            with self.subTest(stride=k):
+                was = th.encode_thermal_layer(a['temperature'][::k], a['p90'][::k], a['observed'][::k],
+                                              a['observations'][::k], range_c=src['range_c'],
+                                              hotspots=src['hotspots'], streams=src['streams'])
+                out = dict(self.worker(fusion)._thermal_layer(rows, k))
+                out.pop('summary', None)
+                self.assertEqual(out, was)
+
+    def test_a_layer_without_fusions_arrays_is_reported_not_guessed(self):
+        """A thermal payload missing them is a fusion-side fault; the geometry cloud still goes out."""
+        rows = self.rows(self.N)
+        fusion, _ = self.fake(rows, arrays=False)
+        out = self.worker(fusion)._thermal_layer(rows, 2)
+        self.assertFalse(out['available'])
+        self.assertIn('KeyError', out['error'])

@@ -18,7 +18,7 @@ import numpy as np
 
 from fusion.online import OnlineLidarFusion
 from portal_core import profiling
-from portal_core.sensors.thermal import decode_thermal_layer, encode_thermal_layer
+from portal_core.sensors.thermal import encode_thermal_layer
 
 from backend.state import downsample_stride, encode_f32, encode_u8
 
@@ -157,7 +157,7 @@ class FusionWorker:
         cloud = dict(points=int(len(c)), shown=int(len(sel)), frame='cart',
                      xyz_b64=encode_f32(sel[:, :3]) if len(sel) else '',
                      source_b64=encode_f32(sel[:, 3]) if len(sel) else '',
-                     sources=list(self.fusion._source_index), dimensions=dims,
+                     sources=self.fusion.source_names, dimensions=dims,
                      displacement=r.get('displacement'), t_end=r['t_end'])
         if colour is not None:                        # relay fusion's per-voxel colour; nothing computed here
             try:
@@ -182,9 +182,13 @@ class FusionWorker:
                 return None
             if len(rows) != len(c) or not np.array_equal(rows[:, :3], c[:, :3]):
                 raise ValueError('thermal cloud rows differ from the displayed cart cloud')
+            # Fusion's own per-voxel arrays, strided and re-encoded for the display cloud. Until Commit
+            # 4.1 (2026-12-20) this decoded `thermal['layer']` -- base64 that fusion had just encoded
+            # from these very arrays -- to get back what the result already carries beside it. Same
+            # numbers, same contract keys, one encode instead of an encode, a decode and an encode.
             src = thermal['layer']
-            a = decode_thermal_layer(src)
-            out = encode_thermal_layer(a['temperature'][::k], a['p90'][::k], a['observed'][::k], a['observations'][::k],
+            out = encode_thermal_layer(thermal['temperature'][::k], thermal['p90'][::k],
+                                       thermal['observed'][::k], thermal['observations'][::k],
                                        range_c=src['range_c'], hotspots=src['hotspots'], streams=src['streams'])
             # Forward fusion's own thermal summary (frames received/decoded, scans mapped, coverage,
             # per-camera points, decode errors). Without it a live run that maps no thermal data looks

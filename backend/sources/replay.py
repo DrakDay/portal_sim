@@ -1,4 +1,8 @@
-"""A recorded pass replayed in the live message format (seek, rate, prefetch), and discovery of recorded passes."""
+"""A recorded pass replayed in the live message format (seek, rate, prefetch).
+
+Discovery of recorded passes moved to `backend/sources/discovery.py` with Commit 4.1 (2026-12-20);
+`discover_runs` is re-exported here for the callers that import it from this module.
+"""
 from __future__ import annotations
 
 import threading
@@ -6,8 +10,9 @@ import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
+from backend.sources.discovery import discover_runs  # noqa: F401 - re-exported for existing importers
+from backend.sources.protocol import frame_message, meta_message, scan_message, status_message
 from portal_core import Run, profiling
-from portal_core.live import acquisition
 from portal_core.live.control import CommandRejected, IDLE, PASS_COMPLETE, Pacer, RUNNING, ack, next_state
 from portal_core.live.metrics import RtfMeter
 from portal_core.sensors.thermal import live_frame, preview_every, preview_hz
@@ -75,8 +80,7 @@ class ReplaySource:
             prof = meta['devices'][s]['profile']
             streams[s] = dict(streams[s], preview_hz=preview_hz(prof['fps'], prof['preview']['rate_hz']))
         meta['streams'] = streams
-        self.on_message(dict(type='meta', meta=meta, epoch=self.epoch, generation=self.generation,
-                             acq=acquisition(self.generation, self.epoch), received_wall=time.time()))
+        self.on_message(meta_message(meta, self.generation, self.epoch))
 
     def status(self) -> dict:
         return dict(state=self.state, epoch=self.epoch, generation=self.generation, pass_id=self.run.pass_id, sim_t=self.sim_t,
@@ -87,7 +91,7 @@ class ReplaySource:
 
     def _emit_status(self):
         """Caller holds self.lock."""
-        self.on_message(dict(type='status', status=self.status(), received_wall=time.time(), published_wall=time.time()))
+        self.on_message(status_message(self.status()))
 
     def control(self, cmd: str, args: dict, request_id: str) -> dict:
         from portal_core.live.control import Command
@@ -116,16 +120,55 @@ class ReplaySource:
             self._emit_status()
         return result
 
+    # ---- per modality ----------------------------------------------------------------------------------------------
+    # One recorded modality is read, then delivered, by the pair of methods named here. Until Commit 4.1
+    # (2026-12-20) both halves were an `if is_thermal / elif is_rgb / else` chain, one in `_prepare` and
+    # one in `_run`'s delivery block, and the two had to be kept in step by hand. Adding acoustic replay
+    # is an entry in this table plus its two methods; nothing in the pacing or seek logic changes.
+    MODALITIES = dict(thermal=('_prepare_thermal', '_deliver_thermal'),
+                      rgb=('_prepare_rgb', '_deliver_rgb'),
+                      lidar=('_prepare_scan', '_deliver_scan'))
+
+    def modality_of(self, stream: str) -> str:
+        """Which recorded modality a stream is replayed as. Thermal first: a thermal stream is a camera
+        too, and `run.rgb_streams` is about the colour heads only."""
+        if stream in self.thermal_preview:
+            return 'thermal'
+        if stream in self.run.rgb_streams:
+            return 'rgb'
+        return 'lidar'
+
+    def _prepare_thermal(self, stream: str, entry: dict):
+        pv, stops = self.thermal_preview[stream]
+        return live_frame(dict(entry, stream=stream), self.run.load_thermal_c(stream, entry),
+                          self.run.manifest['calibration'][stream], pv, time.time(), stops)
+
+    def _prepare_rgb(self, stream: str, entry: dict):
+        return self.run.frame_jpeg(stream, entry)
+
+    def _prepare_scan(self, stream: str, entry: dict):
+        return self.run.load_scan(stream, entry)
+
+    def _deliver_thermal(self, stream: str, entry: dict, data, epoch: int, now: float) -> None:
+        th_entry, jpeg = data
+        frame_entry = dict(th_entry, rendered_wall=now, generation=self.generation, epoch=epoch,
+                           pass_id=self.run.pass_id, instrument=True)
+        self.on_message(frame_message(frame_entry, jpeg, self.generation, epoch, wall=now))
+
+    def _deliver_rgb(self, stream: str, entry: dict, data, epoch: int, now: float) -> None:
+        frame_entry = dict(entry, stream=stream, generation=self.generation, epoch=epoch,
+                           pass_id=self.run.pass_id, rendered_wall=now,
+                           camera=self.run.manifest['calibration'][stream],
+                           jpeg_bytes=len(data), instrument=True)
+        self.on_message(frame_message(frame_entry, data, self.generation, epoch, wall=now))
+
+    def _deliver_scan(self, stream: str, entry: dict, data, epoch: int, now: float) -> None:
+        self.on_message(scan_message(stream, entry, data, self.generation, epoch, wall=now))
+
     def _prepare(self, item):
         """Load / encode one recorded item (worker thread): scan points, RGB display JPEG or thermal live frame."""
         _, stream, entry = item
-        if stream in self.thermal_preview:
-            pv, stops = self.thermal_preview[stream]
-            return live_frame(dict(entry, stream=stream), self.run.load_thermal_c(stream, entry),
-                              self.run.manifest['calibration'][stream], pv, time.time(), stops)
-        if stream in self.run.rgb_streams:
-            return self.run.frame_jpeg(stream, entry)
-        return self.run.load_scan(stream, entry)
+        return getattr(self, self.MODALITIES[self.modality_of(stream)][0])(stream, entry)
 
     def _prepared_data(self, epoch: int, index: int):
         """Prepared data of items[index], keeping the next lookahead_items in flight (replay thread only)."""
@@ -168,35 +211,17 @@ class ReplaySource:
                         self.lock.wait(delay)
                         if self.state != RUNNING or self.epoch != epoch:
                             continue
-                is_rgb = stream in self.run.rgb_streams
-                is_thermal = stream in self.thermal_preview
+                deliver = getattr(self, self.MODALITIES[self.modality_of(stream)][1])
                 with profiling.get().span('replay.prepare_wait', cat='replay', stream=stream):
                     data = self._prepared_data(epoch, index)
                 now = time.time()
-                if is_thermal:
-                    th_entry, data = data
-                    th_entry = dict(th_entry, rendered_wall=now)
                 with self.lock:                          # check and deliver atomically w.r.t. control()
                     if self.epoch != epoch or (self.state != RUNNING and not (seeking and self.seek_to is not None)):
                         continue
                     self.cursor += 1
                     self.sim_t = t_end
                     self.rtf.add(t_end, time.perf_counter())
-                    if is_thermal:
-                        frame_entry = dict(th_entry, generation=self.generation, epoch=epoch, pass_id=self.run.pass_id,
-                                           instrument=True)
-                        self.on_message(dict(type='frame', acq=acquisition(self.generation, epoch),
-                                             entry=frame_entry, jpeg=data, received_wall=now, published_wall=now))
-                    elif is_rgb:
-                        frame_entry = dict(entry, stream=stream, generation=self.generation, epoch=epoch,
-                                           pass_id=self.run.pass_id, rendered_wall=now,
-                                           camera=self.run.manifest['calibration'][stream],
-                                           jpeg_bytes=len(data), instrument=True)
-                        self.on_message(dict(type='frame', acq=acquisition(self.generation, epoch),
-                                             entry=frame_entry, jpeg=data, received_wall=now, published_wall=now))
-                    else:
-                        self.on_message(dict(type='scan', acq=acquisition(self.generation, epoch), stream=stream, entry=entry,
-                                             points=data, received_wall=now, published_wall=now))
+                    deliver(stream, entry, data, epoch, now)
             if time.perf_counter() - last_status >= self.status_period or item is None:
                 last_status = time.perf_counter()
                 with self.lock:
@@ -208,25 +233,3 @@ class ReplaySource:
             self.lock.notify_all()
         self._pool.shutdown(wait=False, cancel_futures=True)
         self.thread.join(2.0)
-
-
-def discover_runs(runs_root) -> list[dict]:
-    """Recorded passes under runs_root with a manifest, newest first. Observation manifest keys only (no plan, labels or
-    truth): pass_id, created_utc, stream count per kind, completed flag."""
-    from pathlib import Path
-    out = []
-    for d in sorted(Path(runs_root).glob('*/manifest.json')):
-        try:
-            run = Run(d.parent)
-        except (OSError, ValueError, KeyError):
-            continue
-        kinds: dict[str, int] = {}
-        for info in (run.manifest.get('streams') or {}).values():
-            k = info.get('kind') if isinstance(info, dict) else None
-            if k:
-                kinds[k] = kinds.get(k, 0) + 1
-        diag = run.manifest.get('capture_diagnostics') or {}
-        out.append(dict(pass_id=run.pass_id, created_utc=run.manifest.get('created_utc'), streams=kinds,
-                        completed=diag.get('completed', True) is not False, end_reason=diag.get('end_reason')))
-    out.sort(key=lambda r: (r['created_utc'] or '', r['pass_id']), reverse=True)
-    return out

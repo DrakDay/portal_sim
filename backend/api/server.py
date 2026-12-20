@@ -41,10 +41,24 @@ class ViewerHandler(BaseHTTPRequestHandler):
 
     protocol_version = 'HTTP/1.1'
     # Any path outside these tables is 404. A POST route names the Gateway method that answers it.
+    # The four /api/profiles routes were an `if route.startswith(...)` ahead of this table and a chain
+    # of elif inside one handler until Commit 4.1 (2026-12-20); their paths and payloads are unchanged.
     GET_ROUTES = {'/api/config': 'get_config', '/api/sim': 'get_sim', '/api/runs': 'get_runs',
-                  '/api/snapshot': 'get_snapshot', '/api/events': 'get_events'}
+                  '/api/snapshot': 'get_snapshot', '/api/events': 'get_events',
+                  '/api/profiles': 'get_profiles', '/api/profiles/detail': 'get_profile_detail',
+                  '/api/profiles/compare': 'get_profile_compare', '/api/profiles/trace': 'get_profile_trace'}
     POST_ROUTES = {'/api/control': 'control', '/api/display': 'set_display_options',
                    '/api/source': 'switch_source', '/api/sim': 'sim_action'}
+    # What a domain error from a handler becomes. A missing saved session is a 404, a malformed query or
+    # an unknown session id a 400; nothing else is caught here -- a real fault must stay a 500 and a
+    # traceback in the log rather than be reported to the browser as a bad request.
+    ERROR_STATUS = ((FileNotFoundError, 404), ((KeyError, ValueError), 400))
+    # Routes answered from the saved profiles on disk and the request's own query string, where a
+    # KeyError or a ValueError means the request was wrong rather than the gateway. Elsewhere those are
+    # bugs and must stay a 500: /api/snapshot raising KeyError is a fault here, not a bad request. These
+    # are the four the previous `get_profiles` wrapped in the same two excepts.
+    QUERY_ROUTES = frozenset({'/api/profiles', '/api/profiles/detail', '/api/profiles/compare',
+                              '/api/profiles/trace'})
 
     @property
     def gateway(self):
@@ -95,16 +109,31 @@ class ViewerHandler(BaseHTTPRequestHandler):
             return _NO_BODY
 
     # ---------------------------------------------------------------- routes
+    def error_status(self, exc: BaseException) -> int | None:
+        """The HTTP status one domain error maps to, or None when it is not one (let it be a 500)."""
+        for types, code in self.ERROR_STATUS:
+            if isinstance(exc, types):
+                return code
+        return None
+
     def do_GET(self):
         route = self.path.split('?', 1)[0]
-        if route == '/api/profiles' or route.startswith('/api/profiles/'):
-            self.get_profiles(route, parse_qs(urlsplit(self.path).query))
-        elif route in ('/', '/index.html'):
+        if route in ('/', '/index.html'):
             self.send_static('index.html')
         elif route.startswith(STATIC_PREFIXES):
             self.send_static(route.split('/', 2)[2])
         elif route in self.GET_ROUTES:
-            getattr(self, self.GET_ROUTES[route])()
+            handler = getattr(self, self.GET_ROUTES[route])
+            if route not in self.QUERY_ROUTES:
+                handler()                             # /api/events streams; the rest take no arguments
+                return
+            try:
+                handler()
+            except Exception as exc:  # noqa: BLE001 - re-raised below unless it is a mapped domain error
+                code = self.error_status(exc)
+                if code is None:
+                    raise
+                self.send_json(code, dict(error=str(exc) if code == 404 else f'{type(exc).__name__}: {exc}'))
         else:
             self.send_json(404, NOT_FOUND)
 
@@ -137,30 +166,42 @@ class ViewerHandler(BaseHTTPRequestHandler):
     def get_snapshot(self) -> None:
         self.send_json(200, self.gateway.snapshot())
 
-    def get_profiles(self, route: str, query: dict) -> None:
-        """Saved profiler sessions (backend/profile_history.py); read-only."""
+    # ---- saved profiler sessions (backend/profile_history.py); read-only -------------------------------------------
+    def profile_history(self):
+        """The history reader, or None after answering 404 (a gateway built without one)."""
         hist = getattr(self.gateway, 'profile_history', None)
         if hist is None:
             self.send_json(404, dict(error='profile history is not available in this gateway'))
-            return
-        q = {k: v[-1] for k, v in query.items()}
-        try:
-            if route == '/api/profiles':
-                self.send_json(200, hist.list())
-            elif route == '/api/profiles/detail':
-                self.send_json(200, hist.detail(q['session'], q.get('pass') or None))
-            elif route == '/api/profiles/compare':
-                self.send_json(200, hist.compare(q['a'], q.get('a_pass') or None, q['b'], q.get('b_pass') or None))
-            elif route == '/api/profiles/trace':
-                name = f"{q['session']}{'_' + q['pass'] if q.get('pass') else ''}.trace.json"
-                self.send_json(200, hist.trace(q['session'], q.get('pass') or None),
-                               headers={'Content-Disposition': f'attachment; filename="{name}"'})
-            else:
-                self.send_json(404, NOT_FOUND)
-        except FileNotFoundError as exc:
-            self.send_json(404, dict(error=str(exc)))
-        except (KeyError, ValueError) as exc:
-            self.send_json(400, dict(error=f'{type(exc).__name__}: {exc}'))
+        return hist
+
+    def query(self) -> dict:
+        """The request's query string, last value of each repeated key (as the profiles routes read it)."""
+        return {k: v[-1] for k, v in parse_qs(urlsplit(self.path).query).items()}
+
+    def get_profiles(self) -> None:
+        hist = self.profile_history()
+        if hist is not None:
+            self.send_json(200, hist.list())
+
+    def get_profile_detail(self) -> None:
+        hist = self.profile_history()
+        if hist is not None:
+            q = self.query()
+            self.send_json(200, hist.detail(q['session'], q.get('pass') or None))
+
+    def get_profile_compare(self) -> None:
+        hist = self.profile_history()
+        if hist is not None:
+            q = self.query()
+            self.send_json(200, hist.compare(q['a'], q.get('a_pass') or None, q['b'], q.get('b_pass') or None))
+
+    def get_profile_trace(self) -> None:
+        hist = self.profile_history()
+        if hist is not None:
+            q = self.query()
+            name = f"{q['session']}{'_' + q['pass'] if q.get('pass') else ''}.trace.json"
+            self.send_json(200, hist.trace(q['session'], q.get('pass') or None),
+                           headers={'Content-Disposition': f'attachment; filename="{name}"'})
 
     # ---------------------------------------------------------------- event stream
     def get_events(self) -> None:
