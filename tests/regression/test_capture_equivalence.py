@@ -148,7 +148,7 @@ class ReturnProcessingEquivalence(unittest.TestCase):
     def test_scan_worker_equals_inline_processing(self):
         """Sim speed: queued processing (one worker, arrival order) gives the same points, paths and RNG use as inline."""
         import threading
-        from sim.acquisition.lidar.returns import ScanWorker
+        from sim.acquisition.lidar.worker import ScanWorker
         cap = dict(self.cap, lidar=dict(self.cap['lidar'], lidar_bodies='all_lidar_bodies', validation_scans=3))
         results = {}
         for capacity in (0, 2):

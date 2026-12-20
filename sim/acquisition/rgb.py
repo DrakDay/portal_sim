@@ -21,6 +21,7 @@ from portal_core.config.video import resolve_video_mapping
 from portal_core.sensors.instruments import rgb_acquisition_parameters
 from portal_core.sensors.rgb import rgb_device_record
 from portal_core import profiling
+from sim.acquisition.camera_common import set_channels_rendering
 from portal_core.sensors import video_stream
 from portal_core.sensors.image_stream import DeliveryGate, FrameSchedule, JpegPublisher, PngSink
 
@@ -319,6 +320,17 @@ class RgbCapture:
             return a
         import cv2
         return cv2.resize(a, (w, h), interpolation=cv2.INTER_AREA)
+
+    def set_rendering(self, enabled: bool) -> dict:
+        """Start or stop rendering every camera of this capture (sim/acquisition/camera_common.py).
+
+        Used when the gantry's recording is sealed and the session turns to a robot mission: the cart has
+        gone, nothing reads these frames, and rendering them is the loop's dominant cost (measured
+        2026-12-20 with the cameras built as this class builds them: the five gantry cameras are 20.63 of
+        29.21 ms per update). Resuming is clean -- every camera delivered a correct frame again after 20
+        updates, with no black frames.
+        """
+        return set_channels_rendering(self.channels, enabled, label='RGB')
 
     def check(self) -> None:
         """After each update: re-raise a failure from the writer callback on the simulation loop."""

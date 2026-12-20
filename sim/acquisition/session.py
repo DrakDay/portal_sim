@@ -14,75 +14,24 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
-import omni.replicator.core as rep
 import omni.timeline
-from isaacsim.sensors.experimental.rtx import (Lidar, LidarSensor, parse_generic_model_output_data,
-                                               parse_stable_id_map_data)
 from pxr import Gf, Usd, UsdGeom
 
 from portal_core import LIDAR_DTYPE, LivePublisher, RunWriter, profiling
 from portal_core.provenance import SHORT, file_sha256
 from portal_core.config import Config, display_path
-from portal_core.runs.truth import UNMAPPED_HIT
 from sim import runtime as sim_runtime
 from portal_core.sensors.thermal import preview_streams
 from sim.acquisition.plan import PassPlan, drive_pass, rgb_acquisition_enabled, thermal_acquisition_enabled
 from sim.acquisition.lidar import scan_writing
-from sim.acquisition.lidar.returns import (BodyContext, RaycastContext, ReturnProcessor, body_occluder_ids,
-                                           object_id_words, StableIdTable, rtx_hidden_body_ids)
+from sim.acquisition.lidar.capture import LidarCapture
+from sim.acquisition.lidar.returns import BodyContext, RaycastContext, ReturnProcessor, body_occluder_ids
 from sim.acquisition.lidar.rtx_attributes import rtx_range_attributes
 from sim.scene_builder.authoring.prim_paths import ScenePaths
 
 logger = logging.getLogger(__name__)
 
 GENERATOR = 'sim/capture.py'
-
-
-class ScanWriter(rep.Writer):
-    """Keeps every non-empty GenericModelOutput scan in memory (raw arrays + object IDs) and hands it to the session."""
-
-    def __init__(self, session: CaptureSession | None = None, side: str = '?'):
-        self.data_structure = 'renderProduct'
-        self.annotators = [rep.annotators.get('GenericModelOutput'), rep.annotators.get('StableIdMap')]
-        self.session, self.side, self.scans, self.stable_ids, self.empty = session, side, [], {}, 0
-        self.id_table = StableIdTable()                  # rebuilt only when the stable-ID map grows
-
-    def write(self, data):
-        t0 = time.perf_counter()
-        try:
-            with profiling.get().span('lidar.callback', cat='sim', side=self.side):
-                self._handle(data)
-        finally:
-            if self.session is not None:
-                self.session.step_time['lidar_callback_s'] += time.perf_counter() - t0
-
-    def _handle(self, data):                         # not _write: that name is Replicator's internal Writer method
-        tl = omni.timeline.get_timeline_interface()
-        for d in data.get('renderProducts', {}).values():
-            sid = d.get('StableIdMap')
-            sid = sid.get('data') if isinstance(sid, dict) else sid
-            if sid is not None:
-                self.stable_ids.update(parse_stable_id_map_data(sid))
-            raw = d.get('GenericModelOutput')
-            raw = raw.get('data') if isinstance(raw, dict) else raw
-            if raw is None:
-                continue
-            g = parse_generic_model_output_data(raw)
-            n = int(g.numElements)
-            if not n:
-                self.empty += 1
-                continue
-            self.scans.append(dict(
-                delivered_timeline_s=float(tl.get_current_time()), ts_ns=int(g.timestampNs),
-                render_latency_s=self.session.render_latency_s if self.session is not None else 0.0,
-                frame_start_ns=int(g.frameStart.timestampNs), frame_end_ns=int(g.frameEnd.timestampNs),
-                coords=str(g.elementsCoordsType),
-                az=np.array(g.x[:n], np.float64), el=np.array(g.y[:n], np.float64), r=np.array(g.z[:n], np.float64),
-                intensity=np.array(g.scalar[:n], np.float32), ring=np.array(g.channelId[:n], np.uint16),
-                off_ns=np.array(g.timeOffsetNs[:n], np.int64),
-                obj=None, obj_words=object_id_words(g.objId, n) if g.objId is not None else None,
-                id_table=self.id_table))
-            self.session.on_scan(self.side, self.scans[-1], self.stable_ids)
 
 
 def _hide(stage, layer, prim) -> None:
@@ -108,6 +57,10 @@ class CaptureSession:
         self.paths = ScenePaths.from_config(self.scene_cfg['paths'])
         # LiDAR instrument per capture side (sensors.yaml instances): prim id and frame_id.
         self.lidar_ids = {i['side']: i for i in cfg['sensors']['instances'] if i['type'] == 'lidar'}
+        # The LiDARs themselves, once the stage is open (run() builds them). Named here, without a stage,
+        # so every stream name is available from construction: self.lidar.stream(side) is the one answer
+        # to "what is this side's stream called", and it must not depend on the sensors existing yet.
+        self.lidar = LidarCapture(None, cfg, self.paths, self.lidar_ids, self.cap['lidar'], self.lidar_cfg)
         self.plan = PassPlan.from_config(self.cap)
         self.period_ns: int | None = None
         self.returns: ReturnProcessor | None = None
@@ -121,7 +74,7 @@ class CaptureSession:
         self._probe_step = None                         # (update index, absolute state time) of the last pose set
         self._hide_cart = None
         self.origin_ns = 0                              # live: epoch origin of the running pass (sim/liveview/session.py)
-        from sim.acquisition.lidar.returns import ScanWorker
+        from sim.acquisition.lidar.worker import ScanWorker
         self.scan_worker = ScanWorker(self.cap['lidar']['processing_queue']) if self.cap['lidar']['processing_queue'] else None
         # Incremental recording: when set, each scan is written as it arrives instead of being held to
         # the end of the pass (see on_scan). None keeps the original behaviour, which every caller that
@@ -201,8 +154,9 @@ class CaptureSession:
                 pts = sc['final'][0]
                 t_start = sc['ts_ns'] * 1e-9 - sc.get('render_latency_s', 0.0)   # render-state time
                 with prof.span('lidar.publish', cat='sim', side=side):
-                    publisher.publish_scan(f'lidar_{side}', dict(t_start=t_start, t_end=t_start + period_ns * 1e-9,
-                                                                 ts_ns=sc['ts_ns'], points=int(len(pts))), pts)
+                    publisher.publish_scan(self.lidar.stream(side),
+                                           dict(t_start=t_start, t_end=t_start + period_ns * 1e-9,
+                                                ts_ns=sc['ts_ns'], points=int(len(pts))), pts)
             if self.stream_writer is not None:
                 self._stream_scan(side, sc, in_window)
         if self.scan_worker is None:
@@ -218,7 +172,7 @@ class CaptureSession:
         what `_write_scans` turns into the manifest, so a streamed pass and a held one describe
         themselves identically.
         """
-        stream = f'lidar_{side}'
+        stream = self.lidar.stream(side)
         acc = self._stream_acc.setdefault(stream, scan_writing.new_accumulator())
         acc['received'] += 1
         scan_writing.record_delivery_lag(acc, sc)
@@ -236,73 +190,13 @@ class CaptureSession:
             scan_writing.release_arrays(sc)
 
     # ---- stage setup -----------------------------------------------------------------------------------------------
-    def _hide_sensor_bodies(self, stage, session_layer) -> list[str]:
-        """Session-layer invisibility for RTX: every LiDAR housing (RTX cannot hide a body from one LiDAR only; capture.yaml
-        lidar_bodies decides which LiDAR sees which body, in the return processing) and the housings of sensor types
-        not listed in capture.yaml other_sensor_bodies. Returns hidden paths."""
-        cap_lidar, hidden = self.cap['lidar'], []
-        ids = rtx_hidden_body_ids(self.cfg['sensors']['instances'], cap_lidar['other_sensor_bodies'])
-        with Usd.EditContext(stage, session_layer):
-            for body in (self.paths.sensor_body(i) for i in ids):
-                UsdGeom.Imageable(stage.GetPrimAtPath(body)).MakeInvisible()
-                hidden.append(body)
-        return hidden
-
-    def _create_sensors(self, stage, session_layer, hidden: list[str]) -> dict:
-        cap_lidar, lidar_cfg = self.cap['lidar'], self.lidar_cfg
-        rep.WriterRegistry.register(ScanWriter)
-        sensors = {}
-        for side in cap_lidar['sides']:
-            lidar = Lidar.create(path=self.paths.sensor_child(self.lidar_ids[side]['id'], cap_lidar['prim_name']),
-                                 config=lidar_cfg['sim_config'], variant=lidar_cfg['sim_variant'],
-                                 aux_output_level=lidar_cfg['aux_output_level'], attributes=lidar_cfg['sim_attribute_overrides'])
-            # The sensor's own visual mesh (os0_mesh) is hit at 5 cm otherwise; hidden from RTX like the housings.
-            # The asset is <prim_name>/sensor (OmniLidar, = lidar.prims[0]) next to <prim_name>/os0_mesh: hide from the parent.
-            with Usd.EditContext(stage, session_layer):
-                for q in Usd.PrimRange(lidar.prims[0].GetParent()):
-                    if q.IsA(UsdGeom.Gprim):
-                        UsdGeom.Imageable(q).MakeInvisible()
-                        hidden.append(str(q.GetPath()))
-            runtime = LidarSensor(lidar, annotators=['generic-model-output'])
-            sensors[side] = dict(prim=lidar.prims[0], runtime=runtime,
-                                 writer=runtime.attach_writer('ScanWriter', session=self, side=side))
-        return sensors
-
-    def _describe_devices(self, sensors: dict) -> tuple[dict, dict]:
+    def _describe_devices(self) -> tuple[dict, dict]:
         """Observation metadata known before acquisition (also the live channel's meta message)."""
-        lidar_cfg = self.lidar_cfg
         devices, calibration = {}, {}
-        for side, s in sensors.items():
-            stream, prim = f'lidar_{side}', s['prim']
-            s['attrs'] = attrs = {a.GetName(): a.Get() for a in prim.GetAttributes() if a.GetName().startswith('omni:sensor:Core:')}
-            attr_el = attrs.get('omni:sensor:Core:emitterState:s001:elevationDeg')
-            devices[stream] = dict(
-                kind='lidar', sim_variant=lidar_cfg['sim_variant'], native_channels=int(attrs['omni:sensor:Core:numberOfChannels']),
-                scan_period_ns=round(1e9 / float(attrs['omni:sensor:Core:scanRateBaseHz'])),
-                emitter_elevation_deg_attr=[float(v) for v in attr_el] if attr_el is not None else None,
-                resolved_attributes={k: (v if isinstance(v, (int, float, str, bool)) else str(v)[:120]) for k, v in attrs.items()
-                                     if 'emitterState' not in k},
-                hardware=dict(revision=lidar_cfg['hardware_revision'], channels=lidar_cfg['channels'],
-                              beam_spacing=lidar_cfg['beam_spacing'], min_range_m=lidar_cfg['min_range_m'],
-                              horizontal_resolution=lidar_cfg['horizontal_resolution'], rotation_hz=lidar_cfg['rotation_hz'],
-                              range_noise=lidar_cfg['range_noise']))
-            calibration[stream] = dict(frame_id=self.lidar_ids[side]['frame'], sensor_to_portal=matrix_col(prim),
-                                       source='USD world transform of the simulated sensor prim (ideal mount)')
+        self.lidar.describe_devices(devices, calibration, matrix_col)
         return devices, calibration
 
-    @staticmethod
-    def _sensor_pose(sensors: dict, calibration: dict) -> dict:
-        pose = {}
-        for side in sensors:
-            T = np.asarray(calibration[f'lidar_{side}']['sensor_to_portal'], float)
-            pose[side] = (T[:3, :3], T[:3, 3])
-        return pose
-
-    @staticmethod
-    def _far_m(sensors: dict) -> float:
-        return float(next(iter(sensors.values()))['attrs']['omni:sensor:Core:farRangeM'])
-
-    def _raycast_context(self, stage, sensors: dict, calibration: dict) -> RaycastContext | None:
+    def _raycast_context(self, stage, calibration: dict) -> RaycastContext | None:
         """3DGS re-cast against the LiDAR-visible meshes (capture.yaml gs_returns: replace), else None."""
         cap_lidar, plan = self.cap['lidar'], self.plan
         if cap_lidar['gs_returns'] != 'replace':
@@ -320,34 +214,36 @@ class CaptureSession:
         robot_paths = []
         robot_cfg = self.config.robot
         if robot_cfg.enabled:
-            from sim.scene_builder.robot.physics_stage import robot_visual_paths
+            from sim.scene_builder.robot.robot_assets import robot_visual_paths
             root = self.paths.robot_body()
             robot_paths = [root + sub for sub in
                            robot_visual_paths(self.config.resources.repo / robot_cfg.asset)]
         rc = SceneRaycaster(stage, cap_lidar['replace_static_roots'], self.paths.cart_component if cart_on else None,
                             plan.cart_x(0.0), device=self.config.runtime.gpu_device,
                             static_paths_extra=robot_paths)
-        ctx = RaycastContext(raycaster=rc, sensor_pose=self._sensor_pose(sensors, calibration),
-                             cart_x=plan.cart_x_array if cart_on else None, far_m=self._far_m(sensors))
+        ctx = RaycastContext(raycaster=rc, sensor_pose=self.lidar.sensor_pose(calibration),
+                             cart_x=plan.cart_x_array if cart_on else None, far_m=self.lidar.far_m())
         print(f"[capture] 3DGS returns re-cast against {rc.static.n} static + {rc.cart.n} cart triangles "
               f"({len(rc.static_paths)} static prims"
               + (f", {len(robot_paths)} of them the robot" if robot_paths else "") + ")", flush=True)
         return ctx
 
-    def _body_context(self, stage, sensors: dict, calibration: dict) -> BodyContext | None:
+    def _body_context(self, stage, calibration: dict) -> BodyContext | None:
         """capture.yaml lidar_bodies: only_self -> per LiDAR, the bodies of the other LiDARs (housing + os0 mesh)."""
         if self.cap['lidar']['lidar_bodies'] != 'only_self':
             return None
         from sim.acquisition.lidar.raycast import BodyOccluders  # warp
         # Every assembled LiDAR body counts, also one whose side is not captured in this pass (its housing box is in the
         # stage; its OS0 model exists only when that LiDAR is created).
-        ids = body_occluder_ids({side: self.lidar_ids[side]['id'] for side in sensors},
+        ids = body_occluder_ids({side: self.lidar.stream(side) for side in self.lidar.sensors},
                                 [i['id'] for i in self.lidar_ids.values()], self.cap['lidar']['lidar_bodies'])
         roots = {side: [self.paths.sensor(i) for i in others] for side, others in ids.items()}
         occ = BodyOccluders(stage, roots, device=self.config.runtime.gpu_device)
         for side, info in occ.summary().items():
-            print(f"[capture] lidar_{side} sees other LiDAR bodies: {info['triangles']} triangles ({info['prims']})", flush=True)
-        return BodyContext(occluders=occ, sensor_pose=self._sensor_pose(sensors, calibration), far_m=self._far_m(sensors))
+            print(f"[capture] {self.lidar.stream(side)} sees other LiDAR bodies: "
+                  f"{info['triangles']} triangles ({info['prims']})", flush=True)
+        return BodyContext(occluders=occ, sensor_pose=self.lidar.sensor_pose(calibration),
+                           far_m=self.lidar.far_m())
 
     def _open_live(self) -> LivePublisher:
         """Open the live channel; the session publishes to it from the writer callbacks (drive_pass closes it)."""
@@ -376,7 +272,7 @@ class CaptureSession:
                                        timeout_s=scene_cfg['stage_load']['timeout_s'])
         tcps = stage.GetTimeCodesPerSecond()
         session_layer = stage.GetSessionLayer()
-        from sim.scene_builder.robot.physics_stage import DockedRobotHold
+        from sim.scene_builder.robot.hold import DockedRobotHold
         docked_robot = DockedRobotHold(stage, paths.robot)
         docked_robot.hold()
         with Usd.EditContext(stage, session_layer):
@@ -392,13 +288,15 @@ class CaptureSession:
                     self._hide_cart = lambda: _hide(stage, session_layer, cart)
                 else:
                     UsdGeom.Imageable(cart).MakeInvisible()
-        hidden = self._hide_sensor_bodies(stage, session_layer)
-        sensors = self._create_sensors(stage, session_layer, hidden)
+        self.lidar.bind_stage(stage)
+        self.lidar.hide_sensor_bodies(session_layer)
+        sensors = self.lidar.create(self, session_layer)
+        hidden = self.lidar.hidden
 
         writer = RunWriter(self.config.resources.output, reserved_root=self.config.resources.runs)
         path = None
         try:
-            devices, calibration = self._describe_devices(sensors)
+            devices, calibration = self._describe_devices()
             if self.rgb_wanted():
                 from sim.acquisition.rgb import RgbCapture
                 self.rgb_capture = RgbCapture(stage, self.cfg, paths, plan, matrix_col)
@@ -415,8 +313,8 @@ class CaptureSession:
             self.period_ns = next(iter(devices.values()))['scan_period_ns']
             self.returns = ReturnProcessor.from_config(cap['lidar']['return_processing'], cap['lidar'], self.lidar_cfg,
                                                        seed=self.config.runtime.seed,
-                                                       raycast=self._raycast_context(stage, sensors, calibration),
-                                                       bodies=self._body_context(stage, sensors, calibration))
+                                                       raycast=self._raycast_context(stage, calibration),
+                                                       bodies=self._body_context(stage, calibration))
 
             self.start_render_latency_probe(stage, paths, plan)
             updates = iter(range(10 ** 9))
@@ -626,10 +524,9 @@ class CaptureSession:
         stable_ids, diagnostics, streams = {}, {}, {}
         hit_paths = dict(self._stream_hits) if self.stream_writer is not None else scan_writing.new_hit_table()
         streaming = self.stream_writer is not None
-        self._scan_period_ns.update({f'lidar_{side}': devices[f'lidar_{side}']['scan_period_ns']
-                                     for side in sensors})
+        self._scan_period_ns.update(self.lidar.scan_period_ns(devices))
         for side, s in sensors.items():
-            stream = f'lidar_{side}'
+            stream = self.lidar.stream(side)
             stable_ids.update(s['writer'].stable_ids)
             if streaming:
                 acc = self._stream_acc.get(stream) or scan_writing.new_accumulator()

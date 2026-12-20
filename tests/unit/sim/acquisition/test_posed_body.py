@@ -8,8 +8,8 @@ walking robot turns as well, so the whole rigid transform has to be undone and t
 Checked against hand-computed answers rather than against the code's own output: a wrong transform gives
 plausible ranges in the wrong place, which no smoke test would catch.
 
-`rays_into_body` and `normals_into_world` are importable without warp, which only loads inside Kit; the
-intersection itself is warp's and is exercised by the Isaac runs.
+`rays_into_body` and `normals_into_world` live in `sim/acquisition/lidar/transforms.py`, which imports no
+warp (warp only loads inside Kit); the intersection itself is warp's and is exercised by the Isaac runs.
 """
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ import unittest
 
 import numpy as np
 
-from tests.fixtures.raycast_helpers import raycast_transforms
+from sim.acquisition.lidar.transforms import normals_into_world, rays_into_body
 
 
 def _pose(x=0.0, y=0.0, yaw_deg=0.0, n=1):
@@ -37,13 +37,10 @@ def _pose(x=0.0, y=0.0, yaw_deg=0.0, n=1):
 
 
 class RaysIntoBodyTests(unittest.TestCase):
-    def setUp(self):
-        self.rays_into_body, self.normals_into_world = raycast_transforms()
-
     def test_an_identity_pose_leaves_a_ray_alone(self):
         o = np.array([[1.0, 2.0, 3.0]])
         d = np.array([[0.0, 0.0, -1.0]])
-        ob, db = self.rays_into_body(o, d, _pose())
+        ob, db = rays_into_body(o, d, _pose())
         np.testing.assert_allclose(ob, o, atol=1e-12)
         np.testing.assert_allclose(db, d, atol=1e-12)
 
@@ -52,7 +49,7 @@ class RaysIntoBodyTests(unittest.TestCase):
         way. Direction is unchanged, because translating does not turn anything."""
         o = np.array([[3.0, 0.0, 2.0]])
         d = np.array([[0.0, 0.0, -1.0]])
-        ob, db = self.rays_into_body(o, d, _pose(x=3.0))
+        ob, db = rays_into_body(o, d, _pose(x=3.0))
         np.testing.assert_allclose(ob, [[0.0, 0.0, 2.0]], atol=1e-12)
         np.testing.assert_allclose(db, d, atol=1e-12)
 
@@ -61,7 +58,7 @@ class RaysIntoBodyTests(unittest.TestCase):
         itself), so a world point 2 m along +Y lies 2 m along the body's own +X."""
         o = np.array([[0.0, 2.0, 0.0]])
         d = np.array([[0.0, 1.0, 0.0]])
-        ob, db = self.rays_into_body(o, d, _pose(yaw_deg=90.0))
+        ob, db = rays_into_body(o, d, _pose(yaw_deg=90.0))
         np.testing.assert_allclose(ob, [[2.0, 0.0, 0.0]], atol=1e-12)
         np.testing.assert_allclose(db, [[1.0, 0.0, 0.0]], atol=1e-12)
 
@@ -69,7 +66,7 @@ class RaysIntoBodyTests(unittest.TestCase):
         """Turned 90 deg AND standing at (1, 1): checked by composing the inverse by hand."""
         o = np.array([[1.0, 3.0, 0.5]])
         d = np.array([[0.0, 1.0, 0.0]])
-        ob, db = self.rays_into_body(o, d, _pose(x=1.0, y=1.0, yaw_deg=90.0))
+        ob, db = rays_into_body(o, d, _pose(x=1.0, y=1.0, yaw_deg=90.0))
         np.testing.assert_allclose(ob, [[2.0, 0.0, 0.5]], atol=1e-12)
         np.testing.assert_allclose(db, [[1.0, 0.0, 0.0]], atol=1e-12)
 
@@ -79,7 +76,7 @@ class RaysIntoBodyTests(unittest.TestCase):
         o = np.array([[0.0, 0.0, 1.0], [5.0, 0.0, 1.0]])
         d = np.array([[0.0, 0.0, -1.0], [0.0, 0.0, -1.0]])
         pose = np.concatenate([_pose(x=0.0), _pose(x=5.0)])
-        ob, _ = self.rays_into_body(o, d, pose)
+        ob, _ = rays_into_body(o, d, pose)
         np.testing.assert_allclose(ob, [[0.0, 0.0, 1.0], [0.0, 0.0, 1.0]], atol=1e-12)
 
     def test_distance_is_preserved(self):
@@ -91,28 +88,25 @@ class RaysIntoBodyTests(unittest.TestCase):
         d /= np.linalg.norm(d, axis=1, keepdims=True)
         pose = np.concatenate([_pose(x=rng.normal(), y=rng.normal(), yaw_deg=rng.uniform(-180, 180))
                                for _ in range(32)])
-        ob, db = self.rays_into_body(o, d, pose)
+        ob, db = rays_into_body(o, d, pose)
         np.testing.assert_allclose(np.linalg.norm(db, axis=1), 1.0, atol=1e-12)
         # The distance between a ray's origin and a fixed world point is preserved under the map.
         p_world = np.zeros(3)
-        p_body, _ = self.rays_into_body(np.tile(p_world, (32, 1)), d, pose)
+        p_body, _ = rays_into_body(np.tile(p_world, (32, 1)), d, pose)
         np.testing.assert_allclose(np.linalg.norm(o - p_world, axis=1),
                                    np.linalg.norm(ob - p_body, axis=1), atol=1e-10)
 
 
 class NormalsIntoWorldTests(unittest.TestCase):
-    def setUp(self):
-        self.rays_into_body, self.normals_into_world = raycast_transforms()
-
     def test_a_normal_comes_back_turned_by_the_body(self):
         n_body = np.array([[1.0, 0.0, 0.0]])
-        out = self.normals_into_world(n_body, _pose(yaw_deg=90.0))
+        out = normals_into_world(n_body, _pose(yaw_deg=90.0))
         np.testing.assert_allclose(out, [[0.0, 1.0, 0.0]], atol=1e-12)
 
     def test_translation_does_not_move_a_normal(self):
         """A normal has a direction and no position; translating the body must not change it."""
         n_body = np.array([[0.0, 0.0, 1.0]])
-        out = self.normals_into_world(n_body, _pose(x=7.0, y=-4.0))
+        out = normals_into_world(n_body, _pose(x=7.0, y=-4.0))
         np.testing.assert_allclose(out, n_body, atol=1e-12)
 
     def test_a_round_trip_returns_the_original_direction(self):
@@ -121,8 +115,8 @@ class NormalsIntoWorldTests(unittest.TestCase):
         d /= np.linalg.norm(d, axis=1, keepdims=True)
         pose = np.concatenate([_pose(x=rng.normal(), y=rng.normal(), yaw_deg=rng.uniform(-180, 180))
                                for _ in range(16)])
-        _, db = self.rays_into_body(np.zeros((16, 3)), d, pose)
-        np.testing.assert_allclose(self.normals_into_world(db, pose), d, atol=1e-12)
+        _, db = rays_into_body(np.zeros((16, 3)), d, pose)
+        np.testing.assert_allclose(normals_into_world(db, pose), d, atol=1e-12)
 
 
 if __name__ == '__main__':

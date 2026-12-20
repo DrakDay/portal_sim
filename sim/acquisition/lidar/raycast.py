@@ -6,6 +6,9 @@ against: static meshes (room proxy, rails, portal, housings; world frame) and th
 the planned cart x at each ray's own time). Needs Isaac Sim (pxr, warp).
 BodyOccluders (audit A9): per LiDAR, the housings and os0 meshes of the other LiDARs, which RTX cannot show to one
 LiDAR while hiding them from another; the lidar_bodies return step casts every ray against them.
+
+The rigid-transform arithmetic the posed body needs lives in `sim/acquisition/lidar/transforms.py`, which
+imports no warp and can therefore be tested on its own.
 """
 from __future__ import annotations
 
@@ -14,36 +17,8 @@ import warp as wp
 from pxr import Usd, UsdGeom
 
 from portal_core import profiling
-
-
-def _triangles(prim, xform: np.ndarray) -> np.ndarray:
-    """World (or given frame) triangles of a Mesh or Cube prim, shape (T, 3, 3)."""
-    if prim.IsA(UsdGeom.Mesh):
-        m = UsdGeom.Mesh(prim)
-        pts = np.asarray(m.GetPointsAttr().Get(), float)
-        counts = np.asarray(m.GetFaceVertexCountsAttr().Get(), int)
-        idx = np.asarray(m.GetFaceVertexIndicesAttr().Get(), int)
-        starts = np.r_[0, np.cumsum(counts)[:-1]]
-        tri = []
-        for k in range(3, counts.max() + 1 if len(counts) else 3):        # fan triangulation per polygon size
-            sel = counts == k
-            if not sel.any():
-                continue
-            s = starts[sel]
-            for j in range(1, k - 1):
-                tri.append(np.stack([idx[s], idx[s + j], idx[s + j + 1]], 1))
-        if not tri:
-            return np.zeros((0, 3, 3))
-        tris = pts[np.vstack(tri)]
-    elif prim.IsA(UsdGeom.Cube):
-        h = UsdGeom.Cube(prim).GetSizeAttr().Get() / 2
-        c = np.array([[x, y, z] for x in (-h, h) for y in (-h, h) for z in (-h, h)], float)
-        faces = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
-        tris = np.array([[c[a], c[b], c[d]] for a, b, cc, d in faces] + [[c[b], c[cc], c[d]] for a, b, cc, d in faces])
-    else:
-        return np.zeros((0, 3, 3))
-    flat = tris.reshape(-1, 3)
-    return ((np.c_[flat, np.ones(len(flat))] @ xform)[:, :3]).reshape(-1, 3, 3)
+from sim.acquisition.lidar.transforms import normals_into_world, rays_into_body
+from sim.scene_builder.authoring.mesh_extract import gprim_triangles
 
 
 def collect(stage, roots: list[str], to_frame: np.ndarray | None = None, *,
@@ -62,7 +37,7 @@ def collect(stage, roots: list[str], to_frame: np.ndarray | None = None, *,
         m = np.asarray(UsdGeom.Xformable(prim).ComputeLocalToWorldTransform(Usd.TimeCode.Default()), float)
         if to_frame is not None:
             m = m @ to_frame
-        t = _triangles(prim, m)
+        t = gprim_triangles(prim, m)
         if len(t):
             tris.append(t)
             owner.append(np.full(len(t), len(paths)))
@@ -71,7 +46,7 @@ def collect(stage, roots: list[str], to_frame: np.ndarray | None = None, *,
     # Geometry named outright, for assets USD composes by path but does not enumerate. Spot is one: every
     # `visuals` scope references a `/Flattened_Prototype_N` `over`, so Usd.PrimRange finds nothing under
     # /World/Robot (measured 2026-12-18: 0 triangles) and the robot would be invisible to the LiDAR while
-    # the cameras see it perfectly well. sim/scene_builder/robot/physics_stage.robot_visual_paths() reads
+    # the cameras see it perfectly well. sim/scene_builder/robot/robot_assets.robot_visual_paths() reads
     # the paths out of the asset layer, the same way the colliders are found (R3, 2026-12-17).
     for path in explicit_paths or ():
         prim = stage.GetPrimAtPath(path)
@@ -87,32 +62,6 @@ def collect(stage, roots: list[str], to_frame: np.ndarray | None = None, *,
     if not tris:
         return np.zeros((0, 3, 3)), paths, np.zeros(0, int)
     return np.vstack(tris), paths, np.concatenate(owner)
-
-
-def rays_into_body(origins: np.ndarray, dirs: np.ndarray, pose: np.ndarray):
-    """Take rays into a body's own frame. `pose` is world-from-body per ray (N, 4, 4), row-vector
-    convention as USD writes it: rotation in the upper 3x3, translation in row 3.
-
-    Row-vector means p_world = p_body @ R + t, so the inverse is p_body = (p_world - t) @ R.T -- and
-    `einsum('nij,nj->ni', R, v)` computes R @ v, which is the same thing. The matrix therefore goes in
-    as it comes from USD, NOT transposed; derived from USD's own output rather than reasoned about,
-    after taking it the wrong way round first (2026-12-18).
-
-    A rigid transform preserves distance, so a range measured in the body frame is a range in the world
-    and the direction stays unit length -- nothing has to be rescaled on the way back.
-    """
-    rot = pose[:, :3, :3]
-    return (np.einsum('nij,nj->ni', rot, origins - pose[:, 3, :3]),
-            np.einsum('nij,nj->ni', rot, dirs))
-
-
-def normals_into_world(normals: np.ndarray, pose: np.ndarray) -> np.ndarray:
-    """Bring surface normals from a body's frame back into the world. Rotation only: a normal has no
-    position, and a normal left in the body frame points the wrong way for anything that uses it.
-
-    The forward map is the transpose of the inverse used by `rays_into_body` (see its note on USD's
-    row-vector convention)."""
-    return np.einsum('nij,nj->ni', np.swapaxes(pose[:, :3, :3], 1, 2), normals)
 
 
 @wp.kernel
@@ -202,7 +151,7 @@ class SceneRaycaster:
                  static_paths_extra: list[str] | None = None,
                  body_paths: list[str] | None = None, body_to_world_now: np.ndarray | None = None):
         """`static_paths_extra`: geometry named outright, for prims USD composes by path but does not
-        enumerate (Spot's meshes hang off `over` prototypes; see physics_stage.robot_visual_paths).
+        enumerate (Spot's meshes hang off `over` prototypes; see robot_assets.robot_visual_paths).
 
         `body_paths` + `body_to_world_now`: the same geometry collected in the BODY's own frame instead,
         for a body whose pose is given per ray at cast time. Pass one or the other, not both: the robot is

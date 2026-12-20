@@ -16,7 +16,7 @@ class DockedRobotTests(unittest.TestCase):
         if load_physx_schema() is None:
             raise unittest.SkipTest('PhysxSchema unavailable')
         from pxr import PhysxSchema, Usd, UsdGeom, UsdPhysics
-        from sim.scene_builder.robot.physics_stage import DockedRobotHold
+        from sim.scene_builder.robot.hold import DockedRobotHold
         stage = Usd.Stage.CreateInMemory()
         UsdGeom.Xform.Define(stage, '/Robot')
         body = UsdGeom.Xform.Define(stage, '/Robot/body')          # the articulation root
@@ -49,7 +49,7 @@ class DockedRobotTests(unittest.TestCase):
         """The per-body switch is what holds an asset carrying no articulation root (the static
         preview case: no PhysicsScene, bodies would otherwise fall)."""
         from pxr import Usd, UsdGeom, UsdPhysics
-        from sim.scene_builder.robot.physics_stage import DockedRobotHold
+        from sim.scene_builder.robot.hold import DockedRobotHold
         stage = Usd.Stage.CreateInMemory()
         UsdGeom.Xform.Define(stage, '/Robot')
         body = UsdGeom.Cube.Define(stage, '/Robot/body')
@@ -62,7 +62,7 @@ class DockedRobotTests(unittest.TestCase):
 
     def test_hold_release_preserves_asset_and_existing_session_opinions(self):
         from pxr import Sdf, Usd, UsdGeom, UsdPhysics
-        from sim.scene_builder.robot.physics_stage import DockedRobotHold
+        from sim.scene_builder.robot.hold import DockedRobotHold
         stage = Usd.Stage.CreateInMemory()
         root = UsdGeom.Xform.Define(stage, '/Robot')
         body = UsdGeom.Cube.Define(stage, '/Robot/body')
@@ -91,7 +91,7 @@ class DockedRobotTests(unittest.TestCase):
 
     def test_absent_robot_does_not_change_stage(self):
         from pxr import Usd
-        from sim.scene_builder.robot.physics_stage import DockedRobotHold
+        from sim.scene_builder.robot.hold import DockedRobotHold
         stage = Usd.Stage.CreateInMemory()
         before = stage.GetSessionLayer().ExportToString()
         hold = DockedRobotHold(stage, '/Missing')

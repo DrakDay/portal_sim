@@ -196,7 +196,7 @@ class LiveSession:
         self.stage = stage = sim_runtime.open_stage(self.app, self.scene, warmup_updates=scene_cfg['stage_load']['warmup_updates'],
                                                     timeout_s=scene_cfg['stage_load']['timeout_s'])
         self.session_layer = sl = stage.GetSessionLayer()
-        from sim.scene_builder.robot.physics_stage import DockedRobotHold
+        from sim.scene_builder.robot.hold import DockedRobotHold
         self.docked_robot = DockedRobotHold(stage, cap.paths.robot)
         self.docked_robot.hold()
         cap.tcps = stage.GetTimeCodesPerSecond()
@@ -208,9 +208,10 @@ class LiveSession:
             if not self.plan.cart_present:
                 UsdGeom.Imageable(cart).MakeInvisible()
             exclude_from_light_shadows(stage, cap.paths.lights, scene_cfg['shadow_excluded_paths'])
-        self.hidden = cap._hide_sensor_bodies(stage, sl)
-        self.sensors = cap._create_sensors(stage, sl, self.hidden)
-        self.devices, self.calibration = cap._describe_devices(self.sensors)
+        cap.lidar.bind_stage(stage)
+        self.hidden = cap.lidar.hide_sensor_bodies(sl)
+        self.sensors = cap.lidar.create(cap, sl)
+        self.devices, self.calibration = cap._describe_devices()
         cap.period_ns = self.period_ns = next(iter(self.devices.values()))['scan_period_ns']
         if cap.rgb_wanted():
             from sim.acquisition.rgb import RgbCapture
@@ -220,8 +221,8 @@ class LiveSession:
             from sim.acquisition.thermal import ThermalCapture
             cap.thermal_capture = ThermalCapture(stage, self.cfg, cap.paths, self.plan, matrix_col)
             cap.thermal_capture.metadata(self.devices, self.calibration)
-        self.raycast = cap._raycast_context(stage, self.sensors, self.calibration)
-        self.bodies = cap._body_context(stage, self.sensors, self.calibration)
+        self.raycast = cap._raycast_context(stage, self.calibration)
+        self.bodies = cap._body_context(stage, self.calibration)
         # Presentation camera: separate render product, never part of the nine instruments.
         self.camera = UsdGeom.Camera(stage.GetPrimAtPath(self.pc['camera_path']))
         if not self.camera.GetPrim().IsValid():
@@ -639,7 +640,7 @@ class LiveSession:
             return base
         try:
             from sim.acquisition.lidar.raycast import SceneRaycaster
-            from sim.scene_builder.robot.physics_stage import robot_visual_paths
+            from sim.scene_builder.robot.robot_assets import robot_visual_paths
             cap, stage = self.cap, self.stage
             root = cap.paths.robot_body()
             body_paths = [root + sub for sub in

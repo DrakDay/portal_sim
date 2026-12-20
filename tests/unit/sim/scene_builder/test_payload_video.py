@@ -21,6 +21,7 @@ import unittest
 
 import numpy as np
 
+from sim.acquisition.payload_accounting import VideoAccounting
 from tests.fixtures.repository import ROOT
 
 CAPTURE = ROOT / 'sim' / 'scene_builder' / 'robot' / 'capture.py'
@@ -79,8 +80,7 @@ def _capture(buffers: dict, module):
                                camera=None, sensor=None)
                     for which, frames in buffers.items()}
     cap.videos = {which: _Video() for which in buffers}
-    cap.video_counters = {which: dict(recorded=0, empty_buffer=0, not_renderable=0, rejected=0)
-                          for which in buffers}
+    cap.accounting = VideoAccounting(buffers)
     cap.video_frames = 0
     cap.video_synth = None
     cap.video_id_to_path = {}

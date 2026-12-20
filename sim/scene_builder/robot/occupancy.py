@@ -9,7 +9,9 @@ Triangles are rasterised, not vertices. Measured 2026-12-18: the lab floor is on
 and six quads spanning the whole room, so marking vertices alone marks eight cells and leaves the map
 empty; the walls are the same. Each triangle therefore fills its own 2D bounding box, which is exact for
 the axis-aligned boxes that make up the room and conservative for the scanned detail -- erring towards
-"blocked", which is the safe direction for a robot.
+"blocked", which is the safe direction for a robot. The triangulation itself is
+`sim/scene_builder/authoring/mesh_extract.py`, shared with the LiDAR re-cast, which needs the same
+triangles of the same assets.
 """
 from __future__ import annotations
 
@@ -19,6 +21,7 @@ import numpy as np
 from pxr import Usd, UsdGeom
 
 from portal_core.robot.navigation import OccupancyGrid
+from sim.scene_builder.authoring import mesh_extract
 
 
 def room_triangles(stage, lab_cfg: dict) -> np.ndarray:
@@ -37,30 +40,23 @@ def room_triangles(stage, lab_cfg: dict) -> np.ndarray:
     cache = UsdGeom.XformCache()
     out = []
     for prim in Usd.PrimRange(root, Usd.PrimAllPrimsPredicate):
-        mesh = UsdGeom.Mesh(prim)
-        if not mesh:
-            continue
-        pts = np.asarray(mesh.GetPointsAttr().Get() or [], float)
-        counts = np.asarray(mesh.GetFaceVertexCountsAttr().Get() or [], int)
-        idx = np.asarray(mesh.GetFaceVertexIndicesAttr().Get() or [], int)
-        if not pts.size or not counts.size:
+        # Triangulated by the shared helper, which groups faces by vertex count instead of looping over
+        # them in Python (sim/scene_builder/authoring/mesh_extract.py). It returns LOCAL triangles; the
+        # per-mesh world transform and the room -> portal registration are applied below, together.
+        tris = mesh_extract.mesh_triangles(prim)
+        if not len(tris):
             continue
         m = cache.GetLocalToWorldTransform(prim)
         xf = np.array([[m[0][0], m[0][1], m[0][2]],
                        [m[1][0], m[1][1], m[1][2]],
                        [m[2][0], m[2][1], m[2][2]]])
-        world = pts.reshape(-1, 3) @ xf + np.array([m[3][0], m[3][1], m[3][2]])
+        world = tris.reshape(-1, 3) @ xf + np.array([m[3][0], m[3][1], m[3][2]])
         q = world - origin
         P = np.column_stack([q[:, 0] * c - q[:, 1] * s, q[:, 0] * s + q[:, 1] * c, q[:, 2]])
-        off = 0
-        for n in counts:
-            face = idx[off:off + n]
-            off += n
-            for k in range(1, n - 1):              # fan triangulation of each face
-                out.append(P[[face[0], face[k], face[k + 1]]])
+        out.append(P.reshape(-1, 3, 3))
     if not out:
         raise ValueError('the room asset has no triangles')
-    return np.asarray(out, float)
+    return np.vstack(out)
 
 
 def build_grid(triangles: np.ndarray, *, ground_z: float, body_height_m: float,

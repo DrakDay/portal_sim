@@ -1,4 +1,4 @@
-"""sim/scene_builder/robot/physics_stage.py: the physics scene, room colliders and robot articulation.
+"""The robot's physics scene and what its asset carries: physics_stage.py and robot_assets.py.
 
 The point of these tests is the collider lookup. Spot's 13 colliders compose by *path* but are invisible to child
 enumeration (the prototypes they come from are `over` specs, so the geometry has no defining opinion). Counting
@@ -19,11 +19,15 @@ from tests.fixtures.usd import load_physx_schema, load_pxr
 # leaves PhysxSceneAPI unregistered. Wire it up at import time, before any test touches UsdPhysics.
 load_physx_schema()
 
-ASSET = ROOT / 'assets' / 'robot' / 'spot' / 'spot.usd'
-
-
 def _config():
     return load_config(environ={}, overrides={'robot': {'enabled': True}})
+
+
+# Read from configuration, never spelled out here. It was `assets/robot/spot/spot.usd` until 2026-12-20,
+# a path this repository has never had (the asset is `assets/platforms/spot/spot.usd`), so every check
+# that needed it -- including the 13-collider lookup this module exists to pin -- had been quietly
+# skipping for as long as it existed. A test that names a path is a test that can be wrong about it.
+ASSET = ROOT / _config().as_dict()['robot']['asset']
 
 
 class ColliderPathTests(unittest.TestCase):
@@ -37,7 +41,7 @@ class ColliderPathTests(unittest.TestCase):
             raise unittest.SkipTest(f'{ASSET} not present')
 
     def test_reads_every_collider_the_asset_declares(self):
-        from sim.scene_builder.robot.physics_stage import robot_collider_paths
+        from sim.scene_builder.robot.robot_assets import robot_collider_paths
         paths = robot_collider_paths(ASSET)
         # One per rigid body that has collision geometry: the body, and three segments on each of four legs.
         self.assertEqual(len(paths), 13, paths)
@@ -54,7 +58,7 @@ class ColliderPathTests(unittest.TestCase):
         perfectly well. The visuals are built exactly like the colliders -- a scope referencing a
         `/Flattened_Prototype_N` `over` -- so they are read from the layer the same way.
         """
-        from sim.scene_builder.robot.physics_stage import robot_visual_paths
+        from sim.scene_builder.robot.robot_assets import robot_visual_paths
         paths = robot_visual_paths(ASSET)
         self.assertEqual(len(paths), 13, paths)
         self.assertTrue(all(p.startswith('/') and '/visuals/' in p for p in paths), paths)
@@ -72,7 +76,7 @@ class ColliderPathTests(unittest.TestCase):
     def test_visuals_exclude_the_shading_a_prototype_carries(self):
         """A prototype holds its geometry beside a `Looks` scope of materials. Taking every child gave 26
         paths for 13 meshes (measured 2026-12-18); a material is not something a LiDAR ray can hit."""
-        from sim.scene_builder.robot.physics_stage import robot_visual_paths
+        from sim.scene_builder.robot.robot_assets import robot_visual_paths
         paths = robot_visual_paths(ASSET)
         self.assertFalse([p for p in paths if p.endswith('/Looks')], paths)
         self.assertTrue(all(p.rsplit('/', 1)[-1].startswith('mesh') for p in paths), paths)
@@ -80,12 +84,12 @@ class ColliderPathTests(unittest.TestCase):
     def test_collider_and_visual_paths_are_distinct_sets(self):
         """Both are read by the same walker with a different scope name; a bug that confused the two
         would silently give the LiDAR the collision proxies instead of the visible shell."""
-        from sim.scene_builder.robot.physics_stage import robot_collider_paths, robot_visual_paths
+        from sim.scene_builder.robot.robot_assets import robot_collider_paths, robot_visual_paths
         self.assertFalse(set(robot_collider_paths(ASSET)) & set(robot_visual_paths(ASSET)))
 
     def test_rejects_an_asset_without_a_default_prim(self):
         from pxr import Sdf
-        from sim.scene_builder.robot.physics_stage import robot_collider_paths
+        from sim.scene_builder.robot.robot_assets import robot_collider_paths
         layer = Sdf.Layer.CreateAnonymous('.usda')
         with self.assertRaisesRegex(ValueError, 'defaultPrim'):
             robot_collider_paths(layer.identifier)
@@ -113,7 +117,7 @@ class ComposedRobotTests(unittest.TestCase):
         body.GetReferences().AddReference(str(ASSET))
 
     def test_colliders_compose_by_path(self):
-        from sim.scene_builder.robot.physics_stage import robot_collider_paths, robot_colliders
+        from sim.scene_builder.robot.robot_assets import robot_collider_paths, robot_colliders
         found = robot_colliders(self.stage, self.paths.robot_body(), ASSET)
         self.assertEqual(len(found), len(robot_collider_paths(ASSET)))
         self.assertEqual(sorted({p.GetTypeName() for p in found}), ['Capsule', 'Cube', 'Sphere'])

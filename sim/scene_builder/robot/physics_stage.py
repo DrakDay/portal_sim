@@ -1,4 +1,4 @@
-"""PhysX setup for the inspection robot: the physics scene, the room colliders and the robot articulation.
+"""PhysX setup for the inspection robot: the physics scene and the robot articulation. Needs pxr; no Kit.
 
 This is the project's only physics. The cart is kinematic (its pose is set per update, see
 `sim/acquisition/plan.py`), the nine instruments observe, and nothing else is dynamically simulated. The robot is
@@ -12,143 +12,23 @@ physics step is 4 % longer than the policy was trained with. That deviation is b
 validation and must be checked against an actual gait, not assumed to be harmless.
 
 Colliders. The room is one committed mesh (`environment/room_unified.py`), which applies the collision APIs
-at build time so the saved scene carries them and a run does not have to re-author the stage.
-
-Spot brings its own 13 colliders (a box on the body, capsules on the legs, spheres on the feet), and finding them
-needs care -- measured 2026-12-17, after three wrong readings. Each `collisions` scope carries an *internal*
-reference to a root-level `/Flattened_Prototype_N` prim, and those prototypes are `over` specs, so the geometry
-they contribute has no defining opinion. The consequence:
-
-  * a path lookup composes it: `/World/Robot/body/fl_foot/collisions/mesh_0` is a valid Sphere with
-    `CollisionAPI`, under a plain reference as much as in the opened asset (13/13, verified both ways);
-  * child *enumeration* skips it: `GetChildren`, `GetAllChildren` and even
-    `Usd.PrimRange(root, Usd.PrimAllPrimsPredicate)` all return nothing, because USD does not enumerate
-    undefined children.
-
-PhysX resolves by path, which is why the bundled example walks. Any check of the robot's collision geometry must
-therefore look the prims up by path -- `robot_collider_paths()` below reads them from the asset's layer. Counting
-colliders by traversal reports zero and says nothing about whether the robot can stand up.
+at build time so the saved scene carries them and a run does not have to re-author the stage. What the ROBOT
+asset carries, and why it has to be read out of the layer rather than enumerated, is in
+`sim/scene_builder/robot/robot_assets.py`; suspending the docked articulation is in
+`sim/scene_builder/robot/hold.py`. Both are re-exported here, because this module was their only home until
+2026-12-20 and the names read naturally from either place.
 """
 from __future__ import annotations
 
-from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics
+from pxr import Gf, Usd, UsdGeom, UsdPhysics
 
 from sim.scene_builder.authoring.usd_prims import quat_rpy_deg
+from sim.scene_builder.robot.hold import DockedRobotHold
+from sim.scene_builder.robot.robot_assets import (GEOMETRY_TYPES, robot_collider_paths, robot_colliders,
+                                                  robot_geometry_paths, robot_visual_paths)
 
-# Prim types that carry geometry a camera or a LiDAR can see; anything else a prototype holds
-# (materials under `Looks`, scopes) is not geometry.
-GEOMETRY_TYPES = ('Mesh', 'Cube', 'Sphere', 'Capsule', 'Cylinder', 'Cone')
-
-
-class DockedRobotHold:
-    """Suspend the docked articulation until mission colliders and its policy are ready.
-
-    Absence of a PhysicsScene does not disable PhysX: playing the timeline still makes the
-    asset's rigid bodies fall. A removable session sublayer carries the suspension, so every
-    asset opinion survives for dispatch (including originally disabled bodies/joints), and
-    geometry, materials and collision schemas stay intact and visible to sensors.
-
-    An articulation is suspended as a whole, through PhysX's own
-    `physxArticulation:articulationEnabled`. Its links must NOT be switched off one by one:
-    PhysX refuses that outright -- "Setting rigidBodyEnabled to false is not supported if the
-    rigid body is part of an articulation" for all 16 Spot links, measured 2026-12-19 in
-    live_20261219_013113 when teardown re-held a robot PhysX had already parsed. The
-    per-body switch is still what suspends a robot asset that carries no articulation root,
-    and is kept for that case. Core UsdPhysics has no articulation-enable attribute at all
-    (`ArticulationRootAPI.GetSchemaAttributeNames()` is empty), hence the PhysxSchema import.
-    """
-
-    def __init__(self, stage, root: str):
-        self.stage, self.root = stage, root
-        self.layer = Sdf.Layer.CreateAnonymous('docked_robot.usda')
-
-    def hold(self) -> None:
-        root = self.stage.GetPrimAtPath(self.root)
-        if not root:
-            return
-        session = self.stage.GetSessionLayer()
-        if self.layer.identifier not in session.subLayerPaths:
-            session.subLayerPaths.insert(0, self.layer.identifier)
-        from pxr import PhysxSchema              # as in configure_physics_scene: not at module scope
-        prims = list(Usd.PrimRange(root))
-        articulations = [p for p in prims if p.HasAPI(UsdPhysics.ArticulationRootAPI)]
-        with Usd.EditContext(self.stage, self.layer):
-            for prim in articulations:
-                PhysxSchema.PhysxArticulationAPI.Apply(prim).CreateArticulationEnabledAttr(False)
-            for prim in prims:
-                # Links of an articulation are governed by the switch above; disabling them
-                # individually is rejected by PhysX and leaves the hold ineffective.
-                if prim.HasAPI(UsdPhysics.RigidBodyAPI) and not articulations:
-                    UsdPhysics.RigidBodyAPI(prim).CreateRigidBodyEnabledAttr(False)
-                if prim.IsA(UsdPhysics.Joint):
-                    UsdPhysics.Joint(prim).CreateJointEnabledAttr(False)
-
-    def release(self) -> None:
-        session = self.stage.GetSessionLayer()
-        if self.layer.identifier in session.subLayerPaths:
-            session.subLayerPaths.remove(self.layer.identifier)
-
-
-def robot_geometry_paths(asset_path, scope: str) -> list[str]:
-    """Geometry paths under every `scope` of a robot asset, relative to its default prim, read from the layer.
-
-    Follows each scope's internal reference into its prototype and takes the children the prototype defines.
-    These are exactly the prims a path lookup composes but enumeration skips (see the module docstring).
-
-    `scope` is 'collisions' for what PhysX collides with, or 'visuals' for what a camera or a LiDAR sees.
-    Measured 2026-12-18: Spot carries 13 of each, and both are built the same way -- a scope referencing a
-    `/Flattened_Prototype_N` `over` whose `mesh_0` child is a defined Mesh.
-    """
-    layer = Sdf.Layer.FindOrOpen(str(asset_path))
-    if layer is None:
-        raise ValueError(f'cannot open robot asset layer: {asset_path}')
-    default = layer.defaultPrim
-    if not default:
-        raise ValueError(f'{asset_path} declares no defaultPrim')
-    out: list[str] = []
-
-    def walk(spec, path: str) -> None:
-        for child in spec.nameChildren:
-            here = f'{path}/{child.name}'
-            if child.name == scope and child.HasInfo('references'):
-                for item in child.GetInfo('references').addedItems:
-                    proto = layer.GetPrimAtPath(item.primPath)
-                    if proto is None:
-                        continue
-                    # A prototype carries its geometry beside a `Looks` scope of materials; only the
-                    # geometry is wanted. Measured 2026-12-18: taking every child gave 26 'visual' paths
-                    # for 13 meshes, half of them shading.
-                    out.extend(f'{here}/{g.name}' for g in proto.nameChildren
-                               if g.typeName in GEOMETRY_TYPES)
-            walk(child, here)
-
-    walk(layer.GetPrimAtPath(f'/{default}'), '')
-    return out
-
-
-def robot_collider_paths(asset_path) -> list[str]:
-    """Collider paths of a robot asset, relative to its default prim."""
-    return robot_geometry_paths(asset_path, 'collisions')
-
-
-def robot_visual_paths(asset_path) -> list[str]:
-    """Visual mesh paths of a robot asset, relative to its default prim.
-
-    What the LiDAR re-cast needs. `raycast.collect` walks with `Usd.PrimRange`, which finds nothing under
-    the robot (measured 2026-12-18: 0 triangles from `/World/Robot`), so listing the robot among the
-    re-cast roots does nothing on its own -- the paths have to come from the layer, as the colliders' do.
-    """
-    return robot_geometry_paths(asset_path, 'visuals')
-
-
-def robot_colliders(stage, root: str, asset_path) -> list:
-    """The robot's collider prims on `stage`, looked up by path under `root`.
-
-    Returns only prims that exist and carry `CollisionAPI`, so a caller can compare the count with
-    `robot_collider_paths()` to see whether any failed to compose.
-    """
-    prims = [stage.GetPrimAtPath(root + sub) for sub in robot_collider_paths(asset_path)]
-    return [p for p in prims if p and p.HasAPI(UsdPhysics.CollisionAPI)]
+__all__ = ['DockedRobotHold', 'GEOMETRY_TYPES', 'add_robot', 'build_physics_scene', 'remove_physics_scene',
+           'robot_collider_paths', 'robot_colliders', 'robot_geometry_paths', 'robot_visual_paths']
 
 
 def build_physics_scene(stage, ctx):

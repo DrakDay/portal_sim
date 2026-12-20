@@ -32,6 +32,8 @@ from pathlib import Path
 
 import numpy as np
 
+from sim.acquisition.payload_accounting import VideoAccounting, new_counters
+
 logger = logging.getLogger(__name__)
 
 SEGMENTATION = 'instance_id_segmentation_fast'
@@ -59,11 +61,9 @@ class PayloadCapture:
         # Per camera, never one size for both: the RGB head is 1920x1080 and the thermal head 640x512
         # (set by start_video from each channel's own resolved block, 2026-12-19).
         self.channel_video_resolutions: dict[str, tuple[int, int]] = {}
-        # Per-camera delivery tally, reported by video_diagnostics(). Before 2026-12-20 an empty
-        # annotator buffer was skipped with a bare `continue` and video_frames was incremented anyway,
-        # so 83 % of a mission's frames vanished without a trace and the MP4 spliced what survived into
-        # visible hard cuts (wip/explore/FINDINGS_ptz_hardcuts.md).
-        self.video_counters: dict[str, dict] = {}
+        # Per-camera delivery tally (sim/acquisition/payload_accounting.py), reported by
+        # video_diagnostics(). Its module docstring records why it counts gaps instead of hiding them.
+        self.accounting = VideoAccounting()
         ptz = ctx.sensors['ptz']
         if not ptz['enabled']:
             return
@@ -92,12 +92,22 @@ class PayloadCapture:
             ann = rep.AnnotatorRegistry.get_annotator(annotator)
             ann.attach([str(product.GetPath())] if tick else product)
             self.channels[which] = dict(product=product, annotator=ann, resolution=(int(w), int(h)),
-                                       camera=camera, sensor=sensor, tick_rate=tick)
-            self.video_counters[which] = dict(recorded=0, empty_buffer=0, not_renderable=0, rejected=0)
+                                        camera=camera, sensor=sensor, tick_rate=tick)
+            self.accounting.counters[which] = new_counters()
 
     @property
     def enabled(self) -> bool:
         return bool(self.channels)
+
+    def set_rendering(self, enabled: bool) -> dict:
+        """Start or stop rendering the payload's cameras (sim/acquisition/camera_common.py).
+
+        The payload is the one capture that must KEEP rendering while the gantry's five cameras are
+        paused: during a mission its two heads are the only cameras anyone is looking at. The hook is
+        here for symmetry and for the probe, not because a mission uses it.
+        """
+        from sim.acquisition.camera_common import set_channels_rendering
+        return set_channels_rendering(self.channels, enabled, label='PTZ payload')
 
     def settle(self, app) -> None:
         """Let the renderer catch up with a pose just written, without touching the frame loop.
@@ -249,8 +259,6 @@ class PayloadCapture:
             return
         from sim.scene_builder.robot import payload
         for which, video in self.videos.items():
-            counters = self.video_counters.setdefault(
-                which, dict(recorded=0, empty_buffer=0, not_renderable=0, rejected=0))
             try:
                 # The segmentation annotator answers {'data': ids, 'info': {...}}, the RGB one a bare
                 # array. Unwrapped the same way `read()` does: np.asarray on the dict itself makes a
@@ -274,42 +282,26 @@ class PayloadCapture:
                     # its video. A frame cannot be invented here (the renderer has not produced one), so
                     # the gap stays a gap -- but video_frames no longer advances past it and
                     # video_diagnostics() reports it.
-                    counters['empty_buffer'] += 1
+                    self.accounting.count(which, 'empty_buffer')
                     continue
                 # The synthesiser's sequence number is this camera's own recorded count, so a frame the
                 # renderer never produced does not consume a sequence number (its noise model advances
                 # per frame).
-                frame = self._video_rgb(which, raw, seq=counters['recorded'])
+                frame = self._video_rgb(which, raw, seq=self.accounting.recorded(which))
                 if frame is None:
-                    counters['not_renderable'] += 1
+                    self.accounting.count(which, 'not_renderable')
                     continue
                 video.submit(self._video_scaled(which, frame), entry)
-                counters['recorded'] += 1
+                self.accounting.count(which, 'recorded')
             except Exception:  # noqa: BLE001 - the video must never cost the mission its stills
-                counters['rejected'] += 1
+                self.accounting.count(which, 'rejected')
                 logger.exception('robot payload: %s video frame rejected; the dispatch continues', which)
-        # "Frames recorded", not "sampling updates attempted": before 2026-12-20 this advanced even when
-        # every camera came back empty, which is what made the loss invisible.
-        if self.video_counters:
-            self.video_frames = max(c['recorded'] for c in self.video_counters.values())
+        self.video_frames = self.accounting.frames
 
     def video_diagnostics(self) -> dict:
-        """Per-camera delivery tally of the payload video: what was recorded and what was lost, and why.
-
-        Reported so a short video can never again be mistaken for a short mission. `expected` is how many
-        samples the caller asked for; `recorded` is how many carried pixels. They differ when the
-        renderer had nothing ready on a sampling update.
-        """
-        out = {}
-        for which, c in self.video_counters.items():
-            counters = dict(c)
-            attempted = sum(counters.values())
-            counters['attempted'] = attempted
-            counters['tick_rate_hz'] = self.channels.get(which, {}).get('tick_rate', 0.0)
-            if attempted:
-                counters['recorded_fraction'] = round(counters['recorded'] / attempted, 4)
-            out[which] = counters
-        return out
+        """Per-camera delivery tally of the payload video: what was recorded and what was lost, and why."""
+        return self.accounting.diagnostics(
+            {which: ch.get('tick_rate', 0.0) for which, ch in self.channels.items()})
 
     def _video_rgb(self, which: str, raw: np.ndarray, *, seq: int | None = None):
         """One camera's frame as 8-bit RGB, or None when it cannot be rendered as a picture.

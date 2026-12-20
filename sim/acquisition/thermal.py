@@ -20,6 +20,7 @@ import omni.replicator.core as rep
 from isaacsim.core.simulation_manager import SimulationManager
 
 from portal_core import profiling
+from sim.acquisition.camera_common import set_channels_rendering
 from portal_core.calibration.pinhole import instrument_camera_calibration
 from portal_core.config.video import resolve_video_mapping
 from portal_core.sensors.image_stream import DeliveryGate, FrameSchedule
@@ -340,6 +341,16 @@ class ThermalCapture:
 
     def writer_ref_or_live(self):
         return self.writer if self.writer is not None else self.writer_ref
+
+    def set_rendering(self, enabled: bool) -> dict:
+        """Start or stop rendering every camera of this capture (sim/acquisition/camera_common.py).
+
+        Used when the gantry's recording is sealed and the session turns to a robot mission: the cart has
+        gone, nothing reads these frames, and rendering them is the loop's dominant cost (measured
+        2026-12-20: the five gantry cameras are 56.89 of 65.44 ms per update). Resuming is clean -- every
+        camera delivered a correct frame again after 20 updates, with no black frames.
+        """
+        return set_channels_rendering(self.channels, enabled, label='thermal')
 
     def check(self) -> None:
         if self.failure is not None:

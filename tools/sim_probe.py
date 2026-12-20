@@ -225,10 +225,14 @@ def probe_ptz_video(app, config, out: Path, updates: int, checks: Checks) -> dic
         if mp4.is_file():
             checks.check(f'{which}.mp4 is not empty', mp4.stat().st_size > 1024,
                          f'{mp4.stat().st_size} bytes')
+        # Unconditional: an unreadable file must FAIL, not vanish. `if shape is not None` would have
+        # skipped this check -- the only one that reads the recorded bytes -- exactly when the recording
+        # was broken, which is the case it exists to catch.
         shape = _mp4_resolution(mp4)
-        if shape is not None:
-            checks.check(f'{which}.mp4 is {expected[which][0]}x{expected[which][1]}',
-                         shape == expected[which], f'file says {shape[0]}x{shape[1]}')
+        checks.check(f'{which}.mp4 is {expected[which][0]}x{expected[which][1]}',
+                     shape == expected[which],
+                     f'file says {shape[0]}x{shape[1]}' if shape is not None
+                     else 'could not read a track header from the file')
 
     thermal_frame = frames.get(payload.THERMAL)
     if thermal_frame is not None:
@@ -298,35 +302,229 @@ def _mp4_resolution(path: Path):
 
 # --------------------------------------------------------------------------- render-load
 
+def _group_products(cfg, paths, groups, ctx=None):
+    """(group, stream, camera prim path, resolution, tick_rate_hz) for each product a group owns.
+
+    Resolutions AND tick rates are the configured ones, so a timing is a timing of what the project
+    actually renders. The tick matters as much as the resolution: a multi-tick camera renders on its own
+    grid (3 RGB at 20 Hz + 2 thermal at 30 Hz = 120 renders/s) while an every-update product renders 60
+    times a second each (300 for the same five). Timing the wrong shape overstated the gantry's cost by a
+    factor of nearly three -- measured 2026-12-20, see wip/explore/FINDINGS_render_product_pause.md.
+    """
+    import itertools
+    instances = cfg['sensors']['instances']
+    from sim.acquisition.camera_common import tick_rate
+    rgb = cfg['sensors']['rgb']
+    rgb_live = rgb['profiles']['live']
+    rgb_tick = tick_rate(rgb.get('render_mode', 'every_update'), rgb_live['fps'])
+    th = cfg['sensors']['thermal']
+    th_tick = tick_rate(th['render_mode'], th['fps'])
+    ptz = cfg['sensors']['ptz']
+    # Both payload heads share one tick: the faster of the two enabled video channels, exactly as
+    # sim/liveview/mission_phase.py computes it before handing it to PayloadCapture.
+    ptz_rates = [float(ptz[ch]['video'].get('rate_hz') or 0.0) for ch in ('rgb', 'thermal')
+                 if ptz[ch]['video']['enabled']]
+    ptz_tick = max(ptz_rates) if ptz_rates else 0.0
+    wanted = []
+    for group in groups:
+        if group == 'presentation':
+            # The presentation camera has no tick: sim/liveview/session.py creates a plain Replicator
+            # product for it, rendering every update.
+            wanted.append((group, 'presentation', cfg['presentation']['camera_path'],
+                           tuple(cfg['presentation']['resolution']), 0.0))
+        elif group in ('rgb', 'thermal'):
+            res = tuple(rgb_live['resolution']) if group == 'rgb' else tuple(th['resolution'])
+            tick = rgb_tick if group == 'rgb' else th_tick
+            for inst in instances:
+                if inst['type'] == group:
+                    wanted.append((group, inst['id'], paths.sensor_camera(inst['id']), res, tick))
+        elif group == 'lidar':
+            # LiDAR is not a render product in this sense: its returns come from the RTX sensor path,
+            # not a camera texture. Reported so the omission is visible rather than silent.
+            continue
+        elif group == 'ptz':
+            from sim.scene_builder.robot import payload
+            if ctx is None:
+                continue                      # the payload is not on this stage
+            for which, block in ((payload.RGB, ptz['rgb']), (payload.THERMAL, ptz['thermal'])):
+                # payload.camera_path, not a path spelled out here: the payload mount is a SIBLING of
+                # the robot, not a child of it, and guessing that wrong is how a camera ends up
+                # inheriting the dock pose for a whole run (2026-12-18).
+                wanted.append((group, which, payload.camera_path(ctx, which),
+                               tuple(block['resolution']), ptz_tick))
+    return list(itertools.chain(wanted))
+
+
+def _attach_probe_camera(rep, cam_path: str, res, tick: float) -> dict:
+    """One camera built the way production builds it, as a camera_common channel.
+
+    `tick > 0` means `rtx_multitick`: an `RtxCamera` + `CameraSensor`, whose annotator goes on the
+    sensor's render product PATH (a writer or annotator on the wrapper object receives nothing). `tick
+    == 0` is a plain Replicator product. Returned in the shape `camera_common.channel_texture` reads, so
+    the probe pauses exactly what a capture would.
+    """
+    annotator = rep.AnnotatorRegistry.get_annotator('rgb')
+    if tick > 0:
+        from isaacsim.sensors.experimental.rtx import CameraSensor, RtxCamera
+        camera = RtxCamera(cam_path, tick_rate=float(tick))
+        sensor = CameraSensor(camera, resolution=(int(res[1]), int(res[0])))
+        annotator.attach([str(sensor.render_product.GetPath())])
+        return dict(camera=camera, sensor=sensor, annotator=annotator, tick_rate=float(tick))
+    product = rep.create.render_product(cam_path, (int(res[0]), int(res[1])))
+    annotator.attach(product)
+    return dict(product=product, sensor=None, annotator=annotator, tick_rate=0.0)
+
+
 def probe_render_load(app, config, out: Path, updates: int, checks: Checks, *,
                       include=None, bisect: bool = False, verify_pause: bool = False) -> dict:
     """Add render products group by group on the production stage, timing each step.
 
     Answers "what does each group cost" and "did the 3DGS survive" without a pass, and with
-    --verify-pause measures what set_rendering(False) saves -- the question commit 2.3 exists to answer.
+    --verify-pause measures what set_rendering(False) saves -- the saving commit 2.3 is built on.
     """
+    import numpy as np
+    import omni.replicator.core as rep
+    import omni.timeline
+
     from sim import runtime
+    from sim.acquisition.camera_common import detach_and_destroy
+    from sim.scene_builder.authoring.prim_paths import ScenePaths
 
     cfg = config.as_dict()
     scene = ROOT / cfg['scene']['output']
     if not scene.is_file():
         checks.check('scene asset present', False, f'{scene} (build it: sim/scene.py)')
         return dict(scene=str(scene), steps=[])
-    runtime.open_stage(app, scene, warmup_updates=cfg['scene']['stage_load']['warmup_updates'],
-                       timeout_s=cfg['scene']['stage_load'].get('timeout_s'))
+    paths = ScenePaths.from_config(cfg['scene']['paths'])
+    load = cfg['scene']['stage_load']
+    stage = runtime.open_stage(app, scene, warmup_updates=load['warmup_updates'],
+                               timeout_s=load.get('timeout_s'))
+    # Playing, or a multi-tick product never delivers and every timing would be of nothing.
+    timeline = omni.timeline.get_timeline_interface()
+    timeline.play()
+    runtime.update(app, 20)
+
     groups = list(include or RENDER_GROUPS)
-    steps = []
-    baseline = _time_updates(app, updates)
-    steps.append(dict(step='baseline', groups=[], ms_per_update=baseline))
-    print(f'  baseline (stage only): {baseline:.2f} ms/update', flush=True)
-    checks.check('baseline is plausible', 0.0 < baseline < 10_000.0, f'{baseline:.2f} ms/update')
-    # Adding render products themselves belongs to commit 2.2's camera_common; until that lands this
-    # mode reports the stage baseline and the groups it was asked for, so the timing harness is in place
-    # and honest about what it did not measure.
-    return dict(scene=str(scene), groups=groups, steps=steps, bisect=bisect,
-                verify_pause=verify_pause,
-                note='per-group render products need sim/acquisition/camera_common.py (commit 2.2); '
-                     'this run measured the stage baseline only')
+    ctx = None
+    if 'ptz' in groups:
+        from pxr import UsdGeom
+
+        from sim.liveview.session import robot_context
+        from sim.scene_builder.robot import payload
+        ctx = robot_context(config, cfg, paths)
+        if not stage.GetPrimAtPath(paths.robot):
+            UsdGeom.Xform.Define(stage, paths.robot)
+        payload.add_payload(stage, ctx)
+        dock = cfg['robot']['dock']
+        payload.aim(stage, ctx, body_xyz=dock['position_xyz_m'], body_yaw_deg=dock['yaw_deg'],
+                    pan_deg=0.0, tilt_deg=-10.0, zoom=1.0)
+
+    steps = [dict(step='baseline', groups=[], products=0,
+                  ms_per_update=_time_updates(app, updates))]
+    print(f"  baseline (stage only, no render product): {steps[0]['ms_per_update']:.2f} ms/update",
+          flush=True)
+    checks.check('baseline is plausible', 0.0 < steps[0]['ms_per_update'] < 10_000.0,
+                 f"{steps[0]['ms_per_update']:.2f} ms/update")
+
+    channels: dict[str, dict] = {}
+    added: list[str] = []
+    # bisect: one group at a time, each timed on top of the previous -- so a group's own cost is the
+    # difference between consecutive rows. Without it, everything is added and timed once.
+    stages = [[g] for g in groups] if bisect else [groups]
+    for stage_groups in stages:
+        for group, stream, cam_path, res, tick in _group_products(cfg, paths, stage_groups, ctx):
+            if not stage.GetPrimAtPath(cam_path).IsValid():
+                checks.check(f'{group}/{stream} camera on stage', False, cam_path)
+                continue
+            channels[stream] = _attach_probe_camera(rep, cam_path, res, tick)
+            print(f'  + {group:12s} {stream:16s} {res[0]}x{res[1]}'
+                  f"{f' @ {tick:g} Hz tick' if tick else ' every update'}", flush=True)
+        added.extend(stage_groups)
+        runtime.update(app, 15)
+        ms = _time_updates(app, updates)
+        splat = _splat_alive(channels, np)
+        steps.append(dict(step='+'.join(stage_groups), groups=list(added), products=len(channels),
+                          ms_per_update=ms, splat_alive=splat))
+        delta = ms - steps[-2]['ms_per_update']
+        print(f"  = after {'+'.join(stage_groups):22s} {ms:7.2f} ms/update  ({delta:+.2f})"
+              f"   3DGS {'alive' if splat else 'NOT VISIBLE'}", flush=True)
+        # The 3DGS going grey or vanishing under load is the failure this mode was asked to watch for.
+        checks.check(f"3DGS still rendering after {'+'.join(stage_groups)}", splat is not False,
+                     'no camera reported a non-flat frame' if splat is False else '')
+
+    result = dict(scene=str(scene), groups=groups, bisect=bisect, steps=steps,
+                  products=sorted(channels),
+                  tick_rates={s: c['tick_rate'] for s, c in channels.items()})
+    if verify_pause:
+        result['pause'] = _verify_pause(app, channels, updates, checks, np, runtime)
+    timeline.stop()
+    for channel in channels.values():
+        detach_and_destroy(channel)
+    return result
+
+
+def _channel_frame(channel: dict, np):
+    """One channel's current frame as an array, however it was built; empty when nothing was delivered."""
+    array = channel['annotator'].get_data()
+    if hasattr(array, 'numpy'):
+        array = array.numpy()
+    return np.asarray(array)
+
+
+def _splat_alive(channels: dict, np) -> bool | None:
+    """Is anything actually being rendered? None when no annotator has delivered yet.
+
+    A flat frame is the signature of the 3DGS background disappearing: the room IS the 3DGS, so a camera
+    looking at it returns an almost constant image when the splats are gone.
+    """
+    seen = False
+    for channel in channels.values():
+        array = _channel_frame(channel, np)
+        if not array.size:
+            continue
+        seen = True
+        if float(np.std(array[..., :3])) > 1.0:
+            return True
+    return False if seen else None
+
+
+def _verify_pause(app, channels: dict, updates: int, checks: Checks, np, runtime) -> dict:
+    """Measure what pausing every render product saves, and that resuming comes back clean.
+
+    This is the measurement the gantry pause of commit 2.3 rests on, taken on the real stage with the
+    cameras built as the captures build them -- which is the whole point, because the same five cameras
+    measured as every-update Replicator products looked nearly three times as expensive.
+    """
+    from sim.acquisition.camera_common import set_channels_rendering
+
+    if not channels:
+        checks.check('pause measured', False, 'no render products to pause')
+        return {}
+    before = _time_updates(app, updates)
+    # set_channels_rendering raises if any channel's switch is unreachable or disagrees with what was
+    # asked, so reaching the next line IS the "every product reports paused" check.
+    states_off = set_channels_rendering(channels, False, label='probe')
+    checks.check('every product reports paused', not any(states_off.values()),
+                 f'{sum(1 for v in states_off.values() if v)} still enabled')
+    runtime.update(app, 10)
+    paused = _time_updates(app, updates)
+    states_on = set_channels_rendering(channels, True, label='probe')
+    checks.check('every product reports resumed', all(states_on.values()))
+    runtime.update(app, 20)
+    resumed = _time_updates(app, updates)
+    black = []
+    for stream, channel in channels.items():
+        array = _channel_frame(channel, np)
+        if not array.size or float(np.mean(array[..., :3])) <= 1.0:
+            black.append(stream)
+    checks.check('no black frame after resuming', not black, f'black: {black}' if black else '')
+    saved = before - paused
+    print(f'  pause: {before:.2f} -> {paused:.2f} ms/update ({saved:+.2f}, '
+          f'{100 * saved / before:+.1f} %), resumed {resumed:.2f}', flush=True)
+    checks.check('pausing saves measurable time', saved > 0.0, f'{saved:+.2f} ms/update')
+    return dict(enabled_ms=before, paused_ms=paused, resumed_ms=resumed, saved_ms=saved,
+                saved_fraction=saved / before if before else None,
+                black_after_resume=black, products=sorted(channels))
 
 
 def _time_updates(app, count: int) -> float:
@@ -339,10 +537,65 @@ def _time_updates(app, count: int) -> float:
 # --------------------------------------------------------------------------- pass modes
 
 def probe_short_pass(app, config, out: Path, updates: int, checks: Checks) -> dict:
-    checks.check('short-pass implemented', False,
-                 'needs the capture session split of commit 2.2; use sim/capture.py with '
-                 'PORTAL_SIM_ENV=fast_smoke until then')
-    return {}
+    """A very short Single Pass: every instrument delivers, the latency probe measures, nothing fails.
+
+    Requires PORTAL_SIM_ENV=fast_smoke, which shortens the travel to 0.25 m each way. Without it this
+    would be the ordinary ~20 minute pass and there would be no point running it here.
+
+    The pass is a real one -- the same CaptureSession the project records with -- so its manifest is
+    read back rather than its log believed. It writes into the probe directory, never runs/.
+    """
+    import os
+
+    cfg = config.as_dict()
+    if abs(cfg['capture']['pass']['x_end'] - cfg['capture']['pass']['x_start']) > 1.0:
+        checks.check('fast_smoke overlay active', False,
+                     f"travel is {abs(cfg['capture']['pass']['x_end'] - cfg['capture']['pass']['x_start'])} m; "
+                     'run with PORTAL_SIM_ENV=fast_smoke')
+        return {}
+    checks.check('fast_smoke overlay active', True,
+                 f"travel {cfg['capture']['pass']['x_start']} -> {cfg['capture']['pass']['x_end']} m "
+                 f"at {cfg['capture']['pass']['speed_mps']} m/s")
+    checks.check('probe output is not the recordings root', 'PORTAL_SIM_RUNS_ROOT' in os.environ,
+                 'set by main(); a probe pass must not land in runs/')
+
+    # Imported here, immediately before use, exactly as sim/capture.py does it: that entry point exits
+    # 0 on this same workload while an earlier version of this probe (importing CaptureSession at the
+    # top of the function) came back with -1 from Kit's shutdown on an otherwise clean run.
+    from sim.acquisition.session import CaptureSession
+    started = time.perf_counter()
+    CaptureSession(app, config, ROOT, live=False).run()
+    elapsed = time.perf_counter() - started
+
+    # The session writes under resources.OUTPUT, with resources.runs as a reserved root it refuses to
+    # write into (sim/acquisition/session.py RunWriter). Both are redirected into the probe directory.
+    passes = sorted(config.resources.output.glob('pass_*'))
+    checks.check('the pass was recorded', bool(passes), str(config.resources.output))
+    if not passes:
+        return dict(elapsed_s=elapsed)
+    recording = passes[-1]
+    manifest = json.loads((recording / 'manifest.json').read_text(encoding='utf-8'))
+    streams = manifest.get('streams') or {}
+    # The acoustic arrays are configured GEOMETRY for hardware that is still TBD: there is no
+    # synthesiser for them (synth/ holds thermal only) and sim/acquisition/session.py lists acoustic
+    # among the kinds a pass is expected not to record. Demanding a stream from them made this probe
+    # report a project defect that does not exist (measured 2026-12-20, first run of this mode).
+    recording_types = {'rgb', 'thermal', 'lidar'}
+    configured = {i['id'] for i in cfg['sensors']['instances'] if i['type'] in recording_types}
+    recorded = {s for s in streams if s in configured}
+    checks.check('every recording instrument produced a stream', recorded == configured,
+                 f'missing {sorted(configured - recorded)}' if recorded != configured
+                 else f'{len(recorded)} of {len(configured)} streams')
+    for stream in sorted(recorded):
+        frames = streams[stream].get('frames', streams[stream].get('scans'))
+        checks.check(f'{stream} delivered frames', bool(frames), f'{frames} frames')
+    latency = (manifest.get('time_base') or {}).get('render_latency')
+    checks.check('render latency was measured', bool(latency),
+                 json.dumps(latency) if latency else 'absent from the manifest')
+    print(f'  short pass recorded {recording.name} in {elapsed:.1f} s wall', flush=True)
+    return dict(elapsed_s=round(elapsed, 2), recording=str(recording),
+                streams={s: streams[s].get('frames', streams[s].get('scans')) for s in sorted(recorded)},
+                render_latency=latency)
 
 
 def probe_mission_short(app, config, out: Path, updates: int, checks: Checks) -> dict:
@@ -372,10 +625,19 @@ def main(argv=None) -> int:
     out = probe_dir(args.out, args.mode)
     out.mkdir(parents=True, exist_ok=True)
     kit_log = out / 'kit.log'
+    # A probe that records a pass writes it under the probe directory, never into runs/. Done by
+    # pointing the resource root at it BEFORE the configuration is loaded, so every path the session
+    # derives follows -- rather than by trusting the session not to write where it always writes.
+    if args.mode in ('short-pass', 'mission-short'):
+        import os
+        os.environ['PORTAL_SIM_RUNS_ROOT'] = str(out / 'runs')
+        os.environ.setdefault('PORTAL_SIM_OUTPUT_ROOT', str(out / 'output'))
     config = load_config()
-    # Guard the rule rather than trust it: a probe must never be mistaken for a recording.
-    runs = config.resources.runs.resolve()
-    if out.resolve() == runs or runs in out.resolve().parents:
+    # Guard the rule rather than trust it: a probe must never be mistaken for a recording. Checked the
+    # other way round from the obvious -- the probe directory must not sit inside the PROJECT's runs
+    # root, while the pass modes above deliberately put a runs root inside the probe directory.
+    project_runs = (ROOT / 'runs').resolve()
+    if out.resolve() == project_runs or project_runs in out.resolve().parents:
         raise SystemExit(f'refusing to write a probe into the recordings directory: {out}')
 
     probe, default_updates = PROBES[args.mode]
