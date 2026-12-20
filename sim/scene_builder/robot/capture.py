@@ -43,7 +43,7 @@ class PayloadCapture:
     Create once after the payload cameras exist, call `read()` at a capture, and `close()` at the end.
     """
 
-    def __init__(self, ctx, *, settle_updates: int = 3):
+    def __init__(self, ctx, *, settle_updates: int = 3, video_rate_hz: float = 0.0):
         import omni.replicator.core as rep
 
         from sim.scene_builder.robot import payload
@@ -57,16 +57,41 @@ class PayloadCapture:
         self.video_id_to_path: dict = {}
         self.video_thermal_cfg: dict = {}
         self.video_resolution = None
+        # Per-camera delivery tally, reported by video_diagnostics(). Before 2026-12-20 an empty
+        # annotator buffer was skipped with a bare `continue` and video_frames was incremented anyway,
+        # so 83 % of a mission's frames vanished without a trace and the MP4 spliced what survived into
+        # visible hard cuts (wip/explore/FINDINGS_ptz_hardcuts.md).
+        self.video_counters: dict[str, dict] = {}
         ptz = ctx.robot['ptz']
         if not ptz['enabled']:
             return
+        # Render the payload at the video's sampling rate instead of every update (RTX multi-tick, the
+        # contract sensors.rgb/thermal already use). The RGB head is 4K: polling an every_update product
+        # once per 2 updates meant the renderer usually had nothing ready, which is what emptied the
+        # buffers above. A tick makes the renderer deliver ON the sampling grid instead.
+        # Needs the renderer gates (sim/runtime.MULTITICK_ARGS) and a playing timeline, both of which a
+        # dispatch already has: a mission only runs while the timeline plays.
+        tick = float(video_rate_hz) if video_rate_hz and video_rate_hz > 0 else 0.0
+        self.video_tick_rate = tick
         for which, prm, annotator in ((payload.RGB, ptz['rgb'], 'rgb'),
                                       (payload.THERMAL, ptz['thermal'], SEGMENTATION)):
             w, h = prm['resolution']
-            product = rep.create.render_product(payload.camera_path(ctx, which), (int(w), int(h)))
+            camera = sensor = None
+            if tick:
+                from isaacsim.sensors.experimental.rtx import CameraSensor, RtxCamera
+                camera = RtxCamera(payload.camera_path(ctx, which), tick_rate=tick)
+                # Annotators are attached below, to the wrapper's own render product, so `read()` keeps
+                # the plain Replicator pull it has always used -- CameraSensor.get_data() has a different
+                # signature and returns warp arrays, and the 4K stills path is verified as it stands.
+                sensor = CameraSensor(camera, resolution=(int(h), int(w)))
+                product = sensor.render_product
+            else:
+                product = rep.create.render_product(payload.camera_path(ctx, which), (int(w), int(h)))
             ann = rep.AnnotatorRegistry.get_annotator(annotator)
-            ann.attach(product)
-            self.channels[which] = dict(product=product, annotator=ann, resolution=(int(w), int(h)))
+            ann.attach([str(product.GetPath())] if tick else product)
+            self.channels[which] = dict(product=product, annotator=ann, resolution=(int(w), int(h)),
+                                       camera=camera, sensor=sensor, tick_rate=tick)
+            self.video_counters[which] = dict(recorded=0, empty_buffer=0, not_renderable=0, rejected=0)
 
     @property
     def enabled(self) -> bool:
@@ -214,24 +239,61 @@ class PayloadCapture:
             return
         from sim.scene_builder.robot import payload
         for which, video in self.videos.items():
+            counters = self.video_counters.setdefault(
+                which, dict(recorded=0, empty_buffer=0, not_renderable=0, rejected=0))
             try:
                 raw = np.asarray(self.channels[which]['annotator'].get_data())
                 if not raw.size:
+                    # Counted, never silent: this is the drop that cost the 2026-12-19 mission 83 % of
+                    # its video. A frame cannot be invented here (the renderer has not produced one), so
+                    # the gap stays a gap -- but video_frames no longer advances past it and
+                    # video_diagnostics() reports it.
+                    counters['empty_buffer'] += 1
                     continue
-                frame = self._video_rgb(which, raw)
+                # The synthesiser's sequence number is this camera's own recorded count, so a frame the
+                # renderer never produced does not consume a sequence number (its noise model advances
+                # per frame).
+                frame = self._video_rgb(which, raw, seq=counters['recorded'])
                 if frame is None:
+                    counters['not_renderable'] += 1
                     continue
                 video.submit(self._video_scaled(frame), entry)
+                counters['recorded'] += 1
             except Exception:  # noqa: BLE001 - the video must never cost the mission its stills
+                counters['rejected'] += 1
                 logger.exception('robot payload: %s video frame rejected; the dispatch continues', which)
-        self.video_frames += 1
+        # "Frames recorded", not "sampling updates attempted": before 2026-12-20 this advanced even when
+        # every camera came back empty, which is what made the loss invisible.
+        if self.video_counters:
+            self.video_frames = max(c['recorded'] for c in self.video_counters.values())
 
-    def _video_rgb(self, which: str, raw: np.ndarray):
+    def video_diagnostics(self) -> dict:
+        """Per-camera delivery tally of the payload video: what was recorded and what was lost, and why.
+
+        Reported so a short video can never again be mistaken for a short mission. `expected` is how many
+        samples the caller asked for; `recorded` is how many carried pixels. They differ when the
+        renderer had nothing ready on a sampling update.
+        """
+        out = {}
+        for which, c in self.video_counters.items():
+            counters = dict(c)
+            attempted = sum(counters.values())
+            counters['attempted'] = attempted
+            counters['tick_rate_hz'] = self.channels.get(which, {}).get('tick_rate', 0.0)
+            if attempted:
+                counters['recorded_fraction'] = round(counters['recorded'] / attempted, 4)
+            out[which] = counters
+        return out
+
+    def _video_rgb(self, which: str, raw: np.ndarray, *, seq: int | None = None):
         """One camera's frame as 8-bit RGB, or None when it cannot be rendered as a picture.
 
         The thermal camera delivers an instance image, not temperatures; it is synthesised and
         colourised with the configured palette, exactly as the portal's thermal video is. The radiometric
         frame is NOT produced here -- that belongs to a waypoint capture, where it is written losslessly.
+
+        `seq` is the synthesiser's frame number; it defaults to the recorded count for callers that do
+        not track one per camera.
         """
         from sim.scene_builder.robot import payload
         if which == payload.RGB:
@@ -240,7 +302,8 @@ class PayloadCapture:
         if synth is None:
             return None
         from portal_core.sensors.thermal import colourise
-        frame = synth.frame(raw, getattr(self, 'video_id_to_path', {}) or {}, self.video_frames)
+        frame = synth.frame(raw, getattr(self, 'video_id_to_path', {}) or {},
+                            self.video_frames if seq is None else int(seq))
         cfg = self.video_thermal_cfg
         return colourise(frame.observed_c, cfg['range_c'], cfg['palette_stops'])
 
@@ -267,5 +330,9 @@ class PayloadCapture:
         self.close_video()
         for channel in self.channels.values():
             channel['annotator'].detach()
-            channel['product'].destroy()
+            # A multi-tick render product is a Usd prim owned by the CameraSensor wrapper, not a
+            # Replicator handle: it has no destroy() and is released with the wrapper (the same trap
+            # as sim/acquisition/rgb.py, 2026-12-19).
+            if channel.get('sensor') is None:
+                channel['product'].destroy()
         self.channels = {}

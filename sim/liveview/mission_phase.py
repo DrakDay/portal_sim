@@ -184,7 +184,13 @@ class MissionPhase:
 
         self.payload_info = payload.add_payload(s.stage, ctx)
         if self.payload_info:
-            self.capture = robot_capture.PayloadCapture(ctx)
+            # The payload renders at the video's sampling rate (RTX multi-tick), not every update: a 4K
+            # head polled off the render grid returned empty buffers for most of a mission (2026-12-19,
+            # 83 % of frames lost). Only when the video will actually record; a dispatch that saves
+            # nothing keeps the every_update product, whose `read()` at a standstill is unaffected.
+            ptz_video = robot['ptz'].get('video') or {}
+            rate = float(ptz_video.get('rate_hz') or 0.0) if ptz_video.get('enabled', True) else 0.0
+            self.capture = robot_capture.PayloadCapture(ctx, video_rate_hz=rate if self.save else 0.0)
             if d['sensors']['thermal'] and robot['ptz']['thermal']:
                 from synth.thermal import ThermalSynthesizer
                 self.synthesizer = ThermalSynthesizer(
@@ -465,10 +471,22 @@ class MissionPhase:
                 # Finish the videos first and keep what they recorded: close() destroys the render
                 # products, after which there is nothing left to report.
                 videos = self.capture.close_video()
+                drops = self.capture.video_diagnostics()
                 if videos:
                     summary['payload_video'] = videos
+                    summary['payload_video_delivery'] = drops
                     logger.info('[live] mission: payload video %s', ', '.join(
                         f'{k} {v.get("frames", 0)} frames' for k, v in sorted(videos.items())))
+                    # Printed, not only logged: this module's logger does not reach the simulator's log
+                    # file, which is what kept the 2026-12-19 frame loss invisible. A video shorter than
+                    # its mission must say so where the operator is already looking.
+                    for which, c in sorted(drops.items()):
+                        lost = c['attempted'] - c['recorded']
+                        print(f'[live] mission: {which} video {c["recorded"]}/{c["attempted"]} frames'
+                              f' (tick {c["tick_rate_hz"]:g} Hz)'
+                              + (f' -- LOST {lost}: empty_buffer {c["empty_buffer"]}, '
+                                 f'not_renderable {c["not_renderable"]}, rejected {c["rejected"]}'
+                                 if lost else ''), flush=True)
             except Exception:  # noqa: BLE001 - teardown must not end the session
                 logger.exception('[live] mission: closing the payload video failed')
             try:
