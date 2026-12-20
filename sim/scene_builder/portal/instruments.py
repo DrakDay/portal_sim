@@ -41,8 +41,20 @@ def add_camera(stage, camera_path, width, height, hfov_deg, camera_defaults, hor
     # ("The xformOp 'xformOp:transform' already exists in xformOpOrder"), which broke every retried
     # robot dispatch after the first (measured 2026-12-18): the payload cameras survive a dispatch, so
     # the next one re-defines them.
-    ops = UsdGeom.Xformable(cam.GetPrim()).GetOrderedXformOps()
-    op = ops[0] if ops else cam.AddTransformOp()
+    #
+    # Reuse only an op we can actually write a matrix to. Taking ops[0] whatever it was turned the
+    # retry into a different failure (measured 2026-12-20, pass_20261220_131008): a dispatch that threw
+    # after add_payload left the camera carrying translate/rotateZ/rotateY from payload.aim(), and the
+    # next add_camera wrote a GfMatrix4d into xformOp:translate --
+    #     Type mismatch for </World/RobotPayload/ptz_rgb.xformOp:translate>: expected 'GfVec3d'
+    # so every later dispatch was rejected too, long after the original fault was gone.
+    xformable = UsdGeom.Xformable(cam.GetPrim())
+    ops = xformable.GetOrderedXformOps()
+    if len(ops) == 1 and ops[0].GetOpType() == UsdGeom.XformOp.TypeTransform:
+        op = ops[0]
+    else:
+        xformable.ClearXformOpOrder()
+        op = cam.AddTransformOp()
     op.Set(camera_frame_matrix())
     ha = horizontal_aperture_mm or camera_defaults["horizontal_aperture_mm"]
     cam.CreateHorizontalApertureAttr(ha)

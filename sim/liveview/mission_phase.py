@@ -161,7 +161,8 @@ class MissionPhase:
                     len(plan.phases), transits, self.save)
         return dict(phases=len(plan.phases), route_corners=transits, save=self.save,
                     waypoints=[w.id for w in cfg.robot.waypoints],
-                    physics_hz=round(1 / physics_dt), room_collider_faces=sum(collider_faces.values()))
+                    physics_hz=round(1 / physics_dt),
+                    room_collider_faces=sum(self.physics.collider_faces.values()))
 
     def _start_payload_video(self, d: dict) -> None:
         """Record the robot's own two cameras continuously for this dispatch (user's request, 2026-12-18).
@@ -431,6 +432,31 @@ class MissionPhase:
             logger.exception('[live] mission: writing the mission record failed')
             return None
 
+    def _remove_payload(self) -> None:
+        """Take the payload cameras back off the stage, so the next dispatch starts from nothing.
+
+        close() used to leave them. A dispatch that threw after add_payload therefore left
+        /World/RobotPayload/ptz_rgb carrying the translate/rotateZ/rotateY ops payload.aim() writes, and
+        the next add_camera reused the first of them -- a translate -- to store a matrix:
+
+            Type mismatch for </World/RobotPayload/ptz_rgb.xformOp:translate>: expected 'GfVec3d'
+
+        Every later dispatch of that process was then rejected, with an error naming a prim rather than
+        the fault that started it (measured 2026-12-20, pass_20261220_131008: the robot never left the
+        dock). add_camera no longer reuses an op it cannot write, and this removes the prims as well, so
+        neither half of that failure can come back.
+        """
+        if not self.payload_info:
+            return
+        try:
+            from sim.scene_builder.robot.payload import payload_root
+            root = payload_root(self.session.ctx_for_robot())
+            if self.session.stage.GetPrimAtPath(root):
+                self.session.stage.RemovePrim(root)
+        except Exception:  # noqa: BLE001 - teardown must not end the session
+            logger.exception('[live] mission: removing the payload cameras failed')
+        self.payload_info = {}
+
     def close(self) -> dict:
         """Stop the robot and release what the dispatch created. Returns a summary for the ack.
 
@@ -487,6 +513,7 @@ class MissionPhase:
         if written is not None:
             summary['mission_record'] = str(written)
         self.driver = None
+        self._remove_payload()
         # Last, and after the runner is gone: the articulation's views reference the scene.
         self.physics.exit(summary)
         self.session.docked_robot.hold()
