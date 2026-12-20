@@ -1,6 +1,6 @@
 """M3 T6: accuracy of the fused thermal layer and hotspot detection against generation truth. This module reads truth.
 
-Per pass (recording + tools/run_fusion.py replay output + frozen cart reference from tools/export_colour_reference.py):
+Per pass (recording + offline fusion replay output + frozen cart reference from tools/export_colour_reference.py):
   * every fused cart voxel is matched to a cart prim (truth alignment and exact nearest triangle, as
     evaluation/colour_accuracy.py); its truth is that prim's apparent temperature (truth/thermal_events.json: true
     temperature through emissivity and reflected ambient, what an ideal camera reports);
@@ -12,15 +12,13 @@ Per pass (recording + tools/run_fusion.py replay output + frozen cart reference 
 
 Batch: python evaluation/thermal_accuracy.py --batch <tools/thermal_batch.py dir> --reference <reference.npz>
            --output-root <dir> [--background pass_0004]
-replays each recorded pass (tools/run_fusion.py, CPU) when its fusion output is missing, then writes report.json,
+replays each recorded pass (fusion.replay.replay_pass, CPU) when its fusion output is missing, then writes report.json,
 report.md and plots. Pure functions below are unit-tested without Isaac Sim.
 """
 from __future__ import annotations
 
 import argparse
 import json
-import os
-import subprocess
 import sys
 from pathlib import Path
 
@@ -30,6 +28,11 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from portal_core.config.cli import add_output_root, output_root_overrides
+from fusion.lidar.background import Background
+from fusion.replay import replay_pass
+from portal_core import Run
+from portal_core.config import load_config
 from portal_core.runs.truth import cart_trajectory_path, load_thermal_events
 
 FAULT_PART_PREFIX = {'hot_bearing': 'bearing', 'hot_wheel': 'wheel'}
@@ -177,17 +180,26 @@ def evaluate_pass(run: Path, fusion: Path, reference_path: Path, cfg, scenario: 
 
 
 def replay(run: Path, out_root: Path, background: str) -> Path:
-    """tools/run_fusion.py replay (CPU) of one recorded pass; returns its fusion output directory."""
+    """CPU replay of one recorded pass through online fusion; returns its fusion output directory.
+
+    This called `tools/run_fusion.py` as a subprocess until 2026-12-20. A subprocess could not be driven from
+    a test, reported a failure only as a captured CalledProcessError with the real traceback inside its stderr,
+    and made evaluation/ depend on tools/, the entry-point layer. portal_core.runs.replay.replay_pass is the
+    same fusion run as a library call, writing the same files.
+    """
     existing = sorted(out_root.glob(f'{run.name}/fusion_online_replay_x0'))
     if existing and (existing[0] / 'thermal_layer.json').is_file():
         return existing[0]
-    cmd = [sys.executable, str(ROOT / 'tools' / 'run_fusion.py'), '--replay', str(run), '--background', background,
-           '--rate', '0', '--quiet', '--compute-backend', 'numpy', '--output-root', str(out_root)]
-    subprocess.run(cmd, cwd=ROOT, check=True, capture_output=True, env=dict(os.environ))
-    found = sorted(out_root.glob(f'{run.name}/fusion_online_replay_x0'))
-    if not found:
-        raise RuntimeError(f'no fusion output for {run}')
-    return found[0]
+    app_cfg = load_config(overrides=output_root_overrides(out_root, {'fusion': {'compute': {'backend': 'numpy'}}}))
+    resources = app_cfg.resources
+    bg = Background.from_empty_run(Run(resources.run_input(background)), app_cfg.as_dict()['sensors']['lidar'],
+                                   app_cfg.as_dict()['fusion']['lidar_online']['background_voxel_m'],
+                                   app_cfg.as_dict()['fusion']['lidar_online']['background_dilate_voxels'],
+                                   resources=resources)
+    out = replay_pass(Run(run), app_cfg=app_cfg, background=bg, rate=None)
+    if not (out / 'thermal_layer.json').is_file():
+        raise RuntimeError(f'{run}: fusion produced no thermal layer (does the pass have thermal streams?)')
+    return out
 
 
 def plots(report: dict, out: Path) -> list[str]:
@@ -269,11 +281,10 @@ def markdown(report: dict) -> str:
 
 
 def main(argv=None) -> int:
-    from portal_core.config import load_config
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--batch', required=True, type=Path, help='tools/thermal_batch.py output directory')
     ap.add_argument('--reference', required=True, type=Path, help='tools/export_colour_reference.py output (.npz)')
-    ap.add_argument('--output-root', required=True, type=Path)
+    add_output_root(ap, required=True, type=Path)
     ap.add_argument('--background', default='pass_0004', help='empty-track pass (runtime.runs_root) for fusion')
     a = ap.parse_args(argv)
     cfg = load_config()

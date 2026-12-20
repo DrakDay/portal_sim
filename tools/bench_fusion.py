@@ -38,6 +38,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from portal_core import Run  # noqa: E402
 from portal_core.config import load_config  # noqa: E402
+from portal_core.config.cli import add_output_root, output_root_overrides  # noqa: E402
 from portal_core.config.views import fusion_portal_config  # noqa: E402
 from fusion.lidar.accumulation import cloud_dimensions  # noqa: E402
 from fusion.lidar.background import Background  # noqa: E402
@@ -209,15 +210,13 @@ def main():
     ap.add_argument('--no-rgb', action='store_true')
     ap.add_argument('--no-thermal', action='store_true', help='do not feed recorded thermal frames (stage 9 off)')
     ap.add_argument('--rate', type=float, default=0.0, help='1.0 = simulation pace (live-like), 0 = as fast as possible')
-    ap.add_argument('--output-root', help='override runtime.output_root (background cache)')
+    add_output_root(ap)
     ap.add_argument('--set', action='append', default=[], metavar='KEY=VALUE',
                     help='fusion section override, e.g. --set compute.backend=gpu (JSON value or bare string)')
     ap.add_argument('--json', help='write the result to this file')
     ap.add_argument('--save', help='also write cart_cloud.npy, cart_cloud_rgb.npz and scans.json to this directory')
     a = ap.parse_args()
-    overrides = {}
-    if a.output_root:
-        overrides['runtime'] = {'output_root': a.output_root}
+    overrides = output_root_overrides(a.output_root, {}) or {}
     for item in a.set:
         key, value = item.split('=', 1)
         node = overrides.setdefault('fusion', {})

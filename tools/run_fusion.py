@@ -27,9 +27,11 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from portal_core import LiveSource, Run  # noqa: E402
 from portal_core.config import load_config  # noqa: E402
+from portal_core.config.cli import add_output_root, output_root_overrides  # noqa: E402
 from portal_core.config.views import fusion_portal_config  # noqa: E402
-from portal_core.sensors.lidar import lidar_provenance  # noqa: E402
 from portal_core.live import acquisition  # noqa: E402
+from portal_core.runs.replay import iter_replay  # noqa: E402
+from fusion.replay import drive_fusion, fusion_summary, write_fusion_output  # noqa: E402
 from fusion.lidar.background import Background  # noqa: E402
 from fusion.online import OnlineLidarFusion  # noqa: E402
 
@@ -59,28 +61,12 @@ def iter_live_scans_and_frames(source: LiveSource, *, feed_rgb: bool = True):
 
 def iter_scans_and_frames(run: Run, rate: float | None, *, lossless: bool, feed_rgb: bool = True):
     """Scans (by t_end), RGB and thermal frames (by sim_t) of a recorded pass in acquisition order, like the gateway
-    replay. Thermal frames are fed at full rate and resolution as deg C (recorded png16_kelvin)."""
-    frame_streams = (run.rgb_streams if feed_rgb else []) + run.thermal_streams
-    items = sorted([(e['t_end'], 1, s, e) for s in run.lidar_streams for e in run.scans(s)]
-                   + [(e['sim_t'], 0, s, e) for s in frame_streams for e in run.frames(s)], key=lambda i: i[:3])
-    wall0, t0 = time.time(), items[0][0] if items else 0.0
-    for t, is_scan, stream, entry in items:
-        if rate:
-            delay = wall0 + (t - t0) / rate - time.time()
-            if delay > 0:
-                time.sleep(delay)
-        now = time.time()
-        if is_scan:
-            yield dict(stream=stream, entry=entry, points=run.load_scan(stream, entry), received_wall=now,
-                       published_wall=now if not rate else wall0 + (t - t0) / rate)
-        elif stream in run.thermal_streams:
-            yield dict(kind='frame', stream=stream, entry=dict(entry, camera=run.manifest['calibration'][stream]),
-                       temp_c=run.load_thermal_c(stream, entry))
-        elif lossless:
-            yield dict(kind='frame', stream=stream, entry=entry, rgb=run.load_rgb(stream, entry))
-        else:
-            yield dict(kind='frame', stream=stream, entry=dict(entry, camera=run.manifest['calibration'][stream]),
-                       jpeg=run.frame_jpeg(stream, entry))
+    replay. Thermal frames are fed at full rate and resolution as deg C (recorded png16_kelvin).
+
+    The merging, pacing and per-modality shaping live in portal_core/runs/replay.py since the 2026-12-20
+    split, so this entry point and Run.iter_scans cannot drift apart.
+    """
+    yield from iter_replay(run, rate, feed_rgb=feed_rgb, feed_thermal=True, lossless=lossless)
 
 
 def resolve_rgb_source(*, live: bool, configured: str, override: str | None) -> str:
@@ -103,7 +89,7 @@ def main():
     ap.add_argument('--set', action='append', default=[], metavar='KEY=VALUE',
                     help='fusion section override, e.g. --set rgb_colour.sampling=bilinear (JSON value or bare string)')
     ap.add_argument('--connect-timeout', type=float, help='live: seconds to wait for sim/capture.py --live')
-    ap.add_argument('--output-root', help='override runtime.output_root')
+    add_output_root(ap)
     ap.add_argument('--use-current-lidar-config', action='store_true', help='override recorded LiDAR hardware with the resolved sensors config')
     ap.add_argument('--compute-backend', choices=('numpy', 'gpu'), help='override fusion.compute.backend')
     a = ap.parse_args()
@@ -111,14 +97,10 @@ def main():
         ap.error('--rgb-lossless / --rgb-source are only supported with --replay (the live channel carries JPEGs)')
     if a.rgb_lossless and a.rgb_source == 'jpeg':
         ap.error('--rgb-lossless contradicts --rgb-source jpeg')
-    runtime = {}
-    if a.output_root is not None:
-        runtime['output_root'] = a.output_root
+    overrides = output_root_overrides(a.output_root, {}) or {}
     if a.connect_timeout is not None:
-        runtime['live'] = {'fusion_connect_timeout_s': a.connect_timeout}
-    overrides = {}
-    if runtime:
-        overrides['runtime'] = runtime
+        overrides['runtime'] = dict(overrides.get('runtime') or {},
+                                    live={'fusion_connect_timeout_s': a.connect_timeout})
     if a.no_rgb:
         overrides.setdefault('fusion', {})['rgb_colour'] = {'enabled': False}
     if a.compute_backend:
@@ -161,41 +143,23 @@ def main():
     fusion = OnlineLidarFusion(manifest, lidar_cfg, fusion_config['fusion'], fusion_config['portal'], bg,
                                override_lidar=a.use_current_lidar_config, compute_device=app_cfg.runtime.gpu_device)
     wall0 = time.perf_counter()
-    frame_s = []
-    for scan in scans:
-        if scan.get('kind') == 'frame':
-            f0 = time.perf_counter()
-            fusion.add_frame(scan['stream'], scan['entry'], jpeg=scan.get('jpeg'), rgb=scan.get('rgb'),
-                             temp_c=scan.get('temp_c'))
-            frame_s.append(time.perf_counter() - f0)
-            continue
-        r = fusion.process(scan)
-        if not a.quiet:
-            v = '   -  ' if r['v_est'] is None else f"{r['v_est']:+.3f}"
-            log.info('%-11s t %6.2f  fg %5d  v %s m/s  acc %6d  proc %5.1f ms  latency %6.1f ms',
-                     r['stream'], r['t_start'], r['foreground'], v, r['accumulated'],
-                     r['proc_s'] * 1e3, r['latency_s'] * 1e3)
+
+    def progress(r):
+        v = '   -  ' if r['v_est'] is None else f"{r['v_est']:+.3f}"
+        log.info('%-11s t %6.2f  fg %5d  v %s m/s  acc %6d  proc %5.1f ms  latency %6.1f ms',
+                 r['stream'], r['t_start'], r['foreground'], v, r['accumulated'],
+                 r['proc_s'] * 1e3, r['latency_s'] * 1e3)
+
+    frame_s = drive_fusion(fusion, scans, on_scan=None if a.quiet else progress)
     f0 = time.perf_counter()
     flushed = fusion.flush_colour()                   # deferred colour work is part of the end-to-end cost
     flush_s = time.perf_counter() - f0
     wall = time.perf_counter() - wall0
     res = fusion.results
-    proc = np.array([r['proc_s'] for r in res]); lat = np.array([r['latency_s'] for r in res])
-    # Budget per scan period: both LiDARs' scans of one period are processed sequentially.
-    per_period = {}
-    for r in res:
-        per_period.setdefault(round(r['t_start'], 3), 0.0)
-        per_period[round(r['t_start'], 3)] += r['proc_s']
-    pp = np.array(list(per_period.values()))
-    budget = fc['latency_budget_s']
-    summary = dict(mode=mode, pass_id=manifest['pass_id'], scans=len(res), wall_s=round(wall, 2), background=bg.source if bg else None,
-                   proc_ms_p50=round(float(np.median(proc)) * 1e3, 2), proc_ms_p95=round(float(np.percentile(proc, 95)) * 1e3, 2),
-                   per_period_ms_p95=round(float(np.percentile(pp, 95)) * 1e3, 2), per_period_ms_max=round(float(pp.max()) * 1e3, 2),
-                   budget_ms=budget * 1e3, periods_over_budget=int((pp > budget).sum()),
-                   latency_ms_p50=round(float(np.median(lat)) * 1e3, 1), latency_ms_p95=round(float(np.percentile(lat, 95)) * 1e3, 1),
-                   v_est_final=fusion.v_est, accumulated_points=len(fusion.acc_keys),
-                   lidar_devices=lidar_provenance(fusion.devices), lidar_config_override=a.use_current_lidar_config,
-                   compute=fusion.compute.describe())
+    summary = fusion_summary(fusion, mode=mode, pass_id=manifest['pass_id'], background=bg,
+                             budget_s=fc['latency_budget_s'], wall_s=wall, frames_fed=len(frame_s),
+                             flushed=flushed, flush_s=flush_s, rgb_source=rgb_source,
+                             lidar_config_override=a.use_current_lidar_config)
     rows, colour = fusion.coloured_cart_cloud()
     t_rows, thermal = fusion.thermal_cart_cloud() if fusion.thermal_cameras else (None, None)
     t_final = max((r['t_end'] for r in res), default=0.0)
@@ -215,19 +179,9 @@ def main():
                                      final_flush=dict(scans=flushed, ms=round(flush_s * 1e3, 2)),
                                      source=rgb_source if rgb_source != 'jpeg' else 'display_jpeg')
     out = resources.result_dir(manifest['pass_id'], f'fusion_online_{mode}')
-    out.mkdir(parents=True, exist_ok=True)
-    resources.writable(out / 'results.json').write_text(
-        json.dumps(dict(summary=summary, scans=res, resolved_config=fusion_config), indent=1), encoding='utf-8')
-    np.save(resources.writable(out / 'cart_cloud.npy'), fusion.cart_cloud())
-    if colour is not None:
-        np.savez(resources.writable(out / 'cart_cloud_rgb.npz'), rows=rows, rgb=colour['rgb'], count=colour['count'],
-                 coloured=colour['coloured'], range_m=colour['range_m'])
-    if thermal is not None:
-        resources.writable(out / 'thermal_layer.json').write_text(json.dumps(thermal['layer']), encoding='utf-8')
-        np.save(resources.writable(out / 'cart_cloud_thermal_rows.npy'), t_rows)
-    if alert is not None:                             # final decision of the pass, from the final fused cloud
-        resources.writable(out / 'alert.json').write_text(json.dumps(alert, indent=1), encoding='utf-8')
-        resources.writable(out / 'alert_diagnostics.json').write_text(json.dumps(alert_diag, indent=1), encoding='utf-8')
+    write_fusion_output(out, fusion, summary, resources=resources, resolved_config=fusion_config,
+                        rows=rows, colour=colour, t_rows=t_rows, thermal=thermal,
+                        alert=alert, alert_diagnostics=alert_diag)
     log.info('Fusion summary %s', json.dumps(summary))
 
 

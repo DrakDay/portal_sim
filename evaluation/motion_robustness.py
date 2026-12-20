@@ -98,6 +98,7 @@ def motion(sc: Scenario, t: np.ndarray, t0: float, duration: float):
 def run_scenario(sc: Scenario, cfg: dict, *, scans: int = 46, points_per_scan: int = 3500, seed: int = 1) -> dict:
     from fusion.online import OnlineLidarFusion
     from portal_core import LIDAR_DTYPE
+    from portal_core.config.views import fusion_portal_config
     body = cart_surface()
     lo, hi = cfg['fusion']['lidar_online']['extent_percentiles']       # same robust extent as fusion's dimensions
     ext = np.percentile(body, hi, axis=0) - np.percentile(body, lo, axis=0)
@@ -109,8 +110,9 @@ def run_scenario(sc: Scenario, cfg: dict, *, scans: int = 46, points_per_scan: i
         s: dict(kind='lidar', scan_period_ns=100_000_000, emitter_elevation_deg_attr=elev,
                 hardware=dict(channels=64, min_range_m=0.0, rotation_hz=10.0)) for s, _, _ in streams},
         calibration={s: dict(frame_id=f'portal/{s}', sensor_to_portal=np.eye(4).tolist()) for s, _, _ in streams})
-    portal_cfg = dict(cart=dict(width_y=cfg['portal']['cart']['width_y'], height=cfg['portal']['cart']['height']),
-                      envelope=cfg['portal']['envelope'])
+    # Built by the one view, not by hand: this copy left out the cart's length_x, so it would have raised
+    # KeyError: portal.cart is missing ['length_x'] the moment segmentation were enabled below.
+    portal_cfg = fusion_portal_config(cfg['portal'])
     # This study measures the motion model against a synthetic rigid point body, not a scene: there is no
     # room, no track bed and nothing else present, so there is nothing for object segmentation to
     # separate. Running it would only re-cluster the same body and risk splitting it. Segmentation is
@@ -167,11 +169,12 @@ def markdown(rows: list[dict]) -> str:
 
 def main(argv=None) -> int:
     from portal_core.config import load_config
+    from portal_core.config.cli import add_output_root, output_root_overrides
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--output-root', help='override runtime.output_root')
+    add_output_root(ap)
     ap.add_argument('--only', action='append', help='scenario name (repeatable)')
     a = ap.parse_args(argv)
-    app = load_config(overrides={'runtime': {'output_root': a.output_root}} if a.output_root else None)
+    app = load_config(overrides=output_root_overrides(a.output_root))
     cfg = app.as_dict()
     rows = [run_scenario(sc, cfg) for sc in SCENARIOS if not a.only or sc.name in a.only]
     out = app.resources.writable(app.resources.output / 'motion_robustness')

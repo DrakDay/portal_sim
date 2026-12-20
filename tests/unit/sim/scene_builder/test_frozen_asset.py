@@ -25,8 +25,9 @@ class CartSourceTests(unittest.TestCase):
 
     def test_signature_covers_every_cart_input(self):
         base = self.hashes(self.cfg)
-        self.assertEqual(set(base), {'cart_model.yaml', 'cart_inputs', 'cart_refinement.py', 'scene/cart.py',
-                                     'usd_geom.py', 'geometry.py'})
+        self.assertEqual(set(base), {'cart_model.yaml', 'cart_inputs', 'cart_refinement.py',
+                                     'cart_geometry_refine.py', 'cart_materials.py', 'cart_splat_baker.py',
+                                     'cart_uv_atlas.py', 'scene/cart.py', 'usd_geom.py', 'geometry.py'})
         red = load_config(environ={}, overrides={'scene': {'display_colors': {'red': [0.6, 0.1, 0.1]}}}).as_dict()
         derived = copy.deepcopy(self.cfg)
         derived['cart_model']['wheel']['center_y'] += 0.001          # portal.rail.gauge feeds the wheel position
@@ -60,3 +61,30 @@ class CartSourceTests(unittest.TestCase):
         self.assertEqual(target('a.usd', '/World/Cart/test', '/World/Cart/mesh', prims.__contains__), '/World/Cart/test')
         with self.assertRaisesRegex(frozen_asset.CartAssetError, r"no cart component prim '/World/Cart/mesh'.*--rebuild-cart"):
             target('a.usd', None, '/World/Cart/mesh', prims.__contains__)
+
+
+class CartSourceCoverage(unittest.TestCase):
+    """Every file that can change the generated cart is in the drift signature.
+
+    The 2026-12-20 split moved the refinement work out of refinement.py into three new modules. Had they not
+    been added to CART_SOURCE_FILES, editing the wheel profile or the appearance bake would no longer have
+    marked the frozen cart stale, and a build would have kept serving an asset that no longer matched its
+    generator without saying so.
+    """
+
+    def test_every_cart_module_is_in_the_signature(self):
+        listed = {Path(rel).as_posix() for rel in frozen_asset.CART_SOURCE_FILES.values()}
+        on_disk = {p.relative_to(ROOT).as_posix() for p in (ROOT / 'sim/scene_builder/cart').glob('*.py')}
+        # build.py reaches the generator through these; __init__ and frozen_asset itself hold no geometry.
+        not_generators = {'sim/scene_builder/cart/__init__.py', 'sim/scene_builder/cart/frozen_asset.py'}
+        self.assertEqual(on_disk - not_generators - listed, set(),
+                         'a cart generator module is missing from CART_SOURCE_FILES')
+
+    def test_each_listed_file_exists_and_changes_the_signature(self):
+        app = load_config(environ={})
+        base = frozen_asset.cart_source_hashes(ROOT, app.files['cart_model'], app.as_dict())
+        for key, rel in frozen_asset.CART_SOURCE_FILES.items():
+            with self.subTest(source=key):
+                path = ROOT / rel
+                self.assertTrue(path.is_file(), f'{rel} is listed in CART_SOURCE_FILES but does not exist')
+                self.assertIn(key, base)

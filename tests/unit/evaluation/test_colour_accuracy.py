@@ -9,8 +9,10 @@ from pathlib import Path
 
 import numpy as np
 
-from evaluation.colour_accuracy import (closest_on_triangles, evaluate, linear_to_srgb, nearest_surface,
-                                        reference_colours, score, truth_alignment)
+from evaluation.colour_accuracy import evaluate, score
+from evaluation.surface_match import (closest_on_triangles, nearest_surface, reference_colours,
+                                      truth_alignment)
+from portal_core.colour import linear_to_srgb
 from portal_core.config import load_config
 
 

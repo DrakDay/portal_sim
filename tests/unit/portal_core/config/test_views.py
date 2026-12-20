@@ -15,9 +15,33 @@ import unittest
 
 from portal_core.config.views import FUSION_CART_KEYS, FUSION_ENVELOPE_KEYS, fusion_portal_config
 from tests.fixtures.repository import CFG, ROOT
+from tests.fixtures.source_tree import source_files
 
 
-CALLERS = ('tools/bench_fusion.py', 'tools/run_fusion.py', 'evaluation/icp_benchmark.py', 'backend/__main__.py')
+# The files that hand fusion its portal geometry. Derived, not hardcoded: the list was a literal until
+# 2026-12-20, when the icp_benchmark split moved its call into evaluation/icp/__init__.py and the guard went
+# on passing against a path that no longer held the call. Anything that builds an OnlineLidarFusion must get
+# the mapping from the view, so that is what this looks for.
+# Derived, not hardcoded. The list was four literal paths until 2026-12-20, when the icp_benchmark split
+# moved its call into evaluation/icp/__init__.py and the guard went on passing against a path that no longer
+# held the call -- a guard that silently stops guarding. What must go through the view is BUILDING this
+# mapping, so what is detected is a dict literal carrying both of its keys. Receiving a ready-made portal_cfg
+# argument is fine (backend/fusion_worker.py and evaluation/icp/runners.py both do), and so is reading
+# portal['envelope'] for something else (tools/export_layout.py).
+BUILDS_CART = ('cart=dict(', "'cart': dict(", "'cart': {")
+BUILDS_ENVELOPE = ('envelope=dict(', 'envelope=cfg', "'envelope': dict(", "'envelope': cfg", "'envelope': {")
+
+
+def mapping_builders() -> list[str]:
+    """Every source file outside fusion/ that assembles the portal mapping fusion is given."""
+    out = []
+    for rel in source_files():
+        if rel.startswith('fusion/') or rel == 'portal_core/config/views.py':
+            continue
+        source = (ROOT / rel).read_text(encoding='utf-8-sig')
+        if any(m in source for m in BUILDS_CART) and any(m in source for m in BUILDS_ENVELOPE):
+            out.append(rel)
+    return out
 
 
 class FusionPortalConfig(unittest.TestCase):
@@ -63,7 +87,8 @@ class FusionPortalConfig(unittest.TestCase):
 
     def test_no_caller_hand_builds_the_mapping_any_more(self):
         """The defect was four copies that disagreed; one builder is the fix."""
-        for rel in CALLERS:
+        callers = mapping_builders()
+        for rel in callers:
             with self.subTest(caller=rel):
                 source = (ROOT / rel).read_text(encoding='utf-8-sig')
                 self.assertIn('fusion_portal_config', source)

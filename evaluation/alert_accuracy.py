@@ -87,13 +87,14 @@ def markdown(report: dict) -> str:
 
 def main(argv=None) -> int:
     from portal_core.config import load_config
+    from portal_core.config.cli import add_output_root, output_root_overrides
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('passes', nargs='+', help='recorded passes under runtime.runs_root')
     ap.add_argument('--fusion-dir', default='fusion_online_replay_x0',
                     help='tools/run_fusion.py output directory name under <output root>/<pass_id>/')
-    ap.add_argument('--output-root', help='override runtime.output_root')
+    add_output_root(ap)
     a = ap.parse_args(argv)
-    cfg = load_config(overrides={'runtime': {'output_root': a.output_root}} if a.output_root else None)
+    cfg = load_config(overrides=output_root_overrides(a.output_root))
     res = cfg.resources
     alert_types = dict(cfg.evaluation.alert_accuracy.alert_types)
     per_pass = []

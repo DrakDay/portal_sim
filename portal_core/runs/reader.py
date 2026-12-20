@@ -98,18 +98,12 @@ class Run:
         """All LiDAR scans in acquisition order (by t_end), same dict layout as portal_core.live.LiveSource.
 
         rate: None = as fast as possible; 1.0 = pace by simulation time (scan delivered at its t_end); 2.0 = twice that.
+
+        The merging and pacing live in portal_core/runs/replay.py, which also feeds the RGB and thermal
+        frames; this is that iterator with the frame streams switched off.
         """
-        import time
-        items = sorted((e['t_end'], s, e) for s in self.lidar_streams for e in self.scans(s))
-        wall0, t0 = time.time(), items[0][0] if items else 0.0
-        for t_end, stream, entry in items:
-            if rate:
-                delay = wall0 + (t_end - t0) / rate - time.time()
-                if delay > 0:
-                    time.sleep(delay)
-            now = time.time()
-            yield dict(stream=stream, entry=entry, points=self.load_scan(stream, entry), received_wall=now,
-                       published_wall=now if not rate else wall0 + (t_end - t0) / rate)
+        from portal_core.runs.replay import iter_replay
+        yield from iter_replay(self, rate, feed_rgb=False, feed_thermal=False)
 
     def sensor_to_portal(self, stream: str) -> np.ndarray:
         """4x4, column-vector convention: p_portal = T @ [p_sensor, 1]."""

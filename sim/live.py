@@ -18,11 +18,17 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def parse_args(argv=None) -> argparse.Namespace:
+    # The path guard and the import live here, not at module level: this file is a scene-layer entry script,
+    # and tests/architecture/test_isaac_isolation.py requires its top level to define things and do nothing.
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    from portal_core.config.cli import add_output_root
+
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--scene', help='stage to open (default: scene.output)')
     ap.add_argument('--empty', action='store_true', help='empty-track passes: cart invisible to every sensor')
     ap.add_argument('--gpu-device', help='override runtime.gpu_device')
-    ap.add_argument('--output-root', help='override runtime.output_root')
+    add_output_root(ap)
     ap.add_argument('--defect', action='append', metavar='TYPE:AXLE:SIDE:DELTA_C',
                     help='inject a thermal fault in every pass (capture.pass.defects), e.g. hot_bearing:1:left:40')
     ap.add_argument('--speed', type=float, metavar='MPS', help='override capture.pass.speed_mps (cart speed, m/s)')
@@ -38,8 +44,6 @@ def parse_args(argv=None) -> argparse.Namespace:
 
 def main(argv=None) -> int:
     args = parse_args(argv)
-    if str(ROOT) not in sys.path:
-        sys.path.insert(0, str(ROOT))
     from portal_core import profiling
     from portal_core.config import load_config
     from portal_core.simulator_cli import config_overrides

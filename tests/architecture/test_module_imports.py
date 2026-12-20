@@ -17,6 +17,7 @@ import ast
 import json
 import subprocess
 import sys
+import tempfile
 import unittest
 
 from tests.fixtures.repository import ROOT
@@ -119,13 +120,20 @@ class IsaacOnlyModules(unittest.TestCase):
         self.assertEqual(failed, {}, f'{len(failed)} of {len(names)} modules did not import')
 
     def test_entry_points_print_usage_without_isaac(self):
-        """--help must be answered by argparse, before any module starts Isaac Sim or opens the stage."""
+        """--help must be answered by argparse, before any module starts Isaac Sim or opens the stage.
+
+        Run from a directory that is NOT the repository root, because that is how a user starts these:
+        `python E:\work\portal_sim\sim\capture.py --help` from wherever they happen to be. With cwd=ROOT
+        the root is on sys.path already, so a script that imports the project above its own path guard still
+        passed -- which is exactly how sim/capture.py and sim/live.py were broken on 2026-12-20 and not caught.
+        """
         offenders = []
-        for rel in ENTRY_POINTS:
-            proc = subprocess.run([sys.executable, rel, '--help'], capture_output=True, text=True, cwd=ROOT,
-                                  timeout=180, encoding='utf-8', errors='replace')
-            if proc.returncode != 0 or 'usage:' not in proc.stdout:
-                offenders.append(f'{rel}: exit {proc.returncode}, {(proc.stderr or proc.stdout)[-300:]}')
+        with tempfile.TemporaryDirectory() as elsewhere:
+            for rel in ENTRY_POINTS:
+                proc = subprocess.run([sys.executable, str(ROOT / rel), '--help'], capture_output=True,
+                                      text=True, cwd=elsewhere, timeout=180, encoding='utf-8', errors='replace')
+                if proc.returncode != 0 or 'usage:' not in proc.stdout:
+                    offenders.append(f'{rel}: exit {proc.returncode}, {(proc.stderr or proc.stdout)[-300:]}')
         self.assertEqual(offenders, [])
 
 

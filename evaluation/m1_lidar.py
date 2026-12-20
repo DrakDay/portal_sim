@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from portal_core import Run, select_mask, sensor_to_portal  # noqa: E402
 from portal_core.config import ResourceRoots, load_config  # noqa: E402
+from portal_core.config.cli import add_output_root, output_root_overrides  # noqa: E402
 from portal_core.config.schema.evaluation import NearFieldConfig, StaticJitterConfig  # noqa: E402
 from portal_core.sensors.lidar import DeviceParameters, lidar_provenance, resolve_lidar_devices  # noqa: E402
 from portal_core.runs.truth import HitClasses, hit_prim_table, is_raycast, load_hits  # noqa: E402
@@ -273,10 +274,10 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--cart', required=True); ap.add_argument('--empty', required=True)
     ap.add_argument('--fusion', action='append', default=[], help='fusion_online_* directory (repeatable)')
-    ap.add_argument('--output-root', help='override runtime.output_root')
+    add_output_root(ap)
     ap.add_argument('--use-current-lidar-config', action='store_true', help='override recorded LiDAR hardware with the resolved sensors config')
     a = ap.parse_args()
-    overrides = {'runtime': {'output_root': a.output_root}} if a.output_root is not None else None
+    overrides = output_root_overrides(a.output_root)
     app_cfg = load_config(overrides=overrides)
     cfg, resources = app_cfg.as_dict(), app_cfg.resources
     evaluation = app_cfg.evaluation

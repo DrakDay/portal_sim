@@ -11,8 +11,15 @@ from pathlib import Path
 from portal_core.provenance import SHORT, data_sha256, file_sha256
 
 # Code that generates the cart: signature key -> repository-relative file. The keys are the identifiers recorded in
-# the frozen asset (portal_sim:cart_sources); they name the generator files, not their current location.
+# the frozen asset (portal_sim:cart_sources); they name the generator files, not their current location. So
+# 'cart_refinement.py' keeps its key although refinement.py became a re-export shim on 2026-12-20, and the three
+# modules the refinement work moved into are listed beside it: every file that can change the generated cart has
+# to be in here, or a change to it would silently leave the frozen asset looking current.
 CART_SOURCE_FILES = {'cart_refinement.py': 'sim/scene_builder/cart/refinement.py',
+                     'cart_geometry_refine.py': 'sim/scene_builder/cart/geometry_refine.py',
+                     'cart_materials.py': 'sim/scene_builder/cart/materials.py',
+                     'cart_splat_baker.py': 'sim/scene_builder/cart/splat_baker.py',
+                     'cart_uv_atlas.py': 'sim/scene_builder/cart/uv_atlas.py',
                      'scene/cart.py': 'sim/scene_builder/cart/build.py',
                      'usd_geom.py': 'sim/scene_builder/authoring/usd_prims.py',
                      'geometry.py': 'sim/scene_builder/authoring/geometry.py'}
