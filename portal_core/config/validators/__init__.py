@@ -33,6 +33,7 @@ def validate(cfg: Config) -> None:
     _scene.validate_scene_paths(cfg)
     _sensors.validate_thermal(cfg)
     _sensors.validate_pass_timing(cfg)
+    _sensors.validate_seal(cfg)
     array = s.acoustic.array_geometry
     require(s.acoustic.channels == array.rows * array.cols, 'sensors.acoustic.channels', 'must equal rows × cols')
     _viewer.validate_ports(cfg)

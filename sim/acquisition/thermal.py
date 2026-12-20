@@ -106,6 +106,12 @@ class ThermalCapture:
             self.channels[stream] = dict(camera=camera, sensor=sensor, writer=writer, calibration=cal, params=prm,
                                          shape=(intr['height'], intr['width']), tick_rate=tick)
         self.writer = None
+        # The writer stop() hands on to finish(), which reads the index after frames stop arriving. Set
+        # here and not only in stop(), because `writer_ref_or_live()` reads it from the WORKER while a
+        # pass runs: before 2026-12-20 the gate guaranteed that could not happen before stop(), and the
+        # ungated preview path broke that guarantee -- 42 AttributeErrors in one probe dispatch, every
+        # one of them a frame the viewer did not get.
+        self.writer_ref = None
         # Whether on_frame() takes frames at all. Separate from `writer` on purpose: a pass may be running
         # without being saved, and then frames are still synthesised, counted and previewed (2026-12-19).
         self.accepting = False
@@ -161,7 +167,12 @@ class ThermalCapture:
             ch['schedule'] = FrameSchedule(*self.plan.window, float(self.th['fps']), step=self.plan.dt)
             ch['gate'] = DeliveryGate(ch['schedule'], ch['shape'], self.io['max_consecutive_bad_frames'],
                                       dtype=np.uint32, channels=None)
-            ch['counters'] = dict(outside_pass=0, write_failed=0, previews=0, fusion_only=0)
+            # preview_unusable / preview_rate_skipped describe the ungated (viewer-only) path: frames
+            # that could not be shown at all, and frames dropped to the browser's preview rate. Listed
+            # at 0 rather than created on first use, so a pass that had none still says so.
+            ch['counters'] = dict(outside_pass=0, write_failed=0, previews=0, fusion_only=0,
+                                  preview_unusable=0, preview_rate_skipped=0)
+            ch['ungated_seen'] = 0                  # ungated deliveries worth showing, for the preview rate
             ch['video'] = self._open_video(writer, stream, ch)
             ch['synth'] = ThermalSynthesizer(temperatures=self.cfg['temperatures'], scene_paths=self.cfg['scene']['paths'],
                                              thermal=self.th, seed=self.cfg['runtime']['seed'], stream=stream,
@@ -196,6 +207,7 @@ class ThermalCapture:
             data = ids.numpy() if hasattr(ids, 'numpy') else (None if ids is None else np.asarray(ids))
             to_sim_t = SimulationManager._simulation_manager_interface.get_simulation_time_at_time
             lat = self.render_latency_s           # render-state time = delivered reference time - render latency
+            anomalies = ch['gate'].anomalies      # before accept(): tells the preview path whether the gate counted this one
             kept = ch['gate'].accept(ref, data, lambda r: float(to_sim_t(r)) - self.origin_s - lat)
             # The palette video is the main storage stream and runs past the cart's window; the
             # radiometric PNG16 below stays gated. Two streams, two purposes: the video is what a person
@@ -203,8 +215,15 @@ class ThermalCapture:
             # "相机数据的两条流"). Outside the window only the video is produced, so the extra cost is one
             # synthesis and one encode, not a second recording -- and once sealed, not even that: the
             # synthesis is skipped here rather than thrown away in _submit_video.
-            if ch.get('video') is not None and kept is None and not self.sealed:
-                self._video_only(stream, ch, data, dict(labels), float(to_sim_t(ref)), lat)
+            # Outside the window (and that includes a sealed recording) the frame is still synthesised
+            # when there is a video to record it or a viewer to show it [USER 2026-12-20]: the five
+            # gantry cameras keep streaming to the browser through a dispatch, even though nothing of
+            # what they see is being written. Before this, `kept is None` returned here and the two
+            # thermal panels went dark in the viewer for the whole mission.
+            if kept is None and (self.publisher is not None
+                                 or (ch.get('video') is not None and not self.sealed)):
+                self._ungated_frame(stream, ch, ref, data, dict(labels), float(to_sim_t(ref)), lat,
+                                    anomalies_before=anomalies)
             if kept is None:
                 return
             seq, sim_t = kept
@@ -298,31 +317,107 @@ class ThermalCapture:
             quality=cfg['quality'], max_queue=cfg['max_queue'], codec=codec,
             output_params=list(cfg['nvenc_params']) if codec.endswith('nvenc') else None)
 
-    def _video_only(self, stream: str, ch: dict, data, labels: dict, raw_sim_t: float, lat: float) -> None:
-        """Synthesise and record one palette video frame outside the cart's window. Never raises.
+    def _ungated_frame(self, stream: str, ch: dict, ref, data, labels: dict, raw_sim_t: float, lat: float,
+                       *, anomalies_before: int) -> None:
+        """Synthesise one frame the cadence gate rejected, for the video and the viewer. Never raises.
 
-        The temperatures only exist after synthesis, which normally runs behind the gate, so a frame
-        the window rejects has to be synthesised here to reach the video. Done on the same worker pool
-        as the gated frames, so it cannot block the simulation loop; a failure costs this one frame.
+        The temperatures only exist after synthesis, which normally runs behind the gate, so a frame the
+        window rejects has to be synthesised here to reach either. Done on the same worker pool as the
+        gated frames, so it cannot block the simulation loop; a failure costs this one frame.
+
+        Marked `recorded: False`: no PNG16 and no truth mask are written from it, and it carries no
+        acquisition sequence number, so nothing downstream can mistake a preview for a sample.
+
+        Two filters before the worker, because an ungated frame costs a full SYNTHESIS -- the most
+        expensive thing this class does -- and it is the gate's rejects that come here, i.e. the ones
+        nothing has vetted:
+
+        * `gate.unusable` applies the gate's own rules for a missing reference time, a repeat, an empty
+          buffer and a wrong shape. A render product delivering nothing would otherwise be synthesised,
+          colourised and logged at the camera's full rate.
+        * `preview_every` when there is no video to record: the browser's rate is lower than the
+          camera's (`sensors.thermal.preview.rate_hz` against `fps`), and the gated path has always
+          honoured it. A preview-only frame is produced for the browser alone, so synthesising one the
+          browser does not want is pure cost. With a video open every frame is still synthesised: the
+          recording's cadence is the camera's, not the viewer's.
         """
+        video = ch.get('video')
+        broken = ch['gate'].unusable(ref, data)
+        if broken is not None:
+            if ch['gate'].anomalies == anomalies_before:         # the gate did not already count it
+                c = ch['counters']
+                c['preview_unusable'] += 1
+                if c['preview_unusable'] == 1 or c['preview_unusable'] % 100 == 0:
+                    logger.warning('thermal %s: ungated frame unusable (%s); %d this pass',
+                                   stream, broken, c['preview_unusable'])
+            return
+        if video is None:
+            # Preview only: honour the browser's rate rather than the camera's.
+            ch['ungated_seen'] += 1
+            if (ch['ungated_seen'] - 1) % ch['preview_every']:
+                ch['counters']['preview_rate_skipped'] += 1
+                return
         entry = dict(self.identity, stream=stream, instrument=True, kind=KIND,
-                     seq=len(ch['video'].index), sim_t=raw_sim_t - self.origin_s - lat,
+                     seq=len(video.index) if video is not None else 0,
+                     sim_t=raw_sim_t - self.origin_s - lat,
                      raw_sim_t=raw_sim_t, delivered_sim_t=raw_sim_t - self.origin_s,
-                     render_latency_s=lat, rendered_wall=time.time())
+                     render_latency_s=lat, recorded=False, sealed=bool(self.sealed),
+                     rendered_wall=time.time())
         frame = np.array(data, copy=True)
         try:
-            ch['pool'].submit(self._encode_video_frame, stream, ch, frame,
-                              {int(k): str(v) for k, v in labels.items()}, entry)
-        except Exception:  # noqa: BLE001 - a video frame must never cost the pass
-            logger.exception('thermal %s: queueing a video-only frame failed', stream)
+            # Tracked in `futures`, exactly like a gated frame. Before this the future was dropped on the
+            # floor: `stop()` drained `futures` and shut the pool down, so an ungated frame still being
+            # synthesised raced the pool shutdown and the video close that follows it -- a frame submitted
+            # to an encoder that stop() had already closed. It also hid its own failures, because nothing
+            # ever called `.result()`. The same bounded semaphore gives it the same back-pressure, so a
+            # preview cannot queue without limit while the loop runs ahead.
+            ch['slots'].acquire()
+            try:
+                future = ch['pool'].submit(self._encode_ungated_frame, stream, ch, frame,
+                                           {int(k): str(v) for k, v in labels.items()}, entry)
+            except BaseException:
+                ch['slots'].release()              # the callback below never runs: give the slot back here
+                raise
+            future.add_done_callback(lambda _f, s=ch['slots']: s.release())
+            ch['futures'].append(future)
+        except Exception:  # noqa: BLE001 - neither a video frame nor a preview may cost the pass
+            logger.exception('thermal %s: queueing an ungated frame failed', stream)
 
-    def _encode_video_frame(self, stream: str, ch: dict, ids, id_to_path: dict, entry: dict) -> None:
-        """Synthesise one frame and send its palette rendering to the video. Worker thread; never raises."""
+    def _encode_ungated_frame(self, stream: str, ch: dict, ids, id_to_path: dict, entry: dict) -> None:
+        """Synthesise one frame, record it to the video and show it to the viewer. Worker thread; never raises."""
         try:
             f = ch['synth'].frame(ids, id_to_path, entry['seq'])
             self._submit_video(ch, f.observed_c, entry)
+            self._publish_live(stream, ch, f, entry)
         except Exception:  # noqa: BLE001
-            logger.exception('thermal %s: video-only frame failed', stream)
+            logger.exception('thermal %s: ungated frame failed', stream)
+
+    def _publish_live(self, stream: str, ch: dict, f, entry: dict) -> None:
+        """Send one ungated frame's preview to the viewer. Display only; never raises.
+
+        Only the display channel: the FUSION channel carries recorded samples, and an ungated frame is
+        not one. Sending it there would feed the thermal mapping frames that no manifest accounts for.
+        """
+        publisher = self.publisher
+        if publisher is None:
+            return
+        try:
+            pv = self.th['preview']
+            # with_jpeg=True always: an ungated frame exists only to be LOOKED at. The gated path sends
+            # some frames as a radiometric grid alone (the browser's rate is lower than the camera's),
+            # but a frame with no picture in it would give the viewer nothing while still costing a
+            # message.
+            live_entry, jpeg = live_frame(entry, f.observed_c, ch['calibration'], pv, time.time(),
+                                          self.th['palettes'][pv['palette']], with_jpeg=True)
+            # The radiometric grid is what FUSION reads (fusion/thermal/frames.py takes
+            # entry['radiometric'] as a temperature source). An ungated frame is not a recorded sample:
+            # no manifest accounts for it and no PNG16 exists beside it, so it must not reach the
+            # thermal mapping. Removed here rather than relying on a `recorded: False` flag that every
+            # consumer would have to remember to check.
+            live_entry.pop('radiometric', None)
+            publisher.publish_frame(live_entry, jpeg)
+        except Exception:  # noqa: BLE001
+            logger.exception('thermal %s: live preview frame dropped; the pass continues', stream)
 
     def _submit_video(self, ch: dict, observed_c, entry: dict) -> None:
         """Colourise degrees C with the configured palette and record it. 8-bit: a picture, not data."""
@@ -357,7 +452,13 @@ class ThermalCapture:
             raise RuntimeError(f'thermal capture failed: {self.failure}') from self.failure
 
     def stop(self) -> None:
-        """End of acquisition (idempotent): no new frames; every queued frame synthesised and written (errors kept)."""
+        """End of acquisition (idempotent): no new frames; every queued frame synthesised and written (errors kept).
+
+        `futures` holds the ungated viewer frames as well as the gated ones, so this drains both and the
+        pool shuts down with nothing in flight. An ungated frame reports no error here because
+        `_encode_ungated_frame` handles its own (a preview must never fail a pass); draining it is about
+        not closing its video and its pool underneath it.
+        """
         if self.stopped:
             return
         self.writer_ref, self.writer = self.writer, None

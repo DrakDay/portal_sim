@@ -195,6 +195,23 @@ def validate_pass_timing(cfg: Config) -> None:
                     'different update phases, so hold_updates must be odd')
 
 
+def validate_seal(cfg: Config) -> None:
+    """The two `capture.seal` switches: one is meaningless without the other.
+
+    `pause_camera_rendering` stops rendering the five gantry cameras *once the recording is sealed*, so
+    with `enabled: false` there is no seal to hang it on and the runtime would simply never pause -- a
+    configuration that reads as a performance setting and does nothing. Rejected here rather than
+    ignored at runtime, because a silently inert switch is how a fast_smoke or A/B run ends up measuring
+    the unpaused cost and reporting it as the paused one (capture.seal, [USER 2026-12-20]).
+    """
+    seal = cfg.capture.seal
+    require(seal.enabled or not seal.pause_camera_rendering, 'capture.seal.pause_camera_rendering',
+            'needs capture.seal.enabled: true -- it pauses the gantry cameras after the recording is '
+            'sealed, so with sealing off it would never take effect. Set seal.enabled: true to pause '
+            'the cameras on a seal, or pause_camera_rendering: false to keep all seven streams '
+            'recording through a dispatch')
+
+
 def validate_lidar_returns(cfg: Config) -> None:
     """LiDAR return-processing chain, hit classes and what replacing 3DGS returns requires."""
     c, lab = cfg.capture, cfg.lab_room

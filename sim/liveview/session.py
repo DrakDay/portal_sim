@@ -46,6 +46,7 @@ from sim.acquisition.lidar.returns import ReturnProcessor
 from sim.acquisition.plan import FLUSH_UPDATES, epoch_origin_ns, epoch_updates, rebase_scan
 from sim.acquisition.session import CaptureSession, _hide, matrix_col
 from sim.liveview.frame_encoder import FrameEncoder
+from sim.liveview.recording import LiveRecordingController
 from sim.scene_builder import presentation_camera
 from sim.scene_builder.visibility import exclude_from_light_shadows
 
@@ -158,6 +159,11 @@ class LiveSession:
         self.pc = self.cfg['presentation']
         self.cap = _LiveCapture(app, config, root)
         self.cap.scene_cfg['output'] = str(self.scene)       # manifest records the stage actually opened
+        # Sealing the gantry's recording, and what that stops (sim/liveview/recording.py).
+        _seal = self.cfg['capture']['seal']
+        self.recording = LiveRecordingController(
+            self.cap, enabled=_seal['enabled'],
+            pause_camera_rendering=_seal['pause_camera_rendering'])
         self.plan = self.cap.plan
         self.state, self.epoch, self.pass_id = IDLE, 0, None
         self.saving = False               # set per pass by _start_pass(save=...)
@@ -814,35 +820,17 @@ class LiveSession:
             self.cap.step_time['presentation_s'] += time.perf_counter() - t1
 
     def _seal_recording(self, why: str) -> None:
-        """Stop the gantry's recording to disk: the cart's window is over, or the robot has been dispatched.
-
-        [USER 2026-12-20] From here the five portal cameras write no more video and the two gantry LiDAR
-        write no more scans. What follows is the robot's to record, and recording it from the gantry cost
-        the pass its interpretation: pass_20261219_182725 ended with tens of seconds of parked-cart stills
-        on every gantry video and 1274 standing scans a side, which made offline fusion replay conclude no
-        cart had passed (v_est_final -0.002 m/s, defects []).
-
-        The LiDAR keeps PUBLISHING. Its returns are still computed and still pushed to the live channel,
-        so the browser's 3-D point cloud shows the robot walking through the portal for the whole mission
-        (`_LiveCapture.processes_scan`). Only the write stops. Idempotent: the two triggers overlap.
-        """
-        cap = self.cap
-        if cap.sealed:
+        """Stop the gantry's recording (sim/liveview/recording.py); the LiDAR keeps streaming."""
+        if not self.recording.seal(why):
             return
-        cap.sealed = True
-        for capture in (cap.rgb_capture, cap.thermal_capture):
-            if capture is not None:
-                capture.sealed = True
+        paused = self.recording.paused_cameras
         print(f'[live] {self.pass_id}: gantry recording sealed ({why}); '
-              f'the LiDAR keeps streaming to the viewer', flush=True)
+              f'the LiDAR keeps streaming to the viewer'
+              + (f'; {len(paused)} cameras stopped rendering' if paused else ''), flush=True)
 
     def _unseal_recording(self) -> None:
-        """Let the gantry record again: a new recording is opening. The counterpart of `_seal_recording`."""
-        cap = self.cap
-        cap.sealed, cap.sealed_scans = False, 0
-        for capture in (cap.rgb_capture, cap.thermal_capture):
-            if capture is not None:
-                capture.sealed = False
+        """Let the gantry record again: a new recording is opening."""
+        self.recording.unseal()
 
     def _finish_pass(self, end_reason: str) -> tuple[Path, str | None]:
         """End the pass and leave the timeline paused. Returns (path, error); path is None when the pass
@@ -926,7 +914,10 @@ class LiveSession:
             gantry_sealed=bool(cap.sealed), gantry_sealed_scans_published_not_written=int(cap.sealed_scans),
             gantry_sealed_note='[USER 2026-12-20] the gantry stops writing video and scans once the cart leaves '
                                'its window or the robot is dispatched; the scans counted here were still '
-                               'processed and published to the live viewer, only not written')
+                               'processed and published to the live viewer, only not written',
+            # Recorded so an A/B of capture.seal.pause_camera_rendering can be read off two manifests
+            # rather than inferred from a log.
+            gantry_seal=self.recording.status())
         if rgb_errors:
             manifest['capture_diagnostics'].update(completed=False, rgb_errors=rgb_errors)
         step_wall = max(p['wall_step'], 1e-9)
@@ -1109,14 +1100,46 @@ class LiveSession:
             self.close()
 
     def close(self) -> None:
-        if self.timeline.is_playing():
-            self.timeline.pause()
-        if self.cap.scan_worker is not None:
-            self.cap.scan_worker.close()
-        if self.cap.rgb_capture is not None:
-            self.cap.rgb_capture.close()
-        if self.cap.thermal_capture is not None:
-            self.cap.thermal_capture.close()
-        self.encoder.close()
-        self.control.close()
-        self.publisher.close()
+        """Tear the session down. Safe to call with a pass still running, and never raises.
+
+        The order matters and is not obvious. **Stop accepting work before stopping the workers**: a
+        writer callback that fires while the scan worker is already closed submits into a dead queue, and
+        a PNG sink drained while its producer still accepts frames waits for a frame that will never
+        come. Measured 2026-12-20 while first running `tools/sim_probe.py --mode mission-short`: the
+        probe raised mid-dispatch, this `close()` ran with a pass still open, and the process then hung
+        in `app.close()` for EIGHT MINUTES -- the probe's own report had already been written 19 s in.
+
+        Each step is also guarded on its own. A teardown that raises half-way leaves Kit with live
+        callbacks into dead Python, which is the same hang by another route; and the thing worth
+        preserving here is the result of the run, which has already been computed by the time anything
+        in here runs.
+        """
+        cap = self.cap
+
+        def _try(what: str, fn) -> None:
+            try:
+                fn()
+            except Exception:  # noqa: BLE001 - a failed teardown step must not strand the rest
+                logger.exception('[live] closing: %s failed; continuing teardown', what)
+
+        # 1. Stop accepting: no more scans processed, written or published, and no more frames gated.
+        cap.capturing = False
+        cap.mission_mode = False
+        for capture in (cap.rgb_capture, cap.thermal_capture):
+            if capture is not None:
+                capture.accepting = False
+        _try('stopping the stream writer', lambda: cap.start_streaming(None))
+        # 2. Stop the clock, so nothing new is rendered or delivered.
+        _try('pausing the timeline', lambda: self.timeline.pause() if self.timeline.is_playing() else None)
+        # 3. Drain the captures BEFORE the scan worker: stop() flushes their sinks, and a frame still in
+        #    flight needs the rest of the machinery alive to land.
+        for name, capture in (('RGB', cap.rgb_capture), ('thermal', cap.thermal_capture)):
+            if capture is not None:
+                _try(f'closing the {name} capture', capture.close)
+        # 4. Now the worker, which has nothing left to be handed.
+        if cap.scan_worker is not None:
+            _try('closing the scan worker', cap.scan_worker.close)
+        # 5. Channels last: the browser keeps its connection until there is nothing more to send.
+        _try('closing the frame encoder', self.encoder.close)
+        _try('closing the control channel', self.control.close)
+        _try('closing the live publisher', self.publisher.close)

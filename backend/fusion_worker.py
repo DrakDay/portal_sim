@@ -50,6 +50,7 @@ class FusionWorker:
         # reports pending colour work and no message arrives, poll at this interval and publish the completed cloud.
         self.pending_poll_s = (fusion_cfg.get('rgb_colour') or {}).get('pending_poll_s')
         self.colour_dropped = 0                       # pending colour scans dropped at reset/shutdown (never re-used)
+        self.previews_dropped = 0                     # viewer-only frames (recorded: False) kept out of fusion
         self.late_clouds = 0                          # cloud-only updates published after deferred colour completed
         self._last_r: dict | None = None
         self.thread = threading.Thread(target=self._run, daemon=True, name='fusion')
@@ -62,7 +63,20 @@ class FusionWorker:
         self.q.put(('scan', scan, acq, profiling.get().now_ns()))
 
     def submit_frame(self, frame: dict, acq: dict) -> None:
-        """Instrument RGB frame of the current acquisition (entry with sim_t and recorded camera, JPEG bytes)."""
+        """Instrument RGB frame of the current acquisition (entry with sim_t and recorded camera, JPEG bytes).
+
+        A frame marked `recorded: False` is DROPPED here, not queued. Those are the viewer-only previews
+        the gantry cameras keep streaming while the recording is sealed or the cart is outside its window
+        ([USER 2026-12-20], sim/acquisition/rgb.py `_publish_live`): no PNG exists beside them, no
+        manifest accounts for them, and they carry no acquisition sequence number. Letting one through
+        would have fusion decode it and colour cart voxels from a frame that is not a sample -- during a
+        dispatch, from a camera pointed at a cart that is no longer there. Dropped at the door rather
+        than inside `_run`, so it costs neither a queue slot nor a JPEG decode. The thermal path removes
+        its `radiometric` grid for the same reason (sim/acquisition/thermal.py `_publish_live`).
+        """
+        if frame.get('entry', {}).get('recorded') is False:
+            self.previews_dropped += 1
+            return
         self.q.put(('frame', frame, acq, profiling.get().now_ns()))
 
     def backlog(self) -> int:

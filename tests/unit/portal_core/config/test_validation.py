@@ -22,6 +22,29 @@ class CaptureConfigValidation(unittest.TestCase):
         with self.assertRaisesRegex(ConfigError, pattern):
             load_config(environ={}, overrides=overrides)
 
+    def test_pausing_the_gantry_cameras_requires_sealing(self):
+        """capture.seal: `pause_camera_rendering` pauses the cameras AFTER a seal, so it needs one.
+
+        With `enabled: false` nothing ever seals, so the pause would never fire: a switch that reads as
+        a performance setting and silently does nothing. That is how an A/B or fast_smoke run ends up
+        measuring the unpaused cost and reporting it as the paused one, so it is refused at load.
+        """
+        self.expect({'capture': {'seal': {'enabled': False, 'pause_camera_rendering': True}}},
+                    r'capture\.seal\.pause_camera_rendering: needs capture\.seal\.enabled: true')
+
+    def test_the_three_coherent_seal_combinations_load(self):
+        for enabled, pause in ((True, False), (True, True), (False, False)):
+            with self.subTest(enabled=enabled, pause_camera_rendering=pause):
+                cfg = load_config(environ={}, overrides={'capture': {'seal': dict(
+                    enabled=enabled, pause_camera_rendering=pause)}}).as_dict()
+                self.assertEqual((cfg['capture']['seal']['enabled'],
+                                  cfg['capture']['seal']['pause_camera_rendering']), (enabled, pause))
+
+    def test_the_shipped_default_seals_without_pausing(self):
+        """[USER 2026-12-20] Sealing on, rendering untouched: every instrument keeps streaming to the viewer."""
+        seal = load_config(environ={}).as_dict()['capture']['seal']
+        self.assertEqual((seal['enabled'], seal['pause_camera_rendering']), (True, False))
+
     def test_rejects_invalid_return_processing_and_hit_classes(self):
         self.expect({'capture': {'lidar': {'return_processing': ['range_noise', 'range_noise']}}},
                     r'capture\.lidar\.return_processing: duplicate step')

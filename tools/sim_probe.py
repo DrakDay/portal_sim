@@ -62,6 +62,16 @@ def parse_args(argv=None) -> argparse.Namespace:
                     help='render-load: add the groups one at a time and report each step')
     ap.add_argument('--verify-pause', action='store_true',
                     help='render-load: measure set_rendering(False) and that resuming is clean')
+    # capture.seal.pause_camera_rendering defaults to false [USER 2026-12-20]: every instrument keeps
+    # running and streaming through a dispatch, which is what an operator watching one expects. The
+    # probe turns it on deliberately when it is the thing being measured, rather than fast_smoke
+    # turning it on behind the measurement's back (that overlay changes durations only).
+    ap.add_argument('--pause-gantry', dest='pause_gantry', action='store_true', default=None,
+                    help='mission-short: seal with capture.seal.pause_camera_rendering on (performance A/B)')
+    ap.add_argument('--no-pause-gantry', dest='pause_gantry', action='store_false',
+                    help='mission-short: seal without pausing the cameras (the configured default)')
+    ap.add_argument('--no-seal', dest='seal', action='store_false', default=None,
+                    help='mission-short: capture.seal.enabled off -- all seven gantry streams keep recording')
     ap.add_argument('--json', default=None, help='also write the result JSON here')
     ap.add_argument('--keep-going', action='store_true',
                     help='report failed checks instead of exiting non-zero')
@@ -527,6 +537,43 @@ def _verify_pause(app, channels: dict, updates: int, checks: Checks, np, runtime
                 black_after_resume=black, products=sorted(channels))
 
 
+def _gantry_deliveries(session) -> dict:
+    """Frames each gantry camera has had DELIVERED this pass, from the captures' own gate counters.
+
+    The counter the gate increments first, before any decision about keeping the frame: a paused camera
+    stops advancing it, and a resumed one starts again. That makes it the record of whether the renderer
+    is actually producing for that camera, which no switch state can tell you.
+    """
+    out = {}
+    for capture in (session.cap.rgb_capture, session.cap.thermal_capture):
+        if capture is None:
+            continue
+        for stream, channel in capture.channels.items():
+            gate = channel.get('gate')
+            if gate is not None:
+                out[stream] = int(gate.counters['delivered'])
+    return out
+
+
+def _step_many(session, count: int, *, mission: bool = False) -> float:
+    """Drive the live session's OWN step `count` times; returns ms per update.
+
+    A bare `app.update()` renders and delivers, but it does not advance the pass: the cart's pose, the
+    warm-up latency probe and `cap.timed_update` (which is where every writer callback fires) all live
+    inside `_step`/`_step_mission`. Timing the app directly measures the render and nothing else, and
+    leaves the pass unable to finish its warm-up.
+    """
+    step = session._step_mission if mission else session._step
+    start = time.perf_counter()
+    ran = 0
+    for _ in range(count):
+        step()
+        ran += 1
+        if mission and session.mission is None:
+            break                 # the robot came home early; divide by what actually ran
+    return (time.perf_counter() - start) * 1e3 / max(ran, 1)
+
+
 def _time_updates(app, count: int) -> float:
     start = time.perf_counter()
     for _ in range(count):
@@ -599,10 +646,211 @@ def probe_short_pass(app, config, out: Path, updates: int, checks: Checks) -> di
 
 
 def probe_mission_short(app, config, out: Path, updates: int, checks: Checks) -> dict:
-    checks.check('mission-short implemented', False,
-                 'needs the mission coordinator of commit 2.3; use sim/live.py with '
-                 'PORTAL_SIM_ENV=fast_smoke until then')
-    return {}
+    """One near waypoint: PhysX, the dock hold, PTZ aiming, and the gantry pause at the seal.
+
+    Drives a real `LiveSession` by calling the same methods its control loop calls, rather than talking
+    to it over the control channel: the probe IS the operator here, and a socket in between would only
+    add a way for the test to hang.
+
+    What it is for, beyond "the robot walked": `capture.seal.pause_camera_rendering` stops the five
+    gantry cameras when the robot is dispatched, and the contract is that the two LiDAR keep publishing
+    to the viewer regardless. Both halves are measured here, on a real dispatch -- the saving
+    (ms/update before and during the mission) and the point clouds that must keep arriving.
+    """
+    import os
+
+    cfg = config.as_dict()
+    robot = cfg['robot']
+    if not robot['enabled']:
+        checks.check('the robot is enabled', False,
+                     'robot.enabled is false; it ships true (config/platforms/robot.yaml)')
+        return {}
+    waypoints = robot['waypoints']
+    checks.check('fast_smoke shortened the mission', len(waypoints) == 1,
+                 f'{len(waypoints)} waypoints; run with PORTAL_SIM_ENV=fast_smoke for one')
+    checks.check('probe output is not the recordings root', 'PORTAL_SIM_RUNS_ROOT' in os.environ,
+                 'set by main(); a probe dispatch must not land in runs/')
+
+    from portal_core.live.control import IDLE, next_state
+    from sim import runtime as sim_runtime
+    from sim.liveview.session import LiveSession
+
+    scene = ROOT / cfg['scene']['output']
+    if not scene.is_file():
+        checks.check('scene asset present', False, f'{scene} (build it: sim/scene.py)')
+        return {}
+    session = LiveSession(app, config, ROOT, scene)
+    result: dict = {}
+    try:
+        session.setup()
+        sealing = session.recording.enabled
+        pausing = sealing and session.recording.pause_camera_rendering
+        print(f'  capture.seal: enabled={sealing}, pause_camera_rendering='
+              f'{session.recording.pause_camera_rendering}', flush=True)
+
+        # A dispatch needs the timeline to have run (the articulation gets its physics views from
+        # play()), so a short pass comes first -- exactly as the viewer requires of the operator.
+        session._start_pass(save=False)
+        # next_state takes a COMMAND, not a target state: 'start' and 'mission' are what the control
+        # channel sends. Passing the state names raised CommandRejected("unknown command 'running'")
+        # on the first run of this mode (2026-12-20).
+        session.state = next_state(IDLE, 'start')
+        # `session._step()`, NEVER a bare app.update(): the pass's pose, its warm-up latency probe and
+        # every writer callback hang off `cap.timed_update` inside it. Driving the app directly left the
+        # probe unmeasured and no scan processed, and the pass then failed with "render latency not
+        # measured before the acquisition window" (measured 2026-12-20, second run of this mode).
+        #
+        # Long enough to clear warm-up and reach the acquisition window, so the cart is in frame and the
+        # LiDAR is delivering before the robot is dispatched.
+        warmup_updates = int(session.plan.warmup_s * session.plan.updates_hz) + 2
+        _step_many(session, warmup_updates)
+        before = _step_many(session, min(updates, 40))
+        pass_scans = dict(session.cap.published)
+        print(f'  pass running: {before:.2f} ms/update, '
+              f'{sum(pass_scans.values())} scans published so far', flush=True)
+        checks.check('the warm-up latency probe finished', session.cap.probe is None,
+                     'measured' if session.cap.probe is None
+                     else 'still measuring; the pass would fail at the window')
+        checks.check('the pass is publishing scans', sum(pass_scans.values()) > 0,
+                     f'{pass_scans}')
+
+        started = time.perf_counter()
+        session._start_mission(save=True)
+        session.state = next_state(session.state, 'mission')
+        checks.check('the dispatch applied the configured seal',
+                     session.recording.sealed is sealing,
+                     f'sealed={session.recording.sealed} with capture.seal.enabled={sealing}'
+                     + (f' ({session.recording.why})' if session.recording.why else ''))
+        paused = session.recording.paused_cameras
+        checks.check('the cameras were paused exactly when configured', bool(paused) is pausing,
+                     f'paused {sorted(paused)}' if paused else 'none were paused')
+
+        # Count what reaches the browser while the recording is sealed, per stream. [USER 2026-12-20]
+        # the five gantry cameras keep streaming their preview through a dispatch even though nothing
+        # they see is written, so "did the viewer go dark" is a question with a number behind it. Counted
+        # by wrapping the real publish_frame rather than by a proxy: the question is whether a message
+        # was actually sent.
+        previews: dict = {}
+        _publish_frame = session.publisher.publish_frame
+
+        def _counting_publish_frame(entry, jpeg):
+            stream = entry.get('stream')
+            if stream:
+                previews[stream] = previews.get(stream, 0) + 1
+            return _publish_frame(entry, jpeg)
+
+        session.publisher.publish_frame = _counting_publish_frame
+
+        # The mission runs. Scans published DURING it are the contract: the browser's 3-D view must go
+        # on showing the robot walk, with the cameras paused and nothing written to disk.
+        at_dispatch = sum(session.cap.published.values()) + session.cap.sealed_scans
+        timed = min(updates, 40)
+        during = _step_many(session, timed, mission=True)
+        # `self.mission is not None` is the loop's own condition for a dispatch still being out
+        # (_step_mission clears it and moves the state on when the state machine ends).
+        steps = timed
+        while session.mission is not None and steps < updates:
+            session._step_mission()
+            steps += 1
+        checks.check('the mission ended within the update budget', session.mission is None,
+                     f'still out after {steps} steps')
+        elapsed = time.perf_counter() - started
+        published_during = sum(session.cap.published.values()) + session.cap.sealed_scans - at_dispatch
+        checks.check('the LiDAR kept publishing through the mission', published_during > 0,
+                     f'{published_during} scans published while sealed '
+                     f'({session.cap.sealed_scans} of them withheld from disk)')
+        # With the seal on, scans are published and deliberately not written; with it off they are
+        # written like any other, so there is nothing withheld to count.
+        checks.check('the seal withheld scans from disk exactly when configured',
+                     (session.cap.sealed_scans > 0) is sealing,
+                     f'{session.cap.sealed_scans} published and not written, '
+                     f'capture.seal.enabled={sealing}')
+        # Reported, not asserted: a mission update does different work from a pass update (PhysX
+        # substeps, the policy, the payload) so the difference is not a measure of the pause. What the
+        # pause did to RENDERING is measured below, the same way on both sides of the resume.
+        saved = before - during
+        print(f'  loop: {before:.2f} ms/update in the pass -> {during:.2f} during the mission '
+              f'({saved:+.2f}); {published_during} scans published, {steps} mission steps '
+              f'in {elapsed:.1f} s wall', flush=True)
+
+        session.publisher.publish_frame = _publish_frame
+        gantry = {i['id'] for i in cfg['sensors']['instances'] if i['type'] in ('rgb', 'thermal')}
+        gantry_previews = {s: n for s, n in previews.items() if s in gantry}
+        print(f'  previews published while sealed: {dict(sorted(previews.items()))}', flush=True)
+        # With the cameras PAUSED there is nothing to preview -- that is the point of pausing them. With
+        # the configured default (pause off) every gantry camera must keep reaching the browser, which
+        # is the requirement that sent this check here: until 2026-12-20 the live JPEG sat after
+        # `if kept is None: return` in both captures, so all five panels went dark the moment the cart
+        # left its window, which is also when the recording seals.
+        if sealing and not pausing:
+            missing = sorted(gantry - set(gantry_previews))
+            checks.check('every gantry camera kept previewing through the sealed dispatch', not missing,
+                         f'nothing published for {missing}' if missing else f'{gantry_previews}')
+
+        # The mission object is gone once its state machine ends (_step_mission closes it and keeps the
+        # summary for the manifest), so the summary is what there is to read.
+        status = session.last_mission_summary or {}
+        checks.check('the mission reported no failure', not status.get('failure'),
+                     str(status.get('failure')))
+        captures = status.get('captures') or {}
+        checks.check('the payload photographed a waypoint', bool(captures), f'{sorted(captures)}')
+        outcomes = status.get('outcomes')
+        checks.check('every waypoint reported an outcome', bool(outcomes), json.dumps(outcomes))
+
+        # Resuming must be lossless: the next recording renders again.
+        #
+        # Measured here and NOT compared with a render cost. Two attempts to do that on 2026-12-20 both
+        # measured something else: the mission's teardown has already removed the payload's two render
+        # products and the PhysicsScene (so the stacks differ), and it PAUSES the timeline, without which
+        # a multi-tick product renders nothing at all -- which gave 23.48 ms/update "paused" against
+        # 12.01 "resumed", and then 84.99 against 503.52 with the timeline played. What the pause saves
+        # is measured properly by `--mode render-load --verify-pause`, which changes one thing at a time.
+        session.timeline.play()
+        sim_runtime.update(app, 10)
+        session._unseal_recording()
+        checks.check('rendering resumed for the next recording', not session.recording.sealed)
+        if pausing:
+            # Kit reporting the switch back on is necessary; it is not proof. The proof is a DELIVERY,
+            # and the gate's counter is the delivery record.
+            states = session.recording._set_rendering(True)
+            checks.check('every gantry camera reports rendering again',
+                         bool(states) and all(states.values()), json.dumps(states))
+            delivered0 = _gantry_deliveries(session)
+            sim_runtime.update(app, 30)
+            delivered = _gantry_deliveries(session)
+            stalled = sorted(s for s, n in delivered.items() if n <= delivered0.get(s, 0))
+            # A capture the mission's teardown has already stopped accepts nothing, whatever its cameras
+            # are doing: `_finish_mission_capture` calls `capture.stop()` for an unsaved dispatch, which
+            # clears `accepting` and detaches the writers. Reported rather than failed in that case --
+            # it is correct behaviour, and asking a closed capture for a frame is the probe's mistake,
+            # which this check made twice before it was written down.
+            accepting = [c.accepting for c in (session.cap.rgb_capture, session.cap.thermal_capture)
+                         if c is not None]
+            if all(accepting):
+                checks.check('every gantry camera delivered a frame after the resume', not stalled,
+                             f'no new delivery from {stalled}' if stalled
+                             else f'{ {s: delivered[s] - delivered0.get(s, 0) for s in delivered} }')
+            else:
+                print('  (the captures were stopped with the dispatch, so no delivery is expected; '
+                      'the resume itself is verified by --mode render-load --verify-pause)', flush=True)
+        result = dict(elapsed_s=round(elapsed, 2), mission_steps=steps,
+                      ms_per_update=dict(pass_running=before, mission=during,
+                                         loop_difference=round(saved, 3),
+                                         note='the pass and the mission do different work per update '
+                                              '(PhysX substeps, the policy, the payload), so the '
+                                              'difference is not a measure of the gantry pause; for '
+                                              'that see --mode render-load --verify-pause'),
+                      scans_published_during_mission=published_during,
+                      scans_withheld_from_disk=int(session.cap.sealed_scans),
+                      previews_published_while_sealed=dict(sorted(previews.items())),
+                      paused_cameras=sorted(paused) if paused else [],
+                      seal=session.recording.status(), mission_status=status)
+    finally:
+        try:
+            session.close()
+        except Exception as exc:  # noqa: BLE001 - report what was measured even if teardown complains
+            print(f'  (closing the live session raised {type(exc).__name__}: {exc})', flush=True)
+    return result
 
 
 PROBES = {
@@ -632,7 +880,15 @@ def main(argv=None) -> int:
         import os
         os.environ['PORTAL_SIM_RUNS_ROOT'] = str(out / 'runs')
         os.environ.setdefault('PORTAL_SIM_OUTPUT_ROOT', str(out / 'output'))
-    config = load_config()
+    # capture.seal is a BEHAVIOUR switch, so a probe that measures it says so on the command line
+    # rather than having fast_smoke turn it on (that overlay changes durations only, and a test
+    # enforces the boundary). Omitted, the configured defaults stand.
+    overrides = {}
+    seal = {k: v for k, v in (('enabled', args.seal),
+                              ('pause_camera_rendering', args.pause_gantry)) if v is not None}
+    if seal:
+        overrides['capture'] = {'seal': seal}
+    config = load_config(overrides=overrides)
     # Guard the rule rather than trust it: a probe must never be mistaken for a recording. Checked the
     # other way round from the obvious -- the probe directory must not sit inside the PROJECT's runs
     # root, while the pass modes above deliberately put a runs root inside the probe directory.

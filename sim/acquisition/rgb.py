@@ -140,6 +140,10 @@ class RgbCapture:
                                          optics=optics, shape=(resolution[1], resolution[0]),
                                          camera=camera, sensor=sensor, tick_rate=tick)
         self.writer = None
+        # Whether on_frame() takes frames at all, as ThermalCapture declares it. Set here and not only in
+        # start(), because a teardown may have to switch it off before any pass has run (the live
+        # session's close() does exactly that).
+        self.accepting = False
         self.png: PngSink | None = None
         self.jpeg: JpegPublisher | None = None
         self.failure: BaseException | None = None
@@ -183,7 +187,10 @@ class RgbCapture:
         for stream, channel in self.channels.items():
             channel['schedule'] = FrameSchedule(*self.plan.window, channel['profile']['fps'], step=self.plan.dt)
             channel['gate'] = DeliveryGate(channel['schedule'], channel['shape'], self.io['max_consecutive_bad_frames'])
-            channel['counters'] = dict(outside_pass=0, write_failed=0)
+            # preview_unusable: deliveries outside the window that could not even be SHOWN (no reference
+            # time, a repeat, an empty or wrong-shaped buffer). Listed here so a pass reports 0 rather
+            # than omitting the key, which is the difference between "none were broken" and "nobody looked".
+            channel['counters'] = dict(outside_pass=0, write_failed=0, preview_unusable=0)
             channel['video'] = self._open_video(writer, stream, channel)
         self.stopped = False
         # Accepting frames is its own state: a pass that is not being saved has no writer but must still
@@ -249,6 +256,27 @@ class RgbCapture:
                 logger.exception('RGB %s: video frame rejected; the recording continues', stream)
             self.time_s['video_submit'] += time.perf_counter() - t_v
         if kept is None:
+            # Nothing is RECORDED from this frame -- but the viewer is still shown it [USER 2026-12-20].
+            # The gate is the cart's plan window, so once the cart leaves it (which is also when the
+            # recording seals) every gantry camera went dark in the browser: `kept is None` returned
+            # before the live JPEG below was ever reached. For the minutes a dispatch takes, the operator
+            # watching it saw five black panels where the portal cameras should be.
+            #
+            # Only a frame that can actually be DRAWN: `unusable` applies the gate's own rules for a
+            # missing reference time, a repeat, an empty buffer and a wrong shape (the window is what
+            # brought us here, so that one is not among them). Without the check a render product
+            # delivering nothing fed the copy, the JPEG encoder and the publisher at the camera's full
+            # rate, and logged every failure -- for frames with no picture in them.
+            broken = gate.unusable(ref, data)
+            if broken is not None:
+                if gate.anomalies != anomalies:        # the gate already counted and logged this one
+                    return
+                c['preview_unusable'] = c.get('preview_unusable', 0) + 1
+                if c['preview_unusable'] == 1 or c['preview_unusable'] % 100 == 0:
+                    logger.warning('RGB %s: preview frame unusable (%s); %d this pass',
+                                   stream, broken, c['preview_unusable'])
+                return
+            self._publish_live(stream, channel, ref, data, to_sim_t, seq=None)
             return
         seq, sim_t = kept
         ref = (int(ref[0]), int(ref[1]))
@@ -267,6 +295,31 @@ class RgbCapture:
         if self.jpeg is not None:
             self.jpeg.submit(rgb, dict(entry, camera=channel['calibration'], width=rgb.shape[1], height=rgb.shape[0]))
             self.time_s['jpeg_submit'] += time.perf_counter() - t3
+
+    def _publish_live(self, stream, channel, ref, data, to_sim_t, *, seq) -> None:
+        """Show the viewer a frame that is not being recorded. Display only; never raises.
+
+        [USER 2026-12-20] A sealed recording, or a cart outside its window, stops the WRITING. The five
+        gantry cameras keep rendering and keep streaming to the browser, because an operator watching a
+        dispatch needs to see the portal. Marked `recorded: False` so nothing downstream can mistake a
+        preview for a sample: the frame carries no sequence number and was never gated.
+        """
+        if self.jpeg is None:
+            return
+        t0 = time.perf_counter()
+        try:
+            rgb = np.array(data, copy=True, order='C')
+            raw = float(to_sim_t((int(ref[0]), int(ref[1]))))
+            self.jpeg.submit(rgb, dict(self.identity, stream=stream, instrument=True, seq=seq,
+                                       sim_t=raw - self.origin_s - self.render_latency_s, raw_sim_t=raw,
+                                       render_latency_s=self.render_latency_s, recorded=False,
+                                       sealed=bool(self.sealed), camera=channel['calibration'],
+                                       width=rgb.shape[1], height=rgb.shape[0],
+                                       exposure_s=channel['profile']['exposure_s'],
+                                       rendered_wall=time.time()))
+        except Exception:  # noqa: BLE001 - a preview is display only; it must never cost a pass anything
+            logger.exception('RGB %s: live preview frame dropped; the pass continues', stream)
+        self.time_s['jpeg_submit'] += time.perf_counter() - t0
 
     def _open_video(self, writer, stream: str, channel: dict):
         """The continuous video of one camera, or None when this pass records none.

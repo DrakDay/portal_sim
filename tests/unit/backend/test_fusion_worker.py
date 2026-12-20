@@ -520,6 +520,78 @@ class ColourRelay(unittest.TestCase):
         self.assertFalse(c_out['colour']['available'])
 
 
+class UnrecordedPreviewFrames(unittest.TestCase):
+    """A viewer-only preview (`recorded: False`) must never reach fusion.
+
+    The gantry cameras keep streaming to the browser while the recording is sealed or the cart is
+    outside its window ([USER 2026-12-20]). Those frames have no PNG beside them, no manifest entry and
+    no sequence number, so fusion must not decode them or colour cart voxels from them -- during a
+    dispatch they show a bay the cart has already left.
+    """
+
+    def _worker(self, seen: list) -> tuple:
+        """A worker whose fusion records what it was handed, and the acquisition it is running."""
+        import backend.fusion_worker as fw
+
+        class FakeFusion:
+            pending_colour = 0
+
+            def __init__(self, *a, **k):
+                pass
+
+            def add_frame(self, stream, entry, *, jpeg=None, rgb=None):
+                seen.append((stream, entry.get('sim_t')))
+                return True
+
+            def close(self):
+                pass
+
+        cfg = load_config().as_dict()
+        portal = dict(cart=dict(width_y=1.0, height=0.3), envelope=cfg['portal']['envelope'])
+        patcher = patch.object(fw, 'OnlineLidarFusion', FakeFusion)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        w = fw.FusionWorker(cfg['sensors']['lidar'], _with_segmentation_off(cfg['fusion']), portal, None,
+                            cloud_every_scans=1, cloud_max_points=10, on_result=lambda r, c, a: None)
+        self.addCleanup(w.close)
+        acq = dict(generation='g', epoch=1)
+        w.new_epoch(dict(pass_id='p', devices={'x': 1}), acq)
+        wait_until(lambda: w.fusion is not None)       # the meta is processed on the worker thread
+        return w, acq
+
+    def test_preview_frames_never_enter_fusion_and_recorded_ones_do(self):
+        seen: list = []
+        w, acq = self._worker(seen)
+        # Two previews (one RGB, one thermal) around one real sample.
+        w.submit_frame(dict(entry=dict(stream='rgb_top', sim_t=0.01, recorded=False, sealed=True), jpeg=b'P'), acq)
+        w.submit_frame(dict(entry=dict(stream='rgb_top', sim_t=0.02), jpeg=b'J'), acq)
+        w.submit_frame(dict(entry=dict(stream='thermal_left', sim_t=0.03, recorded=False), jpeg=b'P'), acq)
+        wait_until(lambda: len(seen) >= 1 and w.backlog() == 0)
+        time.sleep(0.05)                       # a dropped frame would arrive late, not never: give it the chance
+        self.assertEqual(seen, [('rgb_top', 0.02)], 'only the recorded frame may reach fusion')
+        self.assertEqual(w.previews_dropped, 2)
+
+    def test_a_preview_costs_no_queue_slot(self):
+        """Dropped at submit_frame, not inside the worker: no queue slot and no JPEG decode."""
+        seen: list = []
+        w, acq = self._worker(seen)
+        wait_until(lambda: w.backlog() == 0)
+        for _ in range(50):
+            w.submit_frame(dict(entry=dict(stream='rgb_top', sim_t=0.01, recorded=False), jpeg=b'P'), acq)
+        self.assertEqual(w.backlog(), 0)
+        self.assertEqual(w.previews_dropped, 50)
+
+    def test_only_an_explicit_false_is_dropped(self):
+        """`recorded` absent means a recorded frame: every pass before this flag existed omitted it."""
+        seen: list = []
+        w, acq = self._worker(seen)
+        w.submit_frame(dict(entry=dict(stream='rgb_top', sim_t=0.04, recorded=True), jpeg=b'J'), acq)
+        w.submit_frame(dict(entry=dict(stream='rgb_top', sim_t=0.05), jpeg=b'J'), acq)
+        wait_until(lambda: len(seen) >= 2)
+        self.assertEqual(seen, [('rgb_top', 0.04), ('rgb_top', 0.05)])
+        self.assertEqual(w.previews_dropped, 0)
+
+
 class AlertRelay(unittest.TestCase):
     def test_worker_relays_the_fusion_alert_unchanged(self):
         """The Alert of a result is the one fusion produced; a result without one carries None. Nothing is decided here."""

@@ -201,6 +201,54 @@ class OffLoopEncoding(unittest.TestCase):
             gate.accept((6, 30), wrong, to_t)
         self.assertEqual((gate.counters['empty_buffer'], gate.counters['shape_mismatch'], gate.anomalies), (1, 4, 5))
 
+    def test_unusable_names_what_cannot_be_shown_and_leaves_the_window_to_the_gate(self):
+        """The viewer path's filter: broken pixels, not cadence.
+
+        A frame the window rejects is still worth showing (the cart has left, or the recording is
+        sealed, and an operator is watching a dispatch), so `outside_window` and `same_slot` are NOT
+        reasons here. A missing reference time, a repeat, an empty buffer or a wrong shape are: nothing
+        can be drawn from them.
+        """
+        from portal_core.sensors.image_stream import DeliveryGate
+        gate = DeliveryGate(FrameSchedule(0.0, 10.0, 30), (18, 32), max_bad=99)
+        good, wrong = self.frames(1)[0], np.zeros((20, 32, 3), np.uint8)
+        self.assertIsNone(gate.unusable((1, 30), good))
+        self.assertEqual(gate.unusable(None, good), 'no_reference_time')
+        self.assertEqual(gate.unusable((1, 0), good), 'no_reference_time')
+        self.assertEqual(gate.unusable((1, 30), np.zeros((0,), np.uint8)), 'empty_buffer')
+        self.assertEqual(gate.unusable((1, 30), None), 'empty_buffer')
+        self.assertEqual(gate.unusable((1, 30), wrong), 'shape_mismatch')
+        # Far outside the window, but perfectly drawable: this is the whole point of the preview path.
+        self.assertIsNone(gate.unusable((9_999, 30), good))
+
+    def test_unusable_compares_against_the_previous_delivery_not_this_one(self):
+        """`accept` overwrites `last_ref` with the frame in hand, so the preview path needs its own record.
+
+        Reading `last_ref` would make every preview a repeat of itself and show the viewer nothing.
+        """
+        from portal_core.sensors.image_stream import DeliveryGate
+        gate = DeliveryGate(FrameSchedule(0.0, 10.0, 30), (18, 32), max_bad=99)
+        good = self.frames(1)[0]
+        to_t = lambda r: r[0] / r[1]  # noqa: E731
+        # Used as the captures use it: accept() first, then ask about the delivery it was given.
+        gate.accept((1, 30), good, to_t)
+        self.assertIsNone(gate.unusable((1, 30), good), 'the frame accept() just took is not a repeat of itself')
+        gate.accept((1, 30), good, to_t)                       # the same payload again: a genuine repeat
+        self.assertEqual(gate.unusable((1, 30), good), 'repeated_reference_time')
+        gate.accept((2, 30), good, to_t)
+        self.assertIsNone(gate.unusable((2, 30), good))
+
+    def test_unusable_counts_nothing_and_changes_no_state(self):
+        """A pure predicate: asking it must not alter what accept() then does with the same delivery."""
+        from portal_core.sensors.image_stream import DeliveryGate
+        gate = DeliveryGate(FrameSchedule(0.0, 10.0, 30), (18, 32), max_bad=2)
+        wrong = np.zeros((20, 32, 3), np.uint8)
+        before = dict(gate.counters)
+        for _ in range(10):
+            gate.unusable((1, 30), wrong)
+        self.assertEqual(gate.counters, before)
+        self.assertEqual(gate.bad_run, 0, 'unusable must not advance the consecutive-bad-frame fault count')
+
     def test_23_hz_on_60_hz_timeline_counts_only_renderable_slots(self):
         """Basler 23 Hz: the last slot of [1.0, 7.7) starts at 7.6957 s and holds no 60 Hz render instant."""
         import math

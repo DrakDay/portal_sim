@@ -26,6 +26,15 @@ pass:
 timeline:
   updates_hz: 60             # 每次 app.update() 推进 1/60 s。更新前在会话层显式设置下一步的小车位姿
 
+seal:
+  enabled: true                   # [USER 2026-12-20] 默认 true：小车出窗或派狗时封口停止门架 7 路落盘；
+                                  # 设为 false 时不封口，机器狗执行 mission 期间龙门 7 路（5 相机 + 2 LiDAR）继续落盘采集
+  pause_camera_rendering: false   # [USER 2026-12-20] 默认 false：封口后所有仪器保持运行并实时推流到前端；
+                                  # 设为 true 时封口后同时暂停门架 5 路相机渲染以提速（如 fast_smoke / 性能 A/B）
+  # [MEASURED 2026-12-20，RTX 5080，按采集代码真实构建的 5 路相机（rtx_multitick）]
+  #   5 路全开  29.21 ms/update ；全停  8.58 ms/update （−20.63 ms，−70.6 %）；恢复后无黑帧
+  # 注意：此前用 rep.create.render_product（每帧都渲）量出的 −56.89 ms 不适用于本项目真实构建方式。
+
 rgb_enabled: true            # [M2] Disable only for the matched no-RGB performance baseline; never backfill a pass.
 thermal_enabled: true        # [M3] thermal_left / thermal_right synthesised in the same pass (SENSOR_FUSION "M3 thermal contract")
 thermal_io:                  # [CHOICE 2026-12-14, M3] synthesis + PNG16 + truth mask per camera on one worker thread (frame order)

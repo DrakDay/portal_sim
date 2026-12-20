@@ -21,7 +21,7 @@ PURE_SIM_MODULES = ('sim.runtime', 'sim.scene_builder', 'sim.scene_builder.conte
                     'sim.acquisition.camera_common', 'sim.acquisition.payload_accounting',
                     'sim.acquisition.plan', 'sim.acquisition.render_latency', 'sim.acquisition.lidar.returns',
                     'sim.acquisition.lidar.rtx_attributes', 'sim.acquisition.lidar.transforms',
-                    'sim.acquisition.lidar.worker', 'sim.liveview.pose_track')
+                    'sim.acquisition.lidar.worker', 'sim.liveview.pose_track', 'sim.liveview.recording')
 
 
 def source_files():

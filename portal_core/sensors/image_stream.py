@@ -299,8 +299,45 @@ class DeliveryGate:
         self.dtype, self.channels = np.dtype(dtype), channels
         self.counters = dict(delivered=0, kept=0, **{r: 0 for r in self.REASONS})
         self.last_ref = None
+        # The reference time of the delivery BEFORE the one `accept` is holding, for `unusable`. Neither
+        # `last_ref` nor "the previous delivery" will do: the viewer path always asks about the frame
+        # `accept` has just seen, so comparing against that frame's own time makes every preview a
+        # repeat of itself (caught by test_unusable_compares_against_the_previous_delivery_not_this_one).
+        self.prev_ref_seen = None
+        self._ref_seen = None
         self.bad_run = 0
         self.last_skip: str | None = None
+
+    def unusable(self, ref, data) -> str | None:
+        """Why this delivery could not be shown at all, or None when its pixels are usable.
+
+        Ask it about the delivery `accept` has just been given, which is how both capture classes use
+        it; the repeat check is against the delivery before that one.
+
+        For the VIEWER-only path: a frame the cadence gate rejects is still worth showing (the cart is
+        outside its window, or the recording is sealed, and the operator is watching a dispatch), but a
+        frame with no reference time, a repeat of the last one, an empty buffer or the wrong shape is
+        worth nothing to anybody. Without this the preview path re-submitted every such delivery to a
+        worker and a publisher, which is log noise at the camera's full rate for frames that cannot be
+        drawn.
+
+        The gate's own rules, deliberately: these are exactly the `accept` checks that do not depend on
+        the cadence window, and one definition of a broken buffer is what keeps the preview from
+        disagreeing with the recording about which frames were faulty. Pure predicate -- it counts
+        nothing and changes no state, so calling it never affects what `accept` does with the same
+        delivery.
+        """
+        if not ref or not ref[1]:
+            return 'no_reference_time'
+        if (int(ref[0]), int(ref[1])) == self.prev_ref_seen:
+            return 'repeated_reference_time'
+        a = None if data is None else np.asarray(data)
+        if a is None or a.size == 0:
+            return 'empty_buffer'
+        if (a.shape[:2] != self.shape or a.dtype != self.dtype
+                or (a.ndim != 2 if self.channels is None else (a.ndim != 3 or a.shape[2] not in self.channels))):
+            return 'shape_mismatch'
+        return None
 
     def _skip(self, reason: str, detail: str = '') -> None:
         self.counters[reason] += 1
@@ -313,7 +350,11 @@ class DeliveryGate:
         if not ref or not ref[1]:
             return self._skip('no_reference_time')
         ref = (int(ref[0]), int(ref[1]))
-        if ref == self.last_ref:
+        repeated = ref == self.last_ref
+        # Before the return, and shifting rather than overwriting: `unusable` is asked about THIS
+        # delivery, so it must compare against the one before it.
+        self.prev_ref_seen, self._ref_seen = self._ref_seen, ref
+        if repeated:
             return self._skip('repeated_reference_time')
         self.last_ref = ref
         sim_t = float(to_sim_t(ref))

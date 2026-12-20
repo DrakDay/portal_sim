@@ -49,6 +49,17 @@ class ThermalAcceptsFramesWithoutAWriter(unittest.TestCase):
         source = ast.unparse(_method(THERMAL, 'ThermalCapture', '_process'))
         self.assertIn('writer is not None', source)
 
+    def test_writer_ref_exists_before_stop_has_run(self):
+        """`writer_ref_or_live()` reads it from a WORKER while a pass runs, so it cannot be created only
+        in stop(). The cadence gate used to guarantee that could not happen before stop(); the ungated
+        preview path (2026-12-20) broke that guarantee and an unsaved dispatch logged 42
+        `AttributeError: 'ThermalCapture' object has no attribute 'writer_ref'`, one per frame the
+        viewer did not get."""
+        init = ast.unparse(_method(THERMAL, 'ThermalCapture', '__init__'))
+        self.assertIn('self.writer_ref = None', init)
+        self.assertIn('self.writer_ref', ast.unparse(_method(THERMAL, 'ThermalCapture',
+                                                             'writer_ref_or_live')))
+
     def test_finish_writes_nothing_to_a_writer_that_is_not_there(self):
         """finish() reached write_thermal_events() unguarded, so an unsaved pass raised at the very end.
 
