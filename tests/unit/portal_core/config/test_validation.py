@@ -94,6 +94,42 @@ class CaptureConfigValidation(unittest.TestCase):
             load_config(environ={}, overrides={'capture': {'pass': {'x_start': 0.3, 'x_end': 0.3}}})
 
 
+class SegmentationTrackingConfig(unittest.TestCase):
+    """The two cross-scan tracking knobs that were literals in fusion/lidar/segmentation.py until 2026-12-20.
+
+    Commit 3.1 moved them into configuration without changing their values. These tests say what the
+    shipped values are, and that the smoothing weight cannot be set to something that means "never
+    update again".
+    """
+
+    def _seg(self, **overrides):
+        cfg = load_config(environ={},
+                          overrides={'fusion': {'lidar_online': {'segmentation': overrides}}} if overrides else None)
+        return cfg.as_dict()['fusion']['lidar_online']['segmentation']
+
+    def test_the_shipped_values_are_the_ones_the_code_used_to_hardcode(self):
+        seg = self._seg()
+        self.assertEqual(seg['track_speed_ema_weight'], 0.5)
+        self.assertEqual(seg['track_forget_s'], 2.0)
+
+    def test_the_smoothing_weight_is_bounded_to_an_open_zero_and_one(self):
+        """1.0 is allowed (no smoothing at all); 0.0 would freeze the estimate at its first value forever."""
+        self.assertEqual(self._seg(track_speed_ema_weight=1.0)['track_speed_ema_weight'], 1.0)
+        for bad in (0.0, -0.1, 1.5):
+            with self.subTest(weight=bad):
+                with self.assertRaises(ConfigError) as ctx:
+                    self._seg(track_speed_ema_weight=bad)
+                self.assertIn('track_speed_ema_weight', str(ctx.exception))
+
+    def test_the_forget_horizon_must_be_positive(self):
+        self.assertEqual(self._seg(track_forget_s=0.4)['track_forget_s'], 0.4)
+        for bad in (0.0, -1.0):
+            with self.subTest(forget_s=bad):
+                with self.assertRaises(ConfigError) as ctx:
+                    self._seg(track_forget_s=bad)
+                self.assertIn('track_forget_s', str(ctx.exception))
+
+
 class SceneConfigValidationTests(unittest.TestCase):
     def setUp(self):
         self.instances = copy.deepcopy(load_config(environ={}).as_dict()['sensors']['instances'])

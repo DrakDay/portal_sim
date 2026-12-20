@@ -8,7 +8,7 @@ from tempfile import NamedTemporaryFile
 
 import numpy as np
 
-from fusion.voxel_grid import KEY_STRIDE, voxel_keys
+from fusion.voxel_grid import KEY_STRIDE, key_indices, voxel_keys
 from portal_core import Run, select_points, sensor_to_portal
 from portal_core.config import ResourceRoots
 from portal_core.sensors.lidar import lidar_provenance, resolve_lidar_devices
@@ -63,7 +63,7 @@ class Background:
                 keys.append(np.unique(voxel_keys(sensor_to_portal(selected, T), voxel)))
         base = np.unique(np.concatenate(keys)) if keys else np.empty(0, np.int64)
         if dilate:
-            i = np.stack([base // (KEY_STRIDE * KEY_STRIDE), (base // KEY_STRIDE) % KEY_STRIDE, base % KEY_STRIDE], 1)
+            i = key_indices(base)
             r = np.arange(-dilate, dilate + 1)
             offs = np.stack(np.meshgrid(r, r, r, indexing='ij'), -1).reshape(-1, 3)
             j = (i[:, None, :] + offs[None]).reshape(-1, 3)

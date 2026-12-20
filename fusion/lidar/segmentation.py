@@ -26,11 +26,11 @@ disturbing the clustering underneath.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 import numpy as np
 
-from fusion.voxel_grid import voxel_keys
+from fusion.voxel_grid import UnionFind, neighbour_offsets
 
 
 @dataclass(frozen=True)
@@ -80,50 +80,37 @@ def cluster(xyz: np.ndarray, *, voxel_m: float, min_points: int) -> list[np.ndar
 
     Voxel connectivity rather than a KD-tree radius search: the scan carries ~115 000 returns and the
     result must land inside one scan period, so the cost has to be near-linear. Occupied voxels are
-    labelled by repeatedly merging neighbours (union-find), which touches each occupied voxel a constant
-    number of times instead of searching neighbourhoods per point.
+    labelled by repeatedly merging neighbours (union-find, `fusion.voxel_grid.UnionFind`, shared with
+    the hotspot clustering), which touches each occupied voxel a constant number of times instead of
+    searching neighbourhoods per point.
 
     Returns index arrays into `xyz`, largest cluster first, each with at least `min_points` members.
+    Clusters of equal size are ordered by their smallest member index, so the result does not depend
+    on which voxel union-find happened to make a root (2026-12-20: before the shared implementation,
+    the order of equal-size clusters followed the root indices, which was an accident of the union
+    rule rather than anything a caller could rely on).
     """
     if not len(xyz):
         return []
     ijk = np.floor(xyz / voxel_m).astype(np.int64)
     keys, inverse = np.unique(ijk, axis=0, return_inverse=True)
     n = len(keys)
-    parent = np.arange(n, dtype=np.int64)
-
-    def find(a: int) -> int:
-        while parent[a] != a:
-            parent[a] = parent[parent[a]]
-            a = parent[a]
-        return a
-
-    def union(a: int, b: int) -> None:
-        ra, rb = find(a), find(b)
-        if ra != rb:
-            parent[max(ra, rb)] = min(ra, rb)
-
-    # Half the 26 neighbours: the other half is covered when the neighbour itself is visited.
-    offsets = [(dx, dy, dz)
-               for dx in (0, 1) for dy in (-1, 0, 1) for dz in (-1, 0, 1)
-               if (dx, dy, dz) > (0, 0, 0)]
+    uf = UnionFind(n)
     order = np.lexsort((keys[:, 2], keys[:, 1], keys[:, 0]))
     sorted_keys = keys[order]
-    for off in offsets:
+    for off in neighbour_offsets(1):
         probe = sorted_keys + np.asarray(off, np.int64)
         pos = _lookup(sorted_keys, probe)
         hit = pos >= 0
-        for a, b in zip(order[hit], order[pos[hit]]):
-            union(int(a), int(b))
+        uf.union_pairs(order[hit], order[pos[hit]])
 
-    roots = np.array([find(i) for i in range(n)], dtype=np.int64)
-    labels = roots[inverse]
+    labels = uf.roots()[inverse]
     out = []
     for label in np.unique(labels):
         idx = np.flatnonzero(labels == label)
         if len(idx) >= min_points:
             out.append(idx)
-    out.sort(key=len, reverse=True)
+    out.sort(key=lambda idx: (-len(idx), int(idx[0])))
     return out
 
 
@@ -191,6 +178,10 @@ class CartIdentifier:
         self.min_points = int(cfg['cart_min_points'])
         self.static_speed_mps = float(cfg['cart_static_speed_mps'])
         self.match_radius_m = float(cfg['track_match_radius_m'])
+        # Both were literals in the code until 2026-12-20 (0.5 and 2.0). Same values, now configurable:
+        # neither is a physical constant, and a change of scan rate or cart speed moves what they should be.
+        self.speed_ema_weight = float(cfg['track_speed_ema_weight'])
+        self.forget_s = float(cfg['track_forget_s'])
         self._tracks: dict[int, dict] = {}
         self._next_id = 1
 
@@ -236,13 +227,14 @@ class CartIdentifier:
                 if dt > 1e-9:
                     vx = float((c.centre[0] - tr['centre'][0]) / dt)
                     # Exponential smoothing: a single scan's centre jitters as the visible face changes.
-                    tr['vx'] = vx if tr['vx'] is None else 0.5 * tr['vx'] + 0.5 * vx
+                    w = self.speed_ema_weight
+                    tr['vx'] = vx if tr['vx'] is None else (1.0 - w) * tr['vx'] + w * vx
                     tr['centre'], tr['t'] = c.centre, t
             self._tracks[best_id]['seen'] += 1
             taken.add(best_id)
             ids.append(best_id)
         # Forget tracks nothing matched for a while, so ids do not accumulate for a whole pass.
-        for tid in [k for k, v in self._tracks.items() if t - v['t'] > 2.0]:
+        for tid in [k for k, v in self._tracks.items() if t - v['t'] > self.forget_s]:
             del self._tracks[tid]
         return ids
 
@@ -263,6 +255,11 @@ class CartIdentifier:
         Falls back to the point count while no velocity is known yet (the first scans of a pass, or a
         genuinely stationary cart): the largest candidate is the best available guess, and a stationary
         cart is not accumulated anyway (min_accumulate_speed_mps).
+
+        Two candidates of exactly equal point count are decided by `segment`'s order, which since
+        2026-12-20 is the smallest member index -- deterministic, where before it followed whichever
+        voxel union-find had made a root. The choice between two equal-size clusters is arbitrary
+        either way; what matters is that the same scan now gives the same answer twice.
         """
         all_reasons = [self.reasons(c) for c in clusters]
         candidates = [i for i, why in enumerate(all_reasons) if not why]

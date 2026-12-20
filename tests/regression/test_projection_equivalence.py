@@ -9,11 +9,52 @@ import numpy as np
 
 from fusion.projection import depth_buffer, dilate_cells_for_depth, visible_in_camera
 from fusion.rgb.colouring import sample_colours, select_colours
+from fusion.rgb.voxels import VoxelColours
 from fusion.voxel_grid import voxel_keys
-from portal_core.calibration.pinhole import project_points
+from portal_core.calibration.pinhole import project_compact, project_points
 from portal_core.config import load_config
+from tests.fixtures.reference_fusion_loops import project_occluders_inline
 from tests.fixtures.rgb_colouring import colouriser, down_camera
 from tests.fixtures.thermal_mapping import calibrated_thermal_cameras
+
+
+class CompactOccluderProjectionTests(unittest.TestCase):
+    """portal_core.calibration.pinhole.project_compact against the `_project_occluders` it replaced.
+
+    Commit 3.1 deleted fusion/projection.py's own transcription of the camera model and routed the
+    occluder path through the one in portal_core. Every z-buffer this project has recorded was built
+    with the deleted version, so bit equality with it -- not merely "the same projection" -- is the
+    claim being made here. All three of its modes are covered: the plain projection, the eye shift that
+    stands in for translating the occluders, and the precomputed-depth path that skips a matmul.
+    """
+
+    def test_compact_reproduces_the_deleted_inline_projection_bit_for_bit(self):
+        rng = np.random.default_rng(23)
+        cams = [down_camera([0.1, -0.05, 2.0], distortion=d) for d in (
+            None,
+            dict(k1=-0.21, k2=0.043, p1=0.0, p2=0.0, k3=-0.0031),        # radial only: the short-circuit branch
+            dict(k1=-0.18, k2=0.03, p1=0.0012, p2=-0.0008, k3=0.0),      # full Brown-Conrady
+        )]
+        checked = 0
+        for _ in range(40):
+            n = int(rng.integers(0, 800))
+            pts = rng.uniform([-0.6, -0.6, -0.4], [0.6, 0.6, 2.4], (n, 3))   # spans behind the camera
+            for cam in cams:
+                pose = cam['pose']
+                fwd = np.asarray(pose['forward'], np.float64)
+                eye = np.asarray(pose['eye'], np.float64)
+                for shift in (0.0, 0.37, -1.25):
+                    for precomputed in (False, True):
+                        # Exactly the depths visible_in_camera has already computed for its own pruning.
+                        depths = (pts @ fwd + (shift * float(fwd[0]) - float(eye @ fwd))) if precomputed else None
+                        ref = project_occluders_inline(pts, cam, min_depth_m=0.05, shift_x=shift,
+                                                       precomp_depth=depths)
+                        got = project_compact(pts, cam, min_depth_m=0.05, shift_x=shift, depths=depths)
+                        for a, b, label in zip(got, ref, ('u', 'v', 'depth')):
+                            np.testing.assert_array_equal(a, b, f'{label} (n={n}, shift={shift}, '
+                                                                f'precomputed={precomputed})')
+                        checked += 1
+        self.assertGreater(checked, 500, 'the sweep must actually have run')
 
 
 class RgbProjectionBitIdentityTests(unittest.TestCase):
@@ -88,7 +129,6 @@ class RgbProjectionBitIdentityTests(unittest.TestCase):
                         cols.append(c_arr)
                     ref_rgb, ref_ok, _ = select_colours(views, cols, selection, len(xyz))
                     self.assertEqual(r['coloured'], int(ref_ok.sum()), (selection, sampling, acc))
-                    from fusion.rgb.colouring import VoxelColours
                     vc = VoxelColours(acc, 32, 0.25)
                     ranges = np.linalg.norm(xyz - np.array([0.0, 1.0, 0.5]), axis=1)
                     vc.add(keys, ranges, ref_rgb, ref_ok)

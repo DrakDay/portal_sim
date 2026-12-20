@@ -5,7 +5,8 @@ import unittest
 
 import numpy as np
 
-from fusion.rgb.colouring import VoxelColours, robust_colour, sample_colours
+from fusion.rgb.colouring import sample_colours
+from fusion.rgb.voxels import VoxelColours, robust_colour
 from tests.fixtures.rgb_colouring import cloud, colouriser, down_camera, image, scan
 
 

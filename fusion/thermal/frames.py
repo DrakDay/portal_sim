@@ -3,11 +3,11 @@ from __future__ import annotations
 
 import logging
 import math
-from collections import deque
 
 import numpy as np
 
-from fusion.projection import nearest_frame, validate_camera_calibration
+from fusion.frame_store import TimedFrameStore
+from fusion.projection import validate_camera_calibration
 from portal_core.sensors.thermal import decode_grid, decode_png16, raw_to_celsius
 
 
@@ -30,23 +30,24 @@ def _decode_raw_celsius(raw: np.ndarray, kelvin_per_lsb: float) -> np.ndarray:
     return c.astype(np.float32)
 
 
-class ThermalFrameStore:
+class ThermalFrameStore(TimedFrameStore):
     """Recent radiometric frames of one thermal camera (current acquisition only).
 
-    Accepts 16-bit PNG bytes (png16_kelvin), uint16 raw arrays, float deg C arrays, or live radiometric preview grids
-    (entry['radiometric']). Never derives temperature from false-colour JPEG previews. Decodes lazily on first use and
+    The time buffer, the refusal of out-of-order frames and the keep_s eviction are
+    fusion.frame_store.TimedFrameStore, shared with the RGB store. What is thermal's own is the
+    radiometry: accepts 16-bit PNG bytes (png16_kelvin), uint16 raw arrays, float deg C arrays, or live
+    radiometric preview grids (entry['radiometric']). Never derives temperature from false-colour JPEG
+    previews. Decodes lazily on first use (on the calling thread -- there is no decode pool here) and
     permanently marks corrupt frames failed so they are never retried.
     """
 
     def __init__(self, stream: str, calibration: dict | None, keep_s: float, *,
                  default_kelvin_per_lsb: float | None = None):
-        self.stream = stream
+        super().__init__(stream, keep_s)
         self.calibration = validate_camera_calibration(calibration, stream, label='thermal', log=logger)
-        self.keep_s = float(keep_s)
         self.default_kelvin_per_lsb = default_kelvin_per_lsb
-        self.frames: deque = deque()      # (sim_t, seq | None, entry, png16 | None, raw | None, temp_c | None)
+        # self.frames items: (sim_t, seq | None, entry, png16 | None, raw | None, temp_c | None)
         self._decoded: dict[float, np.ndarray | object] = {}
-        self.received = 0
         self.decoded = 0
         self.decode_errors = 0
 
@@ -57,26 +58,20 @@ class ThermalFrameStore:
         self.calibration = validated
         return validated is not None
 
+    def _on_evict(self, item) -> None:
+        """Forget an aged-out frame's decoded array (or its _FAILED marker)."""
+        self._decoded.pop(item[0], None)
+
     def add(self, entry: dict, *, png16: bytes | None = None, raw: np.ndarray | None = None,
             temp_c: np.ndarray | None = None) -> bool:
         if png16 is None and raw is None and temp_c is None and entry.get('radiometric') is None:
             return False
-        t = float(entry['sim_t'])
-        if not math.isfinite(t):
-            raise ValueError(f'thermal frame sim_t must be finite, got {entry["sim_t"]!r}')
-        if self.frames and t <= self.frames[-1][0]:
+        t = self._accept_time(entry, require_finite=True)
+        if t is None:
             return False                  # out of order or duplicate: keep first delivery
         seq = int(entry['seq']) if entry.get('seq') is not None else None
-        item = (t, seq, entry, png16, raw, temp_c)
-        self.frames.append(item)
-        self.received += 1
-        while self.frames and self.frames[0][0] < t - self.keep_s:
-            old = self.frames.popleft()
-            self._decoded.pop(old[0], None)
+        self._append((t, seq, entry, png16, raw, temp_c))
         return True
-
-    def nearest(self, t: float, max_offset_s: float):
-        return nearest_frame(self.frames, t, max_offset_s)
 
     def _decode(self, item) -> np.ndarray:
         _, _, entry, png16, raw, temp_c = item

@@ -5,27 +5,23 @@ from __future__ import annotations
 
 import numpy as np
 
-from fusion.voxel_grid import KEY_STRIDE, key_indices
+from fusion.voxel_grid import KEY_STRIDE, UnionFind, key_indices, neighbour_offsets
 from portal_core.sensors.thermal import associate_part_candidates
 
 
 HOTSPOT_STATS = ('median', 'p90')
 
 
-def _positive_offsets(gap: int) -> list[tuple[int, int, int]]:
-    out = []
-    for dx in range(0, gap + 1):
-        for dy in range(-gap, gap + 1):
-            for dz in range(-gap, gap + 1):
-                if (dx, dy, dz) > (0, 0, 0):
-                    out.append((dx, dy, dz))
-    return out
-
-
 def cluster_voxel_keys(hot_keys: np.ndarray, gap: int = 1) -> list[np.ndarray]:
     """3D connected components of packed voxel keys with Chebyshev distance <= gap (gap=1 -> 26-neighbourhood).
 
-    Returns a list of index arrays into hot_keys (pure NumPy + Union-Find).
+    Returns a list of index arrays into hot_keys (pure NumPy + `fusion.voxel_grid.UnionFind`, the same
+    union-find and the same `neighbour_offsets` the scan segmentation clusters with).
+
+    Two paths, same partition. Normally the neighbour of a packed key is the key plus a constant, so one
+    searchsorted per offset answers every voxel at once. Near the edges of the 16-bit Y or Z field that
+    constant would carry into the next axis, so coordinates are compared as tuples instead -- slower,
+    and reached only by a cart sitting +-32 768 voxels from the origin.
     """
     keys = np.asarray(hot_keys, np.int64)
     h = len(keys)
@@ -37,52 +33,31 @@ def cluster_voxel_keys(hot_keys: np.ndarray, gap: int = 1) -> list[np.ndarray]:
     if gap < 1:
         raise ValueError(f'thermal.hotspot.cluster_gap_voxels must be >= 1, got {gap!r}')
 
-    parent = list(range(h))
-    rank = [0] * h
-
-    def find(x: int) -> int:
-        while parent[x] != x:
-            parent[x] = parent[parent[x]]
-            x = parent[x]
-        return x
-
-    def union(a: int, b: int) -> None:
-        ra, rb = find(a), find(b)
-        if ra == rb:
-            return
-        if rank[ra] < rank[rb]:
-            ra, rb = rb, ra
-        parent[rb] = ra
-        if rank[ra] == rank[rb]:
-            rank[ra] += 1
-
+    uf = UnionFind(h)
     ijk = key_indices(keys)
     yz = ijk[:, 1:]
     packed_safe = bool(int(yz.min()) >= gap and int(yz.max()) < KEY_STRIDE - gap)
-    offsets = _positive_offsets(gap)
+    offsets = neighbour_offsets(gap)
 
     if packed_safe:
         order = np.argsort(keys, kind='stable')
         sk = keys[order]
         # Merge any identical keys first.
         same = np.flatnonzero(sk[:-1] == sk[1:])
-        for i in same.tolist():
-            union(i, i + 1)
+        uf.union_pairs(same, same + 1)
         for dx, dy, dz in offsets:
             delta = (dx * KEY_STRIDE + dy) * KEY_STRIDE + dz
             q = sk + delta
             pos = np.searchsorted(sk, q)
-            in_bounds = pos < h
-            idx = np.flatnonzero(in_bounds)
+            idx = np.flatnonzero(pos < h)
             if len(idx):
                 p = pos[idx]
                 hit = sk[p] == q[idx]
                 if hit.any():
-                    for a, b in zip(idx[hit].tolist(), p[hit].tolist()):
-                        union(a, b)
+                    uf.union_pairs(idx[hit], p[hit])
         groups: dict[int, list[int]] = {}
         for s_idx in range(h):
-            groups.setdefault(find(s_idx), []).append(int(order[s_idx]))
+            groups.setdefault(uf.find(s_idx), []).append(int(order[s_idx]))
         return [np.asarray(sorted(members), dtype=np.int64) for members in groups.values()]
 
     # Exact tuple fallback when coordinates lie near the 16-bit packed field edges.
@@ -91,17 +66,17 @@ def cluster_voxel_keys(hot_keys: np.ndarray, gap: int = 1) -> list[np.ndarray]:
         coord = (ix, iy, iz)
         prev = coord_to_idx.get(coord)
         if prev is not None:
-            union(prev, i)
+            uf.union(prev, i)
         else:
             coord_to_idx[coord] = i
     for (ix, iy, iz), i in coord_to_idx.items():
         for dx, dy, dz in offsets:
             j = coord_to_idx.get((ix + dx, iy + dy, iz + dz))
             if j is not None:
-                union(i, j)
+                uf.union(i, j)
     groups = {}
     for i in range(h):
-        groups.setdefault(find(i), []).append(i)
+        groups.setdefault(uf.find(i), []).append(i)
     return [np.asarray(members, dtype=np.int64) for members in groups.values()]
 
 

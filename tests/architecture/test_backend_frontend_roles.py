@@ -58,8 +58,10 @@ class GatewayBoundaryTests(unittest.TestCase):
 class LayeringBoundaryTests(unittest.TestCase):
     """All colouring math lives in fusion/ (pure helpers in portal_core); gateway relays, viewer renders."""
 
-    FUSION_NAMES = {'project_points', 'project_point', 'distort_normalized', 'depth_buffer', 'dilate_cells_for_depth',
-                    'visible_in_camera', 'select_colours', 'sample_colours', 'voxel_keys', 'VoxelColours', 'RgbColouriser'}
+    FUSION_NAMES = {'project_points', 'project_point', 'project_compact', 'distort_normalized', 'depth_buffer',
+                    'dilate_cells_for_depth', 'visible_in_camera', 'select_colours', 'sample_colours',
+                    'sample_corners', 'selection_weights', 'voxel_keys', 'VoxelColours', 'VoxelThermal',
+                    'VoxelRingStore', 'RgbColouriser'}
 
     def test_gateway_uses_no_projection_or_colouring_math(self):
         offenders = []

@@ -8,7 +8,7 @@ import unittest
 import numpy as np
 
 from portal_core.calibration.pinhole import (camera_intrinsics, instrument_camera_calibration, look_at_pose,
-                                             project_point, project_points, rotmat_to_rpy_deg)
+                                             project_compact, project_point, project_points, rotmat_to_rpy_deg)
 from portal_core.config import load_config
 from portal_core.sensors import thermal as th
 from tests.fixtures.rgb_colouring import W, down_camera
@@ -87,6 +87,76 @@ class VectorisedProjection(unittest.TestCase):
         ideal = project_points([[0.5, 0.5, 0.0]], down_camera([0, 0, 1.0]))[0][0]
         barrel = project_points([[0.5, 0.5, 0.0]], down_camera([0, 0, 1.0], distortion=dist))[0][0]
         self.assertLess(abs(barrel - W / 2), abs(ideal - W / 2))                 # barrel pulls points inward
+
+
+class CompactProjection(unittest.TestCase):
+    """project_compact: the occluder fast path may not become its own camera model.
+
+    fusion/projection.py carried a transcribed copy of the projection arithmetic until 2026-12-20
+    (`_project_occluders`), kept in step with this module by hand. These tests are what replaces that
+    discipline, for each of its three savings: dropping the invalid rows, shifting X through the eye, and
+    reusing a precomputed depth.
+
+    What is asserted, and why it is not bit equality with `project_points`: the compact path rotates
+    first and subtracts the eye afterwards (`pts @ basis - eye @ basis`), the full path subtracts first
+    (`(pts - eye) @ axis`). Both are the same projection in exact arithmetic, and the compact order is
+    the one that lets it skip a matmul -- but in float64 they round differently, up to ~2e-8 px under
+    strong distortion (measured 2026-12-20). The recorded z-buffers were built with the compact order,
+    so that is the order kept; `tests/regression/test_projection_equivalence.py` keeps it honest by
+    driving its naive reference through `project_points` on both sides of the comparison.
+    """
+
+    def _cameras(self):
+        radial = dict(k1=-0.21, k2=0.043, p1=0.0, p2=0.0, k3=-0.0031)          # the p1 = p2 = 0 short-circuit
+        full = dict(k1=-0.18, k2=0.03, p1=0.0012, p2=-0.0008, k3=0.0)
+        return [down_camera([0.1, -0.05, 2.0], distortion=d) for d in (None, radial, full)]
+
+    def test_compact_returns_exactly_the_rows_the_full_projection_calls_valid(self):
+        rng = np.random.default_rng(17)
+        pts = rng.uniform([-0.6, -0.6, -0.4], [0.6, 0.6, 2.4], (400, 3))        # spans behind the camera too
+        for cam in self._cameras():
+            u, v, d, ok = project_points(pts, cam, min_depth_m=0.05)
+            cu, cv, cd = project_compact(pts, cam, min_depth_m=0.05)
+            self.assertTrue(ok.any() and not ok.all(), 'the fixture must exercise both sides of min_depth_m')
+            self.assertEqual(len(cu), int(ok.sum()), 'the same rows must survive min_depth_m')
+            np.testing.assert_allclose(cu, u[ok], rtol=0, atol=1e-7)
+            np.testing.assert_allclose(cv, v[ok], rtol=0, atol=1e-7)
+            np.testing.assert_allclose(cd, d[ok], rtol=0, atol=1e-12)
+
+    def test_shift_x_equals_translating_the_points(self):
+        rng = np.random.default_rng(18)
+        pts = rng.uniform([-0.6, -0.6, 0.0], [0.6, 0.6, 1.5], (300, 3))
+        for cam in self._cameras():
+            for shift in (0.0, 0.37, -1.25):
+                moved = pts.copy()
+                moved[:, 0] += shift
+                ru, rv, rd = project_compact(moved, cam, min_depth_m=0.05)
+                su, sv, sd = project_compact(pts, cam, min_depth_m=0.05, shift_x=shift)
+                np.testing.assert_allclose(su, ru, rtol=0, atol=1e-12)
+                np.testing.assert_allclose(sv, rv, rtol=0, atol=1e-12)
+                np.testing.assert_allclose(sd, rd, rtol=0, atol=1e-12)
+
+    def test_precomputed_depth_gives_the_same_pixels(self):
+        rng = np.random.default_rng(19)
+        pts = rng.uniform([-0.6, -0.6, -0.4], [0.6, 0.6, 2.4], (400, 3))
+        for cam in self._cameras():
+            pose = cam['pose']
+            fwd = np.asarray(pose['forward'], np.float64)
+            eye = np.asarray(pose['eye'], np.float64)
+            for shift in (0.0, 0.42):
+                # Exactly what visible_in_camera has already computed for its own depth pruning.
+                depths = pts @ fwd + (shift * float(fwd[0]) - float(eye @ fwd))
+                bu, bv, bd = project_compact(pts, cam, min_depth_m=0.05, shift_x=shift)
+                pu, pv, pd = project_compact(pts, cam, min_depth_m=0.05, shift_x=shift, depths=depths)
+                np.testing.assert_allclose(pu, bu, rtol=0, atol=1e-9)
+                np.testing.assert_allclose(pv, bv, rtol=0, atol=1e-9)
+                np.testing.assert_allclose(pd, bd, rtol=0, atol=1e-9)
+
+    def test_no_points_in_front_returns_three_empty_arrays(self):
+        cam = down_camera([0.0, 0.0, 2.0])
+        for pts in (np.zeros((0, 3)), np.array([[0.0, 0.0, 5.0], [0.0, 0.0, 9.0]])):   # empty, then all behind
+            u, v, d = project_compact(pts, cam, min_depth_m=0.05)
+            self.assertEqual((len(u), len(v), len(d)), (0, 0, 0))
 
 
 NONZERO = dict(model='opencv_pinhole', k1=-0.21, k2=0.043, p1=0.0012, p2=-0.0008, k3=-0.0031)

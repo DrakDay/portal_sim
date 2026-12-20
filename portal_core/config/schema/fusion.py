@@ -4,7 +4,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Annotated, Literal
 
-from .field_types import Bounds, Interval, Nonnegative, Percent, Positive, PositiveInt, Unsigned, Vec3
+from .field_types import (Bounds, Interval, Nonnegative, Percent, Positive, PositiveInt, SmoothingWeight,
+                          Unsigned, Vec3)
 
 
 @dataclass(frozen=True)
@@ -26,6 +27,8 @@ class Segmentation:
     cart_min_points: PositiveInt
     cart_static_speed_mps: Positive
     track_match_radius_m: Positive
+    track_speed_ema_weight: SmoothingWeight   # 1.0 = no smoothing, the raw per-scan difference
+    track_forget_s: Positive
 
 
 @dataclass(frozen=True)

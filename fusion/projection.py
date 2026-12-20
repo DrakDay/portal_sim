@@ -11,7 +11,7 @@ import math
 
 import numpy as np
 
-from portal_core.calibration.pinhole import DISTORTION_KEYS, project_points
+from portal_core.calibration.pinhole import DISTORTION_KEYS, project_compact, project_points
 
 logger = logging.getLogger(__name__)
 
@@ -200,67 +200,6 @@ def _dilated_zbuffer(all_u: np.ndarray, all_v: np.ndarray, all_d: np.ndarray, w:
     return acc, scale
 
 
-def _project_occluders(points: np.ndarray, calib: dict, *, min_depth_m: float,
-                       shift_x: float = 0.0, precomp_depth: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Exact bit-equivalent projection of occluder points into a camera, avoiding redundant depth matmuls and copies.
-
-    Returns (u, v, depth) for points with depth >= min_depth_m only.
-    """
-    if not len(points):
-        empty = np.zeros(0, np.float64)
-        return empty, empty, empty
-    intr, pose = calib['intrinsics'], calib['pose']
-    eye = np.asarray(pose['eye'], np.float64)
-    eye_shifted = eye.copy()
-    eye_shifted[0] -= float(shift_x)
-    if precomp_depth is not None:
-        depth = precomp_depth
-        valid = depth >= min_depth_m
-        if not valid.all():
-            points = points[valid]
-            depth = depth[valid]
-        if not len(depth):
-            empty = np.zeros(0, np.float64)
-            return empty, empty, empty
-        ru = np.column_stack([np.asarray(pose['right'], np.float64), np.asarray(pose['up'], np.float64)])
-        xy = points @ ru - (eye_shifted @ ru)
-        inv_d = 1.0 / depth
-        x = xy[:, 0] * inv_d
-        y = -xy[:, 1] * inv_d
-    else:
-        basis = np.column_stack([
-            np.asarray(pose['forward'], np.float64),
-            np.asarray(pose['right'], np.float64),
-            np.asarray(pose['up'], np.float64),
-        ])
-        cam = points @ basis - (eye_shifted @ basis)
-        depth = cam[:, 0]
-        valid = depth >= min_depth_m
-        if not valid.all():
-            cam = cam[valid]
-            depth = cam[:, 0]
-        if not len(depth):
-            empty = np.zeros(0, np.float64)
-            return empty, empty, empty
-        inv_d = 1.0 / depth
-        x = cam[:, 1] * inv_d
-        y = -cam[:, 2] * inv_d
-    distortion = intr.get('distortion')
-    if distortion is not None and any(float(distortion[k]) != 0.0 for k in DISTORTION_KEYS):
-        k1, k2, p1, p2, k3 = (float(distortion[k]) for k in DISTORTION_KEYS)
-        r2 = x * x + y * y
-        radial = 1.0 + r2 * (k1 + r2 * (k2 + r2 * k3))
-        if p1 == 0.0 and p2 == 0.0:
-            x = x * radial
-            y = y * radial
-        else:
-            x, y = (x * radial + 2.0 * p1 * x * y + p2 * (r2 + 2.0 * x * x),
-                    y * radial + p1 * (r2 + 2.0 * y * y) + 2.0 * p2 * x * y)
-    u = intr['cx'] + intr['fx'] * x
-    v = intr['cy'] + intr['fy'] * y
-    return u, v, depth
-
-
 def visible_in_camera(points: np.ndarray, occluders: np.ndarray, calib: dict, cfg: dict, *,
                       voxel_m: float, occ_shift_x: float = 0.0) -> dict:
     """Project points (at frame time) into one camera; visibility against the depth buffer of occluders (+ points).
@@ -320,16 +259,16 @@ def visible_in_camera(points: np.ndarray, occluders: np.ndarray, calib: dict, cf
 
         surv = np.ones(len(idx), bool)
         if near_mask is not None:
-            ou, ov, od = _project_occluders(occ[near_mask], calib, min_depth_m=min_d, shift_x=occ_shift_x,
-                                            precomp_depth=od_approx[near_mask])
+            ou, ov, od = project_compact(occ[near_mask], calib, min_depth_m=min_d, shift_x=occ_shift_x,
+                                         depths=od_approx[near_mask])
             grid_n, _ = _dilated_zbuffer(ou, ov, od, w, h, cells_w, fx, fy, radius_m, max_dil, roi=roi)
             surv = d_in <= grid_n[q_cv_r, q_cu_r] + tol
             if not surv.any():
                 visible[idx] = False
         if surv.any():
             if far_mask is not None:
-                ou, ov, od = _project_occluders(occ[far_mask], calib, min_depth_m=min_d, shift_x=occ_shift_x,
-                                                precomp_depth=od_approx[far_mask])
+                ou, ov, od = project_compact(occ[far_mask], calib, min_depth_m=min_d, shift_x=occ_shift_x,
+                                             depths=od_approx[far_mask])
                 all_u = np.concatenate([ou, u[idx]])
                 all_v = np.concatenate([ov, v[idx]])
                 all_d = np.concatenate([od, d_in])
@@ -345,18 +284,6 @@ def visible_in_camera(points: np.ndarray, occluders: np.ndarray, calib: dict, cf
     return dict(u=u, v=v, depth=depth, radius=radius, visible=visible)
 
 
-def nearest_frame(frames, t: float, max_offset_s: float):
-    """The buffered frame closest in time to t if it lies within max_offset_s, else None.
-
-    frames: items whose first element is the frame time; of two equally close frames the earlier one is kept."""
-    best = None
-    for item in frames:
-        dt = abs(item[0] - t)
-        if dt <= max_offset_s and (best is None or dt < abs(best[0] - t)):
-            best = item
-    return best
-
-
 def motion_compensate_to_frame(xyz: np.ndarray, times: np.ndarray, displacement0: float, t0: float, v_est: float,
                                t_f: float, model_xyz: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Shift scan returns and accumulated cart model along +X to their portal-frame positions at frame time t_f."""
@@ -368,26 +295,48 @@ def motion_compensate_to_frame(xyz: np.ndarray, times: np.ndarray, displacement0
     return pts, occ
 
 
+def sample_corners(u: np.ndarray, v: np.ndarray, width: int, height: int, shape: tuple[int, int],
+                   method: str) -> tuple:
+    """Where full-resolution pixel coordinates (u, v) land in an image of `shape` (ih, iw), possibly reduced.
+
+    The geometry shared by every sampler, scalar or multi-channel: pixel (i, j) covers [i, i+1) x [j, j+1)
+    in its own image, so its centre is (i + 0.5, j + 0.5). Returns
+      * ('nearest', y, x) -- the containing pixel, clamped to the image, or
+      * ('bilinear', (y0, y1, x0, x1), (wx, wy)) -- the four surrounding pixel centres (clamp to edge)
+        and the fractional offsets within them.
+
+    Factored out on 2026-12-20: fusion/rgb/colouring.py `sample_colours` and `sample_scalar` below had
+    each written these ten lines out, and a fix to the half-pixel convention in one would not have
+    reached the other.
+    """
+    if method not in SAMPLING_METHODS:
+        raise ValueError(f'sampling: expected one of {SAMPLING_METHODS}, got {method!r}')
+    ih, iw = shape
+    sx, sy = iw / float(width), ih / float(height)
+    if method == 'nearest':
+        return ('nearest',
+                np.clip(np.floor(v * sy).astype(np.int64), 0, ih - 1),
+                np.clip(np.floor(u * sx).astype(np.int64), 0, iw - 1))
+    x = np.clip(np.asarray(u, np.float64) * sx - 0.5, 0.0, iw - 1.0)
+    y = np.clip(np.asarray(v, np.float64) * sy - 0.5, 0.0, ih - 1.0)
+    x0, y0 = np.floor(x).astype(np.int64), np.floor(y).astype(np.int64)
+    return ('bilinear',
+            (y0, np.minimum(y0 + 1, ih - 1), x0, np.minimum(x0 + 1, iw - 1)),
+            (x - x0, y - y0))
+
+
 def sample_scalar(image: np.ndarray, u: np.ndarray, v: np.ndarray, width: int, height: int,
                   method: str = 'nearest') -> np.ndarray:
     """Sample a 2D scalar image at full-resolution pixel coordinates (u, v) (supports reduced grids like radiometric
     previews). Non-finite (no-data) source pixels propagate as NaN rather than corrupting valid samples."""
-    if method not in SAMPLING_METHODS:
-        raise ValueError(f'sampling: expected one of {SAMPLING_METHODS}, got {method!r}')
     img = np.asarray(image)
     if img.ndim != 2:
         raise ValueError(f'sample_scalar expects a 2D image, got shape {img.shape}')
-    ih, iw = img.shape
-    sx, sy = iw / float(width), ih / float(height)
-    if method == 'nearest':
-        x = np.clip(np.floor(u * sx).astype(np.int64), 0, iw - 1)
-        y = np.clip(np.floor(v * sy).astype(np.int64), 0, ih - 1)
-        return img[y, x].astype(np.float64)
-    x = np.clip(np.asarray(u, np.float64) * sx - 0.5, 0.0, iw - 1.0)
-    y = np.clip(np.asarray(v, np.float64) * sy - 0.5, 0.0, ih - 1.0)
-    x0, y0 = np.floor(x).astype(np.int64), np.floor(y).astype(np.int64)
-    x1, y1 = np.minimum(x0 + 1, iw - 1), np.minimum(y0 + 1, ih - 1)
-    wx, wy = x - x0, y - y0
+    kind, a, b = sample_corners(u, v, width, height, img.shape, method)
+    if kind == 'nearest':
+        return img[a, b].astype(np.float64)
+    y0, y1, x0, x1 = a
+    wx, wy = b
     w00 = (1.0 - wx) * (1.0 - wy)
     w01 = wx * (1.0 - wy)
     w10 = (1.0 - wx) * wy
@@ -404,6 +353,29 @@ def sample_scalar(image: np.ndarray, u: np.ndarray, v: np.ndarray, width: int, h
     s10 = np.where(w10 > 0.0, w10 * np.where(np.isfinite(v10), v10, 0.0), 0.0)
     s11 = np.where(w11 > 0.0, w11 * np.where(np.isfinite(v11), v11, 0.0), 0.0)
     return np.where(bad, np.nan, s00 + s01 + s10 + s11)
+
+
+def selection_weights(views: list[dict], vis: np.ndarray, rule: str) -> tuple[np.ndarray, np.ndarray]:
+    """Which camera wins each point, under one selection rule: (chosen (C, N) float weights, chosen index (N,)).
+
+    `vis` is the (C, N) boolean of which camera may contribute to which point -- for RGB simply each
+    view's `visible`, for a scalar modality that AND a finite value. The rules, all three of them in one
+    place rather than once per modality:
+      * 'weighted' -- every visible camera contributes, with weight 1 / depth^2; the reported index is
+        the highest-weight one. Returns those weights.
+      * 'nearest' / 'centre' -- one camera wins outright, by smallest depth or smallest normalized
+        radius from the principal point. Returns None in place of weights.
+    The index is -1 where no camera is visible; the caller decides what a point with no camera gets.
+    """
+    if rule not in SELECTION_RULES:
+        raise ValueError(f'selection: expected one of {SELECTION_RULES}, got {rule!r}')
+    any_vis = vis.any(axis=0)
+    if rule == 'weighted':
+        w = np.where(vis, 1.0 / np.square(np.stack([vw['depth'] for vw in views])), 0.0)
+        return w, np.where(any_vis, np.argmax(w, axis=0), -1)
+    key = 'depth' if rule == 'nearest' else 'radius'
+    score = np.where(vis, np.stack([vw[key] for vw in views]), np.inf)
+    return None, np.where(any_vis, np.argmin(score, axis=0), -1)
 
 
 def select_scalar(views: list[dict], values: list[np.ndarray], rule: str,
@@ -425,20 +397,18 @@ def select_scalar(views: list[dict], values: list[np.ndarray], rule: str,
         return out, ok, chosen
     out = np.full(n, np.nan, np.float64)
     vals = np.stack(values)                                          # (C, N)
+    # Unlike RGB, a camera that sees the point but read no temperature there (a no-data pixel, NaN)
+    # must not win the selection: it is excluded from `vis` rather than selected and then discarded.
     vis = np.stack([vw['visible'] for vw in views]) & np.isfinite(vals)
     ok = vis.any(axis=0)
     if not ok.any():
         return out, ok, np.full(n, -1, np.int64)
-    if rule == 'weighted':
-        w = np.where(vis, 1.0 / np.square(np.stack([vw['depth'] for vw in views])), 0.0)
+    w, chosen = selection_weights(views, vis, rule)
+    if w is not None:
         tot = w.sum(axis=0)
         safe_vals = np.where(vis, vals, 0.0)
         out[ok] = (w * safe_vals).sum(axis=0)[ok] / tot[ok]
-        chosen = np.where(ok, np.argmax(w, axis=0), -1)
         return out, ok, chosen
-    key = 'depth' if rule == 'nearest' else 'radius'
-    score = np.where(vis, np.stack([vw[key] for vw in views]), np.inf)
-    chosen = np.where(ok, np.argmin(score, axis=0), -1)
     idx = np.flatnonzero(ok)
     out[idx] = vals[chosen[idx], idx]
     return out, ok, chosen

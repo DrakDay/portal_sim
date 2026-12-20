@@ -25,6 +25,10 @@ PositiveInt = Annotated[int, Bounds(1)]
 Unsigned = Annotated[int, Bounds(0)]
 Segments = Annotated[int, Bounds(3)]
 Fraction = Annotated[float, Bounds(0, 1)]
+# An exponential-smoothing weight on the NEW observation: (0, 1], where 1.0 keeps no history at all.
+# Zero is excluded because it would freeze the estimate at its first value forever, which is never what
+# a configuration means by "smooth it more" -- it is a silently dead filter.
+SmoothingWeight = Annotated[float, Bounds(0, 1, strict_minimum=True)]
 Percent = Annotated[float, Bounds(0, 100)]
 Angle = Annotated[float, Bounds(0, 180, strict_minimum=True)]
 Vec2 = tuple[float, float]

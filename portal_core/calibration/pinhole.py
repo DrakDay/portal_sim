@@ -169,11 +169,33 @@ def project_point(point_xyz, camera_calib: dict, *, min_depth_m: float = 0.05) -
     return float(intr['cx'] + intr['fx'] * xd), float(intr['cy'] + intr['fy'] * yd), float(depth)
 
 
+def _distort_arrays(x: np.ndarray, y: np.ndarray, distortion: dict | None) -> tuple[np.ndarray, np.ndarray]:
+    """Vectorised distort_normalized over normalized coordinate arrays (x right, y down). Zero = identity.
+
+    The one copy of the Brown-Conrady polynomial on the array path. `project_points` and `project_compact`
+    both call it, so the compact occluder projection cannot drift from the full one: until 2026-12-20
+    fusion/projection.py carried its own transcription of these six lines (`_project_occluders`), and the
+    two had to be kept in step by hand for every change to the model.
+    """
+    if distortion_is_zero(distortion):
+        return x, y
+    k1, k2, p1, p2, k3 = (float(distortion[k]) for k in DISTORTION_KEYS)
+    r2 = x * x + y * y
+    radial = 1.0 + r2 * (k1 + r2 * (k2 + r2 * k3))
+    if p1 == 0.0 and p2 == 0.0:                 # radial only: skip the tangential terms entirely
+        return x * radial, y * radial
+    return (x * radial + 2.0 * p1 * x * y + p2 * (r2 + 2.0 * x * x),
+            y * radial + p1 * (r2 + 2.0 * y * y) + 2.0 * p2 * x * y)
+
+
 def project_points(points_xyz, camera_calib: dict, *, min_depth_m: float = 0.05) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Vectorised project_point: portal-frame (N, 3) points -> (u, v, depth, valid) arrays.
 
     Same arithmetic as project_point (ideal pinhole when the distortion is zero, OpenCV Brown-Conrady otherwise);
     valid is False for points closer than min_depth_m along the optical axis (u, v are NaN there).
+
+    Every point gets a row, valid or not. When only the valid rows are wanted and the input is large
+    (a cart model projected as occluders), `project_compact` returns those rows alone.
     """
     p = np.asarray(points_xyz, np.float64).reshape(-1, 3)
     intr, pose = camera_calib['intrinsics'], camera_calib['pose']
@@ -184,13 +206,61 @@ def project_points(points_xyz, camera_calib: dict, *, min_depth_m: float = 0.05)
     valid = depth >= min_depth_m
     safe = np.where(valid, depth, 1.0)
     x, y = x_cam / safe, -y_cam / safe                       # normalized, OpenCV y down
-    distortion = intr.get('distortion')
-    if not distortion_is_zero(distortion):
-        k1, k2, p1, p2, k3 = (float(distortion[k]) for k in DISTORTION_KEYS)
-        r2 = x * x + y * y
-        radial = 1.0 + r2 * (k1 + r2 * (k2 + r2 * k3))
-        x, y = (x * radial + 2.0 * p1 * x * y + p2 * (r2 + 2.0 * x * x),
-                y * radial + p1 * (r2 + 2.0 * y * y) + 2.0 * p2 * x * y)
+    x, y = _distort_arrays(x, y, intr.get('distortion'))
     u = np.where(valid, intr['cx'] + intr['fx'] * x, np.nan)
     v = np.where(valid, intr['cy'] + intr['fy'] * y, np.nan)
     return u, v, depth, valid
+
+
+def project_compact(points_xyz, camera_calib: dict, *, min_depth_m: float = 0.05, shift_x: float = 0.0,
+                    depths: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """project_points restricted to the points at or beyond min_depth_m: (u, v, depth), no `valid` column.
+
+    For occluders, where only the points in front of the camera matter and there may be hundreds of
+    thousands of them. Two savings over calling `project_points` and masking afterwards, both measured
+    on the stage-8/9 z-buffer path:
+
+      * `shift_x` translates the points along +X by moving the camera eye instead, so a whole
+        cart-model array is never copied just to add a scalar to one column;
+      * `depths`, when the caller has already computed `points @ forward - eye @ forward` for its own
+        depth pruning, skips that matmul and projects with a (N, 2) right/up product instead of (N, 3).
+
+    The arithmetic is the same as `project_points` to the bit: the same dot products in the same order,
+    the same `_distort_arrays`. `depths` must be exactly that product, for exactly these rows.
+    """
+    pts = np.asarray(points_xyz, np.float64).reshape(-1, 3)
+    if not len(pts):
+        empty = np.zeros(0, np.float64)
+        return empty, empty.copy(), empty.copy()
+    intr, pose = camera_calib['intrinsics'], camera_calib['pose']
+    eye = np.asarray(pose['eye'], np.float64).copy()
+    eye[0] -= float(shift_x)
+    right = np.asarray(pose['right'], np.float64)
+    up = np.asarray(pose['up'], np.float64)
+    if depths is not None:
+        depth = np.asarray(depths, np.float64)
+        keep = depth >= min_depth_m
+        if not keep.all():
+            pts, depth = pts[keep], depth[keep]
+        if not len(depth):
+            empty = np.zeros(0, np.float64)
+            return empty, empty.copy(), empty.copy()
+        ru = np.column_stack([right, up])
+        xy = pts @ ru - (eye @ ru)
+        inv_d = 1.0 / depth
+        x, y = xy[:, 0] * inv_d, -xy[:, 1] * inv_d
+    else:
+        basis = np.column_stack([np.asarray(pose['forward'], np.float64), right, up])
+        cam = pts @ basis - (eye @ basis)
+        depth = cam[:, 0]
+        keep = depth >= min_depth_m
+        if not keep.all():
+            cam = cam[keep]
+            depth = cam[:, 0]
+        if not len(depth):
+            empty = np.zeros(0, np.float64)
+            return empty, empty.copy(), empty.copy()
+        inv_d = 1.0 / depth
+        x, y = cam[:, 1] * inv_d, -cam[:, 2] * inv_d
+    x, y = _distort_arrays(x, y, intr.get('distortion'))
+    return intr['cx'] + intr['fx'] * x, intr['cy'] + intr['fy'] * y, depth

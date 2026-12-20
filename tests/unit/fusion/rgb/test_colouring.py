@@ -6,7 +6,8 @@ import unittest
 
 import numpy as np
 
-from fusion.rgb.colouring import RgbColouriser, VoxelColours, select_colours
+from fusion.rgb.colouring import RgbColouriser, select_colours
+from fusion.rgb.voxels import VoxelColours
 from portal_core.config import load_config
 from tests.fixtures.rgb_colouring import (BLUE, GREEN, RED, cloud, colouriser, down_camera, image, scan,
                                           shipped_camera_calibrations)

@@ -5,11 +5,11 @@ import io
 import logging
 import threading
 import time
-from collections import deque
 
 import numpy as np
 
-from fusion.projection import nearest_frame, validate_camera_calibration
+from fusion.frame_store import TimedFrameStore
+from fusion.projection import validate_camera_calibration
 
 
 logger = logging.getLogger(__name__)
@@ -59,32 +59,34 @@ def _validate_calibration(calib: dict | None, stream: str) -> dict | None:
     return validate_camera_calibration(calib, stream, label='RGB', log=logger)
 
 
-class FrameStore:
+class FrameStore(TimedFrameStore):
     """Recent frames of one RGB camera (current acquisition only).
 
-    Images are decoded once at reduced size: JPEG frames at the smallest DCT scale (1, 1/2, 1/4, 1/8) whose width is
-    still >= sample_width_px; raw (lossless PNG) arrays by integer box reduction k = max(1, w // lossless_width_px)
-    (lossless_width_px defaults to sample_width_px). With an executor, decoding starts when the frame arrives (off the
-    per-scan path) and image()/nearest_ready() never block on unfinished futures; without an executor, decoding
-    happens on first use. Failed decodes are marked permanently and never retried.
+    The time buffer, the refusal of out-of-order frames and the keep_s eviction are
+    fusion.frame_store.TimedFrameStore, shared with the thermal store. What is RGB's own is the
+    decoding: images are decoded once at reduced size, JPEG frames at the smallest DCT scale
+    (1, 1/2, 1/4, 1/8) whose width is still >= sample_width_px; raw (lossless PNG) arrays by integer box
+    reduction k = max(1, w // lossless_width_px) (lossless_width_px defaults to sample_width_px). With an
+    executor, decoding starts when the frame arrives (off the per-scan path) and image()/nearest_ready()
+    never block on unfinished futures; without an executor, decoding happens on first use. Failed
+    decodes are marked permanently and never retried.
     """
 
     def __init__(self, stream: str, calibration: dict | None, keep_s: float, sample_width_px: int, executor=None,
                  *, decode_on_arrival: bool = True, jpeg_decoder: str = 'pil', lossless_width_px: int | None = None):
-        self.stream = stream
+        super().__init__(stream, keep_s)
         self.decode_on_arrival = decode_on_arrival
         self.jpeg_decoder = jpeg_decoder
         self.calibration = _validate_calibration(calibration, stream)
-        self.keep_s, self.sample_width_px = keep_s, sample_width_px
+        self.sample_width_px = sample_width_px
         self.lossless_width_px = int(lossless_width_px or sample_width_px)
         self.executor = executor
-        self.frames: deque = deque()            # (sim_t, entry, jpeg | None, rgb | None)
+        # self.frames items: (sim_t, entry, jpeg | None, rgb | None)
         self._decoded: dict = {}                # sim_t -> ndarray, Future, or _FAILED
         self._lock = threading.Lock()
         self._decode_s = 0.0
         self._decoded_count = 0
         self._decode_errors = 0
-        self.received = 0
         self._buffered: set[float] = set()       # timestamps currently in self.frames
         self.evicted_requests = 0
 
@@ -110,25 +112,24 @@ class FrameStore:
         self.calibration = validated
         return validated is not None
 
+    def _on_evict(self, item) -> None:
+        """Forget an aged-out frame's timestamp and cancel a decode still queued for it."""
+        self._buffered.discard(item[0])
+        fut = self._decoded.pop(item[0], None)
+        if fut is not None and hasattr(fut, 'cancel'):
+            fut.cancel()
+
     def add(self, entry: dict, *, jpeg: bytes | None = None, rgb: np.ndarray | None = None) -> None:
-        t = float(entry['sim_t'])
-        if self.frames and t <= self.frames[-1][0]:
+        t = self._accept_time(entry)
+        if t is None:
             return                                       # out of order or repeated: keep the first delivery
         item = (t, entry, jpeg, rgb)
-        self.frames.append(item)
         self._buffered.add(t)
-        self.received += 1
         if self.executor is not None and self.decode_on_arrival:
+            # Submitted before _append, so the decode is already under way when the frame becomes
+            # visible to nearest()/image(); _append can evict this very frame only if keep_s is 0.
             self._decoded[t] = self.executor.submit(self._decode, item)
-        while self.frames and self.frames[0][0] < t - self.keep_s:
-            old = self.frames.popleft()
-            self._buffered.discard(old[0])
-            fut = self._decoded.pop(old[0], None)
-            if fut is not None and hasattr(fut, 'cancel'):
-                fut.cancel()
-
-    def nearest(self, t: float, max_offset_s: float):
-        return nearest_frame(self.frames, t, max_offset_s)
+        self._append(item)
 
     def _decode(self, item) -> np.ndarray:
         t0 = time.perf_counter()

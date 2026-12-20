@@ -10,7 +10,7 @@ import unittest
 import numpy as np
 
 from fusion.projection import sample_scalar
-from fusion.thermal.mapping import VoxelThermal, robust_thermal
+from fusion.thermal.voxels import VoxelThermal, robust_thermal
 from fusion.voxel_grid import voxel_keys
 from portal_core.config import load_config
 from portal_core.sensors import thermal as th
