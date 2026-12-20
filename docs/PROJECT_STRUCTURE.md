@@ -1,6 +1,7 @@
 # Rail Cart Inspection Portal | Repository structure
 
-2026-12-17 · Layout after the repository restructure. This file answers one question: **where does each piece of code live, and which code may depend on which.** The other documents and what each answers: [AGENTS.md](../AGENTS.md).
+2026-12-20 · Layout after the six-phase refactoring of 2026-12-20 (the 2026-12-17 restructure moved the
+directories; this round split the catch-all modules inside them). This file answers one question: **where does each piece of code live, and which code may depend on which.** The other documents and what each answers: [AGENTS.md](../AGENTS.md).
 
 ## 1. Layers and dependency rules
 
@@ -41,6 +42,10 @@ Allowed imports between packages (everything else is a violation):
 | Replay works without Isaac Sim installed: `portal_core`, `fusion`, `evaluation`, `backend`, `frontend` run on recorded `runs/`. | Tests build synthetic runs with `RunWriter` and replay them (`tests/integration/test_recording_to_fusion.py`, `tests/unit/backend/sources/test_replay.py`); no tracked recorded-run fixture exists since the P0 safety net was removed (see §5) |
 | Every Isaac-only module of `sim/` and `tools/` still imports when `isaacsim`, `omni`, `carb`, `pxr` and `warp` are stubbed, so a moved or misspelled project import fails in the suite instead of in front of the GPU; every entry point answers `--help` without starting Isaac; no local variable shadows an imported module. It proves our own imports resolve, not that the Isaac API is used correctly. | `tests/architecture/test_module_imports.py` |
 | Every directory holding tests is a package (unittest skips one without `__init__.py` silently); tests live only in `test_*.py` under `architecture/`, `unit/`, `integration/`, `regression/`; test modules share code only through `tests/fixtures/`; `tests/unit/` has a directory only for a source directory that exists. | `tests/architecture/test_test_layout.py` |
+| Inside `frontend/`, no page calls into another page, no `render/` or `logic/` module reaches into a page, and `logic/` depends only on `logic/`. No file grows back into a catch-all. The viewer loads no external resource: it is served on loopback and must work with no network. | `tests/unit/frontend/test_page_wiring.py` (`ModuleBoundaries`) |
+| One declaration of `--output-root`, and one builder of the override, for every entry point in any layer. | `tests/unit/portal_core/config/test_cli.py` |
+| The portal geometry handed to `fusion/` is built by `portal_core/config/views.py`, never assembled at a call site. The list of call sites is derived from the sources, not written down. | `tests/unit/portal_core/config/test_views.py` |
+| A device's video encoding settings never fall back to another device's, and a modality's stream list is discovered rather than hardcoded. | `tests/unit/portal_core/sensors/test_video_stream.py`, `tests/unit/portal_core/config/test_loader.py` |
 
 Names that did not change with the directories, because recorded data and configuration use them: the class `Gateway` (`backend/app.py`), the configuration key `runtime.gateway`, the file `config/ui/viewer.yaml`, the profiler process name `gateway`, the log directory `wip/data/gateway_logs`. The static route `/viewer/` is still served as an alias of `/frontend/`, for browser bookmarks. The `python -m gateway` alias existed from the rename until 2026-12-17, when the user had it removed; the command is `python -m backend`.
 
@@ -65,7 +70,10 @@ portal_sim/
 │  │  ├─ portal/                     placement.py (pure), instruments.py
 │  │  ├─ robot/                      physics_stage.py: the project's only PhysX setup (scene, colliders, robot)
 │  │  │                              mission_driver.py: steps physics, reads the pose, drives the gait
-│  │  └─ cart/                       build.py, refinement.py, frozen_asset.py (drift signature)
+│  │  └─ cart/                       build.py; the refinement split (2026-12-20): geometry_refine.py (truss
+│  │                                 arms, wheels, fasteners), materials.py (categories + the GS appearance
+│  │                                 bake), splat_baker.py (3DGS sampling), uv_atlas.py (pure numpy, no pxr);
+│  │                                 refinement.py re-exports them; frozen_asset.py (drift signature)
 │  ├─ acquisition/                   one Single Pass
 │  │  ├─ plan.py  session.py  render_latency.py  rgb.py  thermal.py
 │  │  └─ lidar/                      returns.py (pure), raycast.py (warp), rtx_attributes.py
@@ -75,9 +83,12 @@ portal_sim/
 │  └─ thermal.py  thermal_parts.py  thermal_fault_batch.py
 │
 ├─ portal_core/                      contracts shared by every layer; no Isaac, no truth on the observation side
-│  ├─ config/                        loader.py, model.py, conversion.py, validation.py, resources.py, errors.py
+│  ├─ config/                        loader.py (discovers config/ by folder; no hardcoded section map since
+│  │                                 2026-12-20), model.py, conversion.py, validation.py, views.py, video.py,
+│  │                                 cli.py (the one --output-root flag), resources.py, errors.py
 │  │  └─ schema/                     one module per config/*.yaml, plus field_types.py
-│  ├─ runs/                          reader.py (allowlisted), writer.py (the only truth writer), truth.py
+│  ├─ runs/                          reader.py (allowlisted), writer.py (the only truth writer), truth.py,
+│  │                                 replay.py (merging and pacing a pass's streams; Run.iter_scans is this)
 │  ├─ sensors/                       lidar.py, rgb.py, thermal.py, image_stream.py, instruments.py
 │  ├─ calibration/                   pinhole.py, presentation.py, scene_baseline.py
 │  ├─ live/                          channel.py, control.py, metrics.py
@@ -93,10 +104,16 @@ portal_sim/
 │  ├─ rgb/                           stage 8: frames.py, colouring.py
 │  ├─ thermal/                       stage 9: frames.py, mapping.py, hotspots.py
 │  ├─ compute/                       dispatch.py (numpy | gpu), numpy_kernels.py, warp_kernels.py
+│  ├─ replay.py                      online fusion over a recorded pass, in this process (replaces the
+│  │                                 subprocess evaluation/thermal_accuracy.py used to spawn)
 │  └─ projection.py  voxel_grid.py  decision.py
 │
 ├─ evaluation/                       metrics against truth: m1_lidar, colour_accuracy, thermal_accuracy, alert_accuracy,
-│                                    render_latency, motion_robustness, icp_benchmark
+│  │                                 render_latency, motion_robustness
+│  ├─ surface_match.py               matching fused voxels to the reference surface, shared by colour and thermal
+│  └─ icp/                           the offline ICP benchmark (2026-12-20, was one 1340-line file): se3.py,
+│                                    frames.py, runners.py, metrics.py, plots.py, report.py; icp_benchmark.py
+│                                    stays as its command-line entry point and re-exports the old names
 │
 ├─ backend/                          web backend (python -m backend): loopback HTTP + SSE; no Isaac, no truth
 │  ├─ __main__.py                    start-up wiring only
@@ -106,10 +123,13 @@ portal_sim/
 │
 ├─ frontend/                         static web frontend, classic scripts in one global scope (no bundler)
 │  ├─ index.html  style.css  app.js
-│  ├─ logic/                         pure modules, also loaded by Node in tests: acquisition, projection, fusion_logic, perf_logic
-│  ├─ shell/                         state.js, navigation.js, sim_launch.js
-│  ├─ render/                        pointcloud_view.js, stage3d.js
-│  └─ pages/                         fusion_page.js, sensors_page.js, perf_page.js
+│  ├─ logic/                         pure modules, also loaded by Node in tests: layers, projection,
+│  │                                 display_config, thermal, fusion_logic, acquisition, perf_logic
+│  ├─ shell/                         state.js, controls.js, navigation.js, sim_launch.js
+│  ├─ render/                        primitives.js, gl_cloud.js, pointcloud_view.js, stage3d.js,
+│  │                                 stage_overlays.js, stage_input.js, stack_chart.js
+│  └─ pages/                         fusion_page.js, sensors_page.js, sensor_renderers.js, robot_page.js,
+│                                    perf_page.js, perf_tables.js
 │
 ├─ tools/                            operator and diagnostic scripts (run_fusion, pointcloud_view, bench_fusion, profile_report,
 │                                    thermal_batch, check_render_latency, export_colour_reference; Isaac-side: audit_scene,
@@ -140,9 +160,18 @@ file to one and a directory to the other (2026-12-18):
 | what a person sees | `ui/` viewer, presentation | — |
 
 `config/runtime.yaml` stays at the top level: it is the only one about how THIS machine runs (paths,
-seed, GPU, profiling), not about the system being simulated. A section's folder is declared once, in
-`portal_core/config/loader.py` `SECTION_DIRS`; the file's stem is still the section name, so nothing
-else had to learn about the folders.
+seed, GPU, profiling), not about the system being simulated.
+
+Folders are **discovered**, not listed (2026-12-20). `portal_core/config/loader.py` `discover()` walks
+`config/`, and the file's stem is still the section name. A file whose stem does not name a section is a
+**part** of the sibling section named after its folder, when that section declares a field of that stem:
+`config/sensors/rgb.yaml` becomes `sensors.rgb` because `SensorsConfig` has an `rgb` field. So a sensor
+type gets a file of its own by being added to the schema, and nothing has to learn about the folder. The
+hardcoded map this replaced listed fourteen section names and could not express a per-device file at all.
+`env/` is excluded: its files are overlays selected by `PORTAL_SIM_ENV`, not sections. A section name that
+appears in two folders is an error, and a part may not duplicate a key of its parent
+(`tests/unit/portal_core/config/test_loader.py`). Every part is hashed into the manifest, not just the
+parent file.
 
 Inside an environment the subdirectories say how each file came to be, which is also how git treats it:
 `scan/` is captured once (Git LFS, never written to), `collision/` is modelled by hand (Git LFS),
@@ -168,14 +197,14 @@ rebuilds them on the first scene build from the selection parameters and source 
 | A fusion stage or algorithm | `fusion/<modality>/`, called from `fusion/online.py` | a unit test under `tests/unit/fusion/<modality>/`; nothing from `sim/`, no truth |
 | A new sensor modality | contract in `portal_core/sensors/`, simulated acquisition in `sim/acquisition/`, synthesis in `synth/`, inference in `fusion/<modality>/` | manifest fields documented in SENSOR_FUSION |
 | A real sensor recorder | a new top-level package that writes `runs/<pass_id>/` with `portal_core.runs.RunWriter` or publishes on `portal_core.live` | no change in `fusion/`, `evaluation/`, `backend/` (see DEVELOPER_GUIDE "Connecting real sensors") |
-| A metric against truth | `evaluation/` | the truth files it reads listed in `portal_core/runs/truth.py` |
+| A metric against truth | `evaluation/` | the truth files it reads listed in `portal_core/runs/truth.py`; surface matching comes from `evaluation/surface_match.py`, a replay of a pass from `fusion.replay.replay_pass` (never a subprocess), `--output-root` from `portal_core.config.cli` |
 | A backend endpoint | route in `backend/api/server.py`, behaviour in `backend/app.py` | the payload documented in SENSOR_FUSION §9 |
-| A page or panel of the viewer | `frontend/pages/`, drawing in `frontend/render/`, anything computable without the DOM in `frontend/logic/` | the script tag in `frontend/index.html` (`tests/unit/frontend/test_page_wiring.py`) |
+| A page or panel of the viewer | `frontend/pages/`, drawing in `frontend/render/`, anything computable without the DOM in `frontend/logic/` | the script tag in `frontend/index.html`, in dependency order (`tests/unit/frontend/test_page_wiring.py`, which also forbids a page calling another page and a `render/` or `logic/` module reaching into a page) |
 | A test | `tests/unit/<same path as the module>/test_<module>.py`; `tests/integration/` when it needs several packages | shared builders in `tests/fixtures/` |
 
 ## 3. Frozen cart
 
-The production scene references `assets/subjects/rail_cart/rail_cart.usd` (`portal.yaml` `cart.asset`). `sim/scene.py` does not regenerate it. To change the cart: edit `config/subjects/cart_model.yaml` or `sim/scene_builder/cart/refinement.py`, run `sim\scene.py --rebuild-cart`, check `tools/validate_cart.py` output, then commit the regenerated `assets/subjects/rail_cart/`. The asset stores the hashes of its inputs (`portal_sim:cart_sources`: `config/subjects/cart_model.yaml` and four generator files, under the names they had when the asset was frozen; `sim/scene_builder/cart/frozen_asset.py` maps those names to the current files); a normal build warns when they drift. Structural defects (PROJECT_SPEC "缺陷注入") are authored as per-run USD overrides on the referenced cart, never by editing the frozen asset.
+The production scene references `assets/subjects/rail_cart/rail_cart.usd` (`portal.yaml` `cart.asset`). `sim/scene.py` does not regenerate it. To change the cart: edit `config/subjects/cart_model.yaml` or one of the generator modules in `sim/scene_builder/cart/`, run `sim\scene.py --rebuild-cart`, check `tools/validate_cart.py` output, then commit the regenerated `assets/subjects/rail_cart/`. The asset stores the hashes of its inputs (`portal_sim:cart_sources`: `config/subjects/cart_model.yaml` and the generator files, under the names they had when the asset was frozen; `sim/scene_builder/cart/frozen_asset.py` maps those names to the current files); a normal build warns when they drift. The 2026-12-20 split added `geometry_refine.py`, `materials.py`, `splat_baker.py` and `uv_atlas.py` to that signature beside the `cart_refinement.py` key, because a file that can change the generated cart and is not in the signature would let the frozen asset go stale in silence; `tests/unit/sim/scene_builder/test_frozen_asset.py` checks that every module in that directory is listed. Structural defects (PROJECT_SPEC "缺陷注入") are authored as per-run USD overrides on the referenced cart, never by editing the frozen asset.
 
 The cart was frozen again on 2026-12-17, after the restructure moved three of the four generator files and the sRGB transfer function moved to `portal_core/colour.py`: the signature matches the current sources, and all 28 textures are byte-identical to the asset before the restructure. The `.usd` itself is not byte-reproducible between builds, so `cart_asset_sha16` identifies a file while `portal_sim:cart_sources` identifies the content.
 

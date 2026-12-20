@@ -23,7 +23,15 @@ Code is configuration-driven: it discovers hardware and scene properties from `c
 
 Never hardcode a sensor count, a literal sensor ID list (`["lidar_left", "lidar_right"]`) or a device constant
 inside logic — the viewer, backend, fusion and evaluation all discover instruments from configuration or run
-metadata.
+metadata. A modality's stream list is derived from what the configuration declares, never from a literal list of
+file names.
+
+**No cross-device or cross-modality leakage.** A device's settings are that device's. `resolve_video_config`
+(`portal_core/config/video.py`) is the only way a stream's own encoding settings and the shared defaults are
+combined, and it never accepts or falls back to another device's `StreamVideoConfig`: before 2026-12-20 the PTZ
+head silently inherited the portal cameras' bitrate and the thermal head the RGB resolution. The same rule holds
+for fusion: a modality stage reads its own layer, and the projection helpers are shared code rather than four
+copies that drifted.
 
 **Allowed in code:** mathematical and documented physical constants; unit conversions; file-format and schema key
 names, `dtype` definitions (`LIDAR_DTYPE`), enum values and allowlist key sets (`OBSERVATION_MANIFEST_KEYS`);
@@ -37,6 +45,13 @@ datasheet, user decision, or provisional placeholder. When in doubt about a valu
 One typed loader: `portal_core/config/loader.py` `load_config`, schema in `portal_core/config/schema/` (one module
 per YAML file), cross-file rules in `portal_core/config/validation.py`. `yaml.safe_load` plus raw dict indexing
 anywhere else is prohibited (`tests/architecture/test_config_access.py`).
+
+- **The directory is discovered, not listed** (2026-12-20). `discover()` walks `config/`; a file whose stem names
+  a section is that section, and a file whose stem does not is a **part** of the sibling section named after its
+  folder, when that section declares a field of that stem (`config/sensors/rgb.yaml` -> `sensors.rgb`). Adding a
+  per-device file is therefore a schema edit and nothing else: never add a name to a map in the loader. A section
+  name appearing in two folders is an error; a part may not duplicate a key of its parent; **every part is hashed
+  into the manifest**, so splitting a file cannot quietly drop it out of a recording's provenance.
 
 - **Fail fast.** Unknown or misspelled keys, missing required keys, wrong types and out-of-range values are
   rejected at load time, with the full dotted key path and the file or environment variable they came from. No
@@ -75,15 +90,28 @@ anywhere else is prohibited (`tests/architecture/test_config_access.py`).
 
 ## 4. Tests
 
-```powershell
-& "$env:ISAAC_SIM_DIR\python.bat" -m unittest discover -s tests
-```
+Three tiers, by what they cost and what they can prove. Report which tier produced a number; never describe an
+L1 probe as a full demonstration.
+
+| Tier | Command | Cost | Proves |
+|---|---|---|---|
+| **L0** | `& "$env:ISAAC_SIM_DIR\python.bat" -m unittest discover -s tests` | ~2.5 min, no GPU | Every tracked non-Isaac behaviour: logic, contracts, configuration, the architecture rules. **The gate for every commit.** |
+| **L1** | `& "$env:ISAAC_SIM_DIR\python.bat" tools\sim_probe.py --mode <ptz-video\|render-load\|short-pass\|mission-short>` | 1–3 min, GPU | That Isaac actually renders, captures and moves: a handful of updates with the real stage. The check for a `sim/` or rendering change. |
+| **L2** | a full live mission through the viewer | ~20 min, GPU | End-to-end behaviour at milestone acceptance **only**. |
+
+L1 exists so a single-module Isaac change is not verified by a twenty-minute demonstration. It writes under its
+own `--out`, never into `runs/`, and `config/env/fast_smoke.yaml` shortens the schedule without touching one
+measured geometry or calibration value (`tests/unit/portal_core/config/test_fast_smoke_env.py`).
 
 Isaac Sim's bundled Python supplies numpy and unittest; `pytest` is not installed. Node.js is optional, for the
 frontend logic tests, which skip with a reason when `node` is absent.
 
-- **Cadence.** Run the full non-Isaac suite after every change and report the exact pass/fail counts. The current
-  count lives in [FUSION_STATE.md](FUSION_STATE.md), nowhere else.
+- **Cadence.** Run L0 in full before every commit and report the exact pass/fail counts. The current count lives
+  in [FUSION_STATE.md](FUSION_STATE.md), nowhere else. Add the tests for a change in the same commit as the change.
+- **A guard must keep guarding.** A boundary test that names the files it checks goes stale the moment one is
+  moved, and then passes while checking nothing. Derive the list from the sources instead. Two such tests were
+  found asleep on 2026-12-20, one of which had been hiding a real defect; prove a new guard is not vacuous by
+  planting the violation it is meant to catch and watching it fail.
 - **Keep logic testable.** Geometry, mathematics, time alignment, configuration validation and data contracts
   belong in pure, Isaac-free functions with unit tests.
 - **Deterministic by default.** No wall-clock performance assertion in the default suite: a timing budget fails

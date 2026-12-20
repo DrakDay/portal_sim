@@ -11,6 +11,126 @@ FUSION_STATE "待办".
 
 ## Session log
 
+### 2026-12-20 全仓六阶段重构（Phase 1–6，23 个本地提交，未推送）
+
+按 `wip/REFACTORING_PLAN.md` 逐 Commit 执行，每个 Phase 结束后汇报并等用户确认再继续。实现者 Claude，
+用户逐阶段评审（Phase 1 两轮、2–6 各一轮）。**红线**：不 push / merge / rebase / reset；不动
+`assets/environments/projectroom/scan/` 与冻结小车 `assets/subjects/rail_cart/rail_cart.usd`；保持
+`Config.as_dict()`、`manifest.json`（含旧录制回放）、`/api/config`、`/api/events`、`/api/control` 向后兼容。
+
+**验证分层**（本次确立并写进 ENGINEERING_STANDARDS §4）：L0 全套非 Isaac 单测每个 Commit 必跑；
+L1 `tools/sim_probe.py`（1–3 min）用于 `sim/` 与渲染改动；L2 完整演示只在里程碑验收跑一次。
+以下数字凡标 L1 者均为探针实测，**不是**完整演示。
+
+#### 各阶段提交与内容
+
+| Phase | 提交 | 内容 |
+|---|---|---|
+| 1 | `32cc6cf` `4c2f3d8` | `config/sensors/sensors.yaml` 按设备拆成 rgb/thermal/lidar/acoustic/ptz；`SECTION_DIRS` 与 `section_path()` 删除，改为 `discover()` 遍历 `config/`；分片文件进 manifest 哈希 |
+| 2 | `9edea54` `56c3c8c` `f53ffca` `1218ffd` `c6e006d` | 新增 L1 探针套件与 `config/env/fast_smoke.yaml`；抽出 `camera_common`/`LidarCapture`/`PoseTrack`/payload 计账；龙门录制封口；拆 `LiveSession` 与 `MissionPhase` |
+| 3 | `1ead88d` `f442f52` | 融合层去重：投影、帧存、体素环存、3D 连通域各只剩一份；`VoxelModalityStage` 可插拔注册表 + `StageObserver` + 模态无关 `Decision` |
+| 4 | `04190ae` | 后端按页精确订阅、机器狗 PTZ 订阅、live-only 自动派狗；网关解耦为 `subscriptions`/`robot_dispatch`/`calibration_meta`/`sources.protocol` |
+| 5 | `8f67862` `9bf7843` | 前端：先修真实 bug 与清死代码，再拆 11 个模块、断两处跨页调用 |
+| 6 | `bd67eff` | `evaluation/icp_benchmark.py`(1340) → `evaluation/icp/` 六模块；小车 `refinement.py` → 四模块；离线回放改库函数；`--output-root` 统一 |
+
+#### 等价性证明（"搬家"的代码必须逐字节一致）
+
+- **AST 逐定义比对**（`wip/explore/prove_carve.py`）：把拆分前的文件从 `git HEAD` 取出，按顶层定义逐个与拆分后比对。
+  `icp_benchmark.py` 的 26 个定义、`colour_accuracy.py` 的 8 个、`refinement.py` 的 6 个，**除有意重写的
+  `main`/`run_pass_suite` 外全部逐字节相同**。这个检查当场抓到两处真缺陷：`truth_alignment` 被切掉了最后两行
+  （返回值丢了，导入正常、语法正常，只有跑到尾部的测试才会发现），以及 `score()` 尾部多了一行不可达代码。
+- **数值等价**（`wip/explore/prove_icp_split.py`）：拆分前后的 SE(3) 代数在 500 组随机位姿 + 200 组随机真值序列上
+  对拍，`project_se3`/`invert_se3`/`se3_log`/`se3_exp`/`deskew`/`pose_to_cart_state`/`truth_at`
+  **最大绝对差 0.000e+00**。
+- **前端加载模拟**（`wip/explore/check_browser_load.js`）：在 DOM 桩沙箱里按 `index.html` 的顺序加载全部 25 个脚本，
+  25/25 成功、0 个渲染函数缺失。
+- **相机约定对拍**：`pointcloud_view.js` 改用 `Projection.makeOrbitCamera` 前，先用 400 组随机相机 × 40 个点验证，
+  15 297 次投影最大差 **2.547e-10 px**、相机后方判定零分歧。（第一次对拍报 14 492/14 492 全不一致、最差 7.5e+4 px，
+  查下去是我自己猜错了约定——两边本就一致。记下来是因为"先对拍再相信"正是它的价值。）
+
+#### 本次查出并修复的真实缺陷
+
+1. `frontend/render/stage3d.js` 比较 `inst.mount === 'beam_center'`，而 schema 里是 `'beam_underside'`，
+   `beam_center` 这个名字项目里从未存在 —— 该分支**永远为假**，唯一装在横梁下的 `rgb_top` 一直按侧面相机的平面深度画。
+2. 回放路径上机器狗帧同时带 `robot` 与 `instrument`，而前端先匹配 `instrument`，于是机器狗帧被当成仪器帧处理。
+3. `frontend/pages/robot_page.js` 读 `got.entry.waypoint_id`，但 `backend/state.py::_build_frame_payload`
+   早已把 entry 摊平，`payload.entry` 根本不存在 —— 航点号与保存状态一直是空的。
+4. `evaluation/motion_robustness.py` 手搓 portal 映射时漏了 `length_x`，正是 `portal_core/config/views.py`
+   存在的原因（它记录的 `KeyError: portal.cart is missing ['length_x']`）；该文件今天不炸只因为自己把分割关掉了。
+5. **两个守卫测试早已失效**：`test_views.py` 的调用者清单写死四个路径，其中 `evaluation/icp_benchmark.py`
+   在拆分后已不含该调用，守卫对着一个没有该调用的文件"通过"；`test_module_imports.py` 的入口脚本 `--help`
+   测试以仓库根为 cwd，所以 `sys.path` 本来就有仓库根。两者都改成从源码派生清单 / 从别处 cwd 运行。
+   第 4 条就是前者改完后查出来的。
+6. PTZ 视频参数回退到另一台设备：云台继承龙门相机码率、热像头继承 RGB 分辨率；关掉龙门 RGB 视频会把全部关掉。
+7. 配置分片后 `Config.hashes()` 只返回父文件，编辑 `lidar.yaml`/`ptz.yaml` 不改变 manifest 的 `config_sha16` ——
+   记录"哪份配置产出了这遍录制"的哈希会完全漏掉该次编辑。
+8. `truth_alignment` 被切掉返回语句、`score()` 尾部多一行不可达代码（上面 AST 比对抓到的）。
+9. 我自己在 Phase 6 中途写坏过 `sim/capture.py` / `sim/live.py`：把 `portal_core` 的导入放到了 `sys.path`
+   守卫之前，从非仓库根目录启动即 `ModuleNotFoundError`。加固后的入口脚本测试抓到了它（**用"种回缺陷"验证过**：
+   删掉路径守卫，测试带完整 traceback 报错）。最终解法是把守卫与导入都收进 `parse_args()` ——
+   因为 `tests/architecture/test_isaac_isolation.py` 还要求这两个场景层入口脚本的模块顶层无副作用，
+   两个约束同时满足。
+
+#### 新增的守卫测试（防止回退）
+
+- `tests/unit/frontend/test_page_wiring.py::ModuleBoundaries`：页面之间不互相调用；`render/`、`logic/` 不向上够页面；
+  `logic/` 只依赖 `logic/`；拆开的文件没合回去；没有文件重新长成大杂烩（500 行上限）；viewer 不加载任何外部资源。
+  **用"种缺陷"验证非空洞**：往 `stage_overlays.js` 里植入 `if (false) renderFocus();`，测试准确报出
+  `render/stage_overlays.js uses renderFocus from pages/sensors_page.js`。
+- `tests/unit/portal_core/config/test_cli.py`（10 项）：`--output-root` 只有一处声明、一处构造；
+  清单从源码派生（AST 找 `add_argument('--output-root')`，因此 `tools/thermal_batch.py` 在命令行里**传递**该参数
+  不会被误判为声明）。
+- `tests/unit/sim/scene_builder/test_frozen_asset.py`：`sim/scene_builder/cart/` 下每个生成模块都必须在
+  `CART_SOURCE_FILES` 里 —— 否则改轮廓或外观烘焙将不再把冻结小车标记为过期。
+- `tests/unit/evaluation/test_surface_match.py`(6)、`tests/unit/sim/scene_builder/test_uv_atlas.py`(9)、
+  `tests/unit/portal_core/runs/test_replay.py`(10)、`tests/unit/fusion/test_replay.py`(5)。
+  `build_atlas` 在拆分前**根本无法被单测触及**（它在一个 import pxr 的模块里）；拆出 `uv_atlas.py` 并加入
+  `PURE_SIM_MODULES` 后才有了这 9 项。
+
+#### 架构变化
+
+- `portal_core/runs/replay.py`（合并与定速）+ `fusion/replay.py`（跑融合并落盘）。
+  `evaluation/thermal_accuracy.py` 原先 `subprocess.run([sys.executable, 'tools/run_fusion.py', ...])`：
+  无法被测试驱动，失败只表现为 `CalledProcessError`（真 traceback 埋在被捕获的 stderr 里），还让
+  `evaluation/` 依赖入口层 `tools/`。拆成两个文件是因为层规则：`portal_core` 不得 import `fusion`，
+  这一点由 `tests/architecture/test_layer_dependencies.py` 当场拦下（我第一版写在一个文件里，被它驳回）。
+- `Run.iter_scans` 与 `tools/run_fusion.py` 的 `iter_scans_and_frames` 原是两份几乎相同的时间合并迭代器，
+  现在共用 `iter_replay`。
+- `evaluation/surface_match.py`：`thermal_accuracy.py` 原先用函数内 `from evaluation.colour_accuracy import ...`
+  借用另一个评估脚本的几何匹配。
+- `portal_core/config/cli.py`：八个入口各自声明 `--output-root` 并手搓同一个 override，边界行为还不一致
+  （四处 `if a.output_root`，于是 `--output-root ''` 被当成"没给"而静默回退；两处 `is not None`；两处 required）。
+
+#### 规模（重构前 `8f67862~21` → 后 `bd67eff`）
+
+跟踪文件 429 → 540；Python 321 → 415（生产 166 → 228、测试 155 → 187）；生产 26 061 → 31 146 行，
+测试 16 056 → 22 447 行；前端 JS 14 → 25 个文件、4 095 → 4 560 行。
+**最大单文件 1 350 行 → 944 行**（且 944 行的 `tools/sim_probe.py` 是本次新增的 L1 探针工具，不是遗留大文件）；
+原前三大 `icp_benchmark.py`(1350) / `sim/liveview/session.py`(1028) / `fusion_logic.js`(811)
+现为 入口 97 行 + 6 模块 / 722 行 / 466 行。
+
+**刻意不拆**：`sim/acquisition/session.py`(608)、`sim/liveview/session.py`(722)、`fusion_logic.js`(466)、
+`projection.js`(416) 各自只讲一件事，按用户 Phase 2 对 `session.py` 的裁定不为凑行数硬拆；
+前端 500 行上限测试里写明了这条理由。
+
+#### 验证结果
+
+- **L0 全套**：重构前 1185 passed / 7 skipped；**最终 1243 passed / 7 skipped / 0 failures（148–162 s）**。
+  每个 Commit 提交前均跑过一次全套。
+- **L1 探针**：Phase 2 期间用 `--mode mission-short`、`short-pass`、`ptz-video` 验证；用户亲自复核
+  `probe.json`、`ptz_rgb.png`(1920×1080)、`ptz_thermal.png`(640×512)、3DGS 994 957 splats 与小车渲染正常。
+- **冻结资产未动**：`assets/subjects/rail_cart/rail_cart.usd` md5 `46d75d430cd9035253d60ae0ce28cae1`，
+  `git status assets/` 全程为空。顺带查明：该资产记录的签名**在本次重构开始前就已对 3/5 个生成文件过期**
+  （`cart_model.yaml`、`cart_refinement.py`、`scene/cart.py`），是早先几个阶段编辑留下的；
+  `cart_source_hashes` 只**告警**、从不重建，所以这不是本次引入的，也不影响使用。
+- **未验证**：L2 完整演示本轮未跑（用户未要求）；重构后未重新冻结小车。
+
+#### 下一步
+
+用户确认本次重构收口后，若要让冻结小车的签名重新一致，需批准跑一次 `sim\scene.py --rebuild-cart`
+（约 134 s Isaac），并按 2026-12-17 的做法用 `Sdf.Layer.ExportToString()` 文本比对确认只有哈希字段变化。
+在那之前，`portal_sim:cart_sources` 的告警属已知且无害。
+
 
 ### 2026-12-20（续）PTZ 丢帧修复后的五项收尾：热像量程、1080p 云台、过车封口、mission.json
 

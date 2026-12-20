@@ -1,6 +1,6 @@
 # 项目状态与交接 | Rail Cart Inspection Portal
 
-2026-12-19 · 当前状态一页。只写“现在是什么、证据在哪、下一步做什么”。逐次会话的详细记录（命令、数字、评审轮次）按日期追加在 [FUSION_LOG.md](FUSION_LOG.md)；本页过期内容直接改写，不保留历史。需求见 [PROJECT_SPEC.md](PROJECT_SPEC.md)，设计与验收见 [SENSOR_FUSION.md](SENSOR_FUSION.md)，目录与边界见 [PROJECT_STRUCTURE.md](PROJECT_STRUCTURE.md)。
+2026-12-20 · 当前状态一页。只写“现在是什么、证据在哪、下一步做什么”。逐次会话的详细记录（命令、数字、评审轮次）按日期追加在 [FUSION_LOG.md](FUSION_LOG.md)；本页过期内容直接改写，不保留历史。需求见 [PROJECT_SPEC.md](PROJECT_SPEC.md)，设计与验收见 [SENSOR_FUSION.md](SENSOR_FUSION.md)，目录与边界见 [PROJECT_STRUCTURE.md](PROJECT_STRUCTURE.md)。
 
 证据类型标注：**合成** = 单元测试或合成数据；**回放** = 对录制 `runs/` 的离线或网关回放；**仿真** = Isaac Sim 运行；**真机** = 尚无。
 
@@ -20,12 +20,52 @@
 >   2. 「雷达回波打在**走动中**的机器狗身上」已确认几何进场（`49999 triangles over 13 prims`），具体命中条数待统计。
 >   3. 坞站回坞偏航差约 18.5°（已知步态限制，位置准到 9 cm）。
 
+## 代码结构：六阶段重构已完成（2026-12-20）
+
+全仓重构按 `wip/REFACTORING_PLAN.md` 分六个阶段逐提交落地，**23 个本地提交，未推送**。每个提交前跑完整 L0；
+涉及 `sim/` 或渲染的改动用 L1 探针验证，未以 L2 完整演示代替单模块验证。**行为不变**是红线：凡是"搬家"的函数，
+都与搬家前逐字节比对过。
+
+- **L0 全套单测：1243 passed / 7 skipped / 0 failures（约 2.5 min）**。重构前为 1185。
+- **规模（重构前 → 后）**：跟踪文件 429 → 540；Python 文件 321 → 415（生产 166 → 228，测试 155 → 187）；
+  生产代码 26 061 → 31 146 行，测试 16 056 → 22 447 行；前端 JS 14 → 25 个文件、4 095 → 4 560 行。
+  **最大单文件 1 350 行（`evaluation/icp_benchmark.py`）→ 944 行（`tools/sim_probe.py`，本次新增的探针工具）**；
+  原先前三大的 `icp_benchmark.py`(1350)、`sim/liveview/session.py`(1028)、`fusion_logic.js`(811) 分别降到
+  入口 97 行 + 6 个模块、722 行、466 行。
+
+| 阶段 | 提交 | 内容 |
+|---|---|---|
+| 1 | `32cc6cf` `4c2f3d8` | `sensors.yaml` 按设备拆分 + 配置目录自动发现；堵掉跨设备视频参数串台；分片哈希进 manifest |
+| 2 | `9edea54` `56c3c8c` `f53ffca` `1218ffd` `c6e006d` | L1 探针套件与 `fast_smoke` 环境；拆 `LiveSession`/`MissionPhase`；龙门录制封口 |
+| 3 | `1ead88d` `f442f52` | 融合去重（投影、帧存、体素环存、3D 连通域）；可插拔 `VoxelModalityStage` 注册表 |
+| 4 | `04190ae` | 后端订阅按页精确化、机器狗 PTZ 订阅、网关解耦 |
+| 5 | `8f67862` `9bf7843` | 前端修 bug（`beam_underside` 挂载、机器狗帧误判）+ 拆 11 个模块、断跨页调用 |
+| 6 | `bd67eff` | 拆 `icp_benchmark`(1340) 与小车 `refinement.py`；离线回放改库函数调用，去掉子进程 |
+
+**本次重构顺带查出并修复的真实缺陷**（都不是风格问题）：
+
+1. **`frontend/render/stage3d.js` 的挂载名从来没匹配过** —— 代码比较 `'beam_center'`，而 schema 里是
+   `'beam_underside'`，项目里从无 `beam_center` 这个名字。唯一装在横梁下的 `rgb_top` 一直按侧面相机的平面深度画。
+2. **机器狗帧被当成仪器帧** —— 回放路径上机器狗帧同时带 `robot` 和 `instrument`，而判断先匹配 `instrument`。
+3. **机器狗页读 `got.entry.waypoint_id`** —— 后端早已把 entry 摊平，`payload.entry` 根本不存在，航点号一直是空的。
+4. **`evaluation/motion_robustness.py` 手搓的 portal 映射漏了 `length_x`** —— 正是 `portal_core/config/views.py`
+   存在的原因；它今天不炸只因为自己把分割关掉了。
+5. **两个守卫测试早已失效** —— `test_views.py` 的调用者清单写死四个路径，其中一个在拆分后已不含该调用；
+   `test_module_imports.py` 的入口脚本测试以仓库根为 cwd，所以 `sys.path` 本来就有仓库根。前者就是查出第 4 条的
+   原因；后者的漏洞当场用"种缺陷"验证过：把路径守卫删掉，加固后的测试会带着完整 traceback 报错。
+6. **PTZ 视频参数回退到另一台设备** —— 云台曾继承龙门相机的码率、热像头继承 RGB 分辨率。
+7. **`config/subjects/`、`config/ui/` 等分片文件未进 manifest 哈希** —— 拆分后一部分配置不再被录制记账。
+
+**遗留的工程判断（已与用户确认）**：`sim/acquisition/session.py`（608 行）与 `sim/liveview/session.py`（722 行）
+各自只讲一件事（一遍 Single Pass 的生命周期 / 一次 live 会话），按用户 Phase 2 的裁定**不为凑行数硬拆**；
+`frontend/logic/fusion_logic.js`(466) 与 `projection.js`(416) 同理。前端的 500 行上限测试已注明这一点。
+
 ## 阶段状态
 
 | 阶段 | 状态 | 证据与说明 |
 |---|---|---|
 | M0 场景审计 | 完成 2026-12-11 | 冻结小车 `assets/subjects/rail_cart/rail_cart.usd`。未决：GS 与 mesh 的 LiDAR 重复回波，相机隐藏代理的语义标签 |
-| M1 双 LiDAR | 完成 2026-12-11，**2026-12-18 改为目标分割** | 在线融合（方案 A：每圈 ≤ 100 ms）。LiDAR 用统一房间 mesh 重投射。**判小车由背景扣除改为地面分割 + 聚类 + 跨圈运动判别**（`fusion/lidar/segmentation.py`），其余目标作为 `tracks` 输出，空轨背景（`--background`）已降级为可选加速器。实测走廊站机器狗时车长 0.755 m（旧管线 3.291 m），每圈 25.7 ms。仰角 < −26° 的 11/64 线无回波原因未明 |
+| M1 双 LiDAR | 完成 2026-12-11，**2026-12-18 改为目标分割** | 在线融合（方案 A：每圈 ≤ 100 ms）。LiDAR 用统一房间 mesh 重投射。**判小车由背景扣除改为地面分割 + 聚类 + 跨圈运动判别**（`fusion/lidar/clustering.py` + `tracking.py`，2026-12-20 由 `segmentation.py` 拆开），其余目标作为 `tracks` 输出，空轨背景（`--background`）已降级为可选加速器。实测走廊站机器狗时车长 0.755 m（旧管线 3.291 m），每圈 25.7 ms。仰角 < −26° 的 11/64 线无回波原因未明 |
 | V1 实时查看器 | 完成 | 浏览器控制 Isaac 过车，实测 RTF、帧率、重连不丢扫描（仿真）；含「融合视图」「传感器」「性能（实时+历史）」三页 |
 | M2 三台 RGB | 完成 2026-12-14，**2026-12-19 改为 20 Hz 多 tick** | Basler a2A2448-23gcBAS ×3；RGB→LiDAR 体素着色覆盖约 85–86 %（回放与仿真 live）。采集帧率 23 → **20 Hz**（[USER 2026-12-19]：低于 23 fps 传感器上限，且整除 60 Hz 时间线与 10 Hz LiDAR），`render_mode: rtx_multitick` 让三台相机只在自己的 tick 上渲染。实测整遍 **RTF 0.0804 → 0.1101（+37 %）**、步长 p50 187.16 → 164.41 ms、p95 282.94 → 215.78 ms；`rgb.callback` 1395 → 465 次，原先被 `DeliveryGate` 当 `same_slot` 丢掉的渲染（每相机 465 中的 248）不再渲染与回读。画面无损（抽样均值/标准差相差 < 1 %、0 空帧），着色覆盖 0.8558 → 0.8511，告警完全一致；时间戳反而更齐（dt 恒为 0.0500 s，23 Hz 时为 0.0333–0.0500 s） |
 | 渲染状态时间 | 完成 2026-12-14 | RTX 样本按实际显示的场景时间打标；writer 路径实测 2 次更新（33.3 ms），LiDAR 相对真值偏移 34 → 0 ms（仿真 + 回放） |
@@ -73,19 +113,19 @@
 | 项目 | 现状与影响 | 解决方向 |
 |---|---|---|
 | **Isaac 侧模块无行为测试** | `tests/architecture/test_module_imports.py` 已通过桩验证 23 个模块的导入与 `--help`，但无法验证 Isaac / PhysX API 语义（12-19 articulation 报错即为一例） | 抽离纯逻辑单测；涉及 PhysX 语义的改动须补真实资产或实跑验证 |
-| **`tools/validate_cart.py` 导入即执行** | 顶层直接解析参数并启动 Isaac，目前在架构与冒烟测试中开例外 | 顶层代码收进 `main()` 并移除例外 |
+| ~~**`tools/validate_cart.py` 导入即执行**~~ | **已解决 2026-12-20**：参数解析与 Isaac 启动都收进 `main()`，架构与冒烟测试里的例外列表（`RUNS_AT_IMPORT`、`SCRIPT_ENTRYPOINTS`）现已为空 | — |
 | **模块级单例状态** | `profiling/recorder.py`、`render_latency.py`、`rgb.py`/`thermal.py` 的全局注册表 | 已核查属合理的每进程单例，保留备忘 |
 
 ## 常用命令（PowerShell，仓库根目录）
 
 ```powershell
-& "$env:ISAAC_SIM_DIR\python.bat" -m unittest discover -s tests                     # 非 Isaac 单元测试（约 727 项，9 跳过）
+& "$env:ISAAC_SIM_DIR\python.bat" -m unittest discover -s tests                     # L0 全套非 Isaac 单测（1243 项，7 跳过，约 2.5 min）
+& "$env:ISAAC_SIM_DIR\python.bat" tools\sim_probe.py --mode short-pass             # L1 Isaac 探针（1–3 min，写 wip/data/probes/，不写 runs/）
 & "$env:ISAAC_SIM_DIR\python.bat" -m unittest discover -s tests/unit/fusion -t .    # 单目录测试（子目录需 -t .）
 & "$env:ISAAC_SIM_DIR\python.bat" -m backend --live --profile                       # 实时 + 查看器 http://127.0.0.1:8780/（可选 --background <empty_pass>）
 & "$env:ISAAC_SIM_DIR\python.bat" -m backend --replay <pass_id>                     # 回放已有录制
-& "$env:ISAAC_SIM_DIR\python.bat" tools
-un_fusion.py --replay <pass_id> --rate 0 --output-root wip/data/m4
-& "$env:ISAAC_SIM_DIR\python.bat" evaluationlert_accuracy.py <pass_id> --output-root wip/data/m4
+& "$env:ISAAC_SIM_DIR\python.bat" tools\run_fusion.py --replay <pass_id> --rate 0 --output-root wip/data/m4
+& "$env:ISAAC_SIM_DIR\python.bat" evaluation\alert_accuracy.py <pass_id> --output-root wip/data/m4
 & "$env:ISAAC_SIM_DIR\python.bat" tools\profile_report.py <session> --pass <pass_id> [--compare <session> --compare-pass <pass_id>]
 
 # 巡检点与充电桩平面图点选（export_layout 需 Isaac，页面本身不需要）
