@@ -47,11 +47,30 @@ def _resume(session, cmd, applied: dict) -> None:
 
 
 def _mission(session, cmd, applied: dict) -> None:
-    applied.update(session._start_mission(save=bool(cmd.args.get('save', False))))
+    """Dispatch the robot, or queue the dispatch until the cart has finished its window.
+
+    [USER 2026-12-20, plan A] Dispatching while the cart is still inside its window used to start the
+    robot there and then, which sealed the gantry's recording early and -- worse -- built a PhysicsScene
+    (8 substeps an update) in the middle of the pass. On pass_20261220_132624 the alert came at t=2.17 s
+    of a 1.0->7.4 s window: RGB kept a clean 0.050 s cadence up to t=2.267 and then collapsed to
+    0.25-0.30 s for the rest of the pass, 88 of 134 frames gone, and the LiDAR stopped at t=2.067.
+    Queuing instead lets the cart finish undisturbed; sim/liveview/session.py dispatches the moment its
+    window closes, inside the same pass_id, the same timeline and the same manifest.
+    """
+    save = bool(cmd.args.get('save', False))
+    if session.cart_window_open():
+        applied.update(session.queue_mission(save=save))
+        return
+    applied.update(session._start_mission(save=save))
 
 
 def _reset_or_shutdown(session, cmd, applied: dict) -> None:
     """Both end whatever is running; only `reset` then prepares the stage for the next pass."""
+    # A dispatch queued against a pass that is being torn down must not be honoured against the next
+    # one [USER 2026-12-20, plan A]. Cleared before the pass is written, so the ack reports it.
+    if session.pending_mission is not None:
+        session.pending_mission = None
+        applied['queued_mission_cancelled'] = True
     if session.state in (RUNNING, PAUSED):
         path, error = session._finish_pass(cmd.cmd)
         applied['saved'] = path is not None
@@ -121,7 +140,10 @@ class CommandDispatcher:
         handler = HANDLERS.get(cmd.cmd)
         if handler is not None:
             handler(session, cmd, applied)
-        session.state = new
+        # A queued mission (_mission, plan A) has not started: the session stays RUNNING so the cart
+        # finishes its window, and the loop dispatches when it closes. Everything else takes `new`.
+        if not applied.get('queued'):
+            session.state = new
         if needs_still(new, cmd.cmd):
             drag = cmd.cmd == 'camera' and not cmd.args['settle']
             session._render_still(session.pc['free_camera']['drag_still_updates'] if drag else None)

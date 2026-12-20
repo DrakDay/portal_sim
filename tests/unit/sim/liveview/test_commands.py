@@ -57,6 +57,7 @@ class _Session:
         self.state, self.epoch, self.pass_id, self.pass_ = state, 0, None, None
         self.timeline, self.pacer, self.rtf = _Timeline(), _Pacer(), _Rtf()
         self.mission, self.continuous_mission = None, False
+        self.pending_mission = None
         self.preset, self.free_cam, self.cart_x = 'overview', None, 1.0
         self.pc = dict(free_camera=dict(drag_still_updates=2), presets={'overview': {}, 'side': {}})
         self.plan = type('P', (), dict(cart_x=staticmethod(lambda t: 0.0)))()
@@ -69,6 +70,19 @@ class _Session:
     def _start_mission(self, *, save):
         self.calls.append(('start_mission', save))
         return dict(mission=dict(waypoints=1))
+
+    def cart_window_open(self):
+        p = self.pass_
+        return (self.state == RUNNING and p is not None
+                and self.mission is None and p['updates'] < p['n_updates'])
+
+    def queue_mission(self, *, save):
+        self.calls.append(('queue_mission', save))
+        already = self.pending_mission is not None
+        self.pending_mission = dict(save=save)
+        p = self.pass_
+        return dict(queued=True, already_queued=already, pass_id=self.pass_id,
+                    updates_remaining=max(0, p['n_updates'] - p['updates']) if p else 0)
 
     def _finish_pass(self, reason):
         self.calls.append(('finish_pass', reason))
@@ -250,6 +264,113 @@ class Acknowledging(unittest.TestCase):
         self.assertFalse(ack['ok'])
         self.assertIn('writer exploded', ack['error'])
         self.assertIn(('publish_status', True), session.calls)
+
+
+class QueuingAMidWindowDispatch(unittest.TestCase):
+    """[USER 2026-12-20, plan A] A `mission` asked for while the cart is still inside its window waits.
+
+    What it fixes. On pass_20261220_132624 the alert came at t=2.17 s of a 1.0->7.4 s window. Dispatching
+    there and then sealed the gantry early AND built a PhysicsScene (8 substeps an update) mid-pass: RGB
+    held a clean 0.050 s cadence to t=2.267 and then collapsed to 0.25-0.30 s for the rest of the pass,
+    88 of 134 frames lost, LiDAR stopped at t=2.067. The cart now finishes undisturbed and the robot goes
+    out the moment the window closes -- same pass_id, same timeline, same manifest.
+    """
+
+    def running(self, *, updates=10, n_updates=100):
+        session, d = _dispatcher(RUNNING)
+        session.pass_id = 'pass_0001'
+        session.pass_ = dict(updates=updates, n_updates=n_updates)
+        return session, d
+
+    def test_a_dispatch_inside_the_window_is_queued_not_started(self):
+        session, d = self.running()
+        applied = d.apply(_cmd('mission', save=True))
+        self.assertTrue(applied['queued'])
+        self.assertEqual(session.pending_mission, dict(save=True))
+        self.assertNotIn(('start_mission', True), session.calls,
+                         'the robot must not go out while the cart is still passing')
+
+    def test_the_session_stays_running_so_the_cart_finishes(self):
+        session, d = self.running()
+        d.apply(_cmd('mission', save=True))
+        self.assertEqual(session.state, RUNNING,
+                         'queuing must not move the session to MISSION: the pass loop keeps stepping')
+
+    def test_the_ack_says_it_was_queued_and_how_much_window_is_left(self):
+        session, d = self.running(updates=30, n_updates=100)
+        applied = d.apply(_cmd('mission', save=True))
+        self.assertTrue(applied['queued'])
+        self.assertFalse(applied['already_queued'])
+        self.assertEqual(applied['updates_remaining'], 70)
+        self.assertEqual(applied['pass_id'], 'pass_0001')
+
+    def test_save_is_carried_through_the_queue(self):
+        session, d = self.running()
+        d.apply(_cmd('mission', save=False))
+        self.assertEqual(session.pending_mission, dict(save=False))
+
+    def test_queuing_twice_is_idempotent_and_says_so(self):
+        """Fusion raises an alert per scan, so the gateway may ask more than once."""
+        session, d = self.running()
+        first = d.apply(_cmd('mission', save=True))
+        second = d.apply(_cmd('mission', save=True))
+        self.assertFalse(first['already_queued'])
+        self.assertTrue(second['already_queued'])
+        self.assertEqual(session.pending_mission, dict(save=True))
+        self.assertEqual(session.state, RUNNING)
+        self.assertEqual([c for c in session.calls if c == 'start_mission'], [])
+
+    def test_a_dispatch_after_the_window_closed_still_goes_out_at_once(self):
+        """The flush updates, and any manual dispatch once the cart is parked: unchanged behaviour."""
+        session, d = self.running(updates=100, n_updates=100)
+        applied = d.apply(_cmd('mission', save=True))
+        self.assertNotIn('queued', applied)
+        self.assertIn(('start_mission', True), session.calls)
+        self.assertEqual(session.state, MISSION)
+        self.assertIsNone(session.pending_mission)
+
+    def test_a_dispatch_with_no_pass_at_all_goes_out_at_once(self):
+        session, d = _dispatcher(COMPLETED)
+        applied = d.apply(_cmd('mission', save=True))
+        self.assertNotIn('queued', applied)
+        self.assertIn(('start_mission', True), session.calls)
+        self.assertEqual(session.state, MISSION)
+
+    def test_a_dispatch_while_the_robot_is_already_out_is_not_queued(self):
+        session, d = self.running()
+        session.mission = object()
+        applied = d.apply(_cmd('mission', save=True))
+        self.assertNotIn('queued', applied)
+
+
+class AQueueDoesNotOutliveItsPass(unittest.TestCase):
+    """Item 3 of plan A: a queued dispatch belongs to the pass it was asked for."""
+
+    def running_with_queue(self):
+        session, d = _dispatcher(RUNNING)
+        session.pass_id = 'pass_0001'
+        session.pass_ = dict(updates=10, n_updates=100)
+        d.apply(_cmd('mission', save=True))
+        self.assertIsNotNone(session.pending_mission)
+        return session, d
+
+    def test_reset_cancels_the_queue(self):
+        session, d = self.running_with_queue()
+        applied = d.apply(_cmd('reset'))
+        self.assertIsNone(session.pending_mission)
+        self.assertTrue(applied['queued_mission_cancelled'])
+
+    def test_shutdown_cancels_the_queue(self):
+        session, d = self.running_with_queue()
+        applied = d.apply(_cmd('shutdown'))
+        self.assertIsNone(session.pending_mission)
+        self.assertTrue(applied['queued_mission_cancelled'])
+
+    def test_a_reset_without_a_queue_says_nothing_about_one(self):
+        session, d = _dispatcher(RUNNING)
+        session.pass_ = dict(updates=10, n_updates=100)
+        applied = d.apply(_cmd('reset'))
+        self.assertNotIn('queued_mission_cancelled', applied)
 
 
 if __name__ == '__main__':

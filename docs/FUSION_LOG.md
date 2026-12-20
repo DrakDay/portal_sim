@@ -11,6 +11,23 @@ FUSION_STATE "待办".
 
 ## Session log
 
+### 2026-12-20 L2 端到端验收暴露的四个缺陷（A/B/C 与过车窗派狗时机）
+
+- **背景**：六阶段重构收官后按出厂默认配置跑完整 L2（`pass_20261220_132624`，33 分钟墙钟）。核心链路全通——自动派狗、`wp_1`/`wp_2` 均 `captured`、自主回坞、模拟器 exit 0、7 路 MP4 容器字节全中（`ptz_rgb` 1920×1080、`ptz_thermal` 640×512、门架 RGB 1224×1024、热像 640×480）、离线回放 `v_est_final -0.2515 m/s` 与 `bearing_overheat @ axle_1_left` 复现、切源后不误派狗。验收过程本身查出四个真缺陷。
+- **提交 `9bf3da2`（A/B/C）**：
+  - **A 可观测性**：`RobotDispatcher.stats()` 写了但全仓零调用，`FusionWorker.previews_dropped` 也没有任何 HTTP 端点暴露，验收第 2、4 项的 `previews_dropped > 0` 与 `refused_not_live > 0` 只能靠单测佐证。`Gateway.stats()` 现带 `robot` 与 `fusion.previews_dropped`（进 `/api/snapshot` 的 `gateway` 块与 `health` 事件）。`previews_dropped` 用 `getattr` 读：fusion 槽位是鸭子类型，`test_hub.py` 的 `RecordingFusion` 替身只实现 `stats()` 用到的接口，直接取属性会让全套 L0 报 2 errors（已实际踩到）。
+  - **B 主入口 `kit.log`**：只有 `tools/sim_probe.py` 传了 `kit_log_path`，`sim/live.py` 与 `sim/capture.py` 都没有，所以最该留证据的 L2 运行把 Kit 的错误、3DGS splat 数与 PhysX 警告丢在用户 profile 里，`~/.nvidia-omniverse/logs/Kit/Isaac-Sim Full/6.2/` 当天一份都没有。两个入口现按墙钟命名写到 `runs/sim_live_logs/kit_*.log`，退出时打印 `scan_kit_log()` 摘要（必须在 `finally` 里：`run_and_close` 关 Kit 时结束进程）。实跑验证：`kit.log: 8823 lines, Info 5404, Warning 45`、**0 Error**、`3DGS loaded: /World/Environment/room/Splats count=994957`。
+  - **C `loop_timing` 负值**：manifest 报 `other_ms_per_update: -742.37`。根因不是分母错配——两个 `updates` 各自正确（`capture_diagnostics.updates` 465 只数过车窗内的步，`loop_timing.updates` 1348 数每次 `cap.timed_update`）——而是**两个时钟量的不是同一批步**：`mission_coordinator.step()` 每步都 `cap.timed_update`，但跑在 pass 循环外，`p['wall_step']` 完全不动，于是 1348 次更新在内部测得 1018 s 而外部墙钟只有 17.54 s。MISSION 分支现与 RUNNING 分支同样计时；新增 `unmeasured_split()`（`sim/liveview/manifest.py`，无 Isaac 依赖故 L0 可测）在两者仍不匹配时返回 `None` 加说明而非发布负时长。实跑 `pass_20261220_143132`：`other_ms_per_update 1.408`，`measured + other` 与 `wall_ms_per_update` 113.894 完全对上。
+  - **验证**：L0 1258 → **1270 passed / 7 skipped / 0 failures**。每个守卫都做了变异验证：种回旧减法精确复现 `-742.374` 并挂掉 3 个测试；删掉任一 stats 键挂掉 4 个；把 `previews_dropped` 写死 0 报 `0 != 2`。验证用的 `pass_20261220_143132`（1.2 GB）与其 kit.log 已删除。
+- **提交 `<planA>`（过车窗内派狗改排队，[USER 2026-12-20] 方案 A）**：
+  - **现象**：告警落在 `t=2.17 s`，而过车窗是 `1.0 → 7.4 s`（+`tail_s` 到 7.7）。原行为当场放狗，两件事同时发生：`mission_coordinator.py` 提前封口；中途建 `PhysicsScene`（8 substeps/update）打乱 multi-tick 渲染节拍。
+  - **实测损失**（逐帧核对 `frames.json`，非推断）：`rgb_top` 在 `t=2.267` 之前是**干净的 0.050 s 节拍、零丢帧**，其后塌到 **0.25–0.30 s** 并持续到过车窗结束，134 帧只留 46；`thermal_*` 201 留 59；`lidar_*` 只写 12 圈并停在 `t=2.067`。注意相机并未停录（时间戳一直到 7.667），是节拍被物理拖垮，与"提前截断"不同。
+  - **改法**：`RUNNING` 且 `p['updates'] < p['n_updates']` 时收到 `mission` → 记 `pending_mission`、ack `ok: true, queued: true`（幂等，带 `already_queued` 与 `updates_remaining`），**状态保持 `running`**（`CommandDispatcher.apply` 在 `applied['queued']` 时不推进状态）；窗口关闭那一步在 pass 被写出之前 `_dispatch_pending_mission()`：先封口（理由改为"the cart finished its window"）再放狗，失败则记日志、清空排队、让 pass 正常写完。`reset`/`shutdown` 取消排队，`_start_pass` 清空排队。窗口已关或无 pass 时行为完全不变。`mission_coordinator.start_capture` 不再自行封口（`_seal_recording` 本就幂等）。网关侧只改日志措辞（排队仍算一次 dispatch，`dispatched_pass` 的占用仍成立）。
+  - **L1 实测**（`fast_smoke`，经 `CommandDispatcher` 驱动真实 `LiveSession`——注意 `sim_probe.py` 的 `mission-short` 直接调 `session._start_mission()`，**绕过命令路径因而测不到排队**）：update 72/129（`sim_t=1.200 s`）派狗 → ack `queued: true, updates_remaining: 57`、`state=running`、`sealed=False`；窗口关闭 → `sealed=True`、`state=mission`；`wp_1` 拍照成功、mission 288 步结束。manifest：五路门架 **`frames_missing` 全为 0**（22/22、22/22、22/22、33/33、33/33），`rgb_top` 21 个间隔**全部恰为 0.050 s**，封口理由 `the cart finished its window`，`loop_timing` 无负值。
+  - **一处如实说明**：该验证脚本在 mission 结束后又手动调了一次 `_finish_pass`，而生产代码此时已经写完 pass，于是 `writer.finish()` 的 `open('x')` 抛 `FileExistsError` 并留下 `INCOMPLETE.json`，kit.log 里那 1 条 Error 就是它。`manifest.json` 本身完整（`completed: true`），上述数字都取自它。这是验证脚本的缺陷，不是产品代码的。
+  - **测试**：L0 1270 → **1299 passed / 7 skipped / 0 failures**（+29）。`test_recording_seal.py` 里钉死旧决定的 `test_dispatching_seals_even_mid_window` 被改写为 `test_a_dispatch_no_longer_seals_at_the_alert` 并补了两条顺序守卫，而不是删掉。变异验证：去掉状态守卫 → `'mission' != 'running'`；整段去掉排队（即旧行为）→ 7 个测试红。
+  - **产物**：`wip/data/plan_a/`（197 MB，未跟踪），`wip/explore/verify_plan_a.py`。
+
 ### 2026-12-20 全仓六阶段重构（Phase 1–6，23 个本地提交，未推送）
 
 按 `wip/REFACTORING_PLAN.md` 逐 Commit 执行，每个 Phase 结束后汇报并等用户确认再继续。实现者 Claude，

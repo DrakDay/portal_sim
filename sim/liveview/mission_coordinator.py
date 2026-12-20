@@ -111,10 +111,13 @@ class MissionCoordinator:
             s.continuous_mission = True
             cap.returns = self._returns(raycast=self.mission_raycast())
             cap.mission_mode = True        # scans after the cart's window still belong to this recording
-            # [USER 2026-12-20] Dispatching ends the gantry's recording even if the cart is still inside
-            # its window: the alert has been raised, the robot is on its way, and what the five gantry
-            # cameras record from here is a cart rolling to a stop. The frames already written stay.
-            s._seal_recording('the robot was dispatched')
+            # [USER 2026-12-20, plan A] The gantry is sealed by whoever ends the cart's window, not here.
+            # A dispatch asked for mid-window is queued (sim/liveview/commands.py `_mission`) and reaches
+            # this method only once the window has closed and session._dispatch_pending_mission has
+            # sealed; a dispatch asked for after the window closed finds it sealed already. Sealing here
+            # as well used to cut the recording short at the alert -- the defect plan A fixes -- and
+            # _seal_recording is in any case idempotent, so this is one caller, not none.
+            s._seal_recording('the cart finished its window')
             print(f'[live] mission acquisition continues inside {s.pass_id} '
                   f'(one pass, one manifest; saving={s.saving})', flush=True)
             return

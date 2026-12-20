@@ -45,6 +45,13 @@ def _source(path, cls_name, method):
     return ast.get_source_segment(path.read_text(encoding='utf-8'), _method(path, cls_name, method))
 
 
+def _function_source(path, name):
+    """A module-level function's source, for guards on code that is not in a class."""
+    text = path.read_text(encoding='utf-8')
+    node = next(n for n in ast.parse(text).body if isinstance(n, ast.FunctionDef) and n.name == name)
+    return ast.get_source_segment(text, node)
+
+
 class _Holder:
     """Stands in for _LiveCapture: the two decisions read only these four attributes off self.
 
@@ -316,14 +323,32 @@ class SealWiring(unittest.TestCase):
         names = {n.name for n in self.cls.body if isinstance(n, ast.FunctionDef)}
         self.assertLessEqual({'_seal_recording', '_unseal_recording'}, names)
 
-    def test_dispatching_seals_even_mid_window(self):
-        """The dispatch path seals: the alert is raised and what the gantry sees next is a cart stopping.
+    def test_a_dispatch_no_longer_seals_at_the_alert(self):
+        """[USER 2026-12-20, plan A] REPLACES test_dispatching_seals_even_mid_window.
 
-        In `MissionCoordinator.start_capture` since the 2.3b extraction -- the call site moved out of
-        session.py, the moment it fires did not.
+        Sealing at the dispatch was the earlier decision (2026-12-20): the alert had been raised, so what
+        the gantry saw next was a cart rolling to a stop. Measuring the run it produced changed it.
+        pass_20261220_132624 alerted at t=2.17 s of a 1.0->7.4 s window and lost 88 of 134 RGB frames --
+        not to the seal but to the PhysicsScene the dispatch built mid-pass. A mid-window dispatch is now
+        queued instead, so the only thing that ends the cart's recording is the cart finishing its window.
         """
         src = _source(COORD, 'MissionCoordinator', 'start_capture')
-        self.assertIn("_seal_recording('the robot was dispatched')", src)
+        self.assertNotIn("'the robot was dispatched'", src,
+                         'a dispatch must no longer be a reason to seal: the window close is')
+        self.assertIn("_seal_recording('the cart finished its window')", src)
+
+    def test_a_mid_window_dispatch_is_queued_rather_than_started(self):
+        """The queue is what keeps the physics out of the cart's window; see sim/liveview/commands.py."""
+        src = _function_source(ROOT / 'sim' / 'liveview' / 'commands.py', '_mission')
+        self.assertIn('cart_window_open()', src)
+        self.assertIn('queue_mission', src)
+
+    def test_the_queued_dispatch_seals_before_it_starts_the_robot(self):
+        """Order matters: the gantry must be sealed whether or not the dispatch then succeeds."""
+        src = _source(LIVE, 'LiveSession', '_dispatch_pending_mission')
+        seal = src.index("_seal_recording('the cart finished its window')")
+        start = src.index('_start_mission')
+        self.assertLess(seal, start, 'seal first, then dispatch')
 
     def test_the_cart_leaving_its_window_seals_on_both_step_paths(self):
         """A pass runs through _step_body, a pass carrying a mission through the coordinator's step. The

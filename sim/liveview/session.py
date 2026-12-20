@@ -172,6 +172,10 @@ class LiveSession:
         # acquisition clock for the whole demonstration (user's decision, 2026-12-18). False for a
         # mission dispatched after a pass was written, which records into a writer of its own.
         self.continuous_mission = False
+        # A dispatch asked for while the cart was still inside its window: {'save': bool}, or None.
+        # See _mission (sim/liveview/commands.py) for why it waits, and _dispatch_pending_mission for
+        # where it is honoured [USER 2026-12-20, plan A].
+        self.pending_mission: dict | None = None
         self._preset_before_mission = None    # the operator's view, restored when the robot comes home
         # Has timeline.play() ever been called in this process. A dispatch needs it: the robot's
         # articulation gets its physics tensor views from play(), and spawning against a timeline that
@@ -399,6 +403,7 @@ class LiveSession:
         self.epoch += 1
         self.pass_id = writer.pass_id if writer is not None else pass_id
         self.saving = save
+        self.pending_mission = None        # a queue belongs to the pass it was asked for, never the next
         self.pass_ = dict(origin_ns=origin, writer=writer, traj=[], updates=0, flush=0, wall_active=0.0, wall_step=0.0,
                           n_updates=epoch_updates(self.plan, timeline_s, origin),
                           started_wall=time.time(), frames0=self.frames_rendered, encode_dropped0=self.encoder.dropped,
@@ -441,6 +446,55 @@ class LiveSession:
         self.timeline_has_played = True
         profiling.get().mark('pass_start', cat='sim', pass_id=self.pass_id, epoch=self.epoch, mode='live')
         print(f'[live] epoch {self.epoch}: {self.pass_id} started, origin {origin * 1e-9:.3f} s timeline', flush=True)
+
+    def cart_window_open(self) -> bool:
+        """Is a pass running with the cart still inside its planned window.
+
+        The test a dispatch is queued on [USER 2026-12-20, plan A]. False once the window has closed --
+        during the flush updates, and for a mission dispatched after the pass -- so those dispatch at
+        once, exactly as they did before.
+        """
+        p = self.pass_
+        return (self.state == RUNNING and p is not None
+                and not self.mission_running() and p['updates'] < p['n_updates'])
+
+    def mission_running(self) -> bool:
+        return self.mission is not None
+
+    def queue_mission(self, *, save: bool) -> dict:
+        """Hold a dispatch until the cart's window closes. Asking twice changes nothing but `save`.
+
+        Idempotent rather than rejected: the gateway dispatches on an alert, fusion raises one per scan,
+        and `dispatch_once` only guards within a pass_id. A second ack saying `queued` is the honest
+        answer to a second request that will produce exactly one robot.
+        """
+        already = self.pending_mission is not None
+        self.pending_mission = dict(save=save)
+        p = self.pass_
+        remaining = max(0, p['n_updates'] - p['updates']) if p is not None else 0
+        print(f'[live] mission queued: the cart has {remaining} updates left in its window; '
+              f'the robot goes out when it closes (saving={save})', flush=True)
+        return dict(queued=True, already_queued=already, pass_id=self.pass_id,
+                    updates_remaining=remaining)
+
+    def _dispatch_pending_mission(self) -> None:
+        """The cart's window has closed: seal the gantry and send the robot, inside this same pass.
+
+        Called from the loop the update the window closes, before the pass can be finished. Seals here
+        rather than in start_capture: the seal must happen whether or not the dispatch then succeeds,
+        and a dispatch that raises must not leave the session recording a parked cart.
+        """
+        pending, self.pending_mission = self.pending_mission, None
+        self._seal_recording('the cart finished its window')
+        try:
+            self._start_mission(save=bool(pending.get('save')))
+        except Exception as exc:  # noqa: BLE001 - the pass is intact; finish it the ordinary way
+            logger.exception('[live] the queued dispatch failed')
+            print(f'[live] {self.pass_id}: queued dispatch failed ({exc}); the pass finishes without it',
+                  flush=True)
+            return
+        self.state = next_state(self.state, 'mission')
+        print(f'[live] {self.pass_id}: cart window closed; the queued robot is on its way', flush=True)
 
     def _start_mission(self, *, save: bool) -> dict:
         """Dispatch the inspection robot (sim/liveview/mission_coordinator.py holds the whole sequence)."""
@@ -665,6 +719,13 @@ class LiveSession:
                         self._publish_status(force=True)
                         continue
                     p = self.pass_
+                    # The window has just closed and a dispatch was queued while it was open: seal and
+                    # send the robot now, before the pass can be finished, so the whole demonstration
+                    # still lands in one pass [USER 2026-12-20, plan A].
+                    if self.pending_mission is not None and p['updates'] >= p['n_updates']:
+                        self._dispatch_pending_mission()
+                        self._publish_status(force=True)
+                        continue
                     if p['updates'] >= p['n_updates'] and p['flush'] >= FLUSH_UPDATES:
                         _, error = self._finish_pass('completed')
                         if error:

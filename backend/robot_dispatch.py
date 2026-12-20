@@ -135,7 +135,13 @@ class RobotDispatcher:
             self._release(alert)
         else:
             self.dispatches += 1
-            logger.info('robot dispatched for %s: %s', alert.get('pass_id'), reason)
+            # The simulator queues a dispatch asked for while the cart is still inside its window and
+            # sends the robot when the window closes ([USER 2026-12-20, plan A]; sim/liveview/commands.py).
+            # It is still one dispatch and the claim on `dispatched_pass` still holds -- only the moment
+            # the robot leaves the dock differs, and saying so beats a log that reads as if it already had.
+            queued = bool((result.get('applied') or {}).get('queued'))
+            logger.info('robot %s for %s: %s', 'dispatch queued' if queued else 'dispatched',
+                        alert.get('pass_id'), reason)
         self._publish_ack(result)
 
     def _release(self, alert: dict) -> None:
