@@ -16,17 +16,18 @@
 >   - **实时热点偶发漏检（12-18 已修）**：原 15 Hz 预览节拍截断了 fusion 输入；现拆分为 30 Hz 辐射网格（给 fusion）+ 15 Hz 调色板 JPEG（给浏览器），实测复验 `range_c` 上限 70.63 °C、1 个热点、告警 `bearing_overheat @ axle_1_left`（conf 1.0）、`scans_without_frame: 0`、自动派狗成功。
 >   - **静态预览机器狗不可见 & PhysX articulation 报错（12-19 已修）**：`preview.py` 改为 `delta_time=0.0` 冻结时间；`DockedRobotHold` 改为通过 `PhysxSchema.PhysxArticulationAPI` 关闭整条 articulation，实跑 mission 日志 `rigidBodyEnabled` 报错 **16 → 0**，wp_1/wp_2 均 `captured` 并自行回坞。
 > - **当前遗留小项（非阻塞）**：
->   1. 云台**热像** MP4 未录上（`instance image must be (H, W), got ()`；不影响测量数据，巡检点无损 PNG16 正常）。
->   2. 「雷达回波打在**走动中**的机器狗身上」已确认几何进场（`49999 triangles over 13 prims`），具体命中条数待统计。
->   3. 坞站回坞偏航差约 18.5°（已知步态限制，位置准到 9 cm）。
+>   1. 「雷达回波打在**走动中**的机器狗身上」已确认几何进场（`49999 triangles over 13 prims`），具体命中条数待统计。
+>   2. 坞站回坞偏航差约 18.5°（已知步态限制，位置准到 9 cm）。
 
 ## 代码结构：六阶段重构已完成（2026-12-20）
 
-全仓重构按 `wip/REFACTORING_PLAN.md` 分六个阶段逐提交落地，**23 个本地提交，未推送**。每个提交前跑完整 L0；
+全仓重构按 `wip/REFACTORING_PLAN.md` 分六个阶段逐提交落地，**本次重构为 14 个提交（`32cc6cf..f5336c6`）；
+本地 `main` 共领先 `origin/main` 23 个提交，未推送**。每个提交前跑完整 L0；
 涉及 `sim/` 或渲染的改动用 L1 探针验证，未以 L2 完整演示代替单模块验证。**行为不变**是红线：凡是"搬家"的函数，
 都与搬家前逐字节比对过。
 
-- **L0 全套单测：1243 passed / 7 skipped / 0 failures（约 2.5 min）**。重构前为 1185。
+- **L0 全套单测：1243 passed / 7 skipped / 0 failures（约 2.5 min）**。六阶段重构前的基线是
+  **784 passed / 9 skipped**（在 `32cc6cf~1` = `3a7e7c9` 的 worktree 上实跑复核），**净增 +459 项**。
 - **规模（重构前 → 后）**：跟踪文件 429 → 540；Python 文件 321 → 415（生产 166 → 228，测试 155 → 187）；
   生产代码 26 061 → 31 146 行，测试 16 056 → 22 447 行；前端 JS 14 → 25 个文件、4 095 → 4 560 行。
   **最大单文件 1 350 行（`evaluation/icp_benchmark.py`）→ 944 行（`tools/sim_probe.py`，本次新增的探针工具）**；
@@ -106,7 +107,9 @@
 | **7** | **V2a 回放单帧步进** | 已有 `seek` 与预取，缺单步 | 无 | 小 |
 | **8** | **V2 Fusion Lab / V3 多模态分析 / M5 & V4 鲁棒性实验** | A/B 实验工作区与系统级扫参 | **5**（V3） | 大 |
 
-*小规模积压项*：修复云台热像 MP4；统计走动中机器狗的 LiDAR 命中数；（可选）建好 dock 后重录一份新房间几何的空轨背景加速文件。
+*小规模积压项*：统计走动中机器狗的 LiDAR 命中数；（可选）建好 dock 后重录一份新房间几何的空轨背景加速文件。
+（云台热像 MP4 已在 `1a3aecb` 修复：`instance image must be (H, W), got ()` 源于分割标注返回 `{'data':…, 'info':…}` 被
+`np.asarray` 变成 0 维对象数组而绕过空值判断；L1 `ptz-video` 探针实测 640×512、30/30 帧。）
 
 ## 技术债
 
