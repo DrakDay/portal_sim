@@ -213,7 +213,9 @@ class PtzPayload:
 
     enabled: bool = True
     mount_xyz_m: Vec3 = (0.25, 0.0, 0.17)
-    rgb: PtzCamera = PtzCamera(resolution=(3840, 2160), hfov_deg=69.0)
+    # [USER 2026-12-20] 1080p, not 4K: a 4K head rendering on the video's 30 Hz tick made a live
+    # mission unacceptably slow (measured 2026-12-19). ptz.video.rate_hz is unchanged.
+    rgb: PtzCamera = PtzCamera(resolution=(1920, 1080), hfov_deg=69.0)
     thermal: PtzCamera = PtzCamera(resolution=(640, 512), fov_deg=(45.0, 36.0))
     zoom_range: Interval = (1.0, 8.0)
     video: PtzVideo = PtzVideo()

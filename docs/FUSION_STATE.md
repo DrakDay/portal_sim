@@ -33,7 +33,7 @@
 | M4 九路融合 | **部分**（热像闭环 2026-12-15，实时验证 2026-12-18） | `fusion/decision.py` 热点→Alert JSON；网关转发；`evaluation/alert_accuracy.py` 算 P/R/F1。回放与实时均检出 `bearing_overheat @ axle_1_left`。声学、几何部件分割、多模态冲突处理未开始 |
 | V2a 回放 | **部分** 2026-12-15 | 支持时间轴 `seek`、多线程预取、界面切换实时/回放、界面配置并启停仿真；缺单帧步进 |
 | V2 / V3 / M5 / V4 | 未开始 | Fusion Lab A/B、多模态分析工作区、鲁棒性与实验扫参未开始（1-DoF 合成鲁棒性已量化） |
-| R 巡检机器狗（Spot） | **核心链路完成** 2026-12-18 | `robot.enabled` 默认 **true**，`capture.pass.defects` 默认注入 `hot_bearing:1:left:40`。R0–R5、A* 寻路、PTZ 4K RGB + 640×512 辐射热像、live epoch 连续录制、自动派狗、统一 mesh（`simple.usdc`）与 `DockedRobotHold` 均已实跑通过。寻路后到位误差 wp_1 0.021 m / wp_2 0.056 m，偏航 13–14°。R7（查看器机器狗图层）待做 |
+| R 巡检机器狗（Spot） | **核心链路完成** 2026-12-18 | `robot.enabled` 默认 **true**，`capture.pass.defects` 默认注入 `hot_bearing:1:left:40`。R0–R5、A* 寻路、PTZ RGB（1080p，[USER 2026-12-20] 由 4K 下调）+ 640×512 辐射热像、live epoch 连续录制、自动派狗、统一 mesh（`simple.usdc`）与 `DockedRobotHold` 均已实跑通过。寻路后到位误差 wp_1 0.021 m / wp_2 0.056 m，偏航 13–14°。R7（查看器机器狗图层）待做 |
 
 ## 阻塞与待用户决定
 

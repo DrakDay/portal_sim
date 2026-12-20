@@ -132,7 +132,10 @@ ptz:
   # 现值：装在躯干**前缘之外 6 cm、顶面之上 7 cm**，避开外壳也避开迈腿时的大腿。
   mount_xyz_m: [0.50, 0.0, 0.17]
   rgb:
-    resolution: [3840, 2160]   # [USER 2026-12-17] 4K
+    # [USER 2026-12-20] 1080p，取代 2026-12-17 的 4K。4K 云台实测太慢：按 ptz.video.rate_hz 走 RTX
+    # multi-tick 后，每 2 次更新渲一张 3840×2160 使 live mission 的墙钟长到无法接受（2026-12-19 实测，
+    # 该趟测试被中止）。采样率保持 30 Hz 不变，只降分辨率。航点静态照片同样按此分辨率写出。
+    resolution: [1920, 1080]
     hfov_deg: 69.0             # [PLACEHOLDER] 1× 变焦时的水平视场；zoom 按此除
   thermal:
     resolution: [640, 512]     # [USER 2026-12-17] 512 线
