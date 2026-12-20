@@ -333,30 +333,73 @@ console.log(JSON.stringify({ colSt, uncSt, customUnc }));
         self.assertAlmostEqual(r['customUnc']['alpha'], 0.16, places=6)
         self.assertEqual(r['customUnc']['sizePx'], 1.5)
 
-    def test_js_compute_stream_subscriptions(self):
+    def test_js_page_subscriptions(self):
+        """What each page asks the gateway for, one entry per tab the viewer actually has.
+
+        This replaces `computeStreamSubscriptions`, which nothing in the application called: it spoke of
+        a page named 'overview' that the 2026-12-15 redesign had already renamed to 'fusion', and had no
+        robot key at all. The live decision in shell/state.js, which the browser really used, sent the
+        robot page down the sensors branch -- so it subscribed to all nine instruments' pictures and
+        every scan while drawing nothing but the two payload tiles (fixed 2026-12-20).
+        """
         script = r"""
 const L = require(process.argv[1]);
+const RGB = ['rgb_top', 'rgb_left', 'rgb_right'], TH = ['thermal_left', 'thermal_right'];
 const layers = L.createLayerState();
-L.syncRgbLayers(layers, ['rgb_top', 'rgb_left', 'rgb_right'], 0.85);
-const simDef = L.computeStreamSubscriptions({ page: 'overview', viewMode: 'sim', selectedDevice: null, selectedKind: null, layers });
-const fusDef = L.computeStreamSubscriptions({ page: 'overview', viewMode: 'fusion', selectedDevice: null, selectedKind: null, layers });
+L.syncRgbLayers(layers, RGB, 0.85);
+const call = o => L.pageSubscriptions(Object.assign({ layers, rgbIds: RGB, thermalIds: TH }, o));
+const out = {
+  keys: Object.keys(call({ page: 'fusion', viewMode: 'fusion' })).sort(),
+  simView: call({ page: 'fusion', viewMode: 'sim' }),
+  fusionView: call({ page: 'fusion', viewMode: 'fusion' }),
+  fusionPip: call({ page: 'fusion', viewMode: 'fusion', pipOn: true }),
+  fusionPipReplay: call({ page: 'fusion', viewMode: 'fusion', pipOn: true, isReplay: true }),
+  robot: call({ page: 'robot' }),
+  sensors: call({ page: 'sensors' }),
+  sensorsPres: call({ page: 'sensors', selectedDevice: 'presentation' }),
+  unknownPage: call({ page: 'nonsense', viewMode: 'sim' }),
+  noPage: call({ viewMode: 'sim' }),
+};
 L.setLayerEnabled(layers, 'lidar_scan', true);
 L.setRgbLayerEnabled(layers, 'rgb_top', true);
-const fusOneRgb = L.computeStreamSubscriptions({ page: 'overview', viewMode: 'fusion', selectedDevice: null, selectedKind: null, layers });
-const simWithRgbOn = L.computeStreamSubscriptions({ page: 'overview', viewMode: 'sim', selectedDevice: null, selectedKind: null, layers });
-const sensPres = L.computeStreamSubscriptions({ page: 'sensors', viewMode: 'fusion', selectedDevice: 'presentation', selectedKind: 'presentation', layers });
-const sensLidar = L.computeStreamSubscriptions({ page: 'sensors', viewMode: 'fusion', selectedDevice: 'lidar_left', selectedKind: 'lidar', layers });
-const sensRgb = L.computeStreamSubscriptions({ page: 'sensors', viewMode: 'fusion', selectedDevice: 'rgb_left', selectedKind: 'rgb', layers });
-console.log(JSON.stringify({ simDef, fusDef, fusOneRgb, simWithRgbOn, sensPres, sensLidar, sensRgb }));
+out.fusionOneRgb = call({ page: 'fusion', viewMode: 'fusion' });
+out.simWithRgbOn = call({ page: 'fusion', viewMode: 'sim' });
+out.perfMatchesFusion = JSON.stringify(call({ page: 'perf', viewMode: 'fusion' }))
+                     === JSON.stringify(call({ page: 'fusion', viewMode: 'fusion' }));
+out.robotWithEverythingOn = call({ page: 'robot', viewMode: 'sim', pipOn: true });
+console.log(JSON.stringify(out));
 """
         r = run_node(script, str(ROOT / 'frontend' / 'logic' / 'fusion_logic.js'))
-        self.assertEqual(r['simDef'], dict(presentation=True, scans=False, rgb_streams=[]))
-        self.assertEqual(r['fusDef'], dict(presentation=False, scans=False, rgb_streams=[]))
-        self.assertEqual(r['fusOneRgb'], dict(presentation=False, scans=True, rgb_streams=['rgb_top']))
-        self.assertEqual(r['simWithRgbOn'], dict(presentation=True, scans=True, rgb_streams=[]))
-        self.assertEqual(r['sensPres'], dict(presentation=True, scans=False, rgb_streams=[]))
-        self.assertEqual(r['sensLidar'], dict(presentation=False, scans=True, rgb_streams=[]))
-        self.assertEqual(r['sensRgb'], dict(presentation=False, scans=False, rgb_streams=['rgb_left']))
+        self.assertEqual(r['keys'], ['presentation', 'rgb_streams', 'robot', 'scans', 'thermal_streams'],
+                         'every request carries every key, so a page cannot leave one at the gateway default')
+
+        def subs(presentation=False, scans=False, rgb=(), thermal=(), robot=False):
+            return dict(presentation=presentation, scans=scans, rgb_streams=list(rgb),
+                        thermal_streams=list(thermal), robot=robot)
+
+        # The robot page: the payload frames and nothing else. The defect, pinned.
+        self.assertEqual(r['robot'], subs(robot=True))
+        self.assertEqual(r['robotWithEverythingOn'], subs(robot=True),
+                         'the robot page asks for the same streams whatever the fusion view was left on')
+        # No other page asks for the robot's frames: they are two per mission and only that page shows them.
+        for page in ('simView', 'fusionView', 'sensors', 'sensorsPres', 'unknownPage'):
+            self.assertFalse(r[page]['robot'], page)
+        # The fusion stage: the presentation picture in sim view, the layers that are switched on.
+        self.assertEqual(r['simView'], subs(presentation=True))
+        self.assertEqual(r['fusionView'], subs())
+        self.assertEqual(r['fusionPip'], subs(presentation=True), 'the picture-in-picture needs the frames')
+        self.assertEqual(r['fusionPipReplay'], subs(), 'a recorded pass has no presentation frames')
+        self.assertEqual(r['fusionOneRgb'], subs(scans=True, rgb=['rgb_top']))
+        self.assertEqual(r['simWithRgbOn'], subs(presentation=True, scans=True),
+                         'sim view draws no camera planes, so their frames are not asked for')
+        self.assertTrue(r['perfMatchesFusion'], '性能 measures the fusion page, so it subscribes alike')
+        # The sensors grid shows all nine at once.
+        self.assertEqual(r['sensors'], subs(scans=True, rgb=['rgb_left', 'rgb_right', 'rgb_top'],
+                                            thermal=['thermal_left', 'thermal_right']))
+        self.assertEqual(r['sensorsPres']['presentation'], True)
+        # An unknown or absent page falls back to the fusion page rather than subscribing to nothing.
+        self.assertEqual(r['unknownPage'], r['simView'])
+        self.assertEqual(r['noPage'], r['simView'])
 
 
 class ThermalViewerJsTests(unittest.TestCase):
@@ -496,24 +539,17 @@ const lbl0 = L.formatHotspotLabel(hsList[0]);
 const lbl1 = L.formatHotspotLabel(hsList[1]);
 const lblMean = L.formatHotspotLabel(Object.assign({}, hsList[0], { t_mean_c: 68.4 }));
 
-// 7. Thermal stream subscriptions in Sim view, Fusion view, and Sensors page
-const subSim = L.computeStreamSubscriptions({
-  page: 'overview', viewMode: 'sim', layers, thermalIds: ['thermal_left', 'thermal_right'],
-  thermalLive: true, activeThermalPreviewStream: 'thermal_left',
-});
-const subFus = L.computeStreamSubscriptions({
-  page: 'overview', viewMode: 'fusion', layers, thermalIds: ['thermal_left', 'thermal_right'],
-  thermalLive: true, activeThermalPreviewStream: 'thermal_left',
-});
-const subSens = L.computeStreamSubscriptions({
-  page: 'sensors', viewMode: 'fusion', selectedDevice: 'thermal_right', selectedKind: 'thermal',
-  layers, thermalIds: ['thermal_left', 'thermal_right'], thermalLive: true,
-});
+// 7. Which pages ask for the thermal cameras' frames
+const TH = ['thermal_left', 'thermal_right'];
+const subSim = L.pageSubscriptions({ page: 'fusion', viewMode: 'sim', layers, thermalIds: TH });
+const subFus = L.pageSubscriptions({ page: 'fusion', viewMode: 'fusion', layers, thermalIds: TH });
+const subSens = L.pageSubscriptions({ page: 'sensors', layers, thermalIds: TH });
+const subRobot = L.pageSubscriptions({ page: 'robot', layers, thermalIds: TH });
 
 console.log(JSON.stringify({
   validOk, badMissing: badRes.missing, plannedBefore, hasBefore, hasAfter, promoted,
   afterEnable, afterDisable, customState, phDefault, phCleared, phFromMeta,
-  stMeasured, stUnobs, thInfo, lbl0, lbl1, lblMean, subSim, subFus, subSens,
+  stMeasured, stUnobs, thInfo, lbl0, lbl1, lblMean, subSim, subFus, subSens, subRobot,
 }));
 """
         r = run_node(script, str(ROOT / 'frontend' / 'logic' / 'fusion_logic.js'), json.dumps(cc), json.dumps(cloud))
@@ -537,9 +573,14 @@ console.log(JSON.stringify({
         self.assertIn('stat 71.8°C', r['lbl0']['statsLine'])
         self.assertIn('unassigned (right)', r['lbl1']['title'])
         self.assertIn('mean 68.4°C', r['lblMean']['statsLine'])
-        self.assertEqual(r['subSim']['thermal_streams'], ['thermal_left'])
+        # Only the sensors grid shows the thermal cameras' pictures, so only it asks for their frames.
+        # The thermal LAYER of the fused cloud is not a camera subscription: the temperatures travel in
+        # the fusion cloud, which every browser receives (backend/fusion_worker.py relays it per scan).
+        self.assertEqual(r['subSens']['thermal_streams'], ['thermal_left', 'thermal_right'])
+        self.assertEqual(r['subSim']['thermal_streams'], [])
         self.assertEqual(r['subFus']['thermal_streams'], [])
-        self.assertEqual(r['subSens']['thermal_streams'], ['thermal_right'])
+        self.assertEqual(r['subRobot']['thermal_streams'], [],
+                         'the robot page asked for both gantry thermal heads until 2026-12-20')
 
 
 class ViewerCandidates(unittest.TestCase):

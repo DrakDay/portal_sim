@@ -341,20 +341,6 @@ const FusionLogic = (() => {
     return layers;
   }
 
-  function applyDisplayThermalDefaults(layers, displayThermal) {
-    if (!layers || !displayThermal || typeof displayThermal !== 'object') return layers;
-    if (layers.thermal_hotspots && typeof displayThermal.hotspots_default === 'boolean') {
-      layers.thermal_hotspots.on = displayThermal.hotspots_default;
-    }
-    if (layers.thermal_preview && typeof displayThermal.preview_in_sim_default === 'boolean') {
-      layers.thermal_preview.on = displayThermal.preview_in_sim_default;
-    }
-    if (layers.thermal_frustum_outlines && typeof displayThermal.frustum_outlines_default === 'boolean') {
-      layers.thermal_frustum_outlines.on = displayThermal.frustum_outlines_default;
-    }
-    return layers;
-  }
-
   // Detect whether any live/recorded thermal stream or thermal fusion output exists in this session.
   function hasThermalData(opts) {
     if (!opts) return false;
@@ -583,18 +569,26 @@ const FusionLogic = (() => {
   }
 
   // Map cursor coordinates inside an object-fit:contain image box to normalized [0,1]x[0,1] + image pixels.
+  // Where in an image a cursor at (offsetX, offsetY) of a letterboxed box is, or null outside the image.
+  //
+  // The letterbox rect is Projection.fitAspectRect: an <img> with object-fit: contain and a canvas
+  // drawing a picture centre-fit are the same geometry, and this had its own copy of that arithmetic
+  // until 2026-12-20. Projection loads before this module in the browser (index.html) and under Node it
+  // is required from beside it, so there is one implementation of the fit in either environment.
+  const geometry = (() => {
+    if (typeof Projection !== 'undefined' && Projection.fitAspectRect) return Projection;
+    try { return require('./projection.js'); } catch (_) { return null; }
+  })();
+
   function imageCursorToNorm(offsetX, offsetY, boxW, boxH, naturalW, naturalH) {
     if (!boxW || !boxH || !naturalW || !naturalH) return null;
-    const aspect = naturalW / naturalH;
-    let rw = boxW, rh = boxW / aspect;
-    if (rh > boxH) { rh = boxH; rw = boxH * aspect; }
-    const rx = (boxW - rw) / 2, ry = (boxH - rh) / 2;
-    if (offsetX < rx || offsetX > rx + rw || offsetY < ry || offsetY > ry + rh) return null;
-    const normX = Math.max(0, Math.min(1, (offsetX - rx) / rw));
-    const normY = Math.max(0, Math.min(1, (offsetY - ry) / rh));
+    const rect = geometry.fitAspectRect(boxW, boxH, naturalW, naturalH);
+    if (offsetX < rect.x || offsetX > rect.x + rect.w || offsetY < rect.y || offsetY > rect.y + rect.h) return null;
+    const normX = Math.max(0, Math.min(1, (offsetX - rect.x) / rect.w));
+    const normY = Math.max(0, Math.min(1, (offsetY - rect.y) / rect.h));
     const pxX = Math.min(naturalW - 1, Math.max(0, Math.floor(normX * naturalW)));
     const pxY = Math.min(naturalH - 1, Math.max(0, Math.floor(normY * naturalH)));
-    return { normX, normY, pxX, pxY, rect: { x: rx, y: ry, w: rw, h: rh } };
+    return { normX, normY, pxX, pxY, rect };
   }
 
   function setLayerDeviceEnabled(layers, layerId, deviceId, enabled) {
@@ -749,61 +743,68 @@ const FusionLogic = (() => {
     };
   }
 
-  // Minimal display stream subscriptions needed by this browser tab (display-only; never affects fusion/recording).
-  function computeStreamSubscriptions(opts) {
-    const page = (opts && opts.page) || 'overview';
-    const viewMode = (opts && opts.viewMode) || 'sim';
-    const sel = (opts && opts.selectedDevice) || null;
-    const selKind = (opts && opts.selectedKind) || null;
-    const L = (opts && opts.layers) || {};
-    const presentation = (page === 'overview' && viewMode === 'sim')
-      || (page === 'sensors' && sel === 'presentation');
-    const scans = (page === 'overview' && Boolean(L.lidar_scan && L.lidar_scan.on))
-      || (page === 'sensors' && selKind === 'lidar');
-    const rgbSet = new Set();
-    if (page === 'overview' && viewMode === 'fusion' && L.rgb_cameras) {
-      for (const [id, layer] of Object.entries(L.rgb_cameras)) {
-        if (layer && layer.on) rgbSet.add(id);
-      }
+  // What one browser tab asks the gateway to send it, per page. Display only: fusion, recording and
+  // device health are computed from every sample whatever a browser subscribes to
+  // (backend/subscriptions.py). `shell/state.js` reads the live state and calls this.
+  //
+  // Until 2026-12-20 this was `computeStreamSubscriptions`, which nothing in the application called: it
+  // still spoke of a page named 'overview' that the 2026-12-15 redesign replaced with 'fusion', had no
+  // robot key at all, and had drifted into a second, unreachable answer beside shell/state.js's own.
+  // The pages are the four the tab bar shows, and an unknown page is treated as the fusion page.
+  const PAGE_SUBSCRIPTION_KEYS = ['presentation', 'scans', 'rgb_streams', 'thermal_streams', 'robot'];
+
+  function pageSubscriptions(opts) {
+    const o = opts || {};
+    const page = o.page === 'sensors' || o.page === 'robot' || o.page === 'perf' ? o.page : 'fusion';
+    const L = o.layers || {};
+    const rgbIds = Array.isArray(o.rgbIds) ? o.rgbIds : [];
+    const thermalIds = Array.isArray(o.thermalIds) ? o.thermalIds : [];
+    // The robot page draws the two payload tiles and nothing else: no gantry pictures, no scans. It
+    // took the sensors page's branch until 2026-12-20, subscribing to all nine instruments' frames.
+    if (page === 'robot') return subs({ robot: true });
+    // The sensors grid shows every instrument at once.
+    if (page === 'sensors') {
+      return subs({ presentation: o.selectedDevice === 'presentation', scans: true,
+                    rgb_streams: rgbIds, thermal_streams: thermalIds });
     }
-    if (page === 'sensors' && sel && selKind === 'rgb') {
-      rgbSet.add(sel);
-    }
-    const out = { presentation, scans, rgb_streams: Array.from(rgbSet).sort() };
-    if ((opts && opts.thermalIds !== undefined) || selKind === 'thermal') {
-      const thSet = new Set();
-      const thIds = Array.isArray(opts && opts.thermalIds) ? opts.thermalIds : [];
-      const simPreviewWant = page === 'overview' && viewMode === 'sim'
-        && Boolean(L.thermal_preview && L.thermal_preview.on)
-        && (opts.thermalLive !== false);
-      if (simPreviewWant) {
-        if (opts.activeThermalPreviewStream && thIds.includes(opts.activeThermalPreviewStream)) {
-          thSet.add(opts.activeThermalPreviewStream);
-        } else {
-          for (const id of thIds) thSet.add(id);
-        }
-      }
-      if (page === 'sensors' && sel && selKind === 'thermal') {
-        thSet.add(sel);
-      }
-      out.thermal_streams = Array.from(thSet).sort();
-    }
-    return out;
+    // The 3D stage, and 性能 which measures it: the layers that are switched on, plus the presentation
+    // picture when it is the main view or the picture-in-picture is up.
+    const enabled = Object.entries(L.rgb_cameras || {}).filter(([, l]) => l && l.on).map(([id]) => id);
+    return subs({
+      presentation: o.viewMode === 'sim' || (Boolean(o.pipOn) && !o.isReplay),
+      scans: Boolean(L.lidar_scan && L.lidar_scan.on),
+      rgb_streams: o.viewMode === 'fusion' ? enabled : [],
+    });
+  }
+
+  function subs(part) {
+    return {
+      presentation: Boolean(part.presentation),
+      scans: Boolean(part.scans),
+      rgb_streams: [...(part.rgb_streams || [])].sort(),
+      thermal_streams: [...(part.thermal_streams || [])].sort(),
+      robot: Boolean(part.robot),
+    };
   }
 
   return {
-    VIEW_MODES, LIDAR_COLOR_MODES, FUSED_COLOR_MODES, OVERLAY_KEYS, OVERLAY_DEFAULTS,
+    // Exported: what another script or a unit test actually reaches for. LIDAR_COLOR_MODES,
+    // OVERLAY_KEYS, OVERLAY_DEFAULTS, hasPlannedData, nearestScanAlignment and f16BitsToNumber were
+    // exported and referenced by nothing anywhere -- not the pages, not the tests; they stay as the
+    // internals they are (2026-12-20). applyDisplayThermalDefaults went with them: createLayerState
+    // applies the same three thermal defaults itself, so it could never have had an effect to add.
+    VIEW_MODES, FUSED_COLOR_MODES,
     resolveViewMode, validateDisplayConfig, shouldShowPiP,
-    hasPlannedData, isPlannedGroupCollapsed, nearestScanAlignment, computeTimeAlignment,
-    createLayerState, applyDisplayOverlayDefaults, applyDisplayThermalDefaults,
+    isPlannedGroupCollapsed, computeTimeAlignment,
+    createLayerState, applyDisplayOverlayDefaults,
     hasThermalData, syncThermalLayerAvailability, setThermalCloudEnabled,
     isThermalPlaceholder, resolveThermalPointStyle, resolveThermalRange,
     activeThermalHotspots, formatHotspotLabel, fusedCloudThermalInfo,
-    f16BitsToNumber, decodeRadiometricGrid, sampleRadiometricGrid, imageCursorToNorm,
+    decodeRadiometricGrid, sampleRadiometricGrid, imageCursorToNorm,
     setLayerEnabled, setLayerOpacity,
     setLayerDeviceEnabled, isLayerDeviceVisible, shouldDrawRgbFrustumOutline,
     setLidarColorMode, setFusedColorMode, resolveFusedPointStyle, fusedCloudColourInfo,
-    computeStreamSubscriptions,
+    pageSubscriptions, PAGE_SUBSCRIPTION_KEYS,
     syncRgbLayers, setRgbLayerEnabled, setRgbLayerOpacity, evaluateRgbLayerStatus,
   };
 })();

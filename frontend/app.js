@@ -31,12 +31,12 @@ function applySnapshot(s) {
   S.fusion = s.fusion; S.cloud = s.fusion_cloud; S.scans = s.scans || {}; S.removedBg = s.removed_bg || {};
   if (s.frame && Acq.isCurrent(S, s.frame)) S.frame = s.frame;
   for (const f of Object.values(s.frames || {})) {
-    if (f.instrument && Acq.isCurrent(S, f)) S.instrumentFrames[f.stream] = f;
+    if (!Acq.isCurrent(S, f)) continue;
     // Robot frames get the same acquisition test as the instruments': a snapshot can carry the last
     // dispatch's photographs, and showing them under a new pass claims a robot went out when it did not.
-    else if ((f.robot || (f.entry && f.entry.robot)) && Acq.isCurrent(S, f)) {
-      S.robotFrames[f.stream || (f.entry && f.entry.stream)] = f;
-    }
+    // Tested before `instrument`, which a payload frame also carries on the replay path.
+    if (isRobotFrame(f)) S.robotFrames[robotStreamOf(f)] = f;
+    else if (f.instrument) S.instrumentFrames[f.stream] = f;
   }
   if (S.fusion) recordAlertOnsets(S.fusion);
   syncThermal();
@@ -59,11 +59,10 @@ function connect() {
   });
   on('frame', f => {
     if (!Acq.isCurrent(S, f)) return;
+    // `robot` before `instrument`: a payload frame carries both on the replay path, and an
+    // instrument-first test would file it under instrumentFrames (shell/state.js isRobotFrame).
+    if (isRobotFrame(f)) { S.robotFrames[robotStreamOf(f)] = f; schedule('robot'); return; }
     if (f.instrument) { S.instrumentFrames[f.stream] = f; if (f.kind === 'thermal') syncThermal(); }
-    else if (f.robot || (f.entry && f.entry.robot)) {
-      if (!Acq.isCurrent(S, f)) return;           // a late frame of a finished dispatch is not shown
-      S.robotFrames[f.stream || (f.entry && f.entry.stream)] = f; schedule('robot');
-    }
     else { S.frame = f; if (S.viewMode === 'fusion') { renderPip(); return; } }
     schedule(S.viewMode === 'sim' || (S.layers.rgb_cameras[f.stream] || {}).on ? 'stage' : 'side', 'sensors');
   });
@@ -90,9 +89,14 @@ window.addEventListener('keydown', e => {
   else if ((e.code === 'ArrowLeft' || e.code === 'ArrowRight') && isReplay() && S.status && S.status.pass_sim_s) {
     const t = (S.status.sim_t || 0) + (e.code === 'ArrowRight' ? 1 : -1);
     send('seek', { t: Math.max(0, Math.min(S.status.pass_sim_s, Math.round(t * 1000) / 1000)) });
-  } else if (e.key === '1') location.hash = '#fusion';
+  }
+  // One key per tab, in the order the tabs appear. The robot page had no shortcut at all until
+  // 2026-12-20; it sits third in the tab bar, so it takes 3 and 性能 moves to 4 ([USER 2026-12-20]:
+  // the keys follow the visible order rather than keeping 3 on 性能).
+  else if (e.key === '1') location.hash = '#fusion';
   else if (e.key === '2') location.hash = '#sensors';
-  else if (e.key === '3') location.hash = '#perf';
+  else if (e.key === '3') location.hash = '#robot';
+  else if (e.key === '4') location.hash = '#perf';
 });
 
 // ---------------------------------------------------------------- start

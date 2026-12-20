@@ -12,10 +12,21 @@
 //     instead of showing an empty frame that looks like a failure.
 'use strict';
 
-const ROBOT_VIEWS = [
-  ['ptz_rgb', 'RGB', 'rgb'],
-  ['ptz_thermal', '热像', 'thermal'],
-];
+// Display name per payload channel. The heads themselves come from configuration
+// (`S.cfg.robot.ptz.streams`, built by backend/client_config.py `_ptz_streams`), so adding a third one
+// needs no change here; a channel with no label shows its own name. The pair used to be a literal
+// [['ptz_rgb', 'RGB'], ['ptz_thermal', '热像']] with the resolution picked by `key === 'ptz_rgb' ? ...`,
+// so a disabled head still drew a tile and a third would have drawn none (2026-12-20).
+const PTZ_CHANNEL_LABEL = { rgb: 'RGB', thermal: '热像' };
+
+// The payload heads to draw a tile for, in configuration order.
+function ptzStreams() {
+  const r = robotCfg();
+  if (!r || !r.ptz || !r.ptz.enabled) return [];
+  const streams = r.ptz.streams;
+  if (!Array.isArray(streams)) return [];
+  return streams.filter(s => s && s.stream);
+}
 
 function robotCfg() {
   return (S.cfg && S.cfg.robot) || null;
@@ -56,10 +67,19 @@ function dispatchRobot(save) {
 // ---------------------------------------------------------------- floor map
 // Portal frame: +X along the track (the cart's direction of travel), +Y left, metres. Drawn with +X to
 // the right and +Y UP, which is the overhead convention the waypoint picker and the layout export use.
-function robotMapTransform(canvas, r) {
+// The measured rig geometry /api/config carries (backend/client_config.py `_portal_geometry`). Returns
+// null when it is absent, and the map then says so: the fallbacks these replace ([-1.3, 1.3] for the
+// usable rail, 0.914 for the cart width) were measured numbers written into the viewer, so a map drawn
+// from them looked exactly like one drawn from the real survey while being a guess (2026-12-20).
+function portalGeometry() {
+  const p = S.cfg && S.cfg.portal;
+  if (!p || !Array.isArray(p.usable_rail_x) || p.usable_rail_x.length !== 2) return null;
+  if (!Number.isFinite(p.cart_width_y)) return null;
+  return p;
+}
+
+function robotMapTransform(canvas, r, railX) {
   const pts = [r.dock.position_xyz_m, ...r.waypoints.map(w => w.position_xyz_m)];
-  const cart = (S.cfg && S.cfg.portal) || {};
-  const railX = cart.usable_rail_x || [-1.3, 1.3];
   let x0 = Math.min(railX[0], ...pts.map(p => p[0])) - 1.0;
   let x1 = Math.max(railX[1], ...pts.map(p => p[0])) + 1.0;
   let y0 = Math.min(-1.0, ...pts.map(p => p[1])) - 1.0;
@@ -87,13 +107,17 @@ function drawRobotMap() {
     label(ctx, 16, 28, '机器狗未启用（config/platforms/robot.yaml robot.enabled: false）', { fg: '#94a3b8' });
     return;
   }
-  const { s, toPx } = robotMapTransform(canvas, r);
+  const portal = portalGeometry();
+  if (!portal) {
+    label(ctx, 16, 28, '没有收到轨道几何（/api/config portal）；不画猜测的平面图', { fg: '#94a3b8' });
+    return;
+  }
+  const railX = portal.usable_rail_x;
+  const { s, toPx } = robotMapTransform(canvas, r, railX);
   const col = S.disp.colors;
-  const portal = (S.cfg && S.cfg.portal) || {};
 
   // --- the track: the thing being inspected -------------------------------------------------------
-  const railX = portal.usable_rail_x || [-1.3, 1.3];
-  const halfW = (portal.cart_width_y || 0.914) / 2;
+  const halfW = portal.cart_width_y / 2;
   ctx.save();
   ctx.fillStyle = 'rgba(148,163,184,0.14)';
   const a = toPx(railX[0], halfW), b = toPx(railX[1], -halfW);
@@ -166,30 +190,66 @@ function drawRobotStance(ctx, toPx, s, pos, yawDeg, r, colour, name) {
 }
 
 // ---------------------------------------------------------------- side panels
+// The tiles, built once and then updated in place. Rewriting host.innerHTML every render replaced each
+// <img> with a new element, and a new element decodes its data: URL from scratch: the picture blinked out
+// and back on every status event while the robot was out (2026-12-20). The caption is cheap to rewrite;
+// the image element is not, so only its src changes, and only when the frame changes.
+const robotTiles = new Map();                     // stream -> { figure, caption, img, empty, key }
+
+function buildRobotTile(title) {
+  const figure = document.createElement('figure');
+  figure.className = 'robot-view';
+  const caption = document.createElement('figcaption');
+  const img = document.createElement('img');
+  img.alt = title;
+  img.hidden = true;
+  const empty = document.createElement('div');
+  empty.className = 'robot-view-empty';
+  empty.innerHTML = '<div>尚无图像</div>'
+    + '<div class="hint">机器狗派出并走到巡检点后，这里显示它拍的那一帧</div>';
+  figure.append(caption, img, empty);
+  return { figure, caption, img, empty, key: null };
+}
+
 function renderRobotViews() {
   const host = $('robot-views');
-  const r = robotCfg();
   if (!host) return;
-  if (!r || !r.ptz.enabled) {
+  const streams = ptzStreams();
+  if (!streams.length) {
+    robotTiles.clear();
     host.innerHTML = '<div class="hint pad">云台未启用</div>';
     return;
   }
-  host.innerHTML = ROBOT_VIEWS.map(([key, title]) => {
-    const got = robotShot(key);
-    const res = key === 'ptz_rgb' ? r.ptz.rgb.resolution : r.ptz.thermal.resolution;
-    const body = got && got.jpeg_b64
-      ? `<img src="data:image/jpeg;base64,${got.jpeg_b64}" alt="${esc(title)}">`
-      : `<div class="robot-view-empty">
-           <div>尚无图像</div>
-           <div class="hint">机器狗派出并走到巡检点后，这里显示它拍的那一帧</div>
-         </div>`;
-    const e = got && got.entry ? got.entry : null;
-    const where = e && e.waypoint_id ? ` · ${esc(e.waypoint_id)}${e.saved ? '' : ' · 未保存'}` : '';
-    return `<figure class="robot-view">
-      <figcaption>${esc(title)} <span class="hint">${res[0]}×${res[1]}${where}</span></figcaption>
-      ${body}
-    </figure>`;
-  }).join('');
+  const wanted = streams.map(s => s.stream);
+  // Drop tiles for heads this configuration no longer declares (a source switch can change them).
+  for (const stream of [...robotTiles.keys()]) {
+    if (!wanted.includes(stream)) { robotTiles.get(stream).figure.remove(); robotTiles.delete(stream); }
+  }
+  if (host.firstElementChild && !host.firstElementChild.classList.contains('robot-view')) host.innerHTML = '';
+  for (const s of streams) {
+    const title = PTZ_CHANNEL_LABEL[s.channel] || s.channel || s.stream;
+    let tile = robotTiles.get(s.stream);
+    if (!tile) { tile = buildRobotTile(title); robotTiles.set(s.stream, tile); }
+    if (tile.figure.parentNode !== host) host.appendChild(tile.figure);
+    const got = robotShot(s.stream);
+    // `waypoint_id` and `saved` are top-level fields of the frame payload: the gateway spreads the live
+    // channel's entry into it (backend/state.py _build_frame_payload). This read got.entry.waypoint_id
+    // until 2026-12-20 -- an object the payload never has -- so the caption never named the inspection
+    // point and never warned that a dispatch was not being written to disk.
+    const where = got && got.waypoint_id ? ` · ${esc(got.waypoint_id)}${got.saved ? '' : ' · 未保存'}` : '';
+    // The frame's own resolution when it carries one, else what the head is configured for.
+    const res = (got && got.resolution) || s.resolution || [];
+    const size = res.length === 2 ? `${res[0]}×${res[1]}` : '';
+    tile.caption.innerHTML = `${esc(title)} <span class="hint">${size}${where}</span>`;
+    const key = got && got.jpeg_b64 ? `${got.waypoint_id || ''}:${got.jpeg_b64.length}:${got.jpeg_b64.slice(0, 24)}` : null;
+    if (key !== tile.key) {
+      tile.key = key;
+      if (key) tile.img.src = 'data:image/jpeg;base64,' + got.jpeg_b64;
+      else tile.img.removeAttribute('src');
+    }
+    tile.img.hidden = !key;
+    tile.empty.hidden = Boolean(key);
+  }
 }
 
 function renderRobotMission() {
@@ -224,15 +284,25 @@ function renderRobotPayload() {
   if (!t) return;
   if (!r || !r.ptz.enabled) { t.innerHTML = '<tr><td class="hint">云台未启用</td></tr>'; return; }
   const p = r.ptz;
-  const th = p.thermal.fov_deg;
-  const rows = [
-    ['RGB', `${p.rgb.resolution[0]}×${p.rgb.resolution[1]} · 水平视场 ${p.rgb.hfov_deg}° @1×`],
-    ['热像', `${p.thermal.resolution[0]}×${p.thermal.resolution[1]}${th ? ` · ${th[0]}°×${th[1]}°` : ''}`],
-    ['变焦范围', `${p.zoom_range[0]}× – ${p.zoom_range[1]}×`],
-    ['安装点', `机体系 (${p.mount_xyz_m.map(v => v.toFixed(2)).join(', ')}) m`],
-  ];
+  // One row per configured head, from the same list the tiles are drawn from. The head blocks
+  // (p.rgb / p.thermal) still supply each one's optics: /api/config is a published interface and keeps
+  // those keys, but which heads exist is no longer this page's assumption.
+  const rows = ptzStreams().map(s => {
+    const head = p[s.channel] || {};
+    const res = head.resolution || s.resolution || [];
+    const size = res.length === 2 ? `${res[0]}×${res[1]}` : '—';
+    let optics = '';
+    if (Number.isFinite(head.hfov_deg)) optics = ` · 水平视场 ${head.hfov_deg}° @1×`;
+    else if (Array.isArray(head.fov_deg) && head.fov_deg.length === 2) optics = ` · ${head.fov_deg[0]}°×${head.fov_deg[1]}°`;
+    return [PTZ_CHANNEL_LABEL[s.channel] || s.channel, `${size}${optics}`];
+  });
+  rows.push(['变焦范围', `${p.zoom_range[0]}× – ${p.zoom_range[1]}×`]);
+  rows.push(['安装点', `机体系 (${p.mount_xyz_m.map(v => v.toFixed(2)).join(', ')}) m`]);
+  // Zoom divides the field of view, so the resulting one is quoted for the head that states an hfov.
+  const zoomed = p.rgb && Number.isFinite(p.rgb.hfov_deg) ? p.rgb.hfov_deg : null;
   for (const w of r.waypoints) {
-    rows.push([`${w.id} 云台`, `俯 ${w.ptz.tilt_deg}° · ${w.ptz.zoom}× → 视场 ${(p.rgb.hfov_deg / w.ptz.zoom).toFixed(1)}°`]);
+    const fov = zoomed === null ? '' : ` → 视场 ${(zoomed / w.ptz.zoom).toFixed(1)}°`;
+    rows.push([`${w.id} 云台`, `俯 ${w.ptz.tilt_deg}° · ${w.ptz.zoom}×${fov}`]);
   }
   t.innerHTML = rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${v}</td></tr>`).join('');
 }
@@ -261,7 +331,10 @@ function renderRobot() {
       && ['idle', 'completed', 'running'].includes(st);
     btn.disabled = !ready || S.pending;
     btn.textContent = live ? '机器狗执行中…' : '派出机器狗';
-    btn.title = !r ? '机器狗未启用（config/env/robot.yaml 打开）'
+    // The switch is `enabled` in config/platforms/robot.yaml. This named config/env/robot.yaml until
+    // 2026-12-20 -- an overlay that has re-stated the shipped `enabled: true` since 2026-12-18 and so
+    // turns nothing on; a reader who followed it would find the value already set and be none the wiser.
+    btn.title = !r ? '机器狗未启用（config/platforms/robot.yaml 的 enabled）'
       : isReplay() ? '回放没有机器狗；切换到实时'
       : live ? '一次只能派出一个任务'
       : !played ? '先跑一趟过车：机器狗的物理视图由时间轴播放时建立'

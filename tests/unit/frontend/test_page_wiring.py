@@ -152,3 +152,88 @@ class ViewerPageWiring(unittest.TestCase):
         self.assertRegex(css, r'#perf-chart,\s*#hist-chart\s*\{[^}]*position:\s*absolute[^}]*width:\s*100%[^}]*height:\s*100%')
         for key in pl.STACK_KEYS:                      # every part has a display label
             self.assertIn(f"'{key}'" if '.' in key else f'{key}:', js)
+
+
+class Commit51Fixes(unittest.TestCase):
+    """The real defects Commit 5.1 fixed (2026-12-20), each pinned where it can be checked statically.
+
+    These are contracts between the frontend and names defined in Python: a mount literal, the fields of
+    a frame payload, the config keys /api/config carries. A rename on the Python side must break a test
+    here rather than silently stop matching in the browser, which is exactly how each one got in.
+    """
+
+    def source(self, *parts):
+        return (FRONTEND.joinpath(*parts)).read_text(encoding='utf-8')
+
+    def code(self, *parts):
+        """The file without its // comments: a name may be DISCUSSED in a comment (each of these fixes
+        records the value it replaced) without being used."""
+        return re.sub(r'(?m)^\s*//.*$|(?<![:\w])//.*$', '', self.source(*parts))
+
+    def test_the_beam_mount_is_the_name_the_schema_defines(self):
+        """`inst.mount === 'beam_center'` was never true -- no such mount exists -- so rgb_top, the only
+        beam-mounted instrument, was drawn at the side cameras' image-plane depth."""
+        from portal_core.config.schema.sensors import SUPPORTED_MOUNTS
+        stage = self.code('render', 'stage3d.js')
+        self.assertIn("inst.mount === 'beam_underside'", stage)
+        self.assertNotIn('beam_center', stage)
+        self.assertIn('beam_underside', SUPPORTED_MOUNTS, 'the schema no longer defines this mount')
+        # And it is still the mount that places the top camera, which is what the branch is for.
+        self.assertIn('rgb', SUPPORTED_MOUNTS['beam_underside'])
+
+    def test_no_renderer_parses_a_css_colour_back_into_numbers(self):
+        """Projection answers with the [r, g, b] triple (rangeToRgb / intensityToRgb). Building the CSS
+        string and re-parsing it with a regular expression cost a match per point of every scan."""
+        for parts in (('render', 'stage3d.js'), ('pages', 'sensors_page.js'), ('render', 'pointcloud_view.js')):
+            text = self.code(*parts)
+            self.assertNotRegex(text, r'colorBy\w+\([^)]*\)\s*\.match', '/'.join(parts))
+            self.assertNotIn(r'.match(/\d+/g)', text, '/'.join(parts))
+
+    def test_the_robot_page_reads_the_frame_fields_the_gateway_sends(self):
+        """waypoint_id and saved are TOP-LEVEL fields of a frame payload: backend/state.py
+        _build_frame_payload spreads the live channel's entry into it. The page read got.entry.*, an
+        object the payload never has, so the caption never named the inspection point."""
+        page = self.code('pages', 'robot_page.js')
+        self.assertIn('got.waypoint_id', page)
+        self.assertIn('got.saved', page)
+        self.assertNotIn('got.entry', page, 'a frame payload has no entry object')
+
+    def test_the_robot_page_renders_its_tiles_from_configuration(self):
+        """The heads come from /api/config robot.ptz.streams (backend/client_config.py _ptz_streams), so
+        a disabled head draws no tile and a third one needs no change here."""
+        page = self.code('pages', 'robot_page.js')
+        self.assertIn('r.ptz.streams', page)
+        self.assertNotIn("'ptz_rgb'", page, 'the stream names are configuration, not literals here')
+        self.assertNotIn("'ptz_thermal'", page)
+        # The payload tiles are built once and updated in place: rebuilding the <img> made it blink.
+        self.assertIn('createElement', page)
+        self.assertNotRegex(page, r"\$\('robot-views'\)[\s\S]{0,400}innerHTML\s*=\s*ptzStreams")
+
+    def test_the_robot_page_invents_no_measured_geometry(self):
+        """The usable rail span and the cart width are measured values /api/config carries; the page used
+        to fall back to [-1.3, 1.3] and 0.914, which draw a plausible-looking map from a guess."""
+        page = self.code('pages', 'robot_page.js')
+        self.assertNotIn('1.3]', page, 'the usable rail span is measured; /api/config carries it')
+        self.assertNotIn('0.914', page, 'the cart width is measured; /api/config carries it')
+        self.assertIn('portalGeometry()', page)
+
+    def test_every_config_path_named_in_the_frontend_exists(self):
+        """A path shown to the user has to be one they can open: index.html named config/temperatures.yaml
+        and robot_page.js named config/env/robot.yaml for the switch that lives in config/platforms/."""
+        paths = set()
+        for path in sorted(FRONTEND.rglob('*')):
+            if path.suffix not in ('.js', '.html'):
+                continue
+            paths |= set(re.findall(r'config/[A-Za-z0-9_./]*\.yaml', path.read_text(encoding='utf-8')))
+        self.assertTrue(paths)
+        missing = sorted(p for p in paths if not (ROOT / p).is_file())
+        self.assertEqual(missing, [], 'the frontend names config files that do not exist')
+
+    def test_every_page_has_a_keyboard_shortcut_in_tab_order(self):
+        """The robot page had none. [USER 2026-12-20]: the keys follow the order of the tabs."""
+        html = (FRONTEND / 'index.html').read_text(encoding='utf-8')
+        tabs = re.findall(r'<a href="#(\w+)" data-page="\w+"', html)
+        app = (FRONTEND / 'app.js').read_text(encoding='utf-8')
+        keys = re.findall(r"e\.key === '(\d)'\) location\.hash = '#(\w+)'", app)
+        self.assertEqual([page for _, page in keys], tabs, 'the shortcuts are not the tab order')
+        self.assertEqual([k for k, _ in keys], [str(i + 1) for i in range(len(tabs))])

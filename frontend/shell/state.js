@@ -151,6 +151,14 @@ function decodedGrid(stream, f) {
   S.dec.grids[stream] = { ref: f, grid };
   return grid;
 }
+// A frame of the inspection robot's payload, and which head it came from. Written once here because the
+// test is subtle and was spelled out at four call sites: a payload frame carries robot: true, and on the
+// replay path instrument: true as well, so `robot` has to be checked FIRST (the same order the gateway
+// uses in backend/subscriptions.py). `entry` is the live channel's own nesting, kept for a frame relayed
+// before the gateway flattened it.
+const isRobotFrame = f => Boolean(f && (f.robot || (f.entry && f.entry.robot)));
+const robotStreamOf = f => (f && (f.stream || (f.entry && f.entry.stream))) || null;
+
 function frameImage(stream) {
   const f = S.instrumentFrames[stream];
   if (!f || !Acq.isCurrent(S, f) || !f.jpeg_b64) return null;
@@ -164,24 +172,21 @@ function frameImage(stream) {
 }
 
 // ---------------------------------------------------------------- per-browser stream subscriptions
+// What THIS browser asks the gateway to send it, decided per page by FusionLogic.pageSubscriptions
+// (pure, and unit-tested under Node). Display only: fusion, recording and device health are computed
+// from every sample whatever a browser subscribes to (backend/subscriptions.py).
+//
+// The decision used to be made here, with `fusionPage = page === 'fusion' || page === 'perf'` and
+// everything else taking the `!fusionPage` branch -- so the robot page, which draws nothing but the
+// payload tiles, subscribed to all nine instruments' pictures and every scan, and the gateway encoded a
+// JPEG per gantry camera per frame for a browser that showed none of them (2026-12-20).
 function subscriptions() {
-  // 性能 page: the fusion page's streams, so the measured browser delivery matches normal use
-  const fusionPage = S.page === 'fusion' || S.page === 'perf';
-  const rgb = new Set(), th = new Set();
-  if (fusionPage && S.viewMode === 'fusion') {
-    for (const [id, l] of Object.entries(S.layers.rgb_cameras || {})) if (l && l.on) rgb.add(id);
-  }
-  if (!fusionPage) {
-    for (const i of instruments('rgb')) rgb.add(i.id);
-    for (const i of instruments('thermal')) th.add(i.id);
-  }
-  return {
-    presentation: (fusionPage && (S.viewMode === 'sim' || (S.pipOn && !isReplay()))) || (!fusionPage && S.selected === 'presentation'),
-    scans: fusionPage ? Boolean(S.layers.lidar_scan.on) : true,
-    rgb_streams: [...rgb].sort(), thermal_streams: [...th].sort(),
-    // The robot's payload frames: two per mission, and only the robot page shows them.
-    robot: S.page === 'robot',
-  };
+  return FusionLogic.pageSubscriptions({
+    page: S.page, viewMode: S.viewMode, pipOn: S.pipOn, isReplay: isReplay(),
+    selectedDevice: S.selected, layers: S.layers,
+    rgbIds: instruments('rgb').map(i => i.id),
+    thermalIds: instruments('thermal').map(i => i.id),
+  });
 }
 async function postDisplay(patch) {
   try {
@@ -205,8 +210,19 @@ async function refreshLatest() {
     const s = await (await fetch('/api/snapshot')).json();
     if (!Acq.isCurrent(S, s)) return;
     for (const f of Object.values(s.frames || {})) {
+      if (!Acq.isCurrent(S, f)) continue;
+      // `robot` first, as the gateway's own classifier tests it (backend/subscriptions.py classify_frame):
+      // a payload frame carries instrument: true on the replay path, so an instrument-first test would
+      // file it under instrumentFrames and the robot page would still find nothing. It was not merged
+      // here at all until 2026-12-20, so switching to the robot page mid-dispatch showed empty tiles
+      // until the NEXT inspection point published a frame.
+      if (isRobotFrame(f)) {
+        const stream = robotStreamOf(f);
+        if (stream && f.jpeg_b64) S.robotFrames[stream] = f;
+        continue;
+      }
       const cur = S.instrumentFrames[f.stream];
-      if (f.instrument && Acq.isCurrent(S, f) && (!cur || !cur.jpeg_b64 || (f.seq ?? 0) >= (cur.seq ?? 0))) S.instrumentFrames[f.stream] = f;
+      if (f.instrument && (!cur || !cur.jpeg_b64 || (f.seq ?? 0) >= (cur.seq ?? 0))) S.instrumentFrames[f.stream] = f;
     }
     if (s.frame && Acq.isCurrent(S, s.frame) && s.frame.jpeg_b64) S.frame = s.frame;
     for (const [k, sc] of Object.entries(s.scans || {})) if (Acq.isCurrent(S, sc) && !S.scans[k]) S.scans[k] = sc;

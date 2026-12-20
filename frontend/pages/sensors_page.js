@@ -31,10 +31,16 @@ function scanColours(dec, mode, id) {
   if (mode === 'device' || (!dec.range && mode === 'range') || (!dec.intensity && mode === 'intensity')) return null;
   const out = new Uint8Array(n * 3);
   const [lo, hi] = mode === 'range' ? S.disp.range_color_m : S.disp.intensity_color_range;
+  // The ramps answer with the [r, g, b] triple directly. This built the CSS string and parsed it back
+  // with a regular expression, once per point of every scan, until 2026-12-20.
+  const ramp = mode === 'range' ? Projection.rangeToRgb : Projection.intensityToRgb;
+  const values = mode === 'range' ? dec.range : dec.intensity;
+  // A point whose range or intensity is not finite has no colour of its own; it keeps the device
+  // colour the layer is drawn in rather than the black a NaN written into a Uint8Array turns into.
+  const dim = Projection.hexToRgb(lidarHex(id));
   for (let i = 0; i < n; i++) {
-    const css = mode === 'range' ? Projection.colorByRange(dec.range[i], lo, hi) : Projection.colorByIntensity(dec.intensity[i], lo, hi);
-    const m = css.match(/\d+/g);
-    out[3 * i] = +m[0]; out[3 * i + 1] = +m[1]; out[3 * i + 2] = +m[2];
+    const rgb = ramp(values[i], lo, hi) || dim;
+    out[3 * i] = rgb[0]; out[3 * i + 1] = rgb[1]; out[3 * i + 2] = rgb[2];
   }
   return out;
 }

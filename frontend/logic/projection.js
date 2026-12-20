@@ -310,29 +310,45 @@ const Projection = (() => {
     return [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16)];
   }
 
+  // The ramps below come in pairs, as the thermal palette already did: `*ToRgb` returns the [r, g, b]
+  // triple and `colorBy*` wraps it in the CSS string. A per-point renderer wants the triple -- the 3D
+  // stage used to call colorByRange and then parse the string it had just built back into numbers with
+  // `.match(/\d+/g).map(Number)`, once per point of every scan (fixed 2026-12-20).
+
   // Perceptually uniform colour-blind-safe sequential ramp (gold -> teal -> sky -> royal blue).
-  function colorByRange(r, minM = 0.2, maxM = 3.5) {
+  // A non-finite value is not a colour: null, as temperatureToRgb already answered for one. Both ramps
+  // used to carry the NaN through Math.round into `rgb(NaN,NaN,NaN)`, which a canvas silently ignores --
+  // the point kept whatever fill was set last, so a missing range looked like its neighbour's colour.
+  function rangeToRgb(r, minM = 0.2, maxM = 3.5) {
+    if (!Number.isFinite(r)) return null;
     const span = Math.max(1e-6, maxM - minM);
     const t = Math.max(0, Math.min(1, (r - minM) / span));
     if (t < 0.35) {
       const u = t / 0.35;
-      return `rgb(${Math.round(250 - 205 * u)},${Math.round(204 + 8 * u)},${Math.round(21 + 170 * u)})`;
+      return [Math.round(250 - 205 * u), Math.round(204 + 8 * u), Math.round(21 + 170 * u)];
     }
     if (t < 0.7) {
       const u = (t - 0.35) / 0.35;
-      return `rgb(${Math.round(45 + 11 * u)},${Math.round(212 - 23 * u)},${Math.round(191 + 57 * u)})`;
+      return [Math.round(45 + 11 * u), Math.round(212 - 23 * u), Math.round(191 + 57 * u)];
     }
     const u = (t - 0.7) / 0.3;
-    return `rgb(${Math.round(56 + 43 * u)},${Math.round(189 - 87 * u)},${Math.round(248 - 7 * u)})`;
+    return [Math.round(56 + 43 * u), Math.round(189 - 87 * u), Math.round(248 - 7 * u)];
   }
 
   // Monotonic ice-luminance ramp for intensity values.
-  function colorByIntensity(val, minV = 0.0, maxV = 0.5) {
+  function intensityToRgb(val, minV = 0.0, maxV = 0.5) {
+    if (!Number.isFinite(val)) return null;
     const span = Math.max(1e-6, maxV - minV);
     const t = Math.max(0, Math.min(1, (val - minV) / span));
     const v = Math.round(68 + t * 187);
-    return `rgb(${v},${Math.min(255, v + 8)},${Math.min(255, v + 18)})`;
+    return [v, Math.min(255, v + 8), Math.min(255, v + 18)];
   }
+
+  function rgbCss(rgb) { return rgb ? `rgb(${rgb[0]},${rgb[1]},${rgb[2]})` : null; }
+
+  function colorByRange(r, minM = 0.2, maxM = 3.5) { return rgbCss(rangeToRgb(r, minM, maxM)); }
+
+  function colorByIntensity(val, minV = 0.0, maxV = 0.5) { return rgbCss(intensityToRgb(val, minV, maxV)); }
 
   // Display colour scales come from config (sensors.thermal.palettes via /api/config display.thermal.palette_stops):
   // one source of truth shared with the preview JPEG in Python (portal_core.sensors.thermal.colourise). No palette set -> null.
@@ -392,7 +408,7 @@ const Projection = (() => {
     cameraFromOriginRpy, cameraImagePlaneGrid, solveAffineTriangle,
     fitAspectRect, projectToCanvas, orbitFromPose, makeOrbitCamera,
     rpyToRotationMatrix, sensorFrustumCorners, lidarBlindZoneGeometry, hexToRgb,
-    colorByRange, colorByIntensity,
+    rangeToRgb, intensityToRgb, rgbCss, colorByRange, colorByIntensity,
     setPalette, paletteRgb, ironPaletteRgb, temperatureToRgb, colorByTemperature, ironPaletteGradientCss,
   };
 })();

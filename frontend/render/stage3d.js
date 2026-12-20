@@ -99,7 +99,7 @@ function pointColours(dec, cloud, mode) {
   if (mode === 'range') {
     const [lo, hi] = disp.range_color_m;
     const ok = i => Boolean(dec.range && Number.isFinite(dec.range[i]));
-    return { measured: ok, rgb: i => ok(i) ? Projection.colorByRange(dec.range[i], lo, hi).match(/\d+/g).map(Number) : dimRgb };
+    return { measured: ok, rgb: i => ok(i) ? Projection.rangeToRgb(dec.range[i], lo, hi) : dimRgb };
   }
   if (!dec.rgb || !dec.coloured) return { measured: () => false, rgb: () => dimRgb };
   return { measured: i => dec.coloured[i] === 1, rgb: i => dec.coloured[i] === 1 ? [dec.rgb[3 * i], dec.rgb[3 * i + 1], dec.rgb[3 * i + 2]] : dimRgb };
@@ -302,7 +302,11 @@ function drawRgbPlanes(ctx, cam, rect) {
     if (!layer || !layer.on) continue;
     const cal = rgbCalibration(inst.id);
     if (!cal) continue;
-    const depth = inst.mount === 'beam_center' ? disp.rgb_frustum.top_plane_depth_m : disp.rgb_frustum.side_plane_depth_m;
+    // 'beam_underside' is the mount name the schema defines (portal_core/config/schema/sensors.py
+    // Mount) and the one /api/config carries. This read 'beam_center' until 2026-12-20, a name nothing
+    // in the project ever used, so the comparison was never true and rgb_top -- the only beam-mounted
+    // instrument -- was drawn at the side cameras' plane depth instead of its own.
+    const depth = inst.mount === 'beam_underside' ? disp.rgb_frustum.top_plane_depth_m : disp.rgb_frustum.side_plane_depth_m;
     const grid = Projection.cameraImagePlaneGrid(cal, depth, disp.rgb_frustum.grid_subdivisions);
     if (!grid) continue;
     const e = cam.pose.eye, c = grid.center;

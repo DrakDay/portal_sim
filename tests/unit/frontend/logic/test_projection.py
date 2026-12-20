@@ -228,3 +228,101 @@ console.log(JSON.stringify({ none, rgbs, lums, nanRes, infRes, badRange, badPal,
         self.assertIsNone(r['cssNan'])
         self.assertRegex(r['css'], r'^rgb\(\d+,\d+,\d+\)$')
         self.assertTrue(r['grad'].startswith('linear-gradient(90deg,'))
+
+
+class ColourRampPairsJsTests(unittest.TestCase):
+    """rangeToRgb / intensityToRgb and the CSS wrappers over them.
+
+    The array form was added in Commit 5.1 (2026-12-20) because the per-point renderers had no way to
+    ask for numbers: frontend/render/stage3d.js built the CSS string with colorByRange and then parsed
+    it back with a digit regular expression for every point of every scan, and
+    frontend/pages/sensors_page.js did the same filling its colour buffer.
+    """
+
+    def test_the_css_form_is_exactly_the_array_form(self):
+        script = r"""
+const P = require(process.argv[1]);
+const out = { range: [], intensity: [] };
+for (const v of [-5, 0, 0.2, 0.9, 1.75, 2.44, 3.5, 7]) {
+  out.range.push([P.rangeToRgb(v, 0.2, 3.5), P.colorByRange(v, 0.2, 3.5)]);
+}
+for (const v of [-1, 0, 0.11, 0.25, 0.4, 0.5, 2]) {
+  out.intensity.push([P.intensityToRgb(v, 0, 0.5), P.colorByIntensity(v, 0, 0.5)]);
+}
+// Not a number is not a colour, in either form -- the same answer temperatureToRgb already gave.
+out.nonFinite = [NaN, Infinity, -Infinity, null, undefined].flatMap(v => [
+  P.rangeToRgb(v, 0.2, 3.5), P.colorByRange(v, 0.2, 3.5),
+  P.intensityToRgb(v, 0, 0.5), P.colorByIntensity(v, 0, 0.5),
+]);
+out.defaults = [P.rangeToRgb(1.0), P.colorByRange(1.0), P.intensityToRgb(0.2), P.colorByIntensity(0.2)];
+out.css = P.rgbCss([1, 22, 255]);
+console.log(JSON.stringify(out));
+"""
+        r = run_node(script, str(ROOT / 'frontend' / 'logic' / 'projection.js'))
+        for key in ('range', 'intensity'):
+            for rgb, css in r[key]:
+                self.assertEqual(len(rgb), 3, (key, rgb))
+                self.assertTrue(all(isinstance(c, int) and 0 <= c <= 255 for c in rgb), (key, rgb))
+                self.assertEqual(css, f'rgb({rgb[0]},{rgb[1]},{rgb[2]})', (key, rgb, css))
+        self.assertEqual(r['defaults'][1], f'rgb({",".join(str(c) for c in r["defaults"][0])})')
+        self.assertEqual(r['defaults'][3], f'rgb({",".join(str(c) for c in r["defaults"][2])})')
+        self.assertEqual(r['css'], 'rgb(1,22,255)')
+        self.assertEqual(r['nonFinite'], [None] * 20,
+                         'a NaN range used to become rgb(NaN,NaN,NaN), which a canvas silently ignores')
+
+    def test_both_ramps_are_clamped_and_monotonic(self):
+        """A value outside the configured window takes the end colour; it is never extrapolated."""
+        script = r"""
+const P = require(process.argv[1]);
+const steps = [];
+for (let i = 0; i <= 40; i++) steps.push(0.2 + (3.5 - 0.2) * i / 40);
+console.log(JSON.stringify({
+  range: steps.map(v => P.rangeToRgb(v, 0.2, 3.5)),
+  belowRange: P.rangeToRgb(-99, 0.2, 3.5), atMinRange: P.rangeToRgb(0.2, 0.2, 3.5),
+  aboveRange: P.rangeToRgb(99, 0.2, 3.5), atMaxRange: P.rangeToRgb(3.5, 0.2, 3.5),
+  intensity: steps.map((_, i) => P.intensityToRgb(i / 40 * 0.5, 0, 0.5)),
+  belowInt: P.intensityToRgb(-99, 0, 0.5), atMinInt: P.intensityToRgb(0, 0, 0.5),
+  aboveInt: P.intensityToRgb(99, 0, 0.5), atMaxInt: P.intensityToRgb(0.5, 0, 0.5),
+  degenerate: P.rangeToRgb(1.0, 2.0, 2.0),
+}));
+"""
+        r = run_node(script, str(ROOT / 'frontend' / 'logic' / 'projection.js'))
+        self.assertEqual(r['belowRange'], r['atMinRange'])
+        self.assertEqual(r['aboveRange'], r['atMaxRange'])
+        self.assertEqual(r['belowInt'], r['atMinInt'])
+        self.assertEqual(r['aboveInt'], r['atMaxInt'])
+        # Intensity is a luminance ramp, so every channel rises with the value.
+        for a, b in zip(r['intensity'], r['intensity'][1:]):
+            self.assertTrue(all(x <= y for x, y in zip(a, b)), (a, b))
+        self.assertNotEqual(r['range'][0], r['range'][-1], 'the range ramp must actually vary')
+        self.assertEqual(len(r['degenerate']), 3, 'a zero-width window must not divide by zero')
+
+
+class ImageCursorFitJsTests(unittest.TestCase):
+    """imageCursorToNorm letterboxes with Projection.fitAspectRect rather than its own copy of it."""
+
+    def test_the_cursor_rect_is_the_fit_rect(self):
+        script = r"""
+const P = require(process.argv[1]), L = require(process.argv[2]);
+const cases = [[1600, 900, 1920, 1080], [800, 900, 640, 512], [400, 400, 1920, 1080], [300, 100, 640, 480]];
+const out = cases.map(([bw, bh, iw, ih]) => {
+  const fit = P.fitAspectRect(bw, bh, iw, ih);
+  const centre = L.imageCursorToNorm(bw / 2, bh / 2, bw, bh, iw, ih);
+  return { fit, rect: centre && centre.rect, centre: centre && [centre.normX, centre.normY, centre.pxX, centre.pxY] };
+});
+out.push({ outside: L.imageCursorToNorm(1, 1, 400, 400, 1920, 1080) });
+out.push({ corner: L.imageCursorToNorm(0, 0, 1600, 900, 1920, 1080) });  // 16:9 in 16:9: no bars
+out.push({ degenerate: L.imageCursorToNorm(5, 5, 0, 100, 10, 10) });
+console.log(JSON.stringify(out));
+"""
+        r = run_node(script, str(ROOT / 'frontend' / 'logic' / 'projection.js'),
+                     str(ROOT / 'frontend' / 'logic' / 'fusion_logic.js'))
+        for case in r[:4]:
+            self.assertEqual(case['rect'], case['fit'], 'the cursor rect must BE the fit rect')
+            self.assertAlmostEqual(case['centre'][0], 0.5, places=9)
+            self.assertAlmostEqual(case['centre'][1], 0.5, places=9)
+        self.assertIsNone(r[4]['outside'], 'a cursor in the letterbox bar is outside the image')
+        corner = r[5]['corner']                          # 16:9 shown in a 16:9 box: no bars, so (0,0) is in
+        self.assertEqual((corner['pxX'], corner['pxY'], corner['normX'], corner['normY']), (0, 0, 0, 0))
+        self.assertEqual(corner['rect'], dict(x=0, y=0, w=1600, h=900))
+        self.assertIsNone(r[6]['degenerate'], 'a zero-width box has no image rect to be inside')
