@@ -209,5 +209,71 @@ class ColliderTests(unittest.TestCase):
         self.assertEqual(room_unified.remove_collision_apis(stage, _ctx()), 0)
 
 
+class TheRoomColliderHoldsNoRailCart(unittest.TestCase):
+    """[USER 2026-12-20] The room collision asset must not carry a copy of the rail cart.
+
+    simple.usdc shipped with nine meshes the room has no business owning: the bogie body
+    (Cube_018), its two side panels (Cube_019, Cube_022), four wheels and two shafts
+    (Cylinder, _001, _002, _004, _006, _007). The cart is a SEPARATE asset that moves through the
+    portal, so a frozen copy of it inside the room collider is an invisible static obstacle sitting
+    on the track -- portal frame x[-1.04,-0.28] y[-0.45,0.46] z[0.00,0.26], straddling y=0 at floor
+    level, right across the cart's own 0.8 -> -0.8 window and the robot's route to wp_2.
+
+    That they were stale rather than intended is what detailed.usdc says: built from the same scan,
+    21 meshes, not one of them cart-like. The cleaned asset has 20 meshes / 130 faces.
+    """
+
+    STALE = {'Cube_018', 'Cube_019', 'Cube_022', 'Cylinder', 'Cylinder_001',
+             'Cylinder_002', 'Cylinder_004', 'Cylinder_006', 'Cylinder_007'}
+    # Named by config/scene/lab_room.yaml room_unified.groups: removing one would silently drop a
+    # rail or a portal member from the hit classes and the thermal part rules.
+    REQUIRED = {'Cube_016', 'Cube_017', 'Cube_021', 'Cube_023', 'Cube_024', 'Cube_025', 'Cube_026'}
+    ASSETS = ROOT / 'assets' / 'environments' / 'projectroom'
+
+    def meshes(self, path):
+        pxr = load_pxr()
+        if pxr is None:
+            self.skipTest('pxr (omni.usd.libs) not available')
+        if not path.is_file():
+            self.skipTest(f'{path} not present (Git LFS)')
+        _, Usd, UsdGeom, _ = pxr
+        stage = Usd.Stage.Open(str(path))
+        return {prim.GetName(): len(UsdGeom.Mesh(prim).GetFaceVertexCountsAttr().Get() or [])
+                for prim in stage.Traverse() if UsdGeom.Mesh(prim)}
+
+    def test_the_active_room_asset_carries_no_cart(self):
+        names = set(self.meshes(self.ASSETS / 'room_unified.usdc'))
+        self.assertEqual(names & self.STALE, set(),
+                         'a frozen rail cart in the room collider blocks the track it stands on')
+
+    def test_the_simple_candidate_carries_no_cart(self):
+        """The candidate room_unified.usdc is copied from; cleaning one without the other would
+        put the cart back the next time someone switched meshes."""
+        names = set(self.meshes(self.ASSETS / 'collision' / 'simple.usdc'))
+        self.assertEqual(names & self.STALE, set())
+
+    def test_the_detailed_candidate_carries_no_cart(self):
+        names = set(self.meshes(self.ASSETS / 'collision' / 'detailed.usdc'))
+        self.assertEqual(names & self.STALE, set())
+
+    def test_every_configured_group_mesh_survived(self):
+        """The guard above must not be satisfiable by deleting the room."""
+        names = set(self.meshes(self.ASSETS / 'room_unified.usdc'))
+        self.assertLessEqual(self.REQUIRED, names)
+
+    def test_the_configured_groups_are_the_ones_checked_here(self):
+        """REQUIRED is a copy of the configuration; if lab_room.yaml gains a group, fail rather
+        than quietly stop checking it."""
+        cfg = load_config(environ={}).as_dict()
+        configured = {n for names in cfg['lab_room']['room_unified']['groups'].values() for n in names}
+        self.assertEqual(configured, self.REQUIRED)
+
+    def test_the_room_is_still_a_whole_room(self):
+        """A floor and the walls: the robot needs them, and so does every LiDAR return."""
+        names = set(self.meshes(self.ASSETS / 'room_unified.usdc'))
+        self.assertLessEqual({'Cube_001', 'Cube_002', 'Cube_003', 'Cube_004', 'Cube_005'}, names,
+                             'floor and the four walls')
+
+
 if __name__ == '__main__':
     unittest.main()
