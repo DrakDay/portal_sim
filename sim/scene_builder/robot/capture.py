@@ -56,13 +56,15 @@ class PayloadCapture:
         self.video_synth = None                   # thermal synthesiser for the palette video
         self.video_id_to_path: dict = {}
         self.video_thermal_cfg: dict = {}
-        self.video_resolution = None
+        # Per camera, never one size for both: the RGB head is 1920x1080 and the thermal head 640x512
+        # (set by start_video from each channel's own resolved block, 2026-12-19).
+        self.channel_video_resolutions: dict[str, tuple[int, int]] = {}
         # Per-camera delivery tally, reported by video_diagnostics(). Before 2026-12-20 an empty
         # annotator buffer was skipped with a bare `continue` and video_frames was incremented anyway,
         # so 83 % of a mission's frames vanished without a trace and the MP4 spliced what survived into
         # visible hard cuts (wip/explore/FINDINGS_ptz_hardcuts.md).
         self.video_counters: dict[str, dict] = {}
-        ptz = ctx.robot['ptz']
+        ptz = ctx.sensors['ptz']
         if not ptz['enabled']:
             return
         # Render the payload at the video's sampling rate instead of every update (RTX multi-tick, the
@@ -186,13 +188,18 @@ class PayloadCapture:
         return written
 
     # ---------------------------------------------------------------- continuous video
-    def start_video(self, out_dir: Path, video_cfg: dict, thermal_cfg: dict | None, fps: float) -> dict:
+    def start_video(self, out_dir: Path, channel_cfg: dict, thermal_cfg: dict | None) -> dict:
         """Begin recording both payload cameras to MP4. Returns {which: path} for what was started.
 
         The robot's own view of the inspection, continuously, for the whole dispatch -- the same rule the
         portal cameras follow: high-bitrate video is the main storage stream, and the stills taken at a
         waypoint stay lossless because they are the trigger evidence (the user's rule, 2026-12-18,
-        PROJECT_SPEC "相机数据的两条流"). The 4K stills written by `read()` are untouched.
+        PROJECT_SPEC "相机数据的两条流"). The stills written by `read()` are untouched.
+
+        `channel_cfg` is {which: ResolvedVideoConfig-as-mapping}, one per camera: these are two different
+        cameras (1920x1080 and 640x512), and until 2026-12-19 they shared a single block taken from the
+        PORTAL's RGB trio, so both were written at the Basler 2x2 size. Each channel now carries its own
+        resolution and rate, resolved by portal_core/config/video.py against that camera's own frames.
 
         `thermal_cfg` supplies the palette and range the thermal video is rendered with; without it only
         the RGB camera records, because an 8-bit thermal video needs a palette to mean anything.
@@ -203,29 +210,32 @@ class PayloadCapture:
 
         self.videos = {}
         self.video_frames = 0
-        if not self.enabled or not video_cfg.get('enabled'):
+        if not self.enabled or not any(c.get('enabled') for c in channel_cfg.values()):
             return {}
         ok, detail = video_stream.encoder_available()
         if not ok:
             logger.warning('robot payload video is configured but no encoder is available (%s)', detail)
             return {}
-        codec, why = video_stream.resolve_codec(video_cfg['codec'], video_cfg['fallback_codec'])
-        if why != 'configured':
-            logger.warning('robot payload video: %s; recording with %s', why, codec)
         out_dir.mkdir(parents=True, exist_ok=True)
         started = {}
         for which in self.channels:
+            cfg = channel_cfg.get(which)
+            if cfg is None or not cfg.get('enabled'):
+                continue
             if which == payload.THERMAL and not thermal_cfg:
                 continue
+            codec, why = video_stream.resolve_codec(cfg['codec'], cfg['fallback_codec'])
+            if why != 'configured':
+                logger.warning('robot payload video %s: %s; recording with %s', which, why, codec)
             # `which` is already 'ptz_rgb' / 'ptz_thermal' (payload.RGB / payload.THERMAL), so the
             # name is used as it stands -- prefixing it again gave ptz_ptz_rgb.mp4 (measured 2026-12-18).
             path = out_dir / f'{which}{video_stream.SUFFIX}'
             self.videos[which] = video_stream.VideoStream(
-                path, fps, quality=video_cfg['quality'], max_queue=video_cfg['max_queue'], codec=codec,
-                output_params=list(video_cfg['nvenc_params']) if codec.endswith('nvenc') else None)
+                path, float(cfg['rate_hz']), quality=cfg['quality'], max_queue=cfg['max_queue'], codec=codec,
+                output_params=list(cfg['nvenc_params']) if codec.endswith('nvenc') else None)
+            self.channel_video_resolutions[which] = tuple(int(v) for v in cfg['resolution'])
             started[which] = str(path)
         self.video_thermal_cfg = dict(thermal_cfg or {})
-        self.video_resolution = video_cfg.get('resolution')
         return started
 
     def record_video_frame(self, entry: dict | None = None) -> None:
@@ -273,7 +283,7 @@ class PayloadCapture:
                 if frame is None:
                     counters['not_renderable'] += 1
                     continue
-                video.submit(self._video_scaled(frame), entry)
+                video.submit(self._video_scaled(which, frame), entry)
                 counters['recorded'] += 1
             except Exception:  # noqa: BLE001 - the video must never cost the mission its stills
                 counters['rejected'] += 1
@@ -323,9 +333,13 @@ class PayloadCapture:
         cfg = self.video_thermal_cfg
         return colourise(frame.observed_c, cfg['range_c'], cfg['palette_stops'])
 
-    def _video_scaled(self, frame: np.ndarray) -> np.ndarray:
-        """The configured video resolution; the stills keep the camera's own (4K for the RGB)."""
-        size = getattr(self, 'video_resolution', None)
+    def _video_scaled(self, which: str, frame: np.ndarray) -> np.ndarray:
+        """THIS camera's own video resolution; the stills keep the acquisition resolution.
+
+        Per camera since 2026-12-19: one size for both heads meant the 640x512 thermal frames were
+        resized to the RGB head's width, and before that to the portal Baslers' 1224x1024.
+        """
+        size = self.channel_video_resolutions.get(which)
         if not size:
             return frame
         w, h = int(size[0]), int(size[1])

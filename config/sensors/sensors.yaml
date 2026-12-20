@@ -1,5 +1,11 @@
-# Rail cart inspection portal — sensors
+# Rail cart inspection portal — sensors: the shared registry
 # 来源标记同 config/scene/portal.yaml：[SPLAT] / [SPEC]（厂商规格）/ [DOC]（架构文档，经 CLAUDE.md 转录）/ [PLACEHOLDER] / [DERIVED] / [CHOICE]
+#
+# 2026-12-19 拆分：本文件只放**所有设备共用**的东西（frame 约定、USD Camera 默认值、侧柱安装、仪器清单、
+# 公共视频编码预设）。每类硬件的规格各自独立成文件，由 config/sensors/ 目录自动发现：
+#   rgb.yaml  thermal.yaml  lidar.yaml  acoustic.yaml   门架九路仪器
+#   ptz.yaml                                            机器狗云台载荷（**不是**九路之一，另一类设备）
+# 载入后仍是 sensors.<stem>，所以 cfg.sensors.rgb 等读法不变。
 #
 # 决策（2026-12-11，用户）：新传感器装在实验室门架上旧传感器的位置；RGB 用 C 口直接装在横梁上。
 #   旧设备（用户确认，每根立柱从上到下）：Intel RealSense -> FLIR AX8 -> miniDSP UMA-16。
@@ -43,179 +49,21 @@ instances:
   - {id: acoustic_left,  type: acoustic, mount: post_inner_face, side: left,  frame: portal/acoustic_left}
   - {id: acoustic_right, type: acoustic, mount: post_inner_face, side: right, frame: portal/acoustic_right}
 
-rgb:                        # Shared type parameters: rgb_top, rgb_left, rgb_right
-  model: Basler ace 2 R a2A2448-23gcBAS   # [USER 2026-12-14] selected camera, all three RGB instruments
-  purpose: RGB appearance inspection of top, wheels and side frame
-  sensor:                   # [USER 2026-12-14] Basler ace 2 R a2A2448-23gcBAS
-    chip: Sony IMX547, 1/1.8 inch   # [SPEC]
-    shutter: global         # [SPEC]
-    resolution: [2448, 2048]  # [SPEC] 5 MP, ~1.2:1；长边横跨轨道（顶部）/ 沿轨（侧面）
-    pixel_size_um: 2.74     # [ASSUMED, verify datasheet] IMX547 public spec; Basler datasheet not yet checked
-    size_mm: [6.71, 5.61]   # [SPEC] nominal; checked against resolution x pixel size (1 %)
-    max_fps: 23             # [SPEC] at full resolution
-    interface: GigE         # [SPEC]
-  lens:                     # [USER 2026-12-14] top lens: recommended focal length, model TBD
-    model: TBD (C-mount, rated >= 1/1.8 inch)
-    focal_length_mm: 3.5    # [USER 2026-12-14] HFOV/VFOV derived from focal length and sensor size
-    min_image_circle_mm: 9.0  # [USER 2026-12-14] >= sensor diagonal (8.75 mm), no vignetting
-  # 安装：C 口直接装在横梁底面（instances: mount beam_underside）
-  frame_origin: front_face  # 镜头前端（离轨面 0.935）
-  side_mount:              # [USER 2026-12-14] Side RGB (wheels / side frame) accepted at these provisional mounts.
-    mount_z: {left: 0.133, right: 0.133}  # Rail-relative lens height, midpoint of cart side (re-checked for the 4 mm lens, docs).
-    mount_x: {left: 0.16, right: 0.16}    # Downstream; clears thermal/LiDAR and upstream acoustic arrays.
-    rpy_deg: [0.0, 0.0, -90.0]           # Left faces -Y; right yaw mirrored. Lens Y +0.684 / -0.734 (derived from post faces).
-    lens:                  # [USER 2026-12-14] side lens: scans the passing cart (each frame: wheel + side-frame height)
-      model: TBD (C-mount, rated >= 1/1.8 inch)
-      focal_length_mm: 4.0
-      min_image_circle_mm: 9.0
-    distortion: {model: opencv_pinhole, k1: 0.0, k2: 0.0, p1: 0.0, p2: 0.0, k3: 0.0}  # [PLACEHOLDER] side lens; fill from selected lens.
-  mount_y: 0.0              # [SPLAT] 旧设备 y 在轨道中心线 +0.014，取轨道中心
-  body_length: 0.149        # [SPLAT] 旧设备 横梁底面(1.401)→设备底(1.252)；新相机+镜头总长待选型后替换
-  # 镜头离轨面 [DERIVED] = portal.beam_underside_z - body_length = 0.935
-  # 工作距离  [DERIVED] = 0.935 - cart.height(0.266) = 0.669 m    doc: 1.0–1.5 m（实验室门架达不到）
-  rpy_deg: [0.0, 90.0, 0.0] # body x 轴朝 -Z（朝下）
-  size_xyz: [0.149, 0.06, 0.06]   # [PLACEHOLDER] 截面；长度 = body_length
-  exposure_s: 0.0            # [USER 2026-12-13] Ideal-sim choice: instantaneous exposure, no motion blur; set from real camera later.
-  jpeg_quality: 80           # [USER 2026-12-13] Live/replay display JPEG only; recorded instrument frames are lossless PNG.
-  png_compress_level: 6      # [CHOICE] zlib level 0-9 of the recorded PNG (lossless at every level; only size/CPU change). 6 = Pillow default.
-  # 采集分辨率只在配置中设置（按 profile，可按相机覆盖）；内参由焦距、传感器尺寸与分辨率推出，manifest 记录生效值。
-  # 校验：宽高为正偶数、宽高比与传感器一致（整幅视场不变，如 2x2 合并）、不超过传感器分辨率；fps 不超过 sensor.max_fps。
-  profiles:
-    # [USER 2026-12-19] 20 Hz <= 23 fps sensor max; divides 60 Hz timeline & 10 Hz LiDAR evenly.
-    # Supersedes the 2026-12-14 choice of 23 (the Basler maximum). 23 Hz is not a divisor of 60, so
-    # RTX multi-tick frames land off the update grid and render_latency's probe fails the pass; at
-    # 20 Hz the tick renders every 3rd update and the probe passes. See SENSOR_FUSION "Simulation speed".
-    live: {resolution: [1224, 1024], fps: 20}     # [CHOICE 2026-12-14] 2x2 binning: same FOV, 1/4 pixels (viewer, RTF)
-    dataset: {resolution: [2448, 2048], fps: 20}  # [USER 2026-12-14] full sensor resolution
-  # [USER 2026-12-19, D7] RTX multi-tick: each camera renders at its profile fps instead of every
-  # timeline update. Measured on the real stage: 61.74 -> 41.95 ms/step for the three cameras, frames
-  # exactly fps/updates_hz of updates, reference_time on the 1/fps grid. Requires an fps that divides
-  # capture.timeline.updates_hz (validated at load) and the renderer gates in sim/runtime.MULTITICK_ARGS.
-  # every_update = fallback, the behaviour before this.
-  render_mode: rtx_multitick
-  camera_overrides: {}      # [CHOICE] 按相机、按 profile 覆盖 resolution / fps，未列出的沿用 profiles。示例：
-  #   camera_overrides:
-  #     rgb_top: {live: {resolution: [2448, 2048]}}
 
-  # [USER 2026-12-18] 主存储流：连续录制的 H.264 视频，**全程**（过车 + 机器狗任务直到结束）。
-  # 无损 PNG 抓拍不受影响，仍然只在过车窗口内按计划写——两条流各司其职，见
-  # docs/PROJECT_SPEC.md「相机数据的两条流」。视频是给人看与回放的，**不进融合、不做精度评估**。
-  video:
-    enabled: true
-    # [MEASURED 2026-12-18，RTX 5080] 每帧编码耗时 / 码率：
-    #   libx264 CPU  2448x2048  32.9 ms  37.8 kB      ← 跟不上：3 路相机每仿真秒要 2.27 s
-    #   h264_nvenc   2448x2048  11.8 ms  13.4 kB
-    #   h264_nvenc   1224x1024   3.6 ms   5.3 kB      ← 用户选定
-    codec: h264_nvenc         # [USER 2026-12-18] GPU 硬件编码；比 CPU 快 2.8 倍且码率更低
-    fallback_codec: libx264   # [CHOICE] 没有 NVIDIA 卡的机器照常录，只是慢一些
-    # [USER 2026-12-18] 视频用 2×2 合并分辨率录（视场不变、像素 1/4），编码开销再降 3 倍。
-    # 抓拍仍是满分辨率，所以训练与归档样本不受影响。null = 按采集分辨率原样录。
-    resolution: [1224, 1024]
-    # NVENC 的码率控制参数（libx264 不用这些，走下面的 quality）。p1 最快、p7 最省码率；
-    # cq 越小越清晰。p1 + cq 26 实测 3.6 ms/帧、5.3 kB/帧。
-    nvenc_params: ['-preset', 'p1', '-cq', '26', '-rc', 'vbr']
-    quality: 7                # [CHOICE] 仅 libx264 兜底时生效（imageio 的 0–10 标度，越大越清晰）
-    max_queue: 8              # [CHOICE] 每路相机排队待编码的帧数上限；满了就阻塞采集，绝不丢帧
-  pixel_format: bayer8      # [DOC]
-  distortion: {model: opencv_pinhole, k1: 0.0, k2: 0.0, p1: 0.0, p2: 0.0, k3: 0.0}  # [PLACEHOLDER] 全零 = 理想针孔；镜头选型/标定后填写（侧面见 side_mount）
-  coverage_requirement:     # [DOC] 车顶平面，已含 20% 余量（若需覆盖车轮，沿轨应为 0.737×1.2 ≈ 0.89 m）
-    across_y: 1.10
-    along_x: 0.73
-  body_length_sweep: [0.149, 0.10, 0.0]   # 覆盖检查扫参：旧设备长度 / 较短机身 / 镜头贴梁底 -> 工作距离 0.669 / 0.718 / 0.818
-
-thermal:                    # FLIR A70 Image Streaming, 95° lens
-  model: FLIR A70 Image Streaming, 95° lens
-  purpose: 侧面长波红外热像：轴承 / 车轮温度（过热检测）
-  spectral_band_um: [7.5, 14.0]   # [SPEC]
-  frame_origin: front_face
-  mount_z: {left: 0.173, right: 0.193}   # [SPLAT] 旧 FLIR AX8：离地 +Y ~0.49 / -Y ~0.51
-  rpy_deg: [0.0, 0.0, -90.0]
-  size_xyz: [0.12, 0.08, 0.08] # [PLACEHOLDER] 近似外形
-  resolution: [640, 480]    # [SPEC]
-  fov_deg: [95.0, 74.0]     # [SPEC] H × V
-  fps: 30                   # [SPEC]
-  netd_mk: 60               # [SPEC]
-  ifov_mrad: 2.9            # [SPEC]
-  bit_depth: 16             # [SPEC]
-  min_focus_m: 0.1          # [SPEC] 约值
-  # [USER 2026-12-14, D1] spec FOV 95 x 74 deg at 640 x 480 with lens distortion (not pure pinhole). Smallest radial model
-  # reproducing it: k1 so that the image edges map to +-47.5 deg (H) and +-37 deg (V); fx = 341.51 px follows
-  # (portal_core.thermal.thermal_intrinsics). [DERIVED from spec FOV] replace with the calibrated lens.
-  distortion: {model: opencv_pinhole, k1: -0.118725, k2: 0.0, p1: 0.0, p2: 0.0, k3: 0.0}
-  recording:                # [USER 2026-12-14, D3] lossless 16-bit PNG, raw = round(T_kelvin / kelvin_per_lsb)
-    format: png16_kelvin
-    kelvin_per_lsb: 0.01    # 0.01 K steps, 0..655.35 K
-  preview:                  # [USER 2026-12-14, D6] live display only (recorded frames are radiometric PNG)
-    rate_hz: 15
-    palette: iron
-    # [USER 2026-12-20] 15..85 deg C. Display only: the recorded PNG16 is raw kelvin, and fusion's
-    # hotspot thresholds read temperatures, never this range -- widening the top end only changes where
-    # a hot bearing sits on the colour bar (70.8 deg C measured, previously 93 % of the way up the
-    # scale and close to saturated). Read by every colour-mapped stream: the live preview JPEG, the
-    # portal's thermal_*.mp4 (sim/acquisition/thermal.py) and the robot's ptz_thermal.mp4
-    # (sim/liveview/mission_phase.py -> sim/scene_builder/robot/capture.py).
-    range_c: [15.0, 85.0]
-    jpeg_quality: 80
-    grid: [160, 120]        # [CHOICE] radiometric float16 grid sent with each preview frame (cursor deg C readout)
-  # Display colour scales (single source: preview JPEG in sim/ and backend replay, frontend colour bar and point colours
-  # via /api/config). Stops [t, R, G, B], t from 0 to 1 strictly increasing. Display only, never inverted to deg C.
-  palettes:
-    iron: [[0.00, 0, 0, 10], [0.15, 32, 8, 76], [0.32, 106, 13, 131], [0.50, 184, 36, 107], [0.68, 232, 93, 34],
-           [0.85, 252, 180, 34], [1.00, 255, 253, 232]]   # [CHOICE M3 T5] FLIR-style ironbow
-  synthesis:
-    psf_sigma_px: 0.5       # [CHOICE] Gaussian blur; spec IFOV 2.9 mrad vs 2.59 mrad per pixel (95 deg / 640 px)
-    bolometer_tau_s: 0.0    # [USER 2026-12-14, D5] detector lag not modelled for now
-  render_mode: rtx_multitick  # [USER 2026-12-14, D7] RTX multi-tick at fps after a T2 validation; every_update = fallback
-  # [MEASURED 2026-12-14, Isaac Sim 6.2 RTX] OmniLensDistortionOpenCvPinholeAPI renders this camera with an effective
-  # focal ~5 % shorter than the schema fx; the schema fx/fy are multiplied by this factor so the rendered image matches the
-  # recorded calibration (static check: 1.35 / 4.25 px rms right / left). Recorded intrinsics are not scaled.
-  render_fx_scale: 1.0544
-
-lidar:                      # Ouster OS0-64
-  model: Ouster OS0-64
-  purpose: 侧面 3D 点云：车体轮廓、部件缺失 / 变形、通过包络
-  frame_origin: center
-  mount_z: {left: 0.338, right: 0.298}   # [SPLAT] 旧 RealSense：离地 +Y ~0.655 / -Y ~0.615
-  rpy_deg: [0.0, 0.0, -90.0]
-  size_xyz: [0.087, 0.087, 0.087]  # [PLACEHOLDER] OS0 约 Ø87 mm
-  usd_asset: Ouster/OS0/OS0.usd
-  sim_config: OS0           # Isaac Sim 6.2 RTX LiDAR 配置名（Lidar.create(config=...)），变体见 sim_variant
-  # 仿真：Isaac Sim 6.2 只有 128 线 OS0（REV6/REV7 × 10 Hz 512/1024/2048、20 Hz 512/1024）。
-  # 采集按原生 128 线录制（含 ring），读取时按下方 hardware 抽线并按 min_range_m 过滤，同一份数据可对比 REV7/REV8。
-  sim_variant: OS0_REV7_128ch10hz1024res
-  # 真机：Ouster 规格表 REV7 v3.0（2026-06）/ REV8 v4.0（2026-08-03），用户 2026-12-11 提供
-  hardware_revision: REV8   # [CHOICE 用户 2026-12-11] REV8（最近距离可配 0.0 / 0.3 / 0.5，出厂默认 0.5，须配置为 0.0）。
-                            #   REV7 固定 0.5 m：车过门架时侧架与车身落入盲区（runs/pass_0003 viewer_hw 对比 viewer_native）
-  channels: 64              # [CHOICE 2026-12-11] 32/64/128 可选；64 线由 128 线隔行（偶数 ring）得到，假设均匀分布
-  beam_spacing: uniform     # [CHOICE] 32/64 线另有 gradient / below-horizon 等分布，需按真机 beam angles 抽线
-  vertical_fov_deg: 90.0    # [DATASHEET] +45° .. -45°（REV7 ±1.0°）
-  horizontal_resolution: 1024  # [CHOICE 2026-12-11] REV7: 512/1024/2048；REV8 另有 4096
-  rotation_hz: 10           # [CHOICE 2026-12-11] REV7: 10/20 Hz（2048 仅 10 Hz）；REV8: 5–40 Hz
-  min_range_m: 0.0          # [CHOICE 用户 2026-12-11] REV8 配置为 0.0 m（规格表 v4.0）；读取时按此过滤。REV7 时为 0.5
-  range_precision_m: {REV7: [0.008, 0.04], REV8: [0.0025, 0.015]}  # [DATASHEET] 1σ，>1 m，1024@10Hz
-  range_accuracy_m: {REV7: 0.025, REV8: 0.0125}                     # [DATASHEET] Lambertian 目标
-  # 测距噪声（采集时加入，固定随机种子 runtime.yaml seed）：REV8 规格表 v4.0 精度曲线，1σ，>1 m 有效，近处沿用
-  #   90 % 反射率平直 0.25 cm；10 % 反射率 15 m 后上升到 35 m 处 1.5 cm。反射率未知，按 σ(r) = near + (far-near)·max(0,(r-knee)/(35-knee))²
-  range_noise: {sigma_near_m: 0.0025, sigma_far_m: 0.015, knee_m: 15.0, far_m: 35.0}
-  sim_min_range_m: 0.02     # 仿真录制下限：REV8 0 m 的仿真近似（RTX 参数需 > 0）；自身外壳由采集脚本隐藏
-  # RTX nearRangeM 和 minDistBetweenEchosM 均从 sim_min_range_m 派生。
-  aux_output_level: FULL    # FULL：每点带 objId（经 StableIdMap 映射到 prim 路径），用于区分代理 mesh / GS / 小车回波
-
-acoustic:                   # 被动麦克风阵列（声学相机），型号待定
-  model: TBD（64 通道被动麦克风阵列）
-  purpose: 声学相机（波束成形）：车轮 / 轴承异响定位
-  frame_origin: front_face  # 阵列面中心
-  mount_z: {left: 0.093, right: 0.093}   # [SPLAT] 旧 miniDSP UMA-16：离地 ~0.41 两侧；轮心 0.117
-  bracket_offset_xyz: [0.0, -0.16, 0.0]  # [CHOICE] 外伸支架偏移，left 侧 body frame（right 侧镜像 y）。
-                                        #   body y = -0.16 -> 两侧都往世界 -X（上游、迎着来车）错开 0.16 m，用来避开热像：
-                                        #   热像半宽 0.04 + 阵列半宽 0.10 + 间隙 0.02（用户 2026-12-11：沿 X 错开，用外伸支架）
-  rpy_deg: [0.0, 0.0, -90.0]
-  size_xyz: [0.04, 0.20, 0.20] # [PLACEHOLDER] 阵列面板
-  channels: 64              # [DOC]
-  sample_rate_hz: 200000    # [DOC]
-  bit_depth: 32             # [DOC]
-  array_geometry:           # [PLACEHOLDER] 8 × 8 规则网格
-    type: grid
-    rows: 8
-    cols: 8
-    pitch_m: 0.02
+# 公共 H.264 编码预设（2026-12-19 从 sensors.rgb.video 迁出）。每台相机的 video 块只写它**自己**的
+# enabled / resolution / rate_hz，缺省的编码参数从这里取——通过 portal_core.config.video
+# resolve_video_config() 显式传入，绝不由某一台设备的配置块被别的设备静默读走（此前门架热像与机器狗
+# 云台都在读 sensors.rgb.video，把 1224×1024 这个 Basler 专属的 2×2 合并分辨率套到了别的相机上）。
+#
+# [MEASURED 2026-12-18，RTX 5080] 每帧编码耗时 / 码率：
+#   libx264 CPU  2448x2048  32.9 ms  37.8 kB      ← 跟不上：3 路相机每仿真秒要 2.27 s
+#   h264_nvenc   2448x2048  11.8 ms  13.4 kB
+#   h264_nvenc   1224x1024   3.6 ms   5.3 kB      ← 用户选定
+video_encoding:
+  codec: h264_nvenc         # [USER 2026-12-18] GPU 硬件编码；比 CPU 快 2.8 倍且码率更低
+  fallback_codec: libx264   # [CHOICE] 没有 NVIDIA 卡的机器照常录，只是慢一些
+  # NVENC 的码率控制参数（libx264 不用这些，走下面的 quality）。p1 最快、p7 最省码率；
+  # cq 越小越清晰。p1 + cq 26 实测 3.6 ms/帧、5.3 kB/帧。
+  nvenc_params: ['-preset', 'p1', '-cq', '26', '-rc', 'vbr']
+  quality: 7                # [CHOICE] 仅 libx264 兜底时生效（imageio 的 0–10 标度，越大越清晰）
+  max_queue: 8              # [CHOICE] 每路相机排队待编码的帧数上限；满了就阻塞采集，绝不丢帧

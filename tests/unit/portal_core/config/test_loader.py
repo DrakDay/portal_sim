@@ -59,9 +59,11 @@ class LoaderTests(unittest.TestCase):
         self.assertIn('environment', cfg.hashes('runtime'))
 
     def test_mistyped_yaml_key_names_full_path(self):
-        sensors = self.root / 'config' / 'sensors' / 'sensors.yaml'
-        source = sensors.read_text(encoding='utf-8-sig')
-        sensors.write_text(source.replace('  min_range_m: 0.0', '  min_ragne_m: 0.0'), encoding='utf-8')
+        # The LiDAR block is its own file under config/sensors/ (split 2026-12-19), so this also proves
+        # that a part file's keys are reported under the section's dotted path, not the file's own name.
+        lidar = self.root / 'config' / 'sensors' / 'lidar.yaml'
+        source = lidar.read_text(encoding='utf-8-sig')
+        lidar.write_text(source.replace('min_range_m: 0.0', 'min_ragne_m: 0.0'), encoding='utf-8')
         with self.assertRaisesRegex(ConfigError, r'^sensors\.lidar\.min_ragne_m: unknown key$') as err:
             load_config(self.root, environ={})
         print(f'Mistyped scratch key: {err.exception}', flush=True)
@@ -81,9 +83,9 @@ class LoaderTests(unittest.TestCase):
         ):
             with self.subTest(overrides=overrides), self.assertRaisesRegex(ConfigError, re.escape(message)):
                 load_config(self.root, environ={}, overrides=overrides)
-        sensors = self.root / 'config' / 'sensors' / 'sensors.yaml'
-        lines = sensors.read_text(encoding='utf-8-sig').splitlines()
-        sensors.write_text('\n'.join(line for line in lines if not line.startswith('  min_range_m:')), encoding='utf-8')
+        lidar = self.root / 'config' / 'sensors' / 'lidar.yaml'
+        lines = lidar.read_text(encoding='utf-8-sig').splitlines()
+        lidar.write_text('\n'.join(line for line in lines if not line.startswith('min_range_m:')), encoding='utf-8')
         with self.assertRaisesRegex(ConfigError, r'^sensors\.lidar\.min_range_m: missing$'):
             load_config(self.root, environ={})
 

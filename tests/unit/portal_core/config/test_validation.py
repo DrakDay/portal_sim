@@ -11,6 +11,7 @@ from pathlib import Path
 
 from portal_core.config import ConfigError, load_config
 from portal_core.config.schema.runtime import ISAAC_PYTHON_SERVER_PORT
+from portal_core.config.video import resolve_video_config
 from portal_core.profiling import live_stats as pl
 from sim.scene_builder.authoring.prim_paths import ScenePaths
 from tests.fixtures.repository import CFG, ROOT
@@ -291,34 +292,81 @@ class ViewerConfigValidation(unittest.TestCase):
 
 
 class PayloadVideoValidation(unittest.TestCase):
-    """robot.ptz.video: the robot's own cameras recorded continuously (user, 2026-12-18)."""
+    """sensors.ptz.*.video: the robot's own cameras recorded continuously (user, 2026-12-18).
+
+    The payload moved from robot.yaml to config/sensors/ptz.yaml on 2026-12-19, and each channel carries
+    its own video block there: the RGB head and the thermal head are two cameras with two resolutions.
+    """
 
     def test_the_rate_matches_the_fastest_portal_camera(self):
         """30 Hz is what the user asked for and what the FLIR A70 pair records at. The Basler RGB trio
         is capped at 23 fps by the sensor itself, so 30 is the highest camera rate in the project."""
-        self.assertEqual(CFG.robot.ptz.video.rate_hz, 30.0)
+        self.assertEqual(CFG.sensors.ptz.rgb.video.rate_hz, 30.0)
+        self.assertEqual(CFG.sensors.ptz.thermal.video.rate_hz, 30.0)
         self.assertEqual(CFG.sensors.thermal.fps, 30.0)
-        self.assertTrue(CFG.robot.ptz.video.enabled)
+        self.assertTrue(CFG.sensors.ptz.rgb.video.enabled)
+        self.assertTrue(CFG.sensors.ptz.thermal.video.enabled)
 
     def test_the_rate_divides_the_timeline_exactly(self):
         """The video samples whole timeline updates; a rate that does not divide 60 Hz would record an
         uneven cadence while the manifest claimed a steady one."""
         updates = CFG.capture.timeline.updates_hz
-        self.assertAlmostEqual(updates % CFG.robot.ptz.video.rate_hz, 0.0)
+        for channel in ('rgb', 'thermal'):
+            with self.subTest(channel=channel):
+                self.assertAlmostEqual(updates % getattr(CFG.sensors.ptz, channel).video.rate_hz, 0.0)
 
     def test_a_rate_above_the_timeline_is_refused(self):
         """It could only ever deliver updates_hz, so accepting it would make the manifest lie."""
-        with self.assertRaisesRegex(ConfigError, 'robot.ptz.video.rate_hz'):
-            load_config(environ={}, overrides={'robot': {'ptz': {'video': {'rate_hz': 61.0}}}})
+        for channel in ('rgb', 'thermal'):
+            with self.subTest(channel=channel), \
+                 self.assertRaisesRegex(ConfigError, f'sensors.ptz.{channel}.video.rate_hz'):
+                load_config(environ={}, overrides={'sensors': {'ptz': {channel: {'video': {'rate_hz': 61.0}}}}})
 
     def test_recording_every_update_is_allowed(self):
-        cfg = load_config(environ={}, overrides={'robot': {'ptz': {'video': {'rate_hz': 60.0}}}})
-        self.assertEqual(cfg.robot.ptz.video.rate_hz, 60.0)
+        cfg = load_config(environ={}, overrides={'sensors': {'ptz': {'rgb': {'video': {'rate_hz': 60.0}}}}})
+        self.assertEqual(cfg.sensors.ptz.rgb.video.rate_hz, 60.0)
 
-    def test_the_payload_shares_the_projects_one_encoder_configuration(self):
-        """Encoding parameters live in sensors.rgb.video for every camera, portal and payload alike, so
-        a change to the codec cannot apply to some streams and not others."""
-        v = CFG.sensors.rgb.video
-        self.assertEqual(v.codec, 'h264_nvenc')
-        self.assertEqual(v.fallback_codec, 'libx264')
-        self.assertEqual(tuple(v.resolution), (1224, 1024))
+    def test_every_camera_shares_the_machines_one_encoder_preset(self):
+        """The encoder is a property of this machine, so it is configured once, in sensors.video_encoding,
+        and a change to the codec cannot apply to some streams and not others."""
+        e = CFG.sensors.video_encoding
+        self.assertEqual(e.codec, 'h264_nvenc')
+        self.assertEqual(e.fallback_codec, 'libx264')
+        # No camera's own block overrides it, so every stream resolves to the same encoder.
+        for key, stream in (('sensors.rgb', CFG.sensors.rgb.video), ('sensors.thermal', CFG.sensors.thermal.video),
+                            ('sensors.ptz.rgb', CFG.sensors.ptz.rgb.video),
+                            ('sensors.ptz.thermal', CFG.sensors.ptz.thermal.video)):
+            with self.subTest(stream=key):
+                self.assertIsNone(stream.codec)
+                self.assertIsNone(stream.fallback_codec)
+
+    def test_each_camera_records_at_its_own_size_never_anothers(self):
+        """The bug this split fixed: every camera read sensors.rgb.video, so the Basler trio's 2x2
+        binned 1224x1024 was applied to the 640x480 thermal heads and to the 1920x1080 PTZ head, and
+        switching the portal RGB video off switched all of them off (measured 2026-12-19)."""
+        s = CFG.sensors
+        defaults = s.video_encoding
+        cases = (
+            ('sensors.rgb', s.rgb.video, s.rgb.profiles.live.resolution, s.rgb.profiles.live.fps, (1224, 1024)),
+            ('sensors.thermal', s.thermal.video, s.thermal.resolution, s.thermal.fps, (640, 480)),
+            ('sensors.ptz.rgb', s.ptz.rgb.video, s.ptz.rgb.resolution, 30.0, (1920, 1080)),
+            ('sensors.ptz.thermal', s.ptz.thermal.video, s.ptz.thermal.resolution, 30.0, (640, 512)),
+        )
+        for key, stream, native, rate, expected in cases:
+            with self.subTest(stream=key):
+                r = resolve_video_config(stream, defaults, native_resolution=tuple(native), native_rate_hz=rate)
+                self.assertEqual(r.resolution, expected)
+                self.assertEqual(r.codec, defaults.codec)
+
+    def test_resolving_takes_no_default_native_size(self):
+        """There is no fallback to fall back to: a caller that does not say which camera it is holding
+        cannot be served, which is what stops one device's size reaching another's recorder."""
+        with self.assertRaises(TypeError):
+            resolve_video_config(CFG.sensors.ptz.rgb.video, CFG.sensors.video_encoding)
+
+    def test_turning_one_cameras_video_off_leaves_the_others_recording(self):
+        cfg = load_config(environ={}, overrides={'sensors': {'rgb': {'video': {'enabled': False}}}})
+        self.assertFalse(cfg.sensors.rgb.video.enabled)
+        self.assertTrue(cfg.sensors.thermal.video.enabled)
+        self.assertTrue(cfg.sensors.ptz.rgb.video.enabled)
+        self.assertTrue(cfg.sensors.ptz.thermal.video.enabled)

@@ -1,0 +1,22 @@
+# Rail cart inspection portal — acoustic cameras (acoustic_left, acoustic_right)
+# Split out of config/sensors/sensors.yaml on 2026-12-19.
+# Schema: portal_core/config/schema/sensors_acoustic.py. Loaded as sensors.acoustic.
+
+# 被动麦克风阵列（声学相机），型号待定
+model: TBD（64 通道被动麦克风阵列）
+purpose: 声学相机（波束成形）：车轮 / 轴承异响定位
+frame_origin: front_face  # 阵列面中心
+mount_z: {left: 0.093, right: 0.093}   # [SPLAT] 旧 miniDSP UMA-16：离地 ~0.41 两侧；轮心 0.117
+bracket_offset_xyz: [0.0, -0.16, 0.0]  # [CHOICE] 外伸支架偏移，left 侧 body frame（right 侧镜像 y）。
+                                      #   body y = -0.16 -> 两侧都往世界 -X（上游、迎着来车）错开 0.16 m，用来避开热像：
+                                      #   热像半宽 0.04 + 阵列半宽 0.10 + 间隙 0.02（用户 2026-12-11：沿 X 错开，用外伸支架）
+rpy_deg: [0.0, 0.0, -90.0]
+size_xyz: [0.04, 0.20, 0.20] # [PLACEHOLDER] 阵列面板
+channels: 64              # [DOC]
+sample_rate_hz: 200000    # [DOC]
+bit_depth: 32             # [DOC]
+array_geometry:           # [PLACEHOLDER] 8 × 8 规则网格
+  type: grid
+  rows: 8
+  cols: 8
+  pitch_m: 0.02

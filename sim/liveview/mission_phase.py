@@ -26,6 +26,8 @@ from pathlib import Path
 
 import numpy as np
 
+from portal_core.config.video import resolve_video_mapping
+
 logger = logging.getLogger(__name__)
 
 
@@ -188,15 +190,23 @@ class MissionPhase:
             # head polled off the render grid returned empty buffers for most of a mission (2026-12-19,
             # 83 % of frames lost). Only when the video will actually record; a dispatch that saves
             # nothing keeps the every_update product, whose `read()` at a standstill is unaffected.
-            ptz_video = robot['ptz'].get('video') or {}
-            rate = float(ptz_video.get('rate_hz') or 0.0) if ptz_video.get('enabled', True) else 0.0
+            ptz = d['sensors']['ptz']
+            # The sampling grid is shared by both heads, so the faster configured channel sets the tick.
+            rates = [float(ptz[ch]['video'].get('rate_hz') or 0.0) for ch in ('rgb', 'thermal')
+                     if ptz[ch]['video']['enabled']]
+            rate = max(rates) if rates else 0.0
             self.capture = robot_capture.PayloadCapture(ctx, video_rate_hz=rate if self.save else 0.0)
-            if d['sensors']['thermal'] and robot['ptz']['thermal']:
+            if ptz['thermal']:
                 from synth.thermal import ThermalSynthesizer
+                # The payload's OWN thermal block: its NETD, its PSF, its kelvin_per_lsb and its 640x512
+                # frame. It used to be given the portal FLIR heads' block (2026-12-19).
+                # fps explicitly: the payload has no acquisition rate of its own -- it is sampled on the
+                # mission's video grid, and that rate is what the bolometer time constant integrates over.
                 self.synthesizer = ThermalSynthesizer(
                     temperatures=d['temperatures'], scene_paths=d['scene']['paths'],
-                    thermal=d['sensors']['thermal'], seed=d['runtime']['seed'], stream='ptz_thermal',
-                    defects=d['capture']['pass']['defects'])
+                    thermal=ptz['thermal'], seed=d['runtime']['seed'], stream='ptz_thermal',
+                    defects=d['capture']['pass']['defects'],
+                    fps=rate or self.session.plan.updates_hz)
             self._start_payload_video(d)
 
         self.driver = MissionDriver(runner=self.runner, plan=plan, physics_dt=physics_dt, substeps=substeps)
@@ -221,26 +231,42 @@ class MissionPhase:
         they are the trigger evidence. Only when the dispatch is being saved; an unsaved one has no
         directory to write into.
         """
+        from sim.scene_builder.robot import payload
+
         if not self.save or self.capture is None:
             return
-        ptz_video = d['robot']['ptz'].get('video') or {}
-        if not ptz_video.get('enabled', True):
+        ptz = d['sensors']['ptz']
+        encoding = d['sensors']['video_encoding']
+        # One resolved block per camera, each from ITS OWN configuration: the RGB head records 1920x1080
+        # and the thermal head 640x512. Until 2026-12-19 both were handed `sensors.rgb.video`, so both
+        # came out at the portal Baslers' 2x2 binned 1224x1024 and turning the portal RGB video off
+        # turned the robot's off with it.
+        channel_cfg = {
+            payload.RGB: resolve_video_mapping(ptz['rgb']['video'], encoding,
+                                               native_resolution=ptz['rgb']['resolution'],
+                                               native_rate_hz=self.session.plan.updates_hz),
+            payload.THERMAL: resolve_video_mapping(ptz['thermal']['video'], encoding,
+                                                   native_resolution=ptz['thermal']['resolution'],
+                                                   native_rate_hz=self.session.plan.updates_hz),
+        }
+        if not any(c['enabled'] for c in channel_cfg.values()):
             return
-        video_cfg = d['sensors']['rgb'].get('video') or {}
         thermal_cfg = None
         if self.synthesizer is not None:
-            pv = d['sensors']['thermal']['preview']
+            # The payload's own preview palette and range, not the portal heads': this is a different
+            # camera looking at the cart from the side, and its range is set in config/sensors/ptz.yaml.
+            pv = ptz['thermal']['preview']
             thermal_cfg = dict(range_c=list(pv['range_c']),
-                               palette_stops=d['sensors']['thermal']['palettes'][pv['palette']],
+                               palette_stops=ptz['thermal']['palettes'][pv['palette']],
                                palette=pv['palette'])
             self.capture.video_synth = self.synthesizer
-        # Sample at the configured rate, not every update: the RGB camera is 4K and reading its
-        # annotator 60 times a second costs more than the encode does, while the video is downscaled.
-        rate = float(ptz_video.get('rate_hz') or self.session.plan.updates_hz)
+        # Sample at the configured rate, not every update: reading the RGB head's annotator 60 times a
+        # second costs more than the encode does. Both channels are configured at the same rate, and the
+        # sampling grid is one loop, so the faster of the two sets it.
+        rate = max(float(c['rate_hz']) for c in channel_cfg.values() if c['enabled'])
         self.video_every = max(1, round(self.session.plan.updates_hz / rate))
         try:
-            started = self.capture.start_video(self._capture_dir('video'), video_cfg, thermal_cfg,
-                                               self.session.plan.updates_hz / self.video_every)
+            started = self.capture.start_video(self._capture_dir('video'), channel_cfg, thermal_cfg)
         except Exception:  # noqa: BLE001 - a dispatch must not fail because a video could not open
             logger.exception('[live] mission: starting the payload video failed; stills are unaffected')
             return
@@ -365,8 +391,12 @@ class MissionPhase:
             if image is None:
                 continue
             try:
-                jpeg, width, height = encode_jpeg_preview(image, self.session.jpeg_quality,
-                                                          self.session.robot_preview_width)
+                # The payload's own preview settings (config/sensors/ptz.yaml), not the presentation
+                # camera's: this is a camera on the robot, and how wide its preview is sent is a property
+                # of that camera. Bridged through presentation.live.robot_preview_width until 2026-12-19.
+                preview = self.session.cfg['sensors']['ptz']['preview']
+                jpeg, width, height = encode_jpeg_preview(image, int(preview['jpeg_quality']),
+                                                          int(preview['width']))
             except Exception:  # noqa: BLE001 - a preview is display only
                 logger.exception('[live] mission: encoding the %s preview of %s failed', key, waypoint_id)
                 continue

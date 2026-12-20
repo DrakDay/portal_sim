@@ -17,6 +17,7 @@ from isaacsim.core.simulation_manager import SimulationManager
 from pxr import Gf, Sdf, Usd, UsdGeom
 
 from portal_core.calibration.pinhole import distortion_is_zero, instrument_camera_calibration
+from portal_core.config.video import resolve_video_mapping
 from portal_core.sensors.instruments import rgb_acquisition_parameters
 from portal_core.sensors.rgb import rgb_device_record
 from portal_core import profiling
@@ -90,7 +91,8 @@ class RgbCapture:
         self.profile_name = profile_name
         self.io = config['capture']['rgb_io']
         self.jpeg_quality = sensors['rgb']['jpeg_quality']
-        self.video_cfg = sensors['rgb'].get('video') or {}
+        self.video_cfg = sensors['rgb']['video']
+        self.encoding_cfg = sensors['video_encoding']      # the machine's one encoder preset, shared on purpose
         self.video_codec = None            # the encoder a pass actually used, for the manifest
         self.video_unavailable = None      # why a pass recorded no video, when it could not
         self.video_summaries: dict[str, dict] = {}
@@ -238,7 +240,7 @@ class RgbCapture:
             t_v = time.perf_counter()
             try:
                 raw = float(to_sim_t(ref))
-                video.submit(self._video_frame(data),
+                video.submit(self._video_frame(data, channel['video_cfg']['resolution']),
                              dict(seq=len(video.index), sim_t=raw - self.origin_s - lat, raw_sim_t=raw,
                                   delivered_sim_t=raw - self.origin_s, render_latency_s=lat,
                                   exposure_s=channel['profile']['exposure_s'], rendered_wall=time.time()))
@@ -274,8 +276,16 @@ class RgbCapture:
         1224x1024 NVENC costs 3.6 ms a frame, which three cameras at 23 fps can afford and libx264's
         32.9 ms at full resolution could not.
         """
-        cfg = self.video_cfg
-        if writer is None or not cfg.get('enabled'):
+        if writer is None:
+            return None
+        # Resolved per camera, because camera_overrides may give a camera its own fps and resolution:
+        # the fallback for an unset value is THIS camera's acquisition profile, never another device's
+        # block (portal_core/config/video.py, 2026-12-19).
+        cfg = resolve_video_mapping(self.video_cfg, self.encoding_cfg,
+                                    native_resolution=channel['profile']['resolution'],
+                                    native_rate_hz=float(channel['profile']['fps']))
+        channel['video_cfg'] = cfg
+        if not cfg['enabled']:
             return None
         ok, detail = video_stream.encoder_available()
         if not ok:
@@ -291,12 +301,12 @@ class RgbCapture:
             self._video_warned = True
         self.video_codec = codec
         return video_stream.VideoStream(
-            writer.dir / f'{stream}{video_stream.SUFFIX}', channel['profile']['fps'],
+            writer.dir / f'{stream}{video_stream.SUFFIX}', cfg['rate_hz'],
             quality=cfg['quality'], max_queue=cfg['max_queue'], codec=codec,
             output_params=list(cfg['nvenc_params']) if codec.endswith('nvenc') else None)
 
-    def _video_frame(self, data):
-        """The 8-bit RGB frame the video records: the configured video resolution, alpha dropped.
+    def _video_frame(self, data, size):
+        """The 8-bit RGB frame the video records: `size`, this camera's resolved video resolution, alpha dropped.
 
         Downscaled here rather than recorded at the acquisition resolution: the video is what a person
         watches and replays, and 2x2 binning keeps the whole field of view at a quarter of the pixels
@@ -304,9 +314,6 @@ class RgbCapture:
         frames below are untouched, so training samples and evaluation keep full resolution.
         """
         a = np.asarray(data)[:, :, :3]
-        size = self.video_cfg.get('resolution')
-        if not size:
-            return a
         w, h = int(size[0]), int(size[1])
         if (a.shape[1], a.shape[0]) == (w, h):
             return a
@@ -384,7 +391,11 @@ class RgbCapture:
         n = max(sum(ch['gate'].counters['delivered'] for ch in self.channels.values()), 1)
         self.loop_timing = dict(delivery='replicator writer callback (pixels and reference time from one payload)',
                                 deliveries=n, **{f'{k}_ms_per_delivery': round(v * 1e3 / n, 3) for k, v in self.time_s.items()},
-                                png_backpressure_wait_s=round(self.png.wait_s, 3), png_bytes=self.png.bytes,
+                                # None when the pass was not saved: there is no PNG sink to report, and
+                                # dereferencing it crashed finish() for an unsaved live pass (2026-12-19).
+                                # Every other use of self.png in this class is already guarded this way.
+                                png_backpressure_wait_s=(round(self.png.wait_s, 3) if self.png is not None else None),
+                                png_bytes=self.png.bytes if self.png is not None else None,
                                 live_jpeg=self.jpeg.counters() if self.jpeg is not None else None)
         return errors
 

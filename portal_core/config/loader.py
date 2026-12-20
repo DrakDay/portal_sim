@@ -5,6 +5,8 @@ PORTAL_SIM_* runtime values, then CLI overrides. Environment names are the
 uppercase runtime field paths joined by underscores, e.g.
 PORTAL_SIM_GPU_DEVICE, PORTAL_SIM_RUNS_ROOT, PORTAL_SIM_LIVE_CONNECT_TIMEOUT_S.
 An environment YAML is a partial mapping keyed by base file stem.
+
+Which files exist is discovered from config/ itself (`discover`), not listed here: see its docstring.
 """
 from __future__ import annotations
 
@@ -109,38 +111,112 @@ def _env_runtime(environ: Mapping[str, str]) -> dict:
     return collect(RuntimeConfig(), 'PORTAL_SIM_', 'runtime')
 
 
-# Which folder each section's YAML lives in, under config/. Grouped by what the settings DESCRIBE, the
-# same split assets/ uses (2026-12-18), so a new site or a new robot adds a file to an existing folder
-# instead of another entry in a flat list of sixteen:
+# config/ is grouped by what the settings DESCRIBE, the same split assets/ uses (2026-12-18), so a new
+# site, robot or sensor type adds a file to an existing folder:
 #
 #   scene/      the world being simulated      subjects/   what is inspected
 #   sensors/    what observes it               platforms/  what carries sensors around
 #   fusion/     how the observations are processed        ui/  what a person sees
 #
 # runtime.yaml stays at the top: it is the only one about how THIS machine runs, not about the system
-# being simulated. A section absent here sits directly in config/.
-SECTION_DIRS = {
-    'portal': 'scene', 'scene': 'scene', 'lab_room': 'scene',
-    'cart_model': 'subjects', 'cart_validation': 'subjects',
-    'sensors': 'sensors', 'temperatures': 'sensors', 'capture': 'sensors',
-    'robot': 'platforms',
-    'fusion': 'fusion', 'hit_classes': 'fusion', 'evaluation': 'fusion',
-    'viewer': 'ui', 'presentation': 'ui',
-}
+# being simulated. There is no table of file locations: `discover` walks config/ and its first-level
+# folders, so adding config/sensors/ptz.yaml is adding a file and nothing else (2026-12-19; until then
+# a hardcoded SECTION_DIRS mapped fourteen section names to their folders, and a sensor type could not
+# have a file of its own at all).
+#
+# env/ is excluded: its files are overlays selected by PORTAL_SIM_ENV, not sections.
+OVERLAY_DIR = 'env'
 
 
-def section_path(root: Path, name: str) -> Path:
-    """Where a section's YAML lives: config/<group>/<name>.yaml, or config/<name>.yaml when ungrouped."""
-    folder = SECTION_DIRS.get(name)
-    return root / 'config' / folder / f'{name}.yaml' if folder else root / 'config' / f'{name}.yaml'
+def discover(root: Path, sections: Mapping[str, type] | None = None) -> dict[str, Path | dict[str, Path]]:
+    """Every configuration file under config/, by section name; a duplicate section name is an error.
+
+    A file is a section of its own when its stem names one (`config/runtime.yaml`,
+    `config/scene/portal.yaml`). It is a PART of a sibling section when it does not, and the sibling
+    section named after its folder declares a field of that stem: `config/sensors/rgb.yaml` becomes
+    `sensors.rgb` because `config/sensors/sensors.yaml` is the sensors section and SensorsConfig has an
+    `rgb` field. Parts come back as a stem -> path mapping, to be merged into the section.
+
+    So `config/scene/portal.yaml` stays its own section (portal is a section) while
+    `config/sensors/ptz.yaml` joins sensors, with no list of either in this function: the sections'
+    field names and the files on disk are the whole input, and a file that is neither is an error, as a
+    misspelled one should be.
+    """
+    config = root / 'config'
+    require(config.is_dir(), str(config), 'configuration directory not found')
+    sections = section_types() if sections is None else sections
+    found: dict[str, Path | dict[str, Path]] = {}
+    origin: dict[str, Path] = {}
+
+    def claim(key: str, path: Path) -> None:
+        if key in origin:
+            raise ConfigError(f'{path}: duplicate configuration section {key!r}, '
+                              f'already defined by {origin[key]}')
+        origin[key] = path
+
+    def part_fields(section: str) -> frozenset[str]:
+        annotation = sections.get(section)
+        return frozenset(f.name for f in fields(annotation)) if annotation is not None and is_dataclass(annotation) \
+            else frozenset()
+
+    for path in sorted(config.glob('*.yaml')):
+        claim(path.stem, path)
+        found[path.stem] = path
+    for directory in sorted(p for p in config.iterdir() if p.is_dir() and p.name != OVERLAY_DIR):
+        own = part_fields(directory.name) if (directory / f'{directory.name}.yaml').is_file() else frozenset()
+        parts: dict[str, Path] = {}
+        for path in sorted(directory.glob('*.yaml')):
+            if path.stem in sections:          # a section of its own, which the folder merely groups
+                claim(path.stem, path)
+                found[path.stem] = path
+            elif path.stem in own:             # a part of the section this folder is named after
+                claim(f'{directory.name}.{path.stem}', path)
+                parts[path.stem] = path
+            else:
+                raise ConfigError(f'{path}: neither a configuration section nor a field of '
+                                  f'{directory.name}; check the file name')
+        if parts:
+            found[directory.name] = {directory.name: found[directory.name], **parts}
+    return found
+
+
+def _read_section(entry: Path | dict[str, Path], name: str) -> dict:
+    """One section's raw mapping: a single file, or a folder's files merged under their stems."""
+    if isinstance(entry, Path):
+        return _yaml(entry)
+    data = _yaml(entry[name])
+    for stem, path in entry.items():
+        if stem == name:
+            continue
+        require(stem not in data, f'{name}.{stem}',
+                f'also defined in {entry[name].name}; {path.name} is the only source of {name}.{stem}')
+        data[stem] = _yaml(path)
+    return data
+
+
+def _section_files(found: Mapping[str, Path | dict[str, Path]]) -> dict[str, Path]:
+    """Flat section name -> file map for Config.files, so hashes() covers every discovered part."""
+    paths: dict[str, Path] = {}
+    for name, entry in found.items():
+        if isinstance(entry, Path):
+            paths[name] = entry
+        else:
+            for stem, path in entry.items():
+                paths[name if stem == name else f'{name}.{stem}'] = path
+    return paths
 
 
 def load_config(root: Path = ROOT, *, environ: Mapping[str, str] | None = None, overrides: dict | None = None) -> Config:
     """Parse the project as a unit so cross-file settings fail before any runtime is started."""
     root = Path(root).resolve()
     environ = os.environ if environ is None else environ
-    paths = {name: section_path(root, name) for name in section_types()}
-    raw = {name: _yaml(path) for name, path in paths.items()}
+    found = discover(root)
+    for name in section_types():
+        require(name in found, f'{name}.yaml', f'no configuration file for this section under {root / "config"}')
+    for name in found:
+        require(name in section_types(), str(name), 'unknown config section')
+    paths = _section_files(found)
+    raw = {name: _read_section(found[name], name) for name in section_types()}
     if (name := environ.get('PORTAL_SIM_ENV')) is not None:
         require(re.fullmatch(r'[A-Za-z0-9_-]+', name) is not None, 'PORTAL_SIM_ENV', 'invalid environment name')
         paths['environment'] = root / 'config' / 'env' / f'{name}.yaml'
@@ -155,7 +231,9 @@ def load_config(root: Path = ROOT, *, environ: Mapping[str, str] | None = None, 
         try:
             sections[name] = convert(raw[name], annotation, name)
         except ConfigError as exc:
-            exc.add_note(f'Base configuration: {paths[name]}')
+            entry = found[name]
+            exc.add_note('Base configuration: ' + (str(entry) if isinstance(entry, Path)
+                                                   else ', '.join(str(p) for p in entry.values())))
             if 'environment' in paths:
                 exc.add_note(f'Environment overlay: {paths["environment"]}')
             raise

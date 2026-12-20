@@ -1,0 +1,64 @@
+# Rail cart inspection portal — portal thermal cameras (thermal_left, thermal_right)
+# Split out of config/sensors/sensors.yaml on 2026-12-19. The ROBOT payload thermal head is a
+# different device and lives in config/sensors/ptz.yaml; nothing here is read on its behalf.
+# Schema: portal_core/config/schema/sensors_thermal.py. Loaded as sensors.thermal.
+
+# FLIR A70 Image Streaming, 95° lens
+model: FLIR A70 Image Streaming, 95° lens
+purpose: 侧面长波红外热像：轴承 / 车轮温度（过热检测）
+spectral_band_um: [7.5, 14.0]   # [SPEC]
+frame_origin: front_face
+mount_z: {left: 0.173, right: 0.193}   # [SPLAT] 旧 FLIR AX8：离地 +Y ~0.49 / -Y ~0.51
+rpy_deg: [0.0, 0.0, -90.0]
+size_xyz: [0.12, 0.08, 0.08] # [PLACEHOLDER] 近似外形
+resolution: [640, 480]    # [SPEC]
+fov_deg: [95.0, 74.0]     # [SPEC] H × V
+fps: 30                   # [SPEC]
+netd_mk: 60               # [SPEC]
+ifov_mrad: 2.9            # [SPEC]
+bit_depth: 16             # [SPEC]
+min_focus_m: 0.1          # [SPEC] 约值
+# [USER 2026-12-14, D1] spec FOV 95 x 74 deg at 640 x 480 with lens distortion (not pure pinhole). Smallest radial model
+# reproducing it: k1 so that the image edges map to +-47.5 deg (H) and +-37 deg (V); fx = 341.51 px follows
+# (portal_core.thermal.thermal_intrinsics). [DERIVED from spec FOV] replace with the calibrated lens.
+distortion: {model: opencv_pinhole, k1: -0.118725, k2: 0.0, p1: 0.0, p2: 0.0, k3: 0.0}
+recording:                # [USER 2026-12-14, D3] lossless 16-bit PNG, raw = round(T_kelvin / kelvin_per_lsb)
+  format: png16_kelvin
+  kelvin_per_lsb: 0.01    # 0.01 K steps, 0..655.35 K
+preview:                  # [USER 2026-12-14, D6] live display only (recorded frames are radiometric PNG)
+  rate_hz: 15
+  palette: iron
+  # [USER 2026-12-20] 15..85 deg C. Display only: the recorded PNG16 is raw kelvin, and fusion's
+  # hotspot thresholds read temperatures, never this range -- widening the top end only changes where
+  # a hot bearing sits on the colour bar (70.8 deg C measured, previously 93 % of the way up the
+  # scale and close to saturated). Read by this camera's own colour-mapped streams only: the live
+  # preview JPEG and the portal's thermal_*.mp4 (sim/acquisition/thermal.py). The robot's
+  # ptz_thermal.mp4 has its own range in config/sensors/ptz.yaml -- a different device (2026-12-19;
+  # before the split it borrowed this block).
+  range_c: [15.0, 85.0]
+  jpeg_quality: 80
+  grid: [160, 120]        # [CHOICE] radiometric float16 grid sent with each preview frame (cursor deg C readout)
+# Display colour scales (single source: preview JPEG in sim/ and backend replay, frontend colour bar and point colours
+# via /api/config). Stops [t, R, G, B], t from 0 to 1 strictly increasing. Display only, never inverted to deg C.
+palettes:
+  iron: [[0.00, 0, 0, 10], [0.15, 32, 8, 76], [0.32, 106, 13, 131], [0.50, 184, 36, 107], [0.68, 232, 93, 34],
+         [0.85, 252, 180, 34], [1.00, 255, 253, 232]]   # [CHOICE M3 T5] FLIR-style ironbow
+synthesis:
+  psf_sigma_px: 0.5       # [CHOICE] Gaussian blur; spec IFOV 2.9 mrad vs 2.59 mrad per pixel (95 deg / 640 px)
+  bolometer_tau_s: 0.0    # [USER 2026-12-14, D5] detector lag not modelled for now
+# The palette MP4 beside the radiometric PNG16: a VIEWING stream, never the measurement
+# (PROJECT_SPEC「相机数据的两条流」). Its own block since 2026-12-19 -- until then this camera read
+# sensors.rgb.video, so switching the portal RGB video off silently switched the thermal video off too
+# and the 1224x1024 Basler binning was applied to a 640x480 frame. Encoding parameters come from the
+# shared sensors.yaml `video_encoding` preset; resolution null = record at this camera's own 640x480,
+# which is small enough that binning would cost detail for nothing.
+video:
+  enabled: true
+  resolution: null
+  rate_hz: null           # null = this camera's own fps (30 Hz, above)
+render_mode: rtx_multitick  # [USER 2026-12-14, D7] RTX multi-tick at fps after a T2 validation; every_update = fallback
+# [MEASURED 2026-12-14, Isaac Sim 6.2 RTX] OmniLensDistortionOpenCvPinholeAPI renders this camera with an effective
+# focal ~5 % shorter than the schema fx; the schema fx/fy are multiplied by this factor so the rendered image matches the
+# recorded calibration (static check: 1.35 / 4.25 px rms right / left). Recorded intrinsics are not scaled.
+render_fx_scale: 1.0544
+

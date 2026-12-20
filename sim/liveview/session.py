@@ -250,10 +250,8 @@ class LiveSession:
             self._robot_ctx = robot_context(self.config, self.cfg, self.cap.paths)
         return self._robot_ctx
 
-    @property
-    def robot_preview_width(self) -> int:
-        """Width of the payload previews sent to the viewer; the stored PNG keeps full resolution."""
-        return int(self.pc['live'].get('robot_preview_width', 640))
+    # robot_preview_width lived here until 2026-12-19, reading presentation.live. The payload previews
+    # are now sized by sensors.ptz.preview, which is where that camera's own settings belong.
 
     @property
     def jpeg_quality(self) -> int:

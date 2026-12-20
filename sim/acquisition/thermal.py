@@ -21,6 +21,7 @@ from isaacsim.core.simulation_manager import SimulationManager
 
 from portal_core import profiling
 from portal_core.calibration.pinhole import instrument_camera_calibration
+from portal_core.config.video import resolve_video_mapping
 from portal_core.sensors.image_stream import DeliveryGate, FrameSchedule
 from portal_core.sensors import video_stream
 from portal_core.sensors.thermal import (ENCODING, KIND, colourise, live_frame, preview_every,
@@ -104,6 +105,9 @@ class ThermalCapture:
             self.channels[stream] = dict(camera=camera, sensor=sensor, writer=writer, calibration=cal, params=prm,
                                          shape=(intr['height'], intr['width']), tick_rate=tick)
         self.writer = None
+        # Whether on_frame() takes frames at all. Separate from `writer` on purpose: a pass may be running
+        # without being saved, and then frames are still synthesised, counted and previewed (2026-12-19).
+        self.accepting = False
         self.render_latency_s = 0.0               # set_render_latency(): measured multi-tick writer-path latency
         self.failure: BaseException | None = None
         self.stopped = True
@@ -167,6 +171,7 @@ class ThermalCapture:
             ch['preview_every'] = every
         self.stopped = False
         self.writer = writer
+        self.accepting = True
 
     def on_frame(self, stream: str, ref, ids, labels) -> None:
         """Writer callback (inside app.update()); failures are kept for check()."""
@@ -174,7 +179,12 @@ class ThermalCapture:
         c = ch.get('counters')
         if c is None:
             return
-        if self.writer is None or self.failure is not None:
+        # `accepting`, not `writer is not None`: an unsaved live pass has no writer, and until 2026-12-19
+        # every one of its frames was counted as outside_pass and dropped here -- so the viewer got no
+        # thermal preview at all for a pass the operator chose not to save, which is exactly the case
+        # start()'s docstring promises still previews. Only the PNG16 and the truth mask need a writer,
+        # and _process already skips those when there is none.
+        if not self.accepting or self.failure is not None:
             c['outside_pass'] += 1
             return
         t0 = time.perf_counter()
@@ -263,18 +273,27 @@ class ThermalCapture:
 
         A VIEWING stream, never data: it is the iron-palette rendering at 8 bits, so temperatures are
         not recoverable from it. The radiometric PNG16 beside it is the measurement, and nothing that
-        reads temperatures may read this (the user's rule, 2026-12-18). Recorded at the camera's own
-        640x512 -- small enough that the binning the RGB cameras use would cost detail for nothing.
+        reads temperatures may read this (the user's rule, 2026-12-18).
+
+        Until 2026-12-19 this read `sensors.rgb.video`, so these 640x480 heads were handed the Basler
+        cameras' 2x2 binned 1224x1024 and switching the portal RGB video off switched the thermal video
+        off with it. It now reads `sensors.thermal.video` and resolves it against this camera's own
+        acquisition resolution and rate -- small enough that the binning the RGB cameras use would cost
+        detail for nothing, which is why the configured resolution is null.
         """
-        cfg = (self.cfg['sensors']['rgb'].get('video') or {})
-        if writer is None or not cfg.get('enabled'):
+        if writer is None:
+            return None
+        cfg = resolve_video_mapping(self.th['video'], self.cfg['sensors']['video_encoding'],
+                                    native_resolution=self.th['resolution'],
+                                    native_rate_hz=float(self.th['fps']))
+        if not cfg['enabled']:
             return None
         ok, _ = video_stream.encoder_available()
         if not ok:
             return None
         codec, _ = video_stream.resolve_codec(cfg['codec'], cfg['fallback_codec'])
         return video_stream.VideoStream(
-            writer.dir / f'{stream}{video_stream.SUFFIX}', float(self.th['fps']),
+            writer.dir / f'{stream}{video_stream.SUFFIX}', cfg['rate_hz'],
             quality=cfg['quality'], max_queue=cfg['max_queue'], codec=codec,
             output_params=list(cfg['nvenc_params']) if codec.endswith('nvenc') else None)
 
@@ -331,6 +350,7 @@ class ThermalCapture:
         if self.stopped:
             return
         self.writer_ref, self.writer = self.writer, None
+        self.accepting = False            # closes on_frame(); the writer is kept in writer_ref for finish()
         self.stopped = True
         self.process_errors = []
         for stream, ch in self.channels.items():

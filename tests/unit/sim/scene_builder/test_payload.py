@@ -52,8 +52,12 @@ class PlacementTests(unittest.TestCase):
         from sim.scene_builder.robot import payload
 
         self.assertEqual(set(info), {payload.RGB, payload.THERMAL})
-        self.assertEqual(info[payload.RGB]['resolution'], list(ctx.robot['ptz']['rgb']['resolution']))
-        self.assertEqual(info[payload.THERMAL]['resolution'], list(ctx.robot['ptz']['thermal']['resolution']))
+        self.assertEqual(info[payload.RGB]['resolution'], list(ctx.sensors['ptz']['rgb']['resolution']))
+        self.assertEqual(info[payload.THERMAL]['resolution'], list(ctx.sensors['ptz']['thermal']['resolution']))
+        # Pinned, not just self-consistent: the two heads are different cameras, and the payload used to
+        # be handed the portal's values (2026-12-19).
+        self.assertEqual(info[payload.RGB]['resolution'], [1920, 1080])
+        self.assertEqual(info[payload.THERMAL]['resolution'], [640, 512])
 
     def test_a_disabled_payload_puts_nothing_on_the_stage(self):
         pxr = load_pxr()
@@ -63,7 +67,7 @@ class PlacementTests(unittest.TestCase):
         from sim.scene_builder.robot import payload
 
         ctx = _ctx()
-        ctx.robot = {**ctx.robot, 'ptz': {**ctx.robot['ptz'], 'enabled': False}}
+        ctx.sensors = {**ctx.sensors, 'ptz': {**ctx.sensors['ptz'], 'enabled': False}}
         stage = Usd.Stage.CreateInMemory()
         UsdGeom.Xform.Define(stage, ctx.paths.robot)
         self.assertEqual(payload.add_payload(stage, ctx), {})
@@ -91,7 +95,7 @@ class AimTests(unittest.TestCase):
             self.skipTest('pxr (omni.usd.libs) not available')
         from sim.scene_builder.robot import payload
 
-        mx, my, mz = ctx.robot['ptz']['mount_xyz_m']
+        mx, my, mz = ctx.sensors['ptz']['mount_xyz_m']
         applied = payload.aim(stage, ctx, body_xyz=(1.0, 2.0, -0.317), body_yaw_deg=-90.0,
                               pan_deg=0.0, tilt_deg=0.0, zoom=1.0)
         x, y, z = applied['position_xyz_m']
@@ -118,7 +122,7 @@ class AimTests(unittest.TestCase):
         Sdf, Usd, UsdGeom, UsdLux = load_pxr()
         from sim.scene_builder.robot import payload
 
-        base = ctx.robot['ptz']['rgb']['hfov_deg']
+        base = ctx.sensors['ptz']['rgb']['hfov_deg']
         at_1x = payload.aim(stage, ctx, body_xyz=(0, 0, 0), body_yaw_deg=0, pan_deg=0, tilt_deg=0, zoom=1.0)
         f_1x = UsdGeom.Camera(stage.GetPrimAtPath(payload.camera_path(ctx, payload.RGB))).GetFocalLengthAttr().Get()
         at_2x = payload.aim(stage, ctx, body_xyz=(0, 0, 0), body_yaw_deg=0, pan_deg=0, tilt_deg=0, zoom=2.0)

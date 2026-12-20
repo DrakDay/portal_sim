@@ -50,7 +50,7 @@ def add_payload(stage, ctx) -> dict:
     so a camera parented to it would stay at the spawn pose. `aim` moves this Xform instead, from the
     pose the driver reads out of the physics view.
     """
-    ptz = ctx.robot['ptz']
+    ptz = ctx.sensors['ptz']
     if not ptz['enabled']:
         return {}
     UsdGeom.Xform.Define(stage, payload_root(ctx))
@@ -59,7 +59,7 @@ def add_payload(stage, ctx) -> dict:
                              (THERMAL, ptz['thermal'], ptz['thermal']['fov_deg'][0])):
         w, h = prm['resolution']
         path = camera_path(ctx, which)
-        add_camera(stage, path, w, h, hfov, ctx.sensors['camera_defaults'])
+        add_camera(stage, path, w, h, hfov, ptz['camera_defaults'])
         out[which] = dict(camera=path, resolution=[int(w), int(h)], hfov_deg_1x=float(hfov))
     return out
 
@@ -77,7 +77,7 @@ def aim(stage, ctx, *, body_xyz, body_yaw_deg: float, pan_deg: float, tilt_deg: 
     (1.091, 2.764) instead of (-0.942, 1.753), looking into the room, which is why two runs of captures
     came back as a flat pale wall after the aiming maths itself had been checked and was correct.
     """
-    ptz = ctx.robot['ptz']
+    ptz = ctx.sensors['ptz']
     if not ptz['enabled']:
         return {}
     mount = ptz['mount_xyz_m']

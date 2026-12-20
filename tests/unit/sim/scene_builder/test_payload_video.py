@@ -85,7 +85,9 @@ def _capture(buffers: dict, module):
     cap.video_synth = None
     cap.video_id_to_path = {}
     cap.video_thermal_cfg = {}
-    cap.video_resolution = None
+    # Empty, so _video_scaled leaves each frame at the size its own camera produced; the per-channel
+    # sizing itself is checked by PerChannelResolution below.
+    cap.channel_video_resolutions = {}
     return cap
 
 
@@ -310,6 +312,70 @@ class Wiring(unittest.TestCase):
         source = ast.unparse(close)
         self.assertIn('destroy()', source)
         self.assertIn("sensor", source, 'destroy() must be guarded by whether a wrapper owns the product')
+
+
+class PerChannelResolution(unittest.TestCase):
+    """Each payload camera is recorded at ITS OWN size (the 2026-12-19 split).
+
+    The RGB head is 1920x1080 and the thermal head 640x512. One shared `video_resolution` would resize
+    one of them to the other's size, and before the split both were taken from the PORTAL's RGB trio, so
+    both came out at the Baslers' 2x2 binned 1224x1024.
+    """
+
+    def setUp(self):
+        module, stubbed = _capture_module()
+        if stubbed is not None:
+            self.addCleanup(sys.modules.pop, stubbed, None)
+        self.module = module
+
+    def test_each_channel_is_scaled_to_its_own_configured_size(self):
+        cap = _capture({RGB: [], THERMAL: []}, self.module)
+        cap.channel_video_resolutions = {RGB: (1920, 1080), THERMAL: (640, 512)}
+        big = np.zeros((2160, 3840, 3), dtype=np.uint8)
+        small = np.zeros((1024, 1280, 3), dtype=np.uint8)
+        try:
+            rgb = cap._video_scaled(RGB, big)
+            thermal = cap._video_scaled(THERMAL, small)
+        except ImportError:
+            self.skipTest('cv2 not available')
+        self.assertEqual((rgb.shape[1], rgb.shape[0]), (1920, 1080))
+        self.assertEqual((thermal.shape[1], thermal.shape[0]), (640, 512))
+
+    def test_a_channel_with_no_configured_size_keeps_the_frame_it_was_given(self):
+        cap = _capture({RGB: []}, self.module)
+        cap.channel_video_resolutions = {}
+        frame = np.zeros((512, 640, 3), dtype=np.uint8)
+        self.assertIs(cap._video_scaled(RGB, frame), frame)
+
+    def test_one_channels_size_never_reaches_another(self):
+        """The actual bug: a size configured for one camera applied to the other."""
+        cap = _capture({RGB: [], THERMAL: []}, self.module)
+        cap.channel_video_resolutions = {RGB: (1920, 1080)}
+        frame = np.zeros((512, 640, 3), dtype=np.uint8)
+        self.assertIs(cap._video_scaled(THERMAL, frame), frame,
+                      'the thermal head must not be resized to the RGB head\'s 1920x1080')
+
+    def test_start_video_resolves_each_channel_separately(self):
+        """Read from the source: start_video takes one block per camera, not one for both."""
+        tree = ast.parse(CAPTURE.read_text(encoding='utf-8'))
+        cls = next(n for n in ast.walk(tree)
+                   if isinstance(n, ast.ClassDef) and n.name == 'PayloadCapture')
+        start = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == 'start_video')
+        names = {a.arg for a in start.args.args} | {a.arg for a in start.args.kwonlyargs}
+        self.assertIn('channel_cfg', names, 'one resolved video block per camera')
+        source = ast.unparse(start)
+        self.assertIn('channel_video_resolutions', source)
+        self.assertNotIn("video_cfg['resolution']", source,
+                         'a single shared resolution is what the split removed')
+
+    def test_the_mission_resolves_both_payload_channels_from_their_own_blocks(self):
+        source = MISSION.read_text(encoding='utf-8')
+        self.assertIn('resolve_video_mapping', source)
+        self.assertIn("ptz['rgb']['video']", source)
+        self.assertIn("ptz['thermal']['video']", source)
+        # The leak this replaced: the payload reading the portal RGB trio's block.
+        self.assertNotIn("d['sensors']['rgb'].get('video')", source)
+        self.assertNotIn("d['sensors']['rgb']['video']", source)
 
 
 if __name__ == '__main__':

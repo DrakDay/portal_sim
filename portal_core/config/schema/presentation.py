@@ -28,9 +28,9 @@ class PresentationLive:
     rate_hz: Positive          # frames per simulated second; rounded to whole timeline updates
     encode_queue: PositiveInt  # frames waiting for JPEG encoding; the oldest is dropped when full
     still_updates: PositiveInt  # renderer updates for a still frame while time stands (paused, idle, view change)
-    # Width of the inspection robot's payload previews sent to the browser; the stored PNG keeps
-    # full resolution (the user's choice, 2026-12-18: thumbnail to the viewer, full frame on disk).
-    robot_preview_width: PositiveInt = 640
+    # 2026-12-19: robot_preview_width moved to sensors.ptz.preview.width. It bounds the ROBOT payload's
+    # thumbnails, not this camera's frames, and sitting here is what led the payload code to borrow
+    # presentation.jpeg_quality as well.
 
 
 @dataclass(frozen=True)

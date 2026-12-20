@@ -139,7 +139,10 @@ def _robot_config(app_cfg) -> dict | None:
     r = app_cfg.robot
     if not r.enabled:
         return None
-    ptz = r.ptz
+    # The payload is configured in config/sensors/ptz.yaml since 2026-12-19. The client payload below
+    # keeps its `ptz` key and shape: /api/config is a published interface (the viewer reads
+    # `robot.ptz.rgb.resolution`), so the move is invisible to the browser.
+    ptz = app_cfg.sensors.ptz
     return dict(
         enabled=True,
         dock=dict(position_xyz_m=list(r.dock.position_xyz_m), yaw_deg=float(r.dock.yaw_deg)),
