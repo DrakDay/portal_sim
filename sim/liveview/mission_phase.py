@@ -448,6 +448,40 @@ class MissionPhase:
                     updates=self.updates,
                     steps_per_update=round(steps / self.updates, 3) if self.updates else None)
 
+    def _write_mission_record(self) -> Path | None:
+        """Write runs/<pass_id>/robot/mission.json. Returns the path, or None when there is nothing to write.
+
+        [USER 2026-12-20] `portal_core.robot.trigger.write_mission` existed, was tested and was promised by
+        the comments here and in session.py, but nothing ever called it: pass_20261219_182725 finished with
+        waypoint stills, a PTZ video and no record of the mission that took them. The record is what ties
+        the images to the plan, the commanded-versus-achieved poses and the outcomes, so a saved dispatch
+        that does not write it has lost its only machine-readable account of itself.
+
+        `trigger.dispatched` is True because reaching close() means the robot went out. `configured` is the
+        configured policy, and `alert` is None: a live dispatch arrives as the `mission` command, which
+        carries no alert -- the gateway holds the alert that pressed the button (backend/app.py
+        _maybe_dispatch_robot). Claiming an alert here would invent evidence the simulator never saw.
+
+        Never raises: a missing record must not cost the session its teardown.
+        """
+        if not self.save or self.driver is None:
+            return None                  # an unsaved dispatch has no directory to write into
+        try:
+            from portal_core.robot.trigger import mission_record, write_mission
+
+            state = self.driver.state
+            mission = dict(state.as_dict(), physics=self.physics_rate())
+            record = mission_record(mission, pass_id=self.session.pass_id or 'mission', alert=None,
+                                    trigger=str(state.plan.trigger), dispatched=True,
+                                    reason='dispatched by the mission command')
+            run_dir = self.session.config.resources.output / (self.session.pass_id or 'mission')
+            path = write_mission(self.session.config.resources.writable(run_dir), record)
+            print(f'[live] mission: record written to {path}', flush=True)
+            return path
+        except Exception:  # noqa: BLE001 - teardown must not end the session
+            logger.exception('[live] mission: writing the mission record failed')
+            return None
+
     def close(self) -> dict:
         """Stop the robot and release what the dispatch created. Returns a summary for the ack.
 
@@ -500,6 +534,9 @@ class MissionPhase:
             except Exception:  # noqa: BLE001
                 logger.exception('[live] mission: closing the policy runner failed')
             self.runner = None
+        written = self._write_mission_record()
+        if written is not None:
+            summary['mission_record'] = str(written)
         self.driver = None
         # Last, and after the runner is gone: the articulation's views reference the scene.
         if self.room_colliders_built:
