@@ -1,4 +1,9 @@
-// Pure state/logic helpers for the two-mode Portal Viewer (browser + Node unit tests).
+// Layer state and view-mode logic for the two-mode Portal Viewer (browser + Node unit tests).
+//
+// Commit 5.2 (2026-12-20) moved two self-contained parts out -- display-config validation to
+// logic/display_config.js and the thermal helpers to logic/thermal.js -- and re-exports both from here,
+// so every call site is unchanged and FusionLogic stays the one name the pages reach for.
+//
 // Exactly two modes: 'sim' (Isaac Sim presentation demo render with calibrated overlays) and
 // 'fusion' (3D fused view as the main stage, with per-camera RGB frustum layers).
 // Covers: two-mode resolution (REPLAY auto-switch to Fusion view), PiP auto-hide, time alignment & stale/missing
@@ -12,7 +17,6 @@ const FusionLogic = (() => {
   // Fused cart cloud colour modes (display-only): 'rgb' = colour computed by fusion/ from the RGB cameras (uncoloured
   // voxels drawn in the neutral configured colour), 'thermal' = temperature from fusion thermal layer (iron palette;
   // unobserved voxels shown as not measured), 'device' = first-observing LiDAR, 'range' = fusion-reported range.
-  const FUSED_COLOR_MODES = ['rgb', 'thermal', 'device', 'range'];
   const PLANNED_KINDS = new Set(['thermal', 'acoustic']);
 
   // Two-mode state machine: only 'sim' and 'fusion' are valid modes (RGB cameras are Fusion-view layers, never modes).
@@ -45,143 +49,6 @@ const FusionLogic = (() => {
   }
 
   // Validate viewer.display from /api/config (single source of truth; no silent hardcoded fallbacks).
-  function validateDisplayConfig(cfg) {
-    const disp = cfg && cfg.display;
-    if (!disp || typeof disp !== 'object') {
-      return { ok: false, missing: ['display'], error: '配置缺失：/api/config 缺少 viewer.display，已禁用叠加层' };
-    }
-    const missing = [];
-    for (const k of ['alignment_warn_s', 'max_background_points', 'fusion_bbox_fill_alpha']) {
-      if (typeof disp[k] !== 'number' || !Number.isFinite(disp[k])) missing.push(`display.${k}`);
-    }
-    for (const k of ['range_color_m', 'intensity_color_range']) {
-      const p = disp[k];
-      if (!Array.isArray(p) || p.length !== 2 || typeof p[0] !== 'number' || typeof p[1] !== 'number' ||
-          !Number.isFinite(p[0]) || !Number.isFinite(p[1]) || p[1] <= p[0]) {
-        missing.push(`display.${k}`);
-      }
-    }
-    const sf = disp.sensor_fov;
-    if (!sf || typeof sf !== 'object') {
-      missing.push('display.sensor_fov');
-    } else {
-      for (const k of ['rgb_depth_m', 'side_depth_m', 'max_hfov_deg', 'max_vfov_deg', 'default_hfov_deg', 'default_vfov_deg']) {
-        if (typeof sf[k] !== 'number' || !Number.isFinite(sf[k]) || sf[k] <= 0) missing.push(`display.sensor_fov.${k}`);
-      }
-    }
-    const bud = disp.scan_point_budget;
-    if (!bud || typeof bud !== 'object') {
-      missing.push('display.scan_point_budget');
-    } else {
-      for (const k of ['default', 'min', 'max', 'step']) {
-        if (typeof bud[k] !== 'number' || !Number.isFinite(bud[k]) || bud[k] <= 0) missing.push(`display.scan_point_budget.${k}`);
-      }
-      if (bud.min > bud.default || bud.default > bud.max) missing.push('display.scan_point_budget.bounds');
-    }
-    const cov = disp.coverage;
-    if (!cov || typeof cov !== 'object') {
-      missing.push('display.coverage');
-    } else {
-      if (typeof cov.upper_cone_height_m !== 'number' || cov.upper_cone_height_m <= 0) missing.push('display.coverage.upper_cone_height_m');
-      if (typeof cov.circle_segments !== 'number' || cov.circle_segments < 3) missing.push('display.coverage.circle_segments');
-      if (typeof cov.fill_alpha !== 'number' || cov.fill_alpha < 0 || cov.fill_alpha > 1) missing.push('display.coverage.fill_alpha');
-    }
-    const rf = disp.rgb_frustum;
-    if (!rf || typeof rf !== 'object') {
-      missing.push('display.rgb_frustum');
-    } else {
-      if (typeof rf.top_plane_depth_m !== 'number' || !Number.isFinite(rf.top_plane_depth_m) || rf.top_plane_depth_m <= 0) {
-        missing.push('display.rgb_frustum.top_plane_depth_m');
-      }
-      if (typeof rf.side_plane_depth_m !== 'number' || !Number.isFinite(rf.side_plane_depth_m) || rf.side_plane_depth_m <= 0) {
-        missing.push('display.rgb_frustum.side_plane_depth_m');
-      }
-      if (typeof rf.default_opacity !== 'number' || !Number.isFinite(rf.default_opacity) || rf.default_opacity < 0 || rf.default_opacity > 1) {
-        missing.push('display.rgb_frustum.default_opacity');
-      }
-      if (typeof rf.grid_subdivisions !== 'number' || !Number.isInteger(rf.grid_subdivisions) || rf.grid_subdivisions < 1) {
-        missing.push('display.rgb_frustum.grid_subdivisions');
-      }
-    }
-    const ov = disp.overlays;
-    if (!ov || typeof ov !== 'object') {
-      missing.push('display.overlays');
-    } else {
-      for (const k of ['lidar_fov', 'rgb_frustum_outlines', 'coverage', 'sensor_markers']) {
-        if (typeof ov[k] !== 'boolean') missing.push(`display.overlays.${k}`);
-      }
-    }
-    const unc = disp.uncoloured;
-    if (!unc || typeof unc !== 'object') {
-      missing.push('display.uncoloured');
-    } else {
-      if (typeof unc.color !== 'string' || !unc.color) missing.push('display.uncoloured.color');
-      if (typeof unc.opacity !== 'number' || !Number.isFinite(unc.opacity) || unc.opacity < 0 || unc.opacity > 1) {
-        missing.push('display.uncoloured.opacity');
-      }
-      if (typeof unc.point_size_px !== 'number' || !Number.isFinite(unc.point_size_px) || unc.point_size_px <= 0) {
-        missing.push('display.uncoloured.point_size_px');
-      }
-    }
-    const th = disp.thermal;
-    if (!th || typeof th !== 'object') {
-      missing.push('display.thermal');
-    } else {
-      if (typeof th.palette !== 'string' || !th.palette) missing.push('display.thermal.palette');
-      if (!Array.isArray(th.palette_stops) || th.palette_stops.length < 2 ||
-          !th.palette_stops.every(st => Array.isArray(st) && st.length === 4 && st.every(Number.isFinite))) {
-        missing.push('display.thermal.palette_stops');
-      }
-      if (!Array.isArray(th.range_c) || th.range_c.length !== 2 ||
-          typeof th.range_c[0] !== 'number' || typeof th.range_c[1] !== 'number' ||
-          !Number.isFinite(th.range_c[0]) || !Number.isFinite(th.range_c[1]) || th.range_c[1] <= th.range_c[0]) {
-        missing.push('display.thermal.range_c');
-      }
-      if (typeof th.preview_rate_hz !== 'number' || !Number.isFinite(th.preview_rate_hz) || th.preview_rate_hz <= 0) {
-        missing.push('display.thermal.preview_rate_hz');
-      }
-      if (!Array.isArray(th.preview_grid) || th.preview_grid.length !== 2 ||
-          !Number.isInteger(th.preview_grid[0]) || th.preview_grid[0] <= 0 ||
-          !Number.isInteger(th.preview_grid[1]) || th.preview_grid[1] <= 0) {
-        missing.push('display.thermal.preview_grid');
-      }
-      for (const k of ['cloud_layer_default', 'hotspots_default', 'preview_in_sim_default',
-                       'frustum_outlines_default', 'placeholder_temperatures']) {
-        if (typeof th[k] !== 'boolean') missing.push(`display.thermal.${k}`);
-      }
-      for (const k of ['default_opacity', 'unobserved_opacity']) {
-        if (typeof th[k] !== 'number' || !Number.isFinite(th[k]) || th[k] < 0 || th[k] > 1) {
-          missing.push(`display.thermal.${k}`);
-        }
-      }
-      if (typeof th.unobserved_point_size_px !== 'number' || !Number.isFinite(th.unobserved_point_size_px) ||
-          th.unobserved_point_size_px <= 0) {
-        missing.push('display.thermal.unobserved_point_size_px');
-      }
-      for (const k of ['unobserved_color', 'hotspot_color']) {
-        if (typeof th[k] !== 'string' || !th[k]) missing.push(`display.thermal.${k}`);
-      }
-    }
-    const col = disp.colors;
-    if (!col || typeof col !== 'object') {
-      missing.push('display.colors');
-    } else {
-      if (!Array.isArray(col.lidar_palette) || col.lidar_palette.length === 0) missing.push('display.colors.lidar_palette');
-      for (const k of ['fusion_accum', 'fusion_bbox', 'fusion_track', 'rgb', 'thermal', 'acoustic', 'removed_bg', 'alerts', 'presentation', 'coverage', 'ref_grid']) {
-        if (typeof col[k] !== 'string' || !col[k]) missing.push(`display.colors.${k}`);
-      }
-    }
-    if (missing.length > 0) {
-      return {
-        ok: false,
-        missing,
-        error: `配置缺失：viewer.display 缺少 ${missing.slice(0, 3).join(', ')}${missing.length > 3 ? ' 等' : ''}，已禁用叠加层`,
-      };
-    }
-    return { ok: true, display: disp };
-  }
-
-  // PiP 3D cart-frame cloud shows in Sim view and auto-hides in Fusion view (where 3D is the main stage).
   function shouldShowPiP(viewMode) {
     return viewMode === 'sim';
   }
@@ -342,243 +209,22 @@ const FusionLogic = (() => {
   }
 
   // Detect whether any live/recorded thermal stream or thermal fusion output exists in this session.
-  function hasThermalData(opts) {
-    if (!opts) return false;
-    const hDevs = opts.healthDevices;
-    if (hDevs && typeof hDevs === 'object') {
-      for (const d of Object.values(hDevs)) {
-        if (d && d.kind === 'thermal' && d.state && d.state !== 'not captured') return true;
-      }
-    }
-    const mDevs = opts.meta && opts.meta.devices;
-    if (mDevs && typeof mDevs === 'object') {
-      for (const d of Object.values(mDevs)) {
-        if (d && d.kind === 'thermal') return true;
-      }
-    }
-    const frames = opts.instrumentFrames;
-    if (frames && typeof frames === 'object') {
-      for (const f of Object.values(frames)) {
-        if (f && f.kind === 'thermal') return true;
-      }
-    }
-    if (opts.cloud && opts.cloud.thermal && opts.cloud.thermal.temperature_b64) return true;
-    if (opts.fusion && Array.isArray(opts.fusion.thermal_hotspots) && opts.fusion.thermal_hotspots.length > 0) return true;
-    return false;
-  }
-
-  // Promote the planned thermal card into a live interactive layer once thermal streams/data exist;
-  // keep it planned/disabled when no thermal stream exists.
-  function syncThermalLayerAvailability(layers, thermalLive, displayThermal) {
-    if (!layers || !layers.thermal) return null;
-    if (!thermalLive) {
-      layers.thermal.planned = true;
-      layers.thermal.on = false;
-      layers.thermal.activated = false;
-      if (layers.lidar_accum && layers.lidar_accum.colorMode === 'thermal') {
-        layers.lidar_accum.colorMode = 'rgb';
-      }
-      return layers.thermal;
-    }
-    layers.thermal.planned = false;
-    if (!layers.thermal.activated) {
-      layers.thermal.activated = true;
-      const defOp = displayThermal && Number.isFinite(Number(displayThermal.default_opacity))
-        ? Math.max(0, Math.min(1, Number(displayThermal.default_opacity))) : 0.90;
-      layers.thermal.opacity = defOp;
-      const defOn = Boolean(displayThermal && displayThermal.cloud_layer_default);
-      layers.thermal.on = defOn;
-      if (defOn && layers.lidar_accum) layers.lidar_accum.colorMode = 'thermal';
-    }
-    return layers.thermal;
-  }
-
-  function setThermalCloudEnabled(layers, on, fallbackMode = 'rgb') {
-    if (!layers || !layers.thermal || layers.thermal.planned) return layers;
-    const enabled = Boolean(on);
-    layers.thermal.on = enabled;
-    if (layers.lidar_accum) {
-      if (enabled) {
-        layers.lidar_accum.colorMode = 'thermal';
-      } else if (layers.lidar_accum.colorMode === 'thermal') {
-        layers.lidar_accum.colorMode = (FUSED_COLOR_MODES.includes(fallbackMode) && fallbackMode !== 'thermal')
-          ? fallbackMode : 'rgb';
-      }
-    }
-    return layers;
-  }
-
-  // True while config/sensors/temperatures.yaml values are still placeholders (config flag or device synthesis metadata).
-  function isThermalPlaceholder(cfg, meta) {
-    if (cfg && cfg.display && cfg.display.thermal && cfg.display.thermal.placeholder_temperatures === true) {
-      return true;
-    }
-    const devs = meta && meta.devices;
-    if (devs && typeof devs === 'object') {
-      for (const d of Object.values(devs)) {
-        if (!d || d.kind !== 'thermal' || !d.synthesis) continue;
-        if (d.synthesis.placeholder === true) return true;
-        if (typeof d.synthesis.note === 'string' && /placeholder/i.test(d.synthesis.note)) return true;
-      }
-    }
-    return false;
-  }
-
-  function resolveThermalPointStyle(disp, layerOpacity, isMeasured) {
-    const baseAlpha = Number.isFinite(Number(layerOpacity)) ? Math.max(0, Math.min(1, Number(layerOpacity))) : 1.0;
-    if (isMeasured) {
-      return { alpha: baseAlpha, sizePx: COLOURED_POINT_SIZE_PX, color: null };
-    }
-    const th = disp && disp.thermal;
-    return {
-      alpha: baseAlpha * th.unobserved_opacity,
-      sizePx: th.unobserved_point_size_px,
-      color: th.unobserved_color,
-    };
-  }
-
-  function resolveThermalRange(cloud, frame, disp) {
-    const validPair = p => Array.isArray(p) && p.length === 2 &&
-      Number.isFinite(Number(p[0])) && Number.isFinite(Number(p[1])) && Number(p[1]) > Number(p[0]);
-    if (cloud && cloud.thermal && validPair(cloud.thermal.range_c)) {
-      return [Number(cloud.thermal.range_c[0]), Number(cloud.thermal.range_c[1])];
-    }
-    if (frame && validPair(frame.range_c)) {
-      return [Number(frame.range_c[0]), Number(frame.range_c[1])];
-    }
-    if (disp && disp.thermal && validPair(disp.thermal.range_c)) {
-      return [Number(disp.thermal.range_c[0]), Number(disp.thermal.range_c[1])];
-    }
-    return null;
-  }
-
-  // Hotspots from per-scan fusion event or fused cloud thermal layer (display relay only; never computed here).
-  function activeThermalHotspots(fusion, cloud) {
-    if (fusion && Array.isArray(fusion.thermal_hotspots)) return fusion.thermal_hotspots;
-    if (cloud && cloud.thermal && Array.isArray(cloud.thermal.hotspots)) return cloud.thermal.hotspots;
-    return [];
-  }
-
-  function formatHotspotLabel(h) {
-    if (!h || typeof h !== 'object') return null;
-    const isPartAssigned = Boolean(h.part);
-    const partLabel = isPartAssigned ? String(h.part) : `unassigned (${h.side || '?'})`;
-    const hasMean = typeof h.t_mean_c === 'number' && Number.isFinite(h.t_mean_c);
-    const peakStr = Number.isFinite(Number(h.t_peak_c)) ? `${Number(h.t_peak_c).toFixed(1)}°C` : '—';
-    const statLabel = hasMean ? 'mean' : 'stat';
-    const statVal = hasMean ? h.t_mean_c : h.t_stat_c;
-    const statStr = Number.isFinite(Number(statVal)) ? `${Number(statVal).toFixed(1)}°C` : '—';
-    const deltaStr = Number.isFinite(Number(h.delta_c)) ? `Δ+${Number(h.delta_c).toFixed(1)}°C` : '';
-    const refStr = Number.isFinite(Number(h.t_reference_c)) ? `ref ${Number(h.t_reference_c).toFixed(1)}°C` : '';
-    const stateLabel = String(h.state || 'candidate').toUpperCase();
-    // Additive contract field (2026-12-14): other nominal parts whose volume also contains the centroid (fusion decides
-    // the primary part; the viewer only lists the alternatives).
-    const candidates = Array.isArray(h.part_candidates)
-      ? h.part_candidates.map(c => (c && typeof c.name === 'string') ? c.name : null).filter(Boolean) : [];
-    const candidatesLabel = candidates.length ? `alt: ${candidates.join(', ')}` : '';
-    return {
-      partLabel,
-      isPartAssigned,
-      stateLabel,
-      candidates,
-      candidatesLabel,
-      title: `${partLabel} · ${stateLabel}`,
-      statsLine: `max ${peakStr} · ${statLabel} ${statStr}${deltaStr ? ' · ' + deltaStr : ''}`,
-      detailLine: `${h.n_voxels ?? '—'} vox${refStr ? ' · ' + refStr : ''}${candidatesLabel ? ' · ' + candidatesLabel : ''}`,
-    };
-  }
-
-  function fusedCloudThermalInfo(cloud, decodedThermal) {
-    if (!cloud || !cloud.points) {
-      return { state: 'empty', observed: 0, unobserved: 0, total: 0, coverage: null, rangeC: null, stat: null, streams: [], hotspotsCount: 0 };
-    }
-    const th = cloud.thermal;
-    if (!th || !th.temperature_b64 || !th.observed_b64) {
-      return { state: 'no_thermal', observed: 0, unobserved: cloud.points, total: cloud.points, coverage: 0, rangeC: null, stat: null, streams: [], hotspotsCount: 0 };
-    }
-    let obs = 0;
-    let total = cloud.shown || cloud.points;
-    if (decodedThermal && decodedThermal.observed && decodedThermal.temperature) {
-      total = Math.min(decodedThermal.observed.length, decodedThermal.temperature.length);
-      for (let i = 0; i < total; i++) {
-        if (decodedThermal.observed[i] === 1 && Number.isFinite(decodedThermal.temperature[i])) obs++;
-      }
-    }
-    const unobs = Math.max(0, total - obs);
-    return {
-      state: 'ok',
-      observed: obs,
-      unobserved: unobs,
-      total,
-      coverage: total > 0 ? obs / total : 0,
-      rangeC: Array.isArray(th.range_c) ? th.range_c : null,
-      stat: th.stat || 'median',
-      streams: Array.isArray(th.streams) ? th.streams : [],
-      hotspotsCount: Array.isArray(th.hotspots) ? th.hotspots.length : 0,
-    };
-  }
-
-  // Radiometric float16 preview grid decoder & cursor temperature readout (never samples palette RGB).
-  function decodeBase64Bytes(b64) {
-    if (typeof b64 !== 'string') return null;
-    if (typeof atob === 'function') {
-      const bin = atob(b64);
-      const u8 = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
-      return u8;
-    }
-    if (typeof Buffer !== 'undefined') {
-      const buf = Buffer.from(b64, 'base64');
-      return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
-    }
-    return null;
-  }
-
-  function f16BitsToNumber(bits) {
-    const sign = (bits & 0x8000) ? -1 : 1;
-    const exp = (bits >> 10) & 0x1f;
-    const frac = bits & 0x03ff;
-    if (exp === 0) return frac === 0 ? sign * 0 : sign * Math.pow(2, -14) * (frac / 1024);
-    if (exp === 31) return frac === 0 ? sign * Infinity : NaN;
-    return sign * Math.pow(2, exp - 15) * (1 + frac / 1024);
-  }
-
-  function decodeRadiometricGrid(grid) {
-    if (!grid || typeof grid !== 'object') return null;
-    const w = grid.width, h = grid.height;
-    if (!Number.isInteger(w) || w <= 0 || !Number.isInteger(h) || h <= 0) return null;
-    if (grid.dtype !== '<f2' || grid.unit !== 'C' || typeof grid.b64 !== 'string') return null;
-    const bytes = decodeBase64Bytes(grid.b64);
-    if (!bytes || bytes.length !== w * h * 2) return null;
-    const data = new Float32Array(w * h);
-    for (let i = 0; i < w * h; i++) {
-      data[i] = f16BitsToNumber(bytes[2 * i] | (bytes[2 * i + 1] << 8));
-    }
-    return { width: w, height: h, unit: grid.unit, data };
-  }
-
-  function sampleRadiometricGrid(decoded, normX, normY) {
-    if (!decoded || !decoded.data || !decoded.width || !decoded.height) return null;
-    if (!Number.isFinite(normX) || !Number.isFinite(normY)) return null;
-    if (normX < 0 || normX > 1 || normY < 0 || normY > 1) return null;
-    const gx = Math.min(decoded.width - 1, Math.max(0, Math.floor(normX * decoded.width)));
-    const gy = Math.min(decoded.height - 1, Math.max(0, Math.floor(normY * decoded.height)));
-    const val = decoded.data[gy * decoded.width + gx];
-    const valid = Number.isFinite(val);
-    return { gx, gy, tempC: valid ? val : null, valid, unit: decoded.unit || 'C' };
-  }
-
-  // Map cursor coordinates inside an object-fit:contain image box to normalized [0,1]x[0,1] + image pixels.
   // Where in an image a cursor at (offsetX, offsetY) of a letterboxed box is, or null outside the image.
   //
   // The letterbox rect is Projection.fitAspectRect: an <img> with object-fit: contain and a canvas
   // drawing a picture centre-fit are the same geometry, and this had its own copy of that arithmetic
   // until 2026-12-20. Projection loads before this module in the browser (index.html) and under Node it
   // is required from beside it, so there is one implementation of the fit in either environment.
-  const geometry = (() => {
-    if (typeof Projection !== 'undefined' && Projection.fitAspectRect) return Projection;
-    try { return require('./projection.js'); } catch (_) { return null; }
-  })();
+  // Sibling modules, in the browser (index.html loads logic/ first, in this order) and under Node.
+  // The sibling modules index.html loads before this one, or their Node equivalents. A top-level
+  // `const` of a classic script is NOT a property of globalThis, so each browser branch has to name the
+  // binding itself -- reading globalThis['Layers'] found nothing and fell through to require(), which
+  // then failed in the browser where there is no require (caught during Commit 5.2).
+  const geometry = typeof Projection !== 'undefined' ? Projection : require('./projection.js');
+  const shared = typeof Layers !== 'undefined' ? Layers : require('./layers.js');
+  const display = typeof DisplayConfig !== 'undefined' ? DisplayConfig : require('./display_config.js');
+  const thermal = typeof ThermalLogic !== 'undefined' ? ThermalLogic : require('./thermal.js');
+  const { FUSED_COLOR_MODES, COLOURED_POINT_SIZE_PX } = shared;
 
   function imageCursorToNorm(offsetX, offsetY, boxW, boxH, naturalW, naturalH) {
     if (!boxW || !boxH || !naturalW || !naturalH) return null;
@@ -646,7 +292,6 @@ const FusionLogic = (() => {
     return layers;
   }
 
-  const COLOURED_POINT_SIZE_PX = 2.6;
 
   // Resolve canvas draw style (alpha, point size, fill colour) for coloured vs uncoloured fused voxels (display-only).
   // Uncoloured points use viewer.display.uncoloured (dark + semi-transparent + smaller) so they stay distinct from
@@ -794,13 +439,22 @@ const FusionLogic = (() => {
     // internals they are (2026-12-20). applyDisplayThermalDefaults went with them: createLayerState
     // applies the same three thermal defaults itself, so it could never have had an effect to add.
     VIEW_MODES, FUSED_COLOR_MODES,
-    resolveViewMode, validateDisplayConfig, shouldShowPiP,
+    resolveViewMode, shouldShowPiP,
+    // Re-exported from the modules split out in Commit 5.2, so the pages still call FusionLogic.<name>.
+    validateDisplayConfig: display.validateDisplayConfig,
+    hasThermalData: thermal.hasThermalData,
+    syncThermalLayerAvailability: thermal.syncThermalLayerAvailability,
+    setThermalCloudEnabled: thermal.setThermalCloudEnabled,
+    isThermalPlaceholder: thermal.isThermalPlaceholder,
+    resolveThermalPointStyle: thermal.resolveThermalPointStyle,
+    resolveThermalRange: thermal.resolveThermalRange,
+    activeThermalHotspots: thermal.activeThermalHotspots,
+    formatHotspotLabel: thermal.formatHotspotLabel,
+    fusedCloudThermalInfo: thermal.fusedCloudThermalInfo,
+    decodeRadiometricGrid: thermal.decodeRadiometricGrid,
+    sampleRadiometricGrid: thermal.sampleRadiometricGrid,
     isPlannedGroupCollapsed, computeTimeAlignment,
-    createLayerState, applyDisplayOverlayDefaults,
-    hasThermalData, syncThermalLayerAvailability, setThermalCloudEnabled,
-    isThermalPlaceholder, resolveThermalPointStyle, resolveThermalRange,
-    activeThermalHotspots, formatHotspotLabel, fusedCloudThermalInfo,
-    decodeRadiometricGrid, sampleRadiometricGrid, imageCursorToNorm,
+    createLayerState, applyDisplayOverlayDefaults, imageCursorToNorm,
     setLayerEnabled, setLayerOpacity,
     setLayerDeviceEnabled, isLayerDeviceVisible, shouldDrawRgbFrustumOutline,
     setLidarColorMode, setFusedColorMode, resolveFusedPointStyle, fusedCloudColourInfo,

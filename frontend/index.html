@@ -284,19 +284,33 @@
   </footer>
 </div>
 
-<!-- Classic scripts sharing one global scope, in dependency order: pure logic, renderers, shell, pages, entry. -->
+<!-- Classic scripts sharing one global scope, in dependency order: pure logic, renderers, shell, pages,
+     entry. No bundler and no external resource, by design -- the viewer is served by the gateway on a
+     loopback port and must work with no network at all. A module's dependencies are the files above it:
+     logic/ depends on nothing but its siblings, shell/state.js on logic/, a page on the shell. -->
+<script src="/frontend/logic/layers.js"></script>
 <script src="/frontend/logic/projection.js"></script>
+<script src="/frontend/logic/display_config.js"></script>
+<script src="/frontend/logic/thermal.js"></script>
 <script src="/frontend/logic/fusion_logic.js"></script>
 <script src="/frontend/logic/acquisition.js"></script>
 <script src="/frontend/logic/perf_logic.js"></script>
+<script src="/frontend/render/primitives.js"></script>
+<script src="/frontend/render/gl_cloud.js"></script>
 <script src="/frontend/render/pointcloud_view.js"></script>
 <script src="/frontend/shell/state.js"></script>
+<script src="/frontend/shell/controls.js"></script>
 <script src="/frontend/shell/navigation.js"></script>
 <script src="/frontend/shell/sim_launch.js"></script>
 <script src="/frontend/pages/fusion_page.js"></script>
 <script src="/frontend/render/stage3d.js"></script>
+<script src="/frontend/render/stage_overlays.js"></script>
+<script src="/frontend/render/stage_input.js"></script>
+<script src="/frontend/pages/sensor_renderers.js"></script>
 <script src="/frontend/pages/sensors_page.js"></script>
 <script src="/frontend/pages/robot_page.js"></script>
+<script src="/frontend/pages/perf_tables.js"></script>
+<script src="/frontend/render/stack_chart.js"></script>
 <script src="/frontend/pages/perf_page.js"></script>
 <script src="/frontend/app.js"></script>
 </body>

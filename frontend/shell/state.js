@@ -74,6 +74,24 @@ function devState(id) {
   if (!h) return ['off', '无状态'];
   return DEV_STATE[h.state] || ['idle', h.state];
 }
+// One instrument's state as the viewer shows it: [css class, Chinese label]. A disconnected simulator
+// and a stream this source never captured are distinguished from a device that IS reporting, because
+// "no data" and "not captured" mean different things to whoever is looking (docs/DEVELOPER_GUIDE.md).
+function sensorStateText(id) {
+  const h = health(id);
+  if (!isReplay() && !S.conn) return ['off', '仿真未连接'];
+  if (h && h.state === 'not captured') return ['off', '未采集'];
+  return devState(id);
+}
+// The latest frame of one instrument, or null when it belongs to an earlier acquisition. A frame of a
+// finished pass is never shown under a new one.
+function currentFrame(id) {
+  const f = S.instrumentFrames[id];
+  return f && Acq.isCurrent(S, f) ? f : null;
+}
+// viewer.profile_panel as /api/config carries it, or null from a gateway that predates it. Read by the
+// 性能 page and by render/stack_chart.js, so it is shell state rather than one page's helper.
+const pp = () => (S.cfg && S.cfg.profile_panel) || null;
 const hasPresentation = () => Boolean(S.meta && S.meta.streams && S.meta.streams.presentation);
 const isReplay = () => Boolean(S.cfg && S.cfg.source === 'replay');
 const simState = () => (S.status && S.status.state) || 'idle';
@@ -151,6 +169,60 @@ function decodedGrid(stream, f) {
   S.dec.grids[stream] = { ref: f, grid };
   return grid;
 }
+// How far the cart has travelled since the accumulated cloud's frame, so a point of that cloud can be
+// drawn where the cart is NOW. Fusion's own number (fusion/lidar/motion.py, relayed per scan); the
+// cloud's own value is used when a result has not arrived yet, and 0 when neither has.
+const displacement = () => (S.fusion && S.fusion.displacement !== null && S.fusion.displacement !== undefined)
+  ? S.fusion.displacement : ((S.cloud && S.cloud.displacement) ?? 0);
+
+// ---- the 3D stage's orbit camera, and what it looks at -----------------------------------------------
+// State, not a page: render/stage3d.js reads S.orbit every frame and calls applyOrbitPreset when there
+// is none yet, and the fusion page's preset buttons set it. It lived in pages/fusion_page.js until
+// Commit 5.2 (2026-12-20), so the renderer depended on a page having been parsed first.
+function applyOrbitPreset(name) {
+  const p = (S.disp && S.disp.orbit_presets || []).find(o => o.name === name);
+  if (!p) return;
+  const d2r = Math.PI / 180;
+  S.orbit = { yaw: p.yaw_deg * d2r, pitch: p.pitch_deg * d2r, dist: p.dist_m, target: cartCentre() };
+  S.preset = name; S.followCart = true; S.focus = null;
+  schedule('stage', 'side');
+}
+// Where the cart is, from fusion's bounding box; without one, the middle of the rig at cart height.
+// Measured geometry only -- no fallback invents a position the configuration has not got.
+function cartCentre() {
+  const b = S.fusion && S.fusion.bbox_portal;
+  const railZ = (S.cfg && S.cfg.portal && S.cfg.portal.rail_top_z) || 0;
+  const h = (S.cfg && S.cfg.portal && S.cfg.portal.cart_height) || 0;
+  return b && b.center ? [...b.center] : [0, 0, railZ + h / 2];
+}
+// Point the orbit camera at one hotspot. Sets the same S.orbit as applyOrbitPreset, so it belongs
+// beside it: the alert panel calls it from a click on a defect, and the stage's hotspot overlay
+// registers it as the action of the marker it draws.
+function focusHotspot(h, key) {
+  if (!h || !Array.isArray(h.centroid_cart_m)) return;
+  const dx = displacement();
+  const c = [h.centroid_cart_m[0] + dx, h.centroid_cart_m[1], h.centroid_cart_m[2]];
+  const side = c[1] >= 0 ? 1 : -1;
+  S.orbit = { yaw: side * 1.25, pitch: 0.32, dist: 1.25, target: c };
+  S.followCart = false; S.preset = null; S.focus = { key, part: h.part };
+  schedule('stage', 'side');
+}
+// The hotspots of the current result, relayed from fusion/. Both the alert panel and the stage's
+// hotspot overlay draw them.
+function hotspotsNow() { return FusionLogic.activeThermalHotspots(S.fusion, S.cloud); }
+
+// Per-point colours of a decoded scan for a colour mode, or null when the mode has no per-point field
+// to read (the caller then draws the layer in its stream colour). The arithmetic is logic/layers.js;
+// this binds in the display limits and the stream palette, which are state rather than logic.
+//
+// Here because BOTH the sensors page's tiles and the fusion page's 3D stage draw scans. It lived in
+// pages/sensors_page.js until Commit 5.2 (2026-12-20) and render/stage_overlays.js called across into
+// it -- a renderer depending on a page, and on that page having been parsed first.
+function scanColours(dec, mode, id) {
+  const limits = mode === 'range' ? S.disp.range_color_m : S.disp.intensity_color_range;
+  return Layers.scanPointColours(dec, mode, limits, Projection.hexToRgb(lidarHex(id)), Projection);
+}
+
 // A frame of the inspection robot's payload, and which head it came from. Written once here because the
 // test is subtle and was spelled out at four call sites: a payload frame carries robot: true, and on the
 // replay path instrument: true as well, so `robot` has to be checked FIRST (the same order the gateway

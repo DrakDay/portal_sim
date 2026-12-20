@@ -15,20 +15,6 @@ $('colour-mode').addEventListener('click', e => {
   FusionLogic.setFusedColorMode(S.layers, b.dataset.cmode);
   schedule('stage', 'side');
 });
-function applyOrbitPreset(name) {
-  const p = (S.disp && S.disp.orbit_presets || []).find(o => o.name === name);
-  if (!p) return;
-  const d2r = Math.PI / 180;
-  S.orbit = { yaw: p.yaw_deg * d2r, pitch: p.pitch_deg * d2r, dist: p.dist_m, target: cartCentre() };
-  S.preset = name; S.followCart = true; S.focus = null;
-  schedule('stage', 'side');
-}
-function cartCentre() {
-  const b = S.fusion && S.fusion.bbox_portal;
-  const railZ = (S.cfg && S.cfg.portal && S.cfg.portal.rail_top_z) || 0;
-  const h = (S.cfg && S.cfg.portal && S.cfg.portal.cart_height) || 0;
-  return b && b.center ? [...b.center] : [0, 0, railZ + h / 2];
-}
 $('cam-presets').addEventListener('click', e => { const b = e.target.closest('[data-orbit]'); if (b) applyOrbitPreset(b.dataset.orbit); });
 
 const LAYER_ITEMS = [
@@ -68,11 +54,10 @@ function renderLayerMenu() {
       const m = L.lidar_scan.colorMode;
       html += `<div class="sub-seg"><div class="seg">${[['device', '按设备'], ['range', '按距离'], ['intensity', '按强度']]
         .map(([v, l]) => `<button data-scanmode="${v}" class="${m === v ? 'active' : ''}">${l}</button>`).join('')}</div></div>`;
-      const b = budgetCfg();
-      if (b) {
-        const cur = S.scanPointBudget ?? b.default;
-        html += `<div class="budget">每圈 <input type="range" data-budget min="${b.min}" max="${b.max}" step="${b.step}" value="${cur}"><span class="mono" data-budget-val>${fmtInt(cur)}</span> 点</div>`;
-      }
+      // shell/controls.js: the same control the sensors page's LiDAR panel shows, writing the same
+      // setting. This page used to build the markup from budgetCfg() and bind it with
+      // bindBudgetControl(), both reached across into pages/sensors_page.js.
+      html += budgetSliderHtml();
     }
   }
   const rgb = instruments('rgb');
@@ -118,20 +103,10 @@ function thermalInfo() {
   const dec = S.cloud && S.cloud.xyz_b64 ? decodedCloud(S.cloud) : null;
   return FusionLogic.fusedCloudThermalInfo(S.cloud, dec && dec.thermal);
 }
-function hotspotsNow() { return FusionLogic.activeThermalHotspots(S.fusion, S.cloud); }
 function hotspotForDefect(d) {
   const m = /^axle_(\d+)_(left|right)$/.exec(d.location || '');
   const part = m ? `${d.component}_${m[1]}_${m[2]}` : null;
   return hotspotsNow().filter(h => h.part === part).sort((a, b) => b.t_peak_c - a.t_peak_c)[0] || null;
-}
-function focusHotspot(h, key) {
-  if (!h || !Array.isArray(h.centroid_cart_m)) return;
-  const dx = displacement();
-  const c = [h.centroid_cart_m[0] + dx, h.centroid_cart_m[1], h.centroid_cart_m[2]];
-  const side = c[1] >= 0 ? 1 : -1;
-  S.orbit = { yaw: side * 1.25, pitch: 0.32, dist: 1.25, target: c };
-  S.followCart = false; S.preset = null; S.focus = { key, part: h.part };
-  schedule('stage', 'side');
 }
 function renderSide() {
   const f = S.fusion;

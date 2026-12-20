@@ -145,7 +145,10 @@ class ViewerPageWiring(unittest.TestCase):
                        'id="perf-mode"', 'id="hist-list"', 'id="hist-chart"', 'id="hist-compare"', 'id="hist-trace"'):
             self.assertIn(needle, html)
         self.assertIn("on('profile'", (ROOT / 'frontend' / 'app.js').read_text(encoding='utf-8'))   # the event is wired
-        js = (ROOT / 'frontend' / 'pages' / 'perf_page.js').read_text(encoding='utf-8')            # the page that shows it
+        # The labels moved to pages/perf_tables.js with Commit 5.2 (2026-12-20); both display modes of
+        # the page render the same tables from them, so they are read together here.
+        js = ''.join((ROOT / 'frontend' / p).read_text(encoding='utf-8')
+                     for p in ('pages/perf_page.js', 'pages/perf_tables.js', 'render/stack_chart.js'))
         css = (ROOT / 'frontend' / 'style.css').read_text(encoding='utf-8')
         # both charts must be sized by their wrapper: a canvas sized by its device-pixel backing store grows on every
         # redraw on a scaled display (user report 2026-12-16, history chart covering the tables)
@@ -174,9 +177,11 @@ class Commit51Fixes(unittest.TestCase):
         """`inst.mount === 'beam_center'` was never true -- no such mount exists -- so rgb_top, the only
         beam-mounted instrument, was drawn at the side cameras' image-plane depth."""
         from portal_core.config.schema.sensors import SUPPORTED_MOUNTS
-        stage = self.code('render', 'stage3d.js')
-        self.assertIn("inst.mount === 'beam_underside'", stage)
-        self.assertNotIn('beam_center', stage)
+        overlays = self.code('render', 'stage_overlays.js')
+        self.assertIn("inst.mount === 'beam_underside'", overlays)
+        for path in sorted(FRONTEND.rglob('*.js')):
+            stripped = re.sub(r'(?m)^\s*//.*$|(?<![:\w])//.*$', '', path.read_text(encoding='utf-8'))
+            self.assertNotIn('beam_center', stripped, path.name)
         self.assertIn('beam_underside', SUPPORTED_MOUNTS, 'the schema no longer defines this mount')
         # And it is still the mount that places the top camera, which is what the branch is for.
         self.assertIn('rgb', SUPPORTED_MOUNTS['beam_underside'])
@@ -237,3 +242,129 @@ class Commit51Fixes(unittest.TestCase):
         keys = re.findall(r"e\.key === '(\d)'\) location\.hash = '#(\w+)'", app)
         self.assertEqual([page for _, page in keys], tabs, 'the shortcuts are not the tab order')
         self.assertEqual([k for k, _ in keys], [str(i + 1) for i in range(len(tabs))])
+
+
+class ModuleBoundaries(unittest.TestCase):
+    """Which frontend file may use a name another one defines (Commit 5.2, 2026-12-20).
+
+    These are classic scripts in one global scope: nothing enforces a boundary, so a page can call a
+    function another page happens to define and it works -- until the two are loaded in the other order,
+    or one of them is not loaded at all. Two such calls existed: pages/fusion_page.js reached into
+    pages/sensors_page.js for the point-budget control, and render/stage_overlays.js (the fusion page's
+    3D stage) reached in for `scanColours`.
+    """
+
+    LAYER = ('logic/', 'render/', 'shell/', 'pages/')
+
+    def scripts(self):
+        return [s[len('/frontend/'):] for s in script_sources()]
+
+    def defined_in(self):
+        """{name: file} for every top-level binding, in index.html load order."""
+        out = {}
+        for f in self.scripts():
+            src = (FRONTEND / f).read_text(encoding='utf-8')
+            for m in re.finditer(r'^(?:const|let|var|function|class)\s+([A-Za-z_$][\w$]*)', src, re.M):
+                out.setdefault(m.group(1), f)
+        return out
+
+    def uses(self, path, defined):
+        """Names `path` uses that another file defines.
+
+        Comments and strings are removed, and so is anything `path` binds itself at any depth -- a local
+        `const`, a function parameter or a destructured field that happens to share a name with a
+        shell-level helper is not a dependency on it (logic/thermal.js has a local `partLabel`,
+        logic/fusion_logic.js has parameters named health and simState).
+        """
+        src = (FRONTEND / path).read_text(encoding='utf-8')
+        src = re.sub(r'(?m)^\s*//.*$|(?<![:\w])//.*$', '', src)       # comments
+        src = re.sub(r'`(?:[^`\\]|\\.)*`|\'(?:[^\'\\]|\\.)*\'|"(?:[^"\\]|\\.)*"', '""', src)   # strings
+        own = set()
+        for m in re.finditer(r'\b(?:const|let|var|function|class)\s+([A-Za-z_$][\w$]*)', src):
+            own.add(m.group(1))
+        for m in re.finditer(r'\b(?:const|let|var)\s*[\[{]([^\]}]*)[\]}]', src):   # destructuring
+            own |= {n.strip().split(':')[-1].strip() for n in m.group(1).split(',') if n.strip()}
+        # Parameter lists, including the object-method shorthand (`isCurrent(S, ev) {` in
+        # logic/acquisition.js, whose first parameter is named S like the shell's state object).
+        for m in re.finditer(r'(?:function\s*|\b[A-Za-z_$][\w$]*\s*)\(([^)]*)\)\s*(?:=>|\{)', src):
+            own |= {re.sub(r'\s*=.*', '', n).strip().lstrip('.') for n in m.group(1).split(',') if n.strip()}
+        for m in re.finditer(r'\b([A-Za-z_$][\w$]*)\s*=>', src):                   # single-arg arrow
+            own.add(m.group(1))
+        # A property access (`o.isReplay`) or a key (`{ isReplay: ... }`) is not a reference to a
+        # same-named function in another file.
+        return {m.group(1) for m in re.finditer(r'(?<![.\w$])([A-Za-z_$][\w$]*)\b(?!\s*:)', src)
+                if m.group(1) in defined and defined[m.group(1)] != path and m.group(1) not in own}
+
+    def test_no_page_calls_into_another_page(self):
+        """A page may use its own helper module; it may not reach into a sibling page."""
+        defined = self.defined_in()
+        pages = {'fusion_page.js', 'sensors_page.js', 'robot_page.js', 'perf_page.js'}
+        offences = []
+        for path in self.scripts():
+            if not path.startswith('pages/'):
+                continue
+            for name in sorted(self.uses(path, defined)):
+                src = defined[name]
+                if src.startswith('pages/') and src.rsplit('/', 1)[1] in pages and src != path:
+                    offences.append(f'{path} uses {name} from {src}')
+        self.assertEqual(offences, [], 'a page reaches into another page')
+
+    def test_no_renderer_or_logic_module_reaches_into_a_page(self):
+        """render/ and logic/ are below pages/: a renderer that needs a page's function has the
+        function in the wrong place (render/stage_overlays.js and scanColours, 2026-12-20)."""
+        defined = self.defined_in()
+        offences = []
+        for path in self.scripts():
+            if not (path.startswith('render/') or path.startswith('logic/')):
+                continue
+            for name in sorted(self.uses(path, defined)):
+                if defined[name].startswith('pages/'):
+                    offences.append(f'{path} uses {name} from {defined[name]}')
+        self.assertEqual(offences, [], 'a module below pages/ depends on a page')
+
+    def test_pure_logic_modules_depend_only_on_each_other(self):
+        """logic/ is the bottom layer: it may not use anything a render, shell or page file defines."""
+        defined = self.defined_in()
+        offences = []
+        for path in self.scripts():
+            if not path.startswith('logic/'):
+                continue
+            for name in sorted(self.uses(path, defined)):
+                if not defined[name].startswith('logic/'):
+                    offences.append(f'{path} uses {name} from {defined[name]}')
+        self.assertEqual(offences, [], 'a pure logic module depends on a layer above it')
+
+    # Not a style rule, and not a target to split towards: a file is too long when two unrelated changes
+    # have to be made in the same place, which is why stage3d.js (660 lines holding the WebGL cloud,
+    # every overlay, the camera controls and the pointer handling) and perf_page.js (450, holding its
+    # labels, tables, chart and page frame) were split. logic/fusion_logic.js and logic/projection.js
+    # are each one subject -- the layer state machine, and the camera model that must match
+    # portal_core/calibration/pinhole.py function for function -- and are left whole on purpose
+    # ([USER 2026-12-19], on sim/liveview/session.py: do not force a split to hit a line count).
+    LINE_CAP = 500
+
+    def test_no_file_grows_back_into_a_catch_all(self):
+        too_long = {p.relative_to(FRONTEND).as_posix(): len(p.read_text(encoding='utf-8').splitlines())
+                    for p in sorted(FRONTEND.rglob('*.js'))
+                    if len(p.read_text(encoding='utf-8').splitlines()) > self.LINE_CAP}
+        self.assertEqual(too_long, {})
+
+    def test_the_files_commit_5_2_split_stayed_split(self):
+        """Each of these was carved out of a file that did several unrelated jobs; a later change that
+        folds one back in should fail here rather than quietly rebuild the catch-all."""
+        for path in ('render/primitives.js', 'render/gl_cloud.js', 'render/stage_overlays.js',
+                     'render/stage_input.js', 'render/stack_chart.js', 'logic/display_config.js',
+                     'logic/thermal.js', 'logic/layers.js', 'pages/perf_tables.js',
+                     'pages/sensor_renderers.js', 'shell/controls.js'):
+            self.assertTrue((FRONTEND / path).is_file(), path)
+            self.assertIn(f'/frontend/{path}', (FRONTEND / 'index.html').read_text(encoding='utf-8'), path)
+
+    def test_the_viewer_loads_no_external_resource(self):
+        """It is served by the gateway on a loopback port and must work with no network at all."""
+        html = (FRONTEND / 'index.html').read_text(encoding='utf-8')
+        for attr in re.findall(r'(?:src|href)="([^"]+)"', html):
+            self.assertFalse(attr.startswith(('http://', 'https://', '//')), attr)
+        for path in sorted(FRONTEND.rglob('*.js')):
+            text = path.read_text(encoding='utf-8')
+            self.assertNotRegex(text, r'''import\s+.*\sfrom\s+['"]''', path.name)
+            self.assertNotIn('cdn.', text, path.name)

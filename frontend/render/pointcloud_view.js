@@ -1,5 +1,13 @@
-// Minimal orbit point-cloud renderer on a 2D canvas (no external libraries). World axes: +X along track, +Y left, +Z up.
-// Used by the LiDAR tiles and the full-screen LiDAR view of the sensors page.
+// Minimal orbit point-cloud renderer on a 2D canvas (no external libraries). World axes: +X along
+// track, +Y left, +Z up. Used by the LiDAR tiles and the full-screen LiDAR view of the sensors page.
+//
+// Points are plotted into an ImageData buffer rather than drawn as rects: a tile shows tens of
+// thousands of them and a fillRect each was the slowest thing on the sensors page.
+//
+// Commit 5.2 (2026-12-20) made it share the camera and the box with everything else. The projection is
+// Projection.makeOrbitCamera + projectToCanvas -- the same orbit convention and the same 0.9*H focal
+// the 3D stage uses, which this file reimplemented with its own basis vectors -- and the bounding box
+// is render/primitives.js strokeBoxEdges, whose twelve edges were written out here a third time.
 'use strict';
 class PointCloudView {
   constructor(canvas, opts = {}) {
@@ -45,18 +53,13 @@ class PointCloudView {
     if (!W || !H) return;
     const img = ctx.createImageData(W, H), d = img.data;
     for (let i = 0; i < d.length; i += 4) { d[i] = 7; d[i + 1] = 9; d[i + 2] = 13; d[i + 3] = 255; }
-    const cy = Math.cos(this.yaw), sy = Math.sin(this.yaw), cp = Math.cos(this.pitch), sp = Math.sin(this.pitch);
-    const f = [-cp * cy, -cp * sy, -sp], r = [-sy, cy, 0];
-    const u = [r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0]];
-    const eye = [this.target[0] - f[0] * this.dist, this.target[1] - f[1] * this.dist, this.target[2] - f[2] * this.dist];
-    const focal = 0.9 * H;
-    const project = (x, y, z) => {
-      const px = x - eye[0], py = y - eye[1], pz = z - eye[2];
-      const zc = px * f[0] + py * f[1] + pz * f[2];
-      if (zc < 0.05) return null;
-      return [W / 2 + focal * (px * r[0] + py * r[1] + pz * r[2]) / zc,
-              H / 2 - focal * (px * u[0] + py * u[1] + pz * u[2]) / zc];
-    };
+    // The same orbit camera the 3D stage uses: same yaw / pitch convention, same basis, same 0.9*H
+    // focal. Verified against the basis-vector code this replaces over 400 random cameras x 40 points:
+    // 15,297 projections, max difference 2.5e-10 px, and the same points behind the camera.
+    const cam = Projection.makeOrbitCamera(
+      { yaw: this.yaw, pitch: this.pitch, dist: this.dist, target: this.target }, W, H);
+    const rect = { x: 0, y: 0, w: W, h: H };
+    const project = (x, y, z) => Projection.projectToCanvas([x, y, z], cam, rect, 0.05);
     const plot = (x, y, z, R, G, B) => {
       const q = project(x, y, z);
       if (!q) return;
@@ -81,18 +84,14 @@ class PointCloudView {
     }
     ctx.putImageData(img, 0, 0);
     if (this.bbox && this.bbox.min && this.bbox.max) {
-      const [x0, y0, z0] = this.bbox.min, [x1, y1, z1] = this.bbox.max;
-      const cs = [[x0,y0,z0],[x1,y0,z0],[x1,y1,z0],[x0,y1,z0],[x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1]].map(p => project(p[0], p[1], p[2]));
-      if (!cs.some(p => !p)) {
-        ctx.save();
-        ctx.strokeStyle = this.bbox.color || '#facc15';
-        ctx.globalAlpha = 0.65;
-        ctx.lineWidth = 1;
-        for (const [a, b] of [[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]]) {
-          ctx.beginPath(); ctx.moveTo(cs[a][0], cs[a][1]); ctx.lineTo(cs[b][0], cs[b][1]); ctx.stroke();
-        }
-        ctx.restore();
-      }
+      ctx.save();
+      ctx.strokeStyle = this.bbox.color || '#facc15';
+      ctx.globalAlpha = 0.65;
+      ctx.lineWidth = 1;
+      strokeBoxEdges(ctx, project, this.bbox.min, this.bbox.max);
+      ctx.restore();
     }
   }
 }
+
+if (typeof module !== 'undefined') module.exports = { PointCloudView };

@@ -1,4 +1,10 @@
-// Sensors page: grid of all instruments, and one instrument full screen with its properties and readout.
+// Sensors page: the grid of all nine instruments, and one instrument full screen with its properties
+// and readout.
+//
+// This file lays the page out; pages/sensor_renderers.js draws the samples and shell/controls.js owns
+// the point-budget control the LiDAR panel shows (both split out in Commit 5.2, 2026-12-20 -- the
+// budget control was reached across into from pages/fusion_page.js). `sensorStateText` and
+// `currentFrame`, which both files need, went to shell/state.js beside devState and health.
 'use strict';
 // ---------------------------------------------------------------- sensors page (grid + overview, or one sensor in focus)
 const REASON_LABEL = [
@@ -11,52 +17,6 @@ function reasonLabel(r) {
   for (const [re, zh] of REASON_LABEL) if (re.test(r)) return zh;
   return r;
 }
-function sensorStateText(id) {
-  const h = health(id);
-  if (!isReplay() && !S.conn) return ['off', '仿真未连接'];
-  if (h && h.state === 'not captured') return ['off', '未采集'];
-  return devState(id);
-}
-const pcViews = {};
-function pcView(key, canvasEl, opts) {
-  let v = pcViews[key];
-  if (!v || v.c !== canvasEl) v = pcViews[key] = new PointCloudView(canvasEl, opts || { yaw: -2.3, pitch: 0.55, dist: 3.4, target: [0, 0, 0.15], gridExtent: 1.5, gridStep: 0.5 });
-  const w = canvasEl.clientWidth, h = canvasEl.clientHeight;
-  if (w && h && (canvasEl.width !== w || canvasEl.height !== h)) { canvasEl.width = w; canvasEl.height = h; }
-  return v;
-}
-// Per-point colours of a raw scan for a colour mode (display only; ranges / intensities are the gateway's values).
-function scanColours(dec, mode, id) {
-  const n = dec.xyz.length / 3;
-  if (mode === 'device' || (!dec.range && mode === 'range') || (!dec.intensity && mode === 'intensity')) return null;
-  const out = new Uint8Array(n * 3);
-  const [lo, hi] = mode === 'range' ? S.disp.range_color_m : S.disp.intensity_color_range;
-  // The ramps answer with the [r, g, b] triple directly. This built the CSS string and parsed it back
-  // with a regular expression, once per point of every scan, until 2026-12-20.
-  const ramp = mode === 'range' ? Projection.rangeToRgb : Projection.intensityToRgb;
-  const values = mode === 'range' ? dec.range : dec.intensity;
-  // A point whose range or intensity is not finite has no colour of its own; it keeps the device
-  // colour the layer is drawn in rather than the black a NaN written into a Uint8Array turns into.
-  const dim = Projection.hexToRgb(lidarHex(id));
-  for (let i = 0; i < n; i++) {
-    const rgb = ramp(values[i], lo, hi) || dim;
-    out[3 * i] = rgb[0]; out[3 * i + 1] = rgb[1]; out[3 * i + 2] = rgb[2];
-  }
-  return out;
-}
-function drawLidarInto(view, id, mode = 'device') {
-  view.layers.clear();
-  const s = S.scans[id];
-  if (s && s.xyz_b64) {
-    const dec = decodedScan(id, s);
-    view.setLayer(id, dec.xyz, Projection.hexToRgb(lidarHex(id)), S.disp ? scanColours(dec, mode, id) : null);
-  }
-  view.draw();
-}
-function currentFrame(id) {
-  const f = S.instrumentFrames[id];
-  return f && Acq.isCurrent(S, f) ? f : null;
-}
 function sampleLine(id) {
   const inst = instrument(id) || {};
   if (inst.type === 'lidar') {
@@ -65,22 +25,6 @@ function sampleLine(id) {
   }
   const f = currentFrame(id);
   return f ? `#${f.seq} · ${fmt(f.sim_t, 3)} s · ${f.width}×${f.height}` : '无画面';
-}
-function setImage(img, id) {
-  const f = currentFrame(id);
-  const ok = Boolean(f && f.jpeg_b64);
-  if (ok) { const src = 'data:image/jpeg;base64,' + f.jpeg_b64; if (img.src !== src) img.src = src; }
-  img.hidden = !ok;
-  return ok;
-}
-
-// grid mode ------------------------------------------------------------------------------------------------
-function tileBodyHtml(id) {
-  const inst = instrument(id) || {};
-  const [cls] = sensorStateText(id);
-  if (cls === 'off') return `<div class="tile-msg" data-msg="${esc(id)}"></div>`;
-  if (inst.type === 'lidar') return `<canvas data-pc="${esc(id)}"></canvas>`;
-  return `<img data-img="${esc(id)}" alt=""><div class="tile-msg" data-msg="${esc(id)}">等待画面…</div>`;
 }
 function renderSensors() {
   if (S.page !== 'sensors') return;
@@ -304,26 +248,4 @@ function renderPropertyPanel(id) {
     propSection('标定与安装', calib) + propSection('型号规格', spec, false);
   panel.querySelectorAll('details.prop').forEach(d => { if (d.dataset.sec in keepOpen) d.open = keepOpen[d.dataset.sec]; });
   bindBudgetControl(panel);
-}
-
-// raw-scan display point budget (shared by the layer menu and the LiDAR property panel; display only) --------
-function budgetCfg() { return S.disp && S.disp.scan_point_budget; }
-function budgetControlHtml() {
-  const b = budgetCfg();
-  if (!b) return '';
-  const cur = S.scanPointBudget ?? b.default;
-  return `<div class="ctl">每圈显示点数 <input type="range" data-budget min="${b.min}" max="${b.max}" step="${b.step}" value="${cur}">` +
-    `<span class="mono" data-budget-val>${fmtInt(cur)}</span></div>` +
-    `<div class="hint">只影响发给浏览器的抽稀显示；融合与录制始终用全部点。</div>`;
-}
-function bindBudgetControl(root) {
-  root.querySelectorAll('[data-budget]').forEach(el => {
-    el.addEventListener('input', e => {
-      root.querySelectorAll('[data-budget-val]').forEach(v => { v.textContent = fmtInt(+e.target.value); });
-    });
-    el.addEventListener('change', e => {
-      S.scanPointBudget = Math.round(+e.target.value);
-      postDisplay({ max_points_per_scan: S.scanPointBudget });
-    });
-  });
 }
