@@ -17,6 +17,13 @@ class ScenePathTests(unittest.TestCase):
         self.assertEqual(paths.room_unified_room(), '/World/RoomUnified/room')
         self.assertEqual(paths.environment_room(), '/World/Environment/room')
 
-    def test_portal_scene_compatibility_view(self):
+    def test_the_resolved_config_does_not_duplicate_scene_under_portal(self):
+        """portal.scene was a compatibility duplicate of cfg['scene'] for evaluation/m1_lidar.py.
+
+        It was removed on 2026-12-20 with that read, so the resolved mapping matches the files again:
+        config/scene/portal.yaml has no scene key, and neither does the section built from it. A
+        duplicate section in as_dict() is recorded into every manifest, so it is worth keeping out.
+        """
         resolved = load_config(environ={}).as_dict()
-        self.assertIs(resolved['portal']['scene'], resolved['scene'])       # evaluation/m1_lidar.py until P3
+        self.assertNotIn('scene', resolved['portal'])
+        self.assertIn('output', resolved['scene'])

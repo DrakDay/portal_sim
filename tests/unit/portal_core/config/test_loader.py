@@ -74,6 +74,10 @@ class LoaderTests(unittest.TestCase):
         self.assertEqual(len(set(hashes.values())), len(expected), 'each file hashes to its own value')
         # Asking for an unsplit section still returns exactly that one.
         self.assertEqual(set(cfg.hashes('runtime')), {'runtime'})
+        # A misspelled name used to return nothing, so a manifest quietly recorded one fewer hash than
+        # the caller asked for -- the same silent gap this expansion exists to close.
+        with self.assertRaises(KeyError):
+            cfg.hashes('sensosr')
         # And editing one part changes the section's hashes.
         lidar = self.root / 'config' / 'sensors' / 'lidar.yaml'
         lidar.write_text(lidar.read_text(encoding='utf-8-sig') + '\n# touched\n', encoding='utf-8')

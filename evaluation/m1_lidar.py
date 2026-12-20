@@ -299,7 +299,9 @@ def main():
     log.info('Hit classes resolved with %s', classes.source)
     cls, _ = load_truth(cart_dir, classes)
     cart_label = classes.class_label_of_scene_path('cart')
-    bbox = json.loads((ROOT / cfg['portal']['scene']['output']).with_suffix('.json').read_text(encoding='utf-8'))['clearance']['cart_bbox']
+    # cfg['scene']['output'] directly: portal.scene was a compatibility duplicate of this section for
+    # exactly this line, and it was removed with the read (2026-12-20).
+    bbox = json.loads((ROOT / cfg['scene']['output']).with_suffix('.json').read_text(encoding='utf-8'))['clearance']['cart_bbox']
     report = dict(cart_pass=run.pass_id, empty_pass=empty.pass_id, capture=capture_section(run, full),
                   lidar_config_override=override, resolved_config=cfg,
                   evaluation_config_hashes=app_cfg.hashes('evaluation', 'hit_classes'), native_lidar_devices=native_devices,

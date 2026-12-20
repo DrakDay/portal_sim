@@ -86,10 +86,11 @@ def check_run(run_dir, check_cfg: dict, hit_classes_cfg) -> dict:
     """All RTX streams of one recorded pass. check_cfg: evaluation.render_latency_check."""
     from pathlib import Path
     from portal_core import Run
-    from portal_core.runs.truth import HitClasses, hit_prim_table, is_raycast, load_hits
+    from portal_core.runs.truth import (HitClasses, cart_trajectory_path, hit_prim_table,
+                                        is_raycast, load_hits)
     run_dir = Path(run_dir)
     run = Run(run_dir)
-    traj = np.loadtxt(run_dir / 'truth' / 'cart_trajectory.csv', delimiter=',', skiprows=1, ndmin=2)
+    traj = np.loadtxt(cart_trajectory_path(run_dir), delimiter=',', skiprows=1, ndmin=2)
     jumps = step_jumps(traj)
     import json
     manifest = json.loads((run_dir / 'manifest.json').read_text(encoding='utf-8'))

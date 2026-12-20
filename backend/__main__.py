@@ -29,6 +29,7 @@ from backend.state import LIVE, REPLAY
 from fusion.lidar.background import Background
 from portal_core import Run, profiling
 from portal_core.config import load_config
+from portal_core.config.views import fusion_portal_config
 from portal_core.live.control import ControlClient, free_camera_limits
 from portal_core.profiling import live_stats
 from portal_core.simulator_cli import launch_schema
@@ -74,11 +75,7 @@ def build_fusion_factory(app_cfg, background_pass: str | None, *, want_removed_b
     """(factory(on_result) -> FusionWorker, Background | None); the background is built once from the empty-track pass."""
     cfg, resources = app_cfg.as_dict(), app_cfg.resources
     lidar_cfg, fc = cfg['sensors']['lidar'], cfg['fusion']['lidar_online']
-    cart, envelope = cfg['portal']['cart'], cfg['portal']['envelope']
-    # length_x is here for object segmentation (fusion/lidar/segmentation.py, 2026-12-18): the cart is
-    # identified by its measured envelope, so fusion now needs all three dimensions, not two.
-    portal_cfg = dict(cart=dict(width_y=cart['width_y'], height=cart['height'], length_x=cart['length_x']),
-                      envelope=envelope)
+    portal_cfg = fusion_portal_config(cfg['portal'])
     background = None
     if background_pass:
         background = Background.from_empty_run(Run(resources.run_input(background_pass)), lidar_cfg, fc['background_voxel_m'],

@@ -27,6 +27,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from portal_core import LiveSource, Run  # noqa: E402
 from portal_core.config import load_config  # noqa: E402
+from portal_core.config.views import fusion_portal_config  # noqa: E402
 from portal_core.sensors.lidar import lidar_provenance  # noqa: E402
 from portal_core.live import acquisition  # noqa: E402
 from fusion.lidar.background import Background  # noqa: E402
@@ -137,14 +138,8 @@ def main():
     lidar_cfg, fc = cfg['sensors']['lidar'], cfg['fusion']['lidar_online']
     rgb_source = resolve_rgb_source(live=a.live, configured=cfg['fusion']['rgb_colour']['offline_source'],
                                     override='png' if a.rgb_lossless else a.rgb_source)
-    cart, envelope = cfg['portal']['cart'], cfg['portal']['envelope']
     # Fusion sees only the cart geometry it needs, and the result records exactly that subset.
-    # length_x joined it on 2026-12-18: object segmentation identifies the cart by its measured envelope,
-    # which is three dimensions rather than two.
-    fusion_config = dict(fusion=cfg['fusion'],
-                         portal=dict(cart=dict(width_y=cart['width_y'], height=cart['height'],
-                                               length_x=cart['length_x']),
-                                     envelope=envelope))
+    fusion_config = dict(fusion=cfg['fusion'], portal=fusion_portal_config(cfg['portal']))
     bg = Background.from_empty_run(Run(resources.run_input(a.background)), lidar_cfg, fc['background_voxel_m'],
                                    fc['background_dilate_voxels'], resources=resources,
                                    override_lidar=a.use_current_lidar_config) \

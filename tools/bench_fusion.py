@@ -35,6 +35,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from portal_core import Run  # noqa: E402
 from portal_core.config import load_config  # noqa: E402
+from portal_core.config.views import fusion_portal_config  # noqa: E402
 from fusion.lidar.accumulation import cloud_dimensions  # noqa: E402
 from fusion.lidar.background import Background  # noqa: E402
 from fusion.online import OnlineLidarFusion  # noqa: E402
@@ -67,8 +68,7 @@ def bench(app_cfg, replay: str, background: str | None, *, rgb: bool, save: Path
           rate: float = 0.0, thermal: bool = True) -> dict:
     cfg, resources = app_cfg.as_dict(), app_cfg.resources
     lidar_cfg, fc = cfg['sensors']['lidar'], cfg['fusion']['lidar_online']
-    cart, envelope = cfg['portal']['cart'], cfg['portal']['envelope']
-    portal = dict(cart=dict(width_y=cart['width_y'], height=cart['height']), envelope=envelope)
+    portal = fusion_portal_config(cfg['portal'])
     fusion_cfg = dict(cfg['fusion'])
     if not rgb:
         fusion_cfg['rgb_colour'] = dict(fusion_cfg['rgb_colour'], enabled=False)

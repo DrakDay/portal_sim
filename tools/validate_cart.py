@@ -1,4 +1,9 @@
-"""Offline matched-camera reference/mesh renders. Never used by production simulation."""
+"""Offline matched-camera reference/mesh renders. Never used by production simulation.
+
+Importing this module starts nothing: until 2026-12-20 the argument parsing, the configuration load and
+`runtime.start_app()` all ran at module level, so merely importing it (as the architecture tests do when
+they read every entry point) launched Isaac Sim. Everything now happens inside `main()`.
+"""
 from pathlib import Path
 import argparse
 import json
@@ -7,32 +12,19 @@ import hashlib
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-from portal_core.config import load_config
-from sim import runtime
-from sim.scene_builder.authoring.prim_paths import (VALIDATION_CAMERA, VALIDATION_MESH, VALIDATION_REFERENCE,
-                                                    SPLAT_CHILD, ScenePaths, child)
-ap =argparse.ArgumentParser()
-ap.add_argument('--scene', help='override scene.output')
-ap.add_argument('--output', help='override preview/comparison output location')
-ap.add_argument('--views', nargs='*')
-args = ap.parse_args()
-APP_CONFIG = load_config()
-CFG = APP_CONFIG.as_dict()
-RESOURCES = APP_CONFIG.resources
-SCENE = ROOT / (args.scene if args.scene is not None else CFG['scene']['output'])
-OUT = RESOURCES.writable(args.output) if args.output is not None else RESOURCES.project_output('preview/comparison')
-PATHS = ScenePaths.from_config(CFG['scene']['paths'])
-MESH, REFERENCE, CAMERA = (PATHS.validation(n) for n in (VALIDATION_MESH, VALIDATION_REFERENCE, VALIDATION_CAMERA))
-app = runtime.start_app()
-import numpy as np
-from PIL import Image, ImageDraw
-from pxr import Usd, UsdGeom, Sdf, Gf, Vt
-import omni.replicator.core as rep
-from sim.scene_builder import presentation_camera
+
+
+def parse_args(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    ap.add_argument('--scene', help='override scene.output')
+    ap.add_argument('--output', help='override preview/comparison output location')
+    ap.add_argument('--views', nargs='*')
+    return ap.parse_args(argv)
+
 
 def debris_mask(pos, cart, rule):
     """Reference splats that cannot belong to the cart, from the configured cart envelope only."""
+    import numpy as np
     w = cart['wheel']
     r_max = max(p[1] for p in cart['reconstruction']['wheel_profile']) * w['tread_radius']
     flange_bottom = w['tread_radius'] - r_max
@@ -46,7 +38,21 @@ def debris_mask(pos, cart, rule):
     low = (pos[:, 2] < cart['bolster']['web_z'][0] - rule['low_zone_tolerance']) & ~in_wheel
     return below, low & ~below
 
-def run():
+def run(ctx):
+    import numpy as np
+    from PIL import Image, ImageDraw
+    from pxr import Usd, UsdGeom, Sdf, Gf, Vt
+    import omni.replicator.core as rep
+    from sim import runtime
+    from sim.scene_builder import presentation_camera
+    from sim.scene_builder.authoring.prim_paths import SPLAT_CHILD, child
+
+    # Everything the render loop needs, built in main() after the app has started. Globals before
+    # 2026-12-20, which is what made importing this module start Isaac.
+    args, CFG, RESOURCES, SCENE, OUT, PATHS = (ctx['args'], ctx['cfg'], ctx['resources'], ctx['scene'],
+                                               ctx['out'], ctx['paths'])
+    MESH, REFERENCE, CAMERA = ctx['mesh'], ctx['reference'], ctx['camera']
+    app = ctx['app']
     cfg, pc = CFG['cart_validation'], CFG['presentation']
     out = OUT
     out.mkdir(parents=True, exist_ok=True)
@@ -167,6 +173,38 @@ def run():
     result['elapsed_s']=time.perf_counter()-start
     RESOURCES.writable(out / 'metrics.json').write_text(json.dumps(result, indent=2), encoding='utf-8')
     annot.detach(); rp.destroy()
-    print('Nine sensor streams: NOT CAPTURED. Static offline comparison only.',flush=True)
+    # Counted, not the literal 'Nine': the instrument count is configuration (sensors.instances), and a
+    # hardcoded number here would have gone stale the moment one was added or removed.
+    print(f"{len(CFG['sensors']['instances'])} sensor streams: NOT CAPTURED. "
+          'Static offline comparison only.', flush=True)
 
-sys.exit(runtime.run_and_close(app, run))
+
+def main(argv=None) -> int:
+    args = parse_args(argv)
+    # Inside main(), as tools/audit_scene.py does: the module's top level stays free of side effects, so
+    # the architecture tests can import it with stubs.
+    sys.path.insert(0, str(ROOT))
+    from portal_core.config import load_config
+    from sim import runtime
+    from sim.scene_builder.authoring.prim_paths import (VALIDATION_CAMERA, VALIDATION_MESH,
+                                                       VALIDATION_REFERENCE, ScenePaths)
+
+    app_config = load_config()
+    cfg = app_config.as_dict()
+    resources = app_config.resources
+    paths = ScenePaths.from_config(cfg['scene']['paths'])
+    mesh, reference, camera = (paths.validation(n) for n in (VALIDATION_MESH, VALIDATION_REFERENCE,
+                                                            VALIDATION_CAMERA))
+    ctx = dict(
+        args=args, cfg=cfg, resources=resources, paths=paths, mesh=mesh, reference=reference, camera=camera,
+        scene=ROOT / (args.scene if args.scene is not None else cfg['scene']['output']),
+        out=(resources.writable(args.output) if args.output is not None
+             else resources.project_output('preview/comparison')),
+    )
+    # Isaac starts here, not at import: --help and an import both return without launching it.
+    ctx['app'] = runtime.start_app()
+    return runtime.run_and_close(ctx['app'], lambda: run(ctx))
+
+
+if __name__ == '__main__':
+    sys.exit(main())

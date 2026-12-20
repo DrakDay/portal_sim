@@ -30,6 +30,8 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from portal_core.runs.truth import cart_trajectory_path, load_thermal_events
+
 FAULT_PART_PREFIX = {'hot_bearing': 'bearing', 'hot_wheel': 'wheel'}
 
 
@@ -117,7 +119,7 @@ def summarise(passes: list[dict], percentile: float) -> dict:
 # ---- recorded passes (truth read here only) -------------------------------------------------------------------------
 def truth_apparent(run: Path) -> tuple[dict, dict]:
     """prim path -> (apparent_c, part rule, fault) from truth/thermal_events.json (mean apparent over streams)."""
-    ev = json.loads((run / 'truth' / 'thermal_events.json').read_text(encoding='utf-8'))
+    ev = load_thermal_events(run)
     acc = {}
     for st in ev['streams'].values():
         for prim, v in st['parts'].items():
@@ -139,7 +141,7 @@ def evaluate_pass(run: Path, fusion: Path, reference_path: Path, cfg, scenario: 
     if len(defects) > 1:
         raise ValueError('one fault per pass expected (D9)')
     defect = defects[0] if defects else None
-    anchor = truth_alignment(run / 'truth' / 'cart_trajectory.csv', results['scans'])
+    anchor = truth_alignment(cart_trajectory_path(run), results['scans'])
     layer = json.loads((fusion / 'thermal_layer.json').read_text(encoding='utf-8'))
     rows = np.load(fusion / 'cart_cloud_thermal_rows.npy')
     arrays = decode_thermal_layer(layer)

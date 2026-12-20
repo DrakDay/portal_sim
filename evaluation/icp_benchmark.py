@@ -7,7 +7,6 @@ module and its unit tests import cleanly in Isaac Sim's bundled Python without e
 from __future__ import annotations
 
 import argparse
-import csv
 import importlib.metadata
 import json
 import logging
@@ -30,8 +29,9 @@ from fusion.lidar.preprocessing import ScanPreprocessor  # noqa: E402
 from portal_core import Run, select_mask, sensor_to_portal  # noqa: E402
 from portal_core.calibration.pinhole import rotmat_to_rpy_deg  # noqa: E402
 from portal_core.config import load_config, load_experiment_yaml  # noqa: E402
+from portal_core.config.views import fusion_portal_config  # noqa: E402
 from portal_core.sensors.lidar import resolve_lidar_devices  # noqa: E402
-from portal_core.runs.truth import HitClasses, hit_prim_table, load_hits  # noqa: E402
+from portal_core.runs.truth import HitClasses, hit_prim_table, load_cart_trajectory, load_hits  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -181,19 +181,8 @@ def pose_to_cart_state(T_icp: np.ndarray) -> dict:
 # --------------------------------------------------------------------------- Truth & Metrics (evaluation/ only)
 
 def load_truth_trajectory(run_dir: Path) -> tuple[np.ndarray, np.ndarray]:
-    """Read evaluation-only truth/cart_trajectory.csv -> (t_s, cart_x_m) float64 arrays."""
-    csv_path = Path(run_dir) / 'truth' / 'cart_trajectory.csv'
-    if not csv_path.is_file():
-        raise FileNotFoundError(f'truth trajectory not found: {csv_path}')
-    ts, xs = [], []
-    with csv_path.open('r', encoding='utf-8', newline='') as f:
-        reader = csv.DictReader(f)
-        for row in reader:
-            ts.append(float(row['t']))
-            xs.append(float(row['cart_x']))
-    if len(ts) < 2:
-        raise ValueError(f'truth trajectory has fewer than 2 samples: {csv_path}')
-    return np.asarray(ts, dtype=np.float64), np.asarray(xs, dtype=np.float64)
+    """(t_s, cart_x_m) float64 arrays; the reader lives with the file name it reads."""
+    return load_cart_trajectory(run_dir)
 
 
 def truth_at(t_query: np.ndarray, truth_t: np.ndarray, truth_x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -909,8 +898,7 @@ def run_pass_suite(
     cfg, resources = app_cfg.as_dict(), app_cfg.resources
     lidar_cfg, fusion_cfg = cfg['sensors']['lidar'], cfg['fusion']
     fc = fusion_cfg['lidar_online']
-    cart, env = cfg['portal']['cart'], cfg['portal']['envelope']
-    portal_cfg = dict(cart=dict(width_y=cart['width_y'], height=cart['height']), envelope=env)
+    portal_cfg = fusion_portal_config(cfg['portal'])
 
     cart_dir = resources.run_input(cart_pass)
     empty_dir = resources.run_input(empty_pass)

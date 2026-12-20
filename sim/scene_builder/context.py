@@ -100,7 +100,9 @@ class SceneContext:
             value = plain['runtime'][key]
             cfg['runtime'][key] = value if not (Path(value).is_absolute() or Path(value).anchor) else '<outside repository>'
         cfg['lab_room'] = plain['lab_room']
-        cfg['portal']['scene'] = cfg['scene']
+        # portal.scene (a duplicate of cfg['scene']) was dropped on 2026-12-20 with its last reader. The
+        # sidecar therefore no longer carries the section twice; `scene` itself is unchanged, so what a
+        # scene was built from is still fully recorded.
         return cfg
 
 

@@ -19,8 +19,8 @@ NEEDS_WARP = {'fusion.compute.warp_kernels'}
 GUARDED_ENTRYPOINTS = ('sim/scene.py', 'sim/capture.py', 'sim/live.py', 'tools/audit_scene.py', 'tools/open_scene.py')
 # Isaac-side tools owned by the scene layer.
 SCENE_TOOLS = ('tools/audit_scene.py', 'tools/validate_cart.py', 'tools/open_scene.py')
-# Entry scripts that still run at import time: validate_cart is an offline one-shot script.
-SCRIPT_ENTRYPOINTS = {'tools/validate_cart.py'}
+# Entry scripts that run at import time. Empty since 2026-12-20: validate_cart.py was the last one.
+SCRIPT_ENTRYPOINTS: set[str] = set()
 # Module-level calls allowed in import-safe modules (pure constructors; getLogger only creates the module's logger,
 # the form ENGINEERING_STANDARDS §3 prescribes).
 PURE_CALLS = {'Path', 'frozenset', 'set', 'dict', 'tuple', 'list', 'compile', 'TypeVar', 'getLogger'}

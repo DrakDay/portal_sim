@@ -58,9 +58,9 @@ class Config:
         """
         cfg = {name: plain(getattr(self, name)) for name in section_types()}
         cfg['cart_model']['wheel']['center_y'] = self.portal.rail.gauge / 2
-        # Compatibility view for consumers outside the scene layer that still read portal.scene (evaluation/m1_lidar.py);
-        # remove with their P3 migration. config/scene/portal.yaml itself has no scene key.
-        cfg['portal']['scene'] = cfg['scene']
+        # portal.scene was a compatibility view of cfg['scene'] for consumers outside the scene layer.
+        # Its last reader (evaluation/m1_lidar.py) moved to cfg['scene']['output'] on 2026-12-20, so the
+        # resolved mapping now matches the files: config/scene/portal.yaml has no scene key either.
         if not resolve_paths:
             return cfg
         for name in ('runs', 'output', 'lab_assets', 'source_scan'):
@@ -97,9 +97,13 @@ class Config:
         """Each named section plus the part files loaded under it, in a stable order."""
         out: list[str] = []
         for section in sections:
-            for key in sorted(self.files):
-                if (key == section or key.startswith(f'{section}.')) and key not in out:
-                    out.append(key)
+            matched = [key for key in sorted(self.files)
+                       if key == section or key.startswith(f'{section}.')]
+            # A misspelled name used to return nothing, so a manifest would quietly record one fewer
+            # hash than the caller asked for -- the same class of silent gap this method exists to close.
+            if not matched:
+                raise KeyError(f'{section!r} is not a configuration section (have: {sorted(self.files)})')
+            out.extend(k for k in matched if k not in out)
         return out
 
 

@@ -20,6 +20,7 @@ sys.path.insert(0, str(ROOT))
 from portal_core.colour import linear_to_srgb, srgb_to_linear
 from portal_core.config import load_config
 from portal_core.provenance import file_sha256
+from portal_core.runs.truth import cart_trajectory_path
 
 
 def closest_on_triangles(point, triangles):
@@ -153,7 +154,7 @@ def evaluate(run, fusion, reference_path, cfg):
         raise ValueError('run/fusion pass_id mismatch')
     if manifest['plan']['defects']:
         raise ValueError('frozen reference does not support per-run defect geometry overrides')
-    trajectory = run / 'truth' / 'cart_trajectory.csv'
+    trajectory = cart_trajectory_path(run)
     anchor = truth_alignment(trajectory, results['scans'])
     config = cfg.evaluation.colour_accuracy
     with np.load(fusion / 'cart_cloud_rgb.npz', allow_pickle=False) as cloud, np.load(reference_path, allow_pickle=False) as ref:
@@ -189,9 +190,12 @@ def evaluate(run, fusion, reference_path, cfg):
                 thresholds=cfg.as_dict()['evaluation']['colour_accuracy'],
                 fusion_config=results['resolved_config'], rgb_source=results['summary']['rgb_colour']['source'],
                 background=results['summary']['background'], recording_scene=manifest['scene'],
+                # rglob, not glob: glob('*.py') covered only the five top-level modules and missed the 18
+                # under fusion/rgb/, fusion/lidar/ and fusion/compute/ -- including fusion/rgb/colouring.py,
+                # the code that produces the very colours this report measures (2026-12-20).
                 code_sha256={str(p.relative_to(ROOT)): file_sha256(p) for p in
                              [Path(__file__), ROOT/'tools/export_colour_reference.py', ROOT/'tools/run_fusion.py',
-                              *sorted((ROOT/'fusion').glob('*.py'))]},
+                              *sorted((ROOT/'fusion').rglob('*.py'))]},
                 input_sha256={str(p.resolve()): file_sha256(p) for p in
                               [run/'manifest.json', trajectory, fusion/'cart_cloud_rgb.npz', fusion/'results.json', reference_path]},
                 evaluation_config_sha256=cfg.hashes('evaluation'))

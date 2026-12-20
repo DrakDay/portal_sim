@@ -56,6 +56,34 @@ def load_hits(run_dir: Path, stream: str, t_start: float) -> np.ndarray:
     return np.load(truth_dir(run_dir) / hits_name(stream, t_start))
 
 
+def cart_trajectory_path(run_dir: Path) -> Path:
+    """truth/cart_trajectory.csv of a run."""
+    return truth_dir(run_dir) / CART_TRAJECTORY_FILE
+
+
+def load_cart_trajectory(run_dir: Path) -> tuple[np.ndarray, np.ndarray]:
+    """(t_s, cart_x_m) of the commanded cart motion, as float64.
+
+    Four modules under evaluation/ built this path and parsed this file themselves (2026-12-20), each
+    with its own column assumptions; the file name was already declared here but had no reader. One
+    reader means the column order is stated once, beside the constant that names the file.
+    """
+    path = cart_trajectory_path(run_dir)
+    if not path.is_file():
+        raise FileNotFoundError(f'truth trajectory not found: {path}')
+    rows = np.loadtxt(path, delimiter=',', skiprows=1, ndmin=2)
+    # Two samples is the floor for every consumer: each one interpolates x(t) and finite-differences it
+    # for a velocity, and neither is defined on a single row.
+    if len(rows) < 2:
+        raise ValueError(f'{path}: truth trajectory has fewer than 2 samples')
+    return np.asarray(rows[:, 0], np.float64), np.asarray(rows[:, 1], np.float64)
+
+
+def load_thermal_events(run_dir: Path) -> dict:
+    """truth/thermal_events.json: applied defects and per-prim true / apparent temperatures."""
+    return json.loads((truth_dir(run_dir) / THERMAL_EVENTS_FILE).read_text(encoding='utf-8'))
+
+
 def is_raycast(label: str) -> bool:
     return label.endswith(RAYCAST_SUFFIX)
 
