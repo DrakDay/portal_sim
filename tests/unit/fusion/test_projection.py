@@ -6,7 +6,7 @@ import unittest
 import numpy as np
 
 from fusion.projection import depth_buffer, dilate_cells_for_depth, visible_in_camera
-from tests.fixtures.rgb_colouring import H, W, cfg, down_camera, shipped_camera_calibrations
+from tests.fixtures.rgb_colouring import H, W, down_camera, projection, shipped_camera_calibrations
 
 
 class DepthBuffer(unittest.TestCase):
@@ -19,7 +19,7 @@ class DepthBuffer(unittest.TestCase):
         grid, _ = depth_buffer(np.array([10.0]), np.array([10.0]), np.array([1.0]), W, H, 32, 1)
         self.assertEqual(np.isfinite(grid).sum(), 9)
         view = visible_in_camera(np.array([[0.0, 0.0, 0.0], [5.0, 0.0, 0.0]]), np.zeros((0, 3)),
-                                 down_camera([0, 0, 2.0]), cfg(), voxel_m=0.01)
+                                 down_camera([0, 0, 2.0]), projection(), voxel_m=0.01)
         self.assertEqual(view['visible'].tolist(), [True, False])               # outside the image
 
     def test_dilate_cells_scales_with_depth_and_respects_cap(self):

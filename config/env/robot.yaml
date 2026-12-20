@@ -1,8 +1,10 @@
 # Overlay that turns the inspection robot on, selected with PORTAL_SIM_ENV=robot.
 #
-# config/platforms/robot.yaml ships `enabled: false` so the nine portal instruments and every existing recording
-# are untouched by default. This overlay is for looking at the robot: the viewer's robot page, and any
-# run that needs its dock, waypoints and payload resolved.
+# [2026-12-19] The comment here used to say robot.yaml ships `enabled: false`. It has shipped
+# `enabled: true` since the user's decision of 2026-12-18 (the robot is in the scene on every run; only
+# its physics is built on dispatch), so this overlay now re-states the shipped value rather than changing
+# it. It is kept because PORTAL_SIM_ENV=robot is in the documented commands and in muscle memory, and
+# because it is where to force the robot on if the default is ever turned back off.
 #
 #   $env:PORTAL_SIM_ENV = 'robot'
 #   & "$env:ISAAC_SIM_DIR\python.bat" -m backend --replay pass_0031 --background pass_0004

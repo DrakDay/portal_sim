@@ -12,6 +12,7 @@ from pathlib import Path
 
 from portal_core.calibration.scene_baseline import check_scene_calibration, load_scene_calibration
 from portal_core.config import ConfigError, load_config, load_experiment_yaml
+from portal_core.config.loader import discover
 from portal_core.config.schema.runtime import ISAAC_PYTHON_SERVER_PORT
 from sim.acquisition.lidar.rtx_attributes import rtx_range_attributes
 from tests.fixtures.repository import ROOT
@@ -57,6 +58,60 @@ class LoaderTests(unittest.TestCase):
         self.assertEqual(cfg.runtime.live.drain_timeout_s, 2.0)
         self.assertEqual(cfg.fusion.lidar_online.background_voxel_m, 0.025)
         self.assertIn('environment', cfg.hashes('runtime'))
+
+    def test_hashes_cover_every_part_of_a_split_section(self):
+        """A section split across files is hashed in full, or a manifest's config_sha16 would not move.
+
+        config/sensors/ is one section in five files plus the registry. Hashing only sensors.yaml meant
+        editing lidar.yaml left the pass manifest's config_sha16 and the scene sidecar's config_sha256
+        unchanged -- the hash recording which configuration produced a run would miss the edit entirely
+        (2026-12-19).
+        """
+        cfg = load_config(self.root, environ={})
+        hashes = cfg.hashes('sensors')
+        expected = {'sensors', 'sensors.rgb', 'sensors.thermal', 'sensors.lidar', 'sensors.acoustic', 'sensors.ptz'}
+        self.assertEqual(set(hashes), expected)
+        self.assertEqual(len(set(hashes.values())), len(expected), 'each file hashes to its own value')
+        # Asking for an unsplit section still returns exactly that one.
+        self.assertEqual(set(cfg.hashes('runtime')), {'runtime'})
+        # And editing one part changes the section's hashes.
+        lidar = self.root / 'config' / 'sensors' / 'lidar.yaml'
+        lidar.write_text(lidar.read_text(encoding='utf-8-sig') + '\n# touched\n', encoding='utf-8')
+        after = load_config(self.root, environ={}).hashes('sensors')
+        self.assertNotEqual(after['sensors.lidar'], hashes['sensors.lidar'])
+        self.assertEqual(after['sensors'], hashes['sensors'], 'the registry file itself is unchanged')
+
+    def test_a_file_name_repeated_across_folders_is_refused(self):
+        """Two files claiming one section name: whichever lost would be silently ignored."""
+        (self.root / 'config' / 'platforms' / 'runtime.yaml').write_text('seed: 3\n', encoding='utf-8')
+        with self.assertRaisesRegex(ConfigError, r'duplicate configuration section'):
+            load_config(self.root, environ={})
+
+    def test_an_unknown_yaml_file_in_a_section_folder_is_refused(self):
+        """A misspelled file name must fail loudly, not be skipped: that is the point of discovery."""
+        (self.root / 'config' / 'sensors' / 'rgbb.yaml').write_text('model: x\n', encoding='utf-8')
+        with self.assertRaisesRegex(ConfigError, r'neither a configuration section nor a field of sensors'):
+            load_config(self.root, environ={})
+
+    def test_an_unknown_yaml_file_at_the_top_level_is_refused(self):
+        (self.root / 'config' / 'sensosr.yaml').write_text('a: 1\n', encoding='utf-8')
+        with self.assertRaisesRegex(ConfigError, r'unknown config section'):
+            load_config(self.root, environ={})
+
+    def test_a_part_file_may_not_duplicate_a_key_of_its_parent(self):
+        """Two sources for sensors.lidar: the merge order would decide which wins, invisibly."""
+        sensors = self.root / 'config' / 'sensors' / 'sensors.yaml'
+        sensors.write_text(sensors.read_text(encoding='utf-8-sig') + '\nlidar:\n  channels: 64\n', encoding='utf-8')
+        with self.assertRaisesRegex(ConfigError, r'sensors\.lidar: also defined in sensors\.yaml'):
+            load_config(self.root, environ={})
+
+    def test_the_overlay_directory_is_not_a_section_folder(self):
+        """config/env/ holds overlays selected by PORTAL_SIM_ENV, never sections to discover."""
+        found = discover(self.root)
+        self.assertNotIn('env', found)
+        self.assertNotIn('robot.robot', found)
+        # The shipped overlay is a real file in that directory, and discovery must ignore it.
+        self.assertTrue((self.root / 'config' / 'env' / 'robot.yaml').is_file())
 
     def test_mistyped_yaml_key_names_full_path(self):
         # The LiDAR block is its own file under config/sensors/ (split 2026-12-19), so this also proves

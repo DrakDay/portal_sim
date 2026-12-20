@@ -71,10 +71,12 @@ lidar_online:
 # 数据级 RGB→LiDAR 着色（fusion/rgb/colouring.py；用户决定 2026-12-14：融合视图默认显示彩色 3D 小车）。
 # 每圈 LiDAR 取各 RGB 相机时间最近帧，用融合估计车速做运动补偿后按记录的内参/外参/畸变投影取色，
 # 深度缓冲判遮挡；无相机看到的点保持未着色并标记，不插值、不编造。颜色按小车坐标系体素累积（accumulation：平均或稳健中位数）。
-rgb_colour:
-  enabled: true
-  max_frame_offset_s: 0.05       # [CHOICE] 扫描（前景点平均时刻）与相机帧的最大仿真时间差；23 Hz 帧间隔 43 ms，半间隔约 22 ms
-  frame_buffer_s: 0.5            # [CHOICE] 每台相机保留最近帧的仿真时长（实时帧可能晚于扫描到达）
+# 把图像投影到融合点云上的**几何**规则：一个像素属于哪个体素，以及一个体素是否被更近的表面挡住。
+# 与相机测的是什么无关，所以 RGB 三目和热像两路共用同一套规则是合理的。
+# [2026-12-19] 拆成独立块。此前这八个键只写在 `rgb_colour` 下，`ThermalMapper` 把该块当兜底读，
+# 于是热像投影**静默继承**了 RGB 取色的设置——改一个就改了另一个，而配置里看不出任何关联。
+# 现在两边各自显式解析本块，并可在自己的 `projection:` 下逐键覆盖（null = 用这里的公共值）。
+projection:
   selection: nearest             # [CHOICE] 多相机取色规则：nearest 最近（深度最小、像素足迹最细）/ centre 最靠主点（畸变最小）/ weighted 按 1/深度² 加权平均
   min_depth_m: 0.05              # [CHOICE] 光轴方向最小深度（相机后方或贴近镜头的点不投影）
   image_margin_px: 2             # [CHOICE] 全分辨率像素边距，边缘外的点不取色
@@ -83,6 +85,21 @@ rgb_colour:
   zbuffer_dilate_voxels: 0.75    # [CHOICE] 深度缓冲遮挡膨胀半径（accumulate_voxel_m 的倍数），按各相机焦距与遮挡深度换算格数，覆盖 1 cm 体素首点间距
   zbuffer_max_dilate_cells: 12   # [CHOICE] 按深度换算的深度缓冲膨胀半径上限（格），防止贴近 min_depth_m 的噪点过度遮挡
   occlusion_tolerance_m: 0.03    # [CHOICE] 比该格最近深度远出此值即视为被遮挡（含体素尺寸与斜面深度差）
+
+rgb_colour:
+  enabled: true
+  max_frame_offset_s: 0.05       # [CHOICE] 扫描（前景点平均时刻）与相机帧的最大仿真时间差；23 Hz 帧间隔 43 ms，半间隔约 22 ms
+  frame_buffer_s: 0.5            # [CHOICE] 每台相机保留最近帧的仿真时长（实时帧可能晚于扫描到达）
+  # 本模态对公共 projection 的覆盖；全为 null = 完全按公共值（当前即是，与 2026-12-19 拆分前的行为逐值一致）
+  projection:
+    selection: null
+    min_depth_m: null
+    image_margin_px: null
+    occlusion: null
+    zbuffer_width_cells: null
+    zbuffer_dilate_voxels: null
+    zbuffer_max_dilate_cells: null
+    occlusion_tolerance_m: null
   sample_width_px: 600           # [CHOICE] 取色图像最小宽度：取宽度仍 >= 此值的最大 JPEG DCT 缩放（1/2、1/4、1/8）或整数方框缩小；2448/1224 宽均解码为 612，颜色取最近像素
   # 离线/数据集回放（tools/run_fusion.py --replay）取色源：png = 记录的无损 PNG（按 lossless_sample_width_px 整数方框缩小），
   # jpeg = 与网关相同的显示 JPEG（按记录 jpeg_quality 重编码）。实时通道与网关始终是 JPEG。
@@ -113,6 +130,18 @@ thermal:
   sampling: nearest              # [CHOICE] nearest | bilinear on deg C values
   accumulation_samples: 32       # [CHOICE] per-voxel temperature observations kept (float32 ring)
   min_observations: 2            # [CHOICE] fewer observations -> voxel not reported as observed
+  # This modality's overrides of the shared `projection` block above. All null = the shared values,
+  # which is value-for-value what the thermal projection already used when it read rgb_colour's block
+  # as a fallback (2026-12-19): the split changes where the numbers come from, not what they are.
+  projection:
+    selection: null
+    min_depth_m: null
+    image_margin_px: null
+    occlusion: null
+    zbuffer_width_cells: null
+    zbuffer_dilate_voxels: null
+    zbuffer_max_dilate_cells: null
+    occlusion_tolerance_m: null
   hotspot:
     # All hotspot temperatures are apparent (as the camera sees them: emissivity and reflected ambient included);
     # fusion never knows true temperatures or emissivities. [USER 2026-12-14] decide on the apparent rise.

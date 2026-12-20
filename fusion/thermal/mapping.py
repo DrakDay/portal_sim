@@ -28,7 +28,8 @@ import time
 
 import numpy as np
 
-from fusion.projection import (PROJECTION_KEYS, SAMPLING_METHODS, SELECTION_RULES, sample_scalar, select_scalar,
+from fusion.projection import (PROJECTION_KEYS, SAMPLING_METHODS, SELECTION_RULES, resolve_projection,
+                               sample_scalar, select_scalar,
                                visible_in_camera)
 from fusion.thermal.frames import ThermalFrameStore
 from fusion.thermal.hotspots import HOTSPOT_STATS, detect_hotspots
@@ -250,17 +251,10 @@ class ThermalMapper:
             raise ValueError(f'thermal.hotspot.statistic: expected one of {HOTSPOT_STATS}, '
                              f'got {self.hotspot_cfg["statistic"]!r}')
         self.nominal_parts = [dict(p) for p in cfg['nominal_parts']]
-        self.proj_cfg = {}
-        for k in PROJECTION_KEYS:
-            if k in cfg:
-                self.proj_cfg[k] = cfg[k]
-            elif projection_cfg is not None and k in projection_cfg:
-                self.proj_cfg[k] = projection_cfg[k]
-            else:
-                raise KeyError(f'thermal projection config missing {k!r}')
-        if self.proj_cfg['selection'] not in SELECTION_RULES:
-            raise ValueError(f'thermal projection selection: expected one of {SELECTION_RULES}, '
-                             f'got {self.proj_cfg["selection"]!r}')
+        # fusion.projection plus this modality's own overrides. `projection_cfg` used to be the RGB
+        # colouriser's whole block, read key by key as a fallback: the thermal projection then silently
+        # followed whatever the RGB colouring was set to (2026-12-19).
+        self.proj_cfg = resolve_projection(projection_cfg, cfg.get('projection'))
 
         streams = manifest.get('streams') or {}
         calib = manifest.get('calibration') or {}

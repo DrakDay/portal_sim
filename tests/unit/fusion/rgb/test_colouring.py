@@ -62,6 +62,7 @@ class OcclusionTests(unittest.TestCase):
     def test_shipped_cameras_never_colour_points_behind_1cm_voxel_surface(self):
         cfg_dict = load_config(environ={}).as_dict()
         rc = dict(cfg_dict['fusion']['rgb_colour'], decode_threads=0)
+        proj = cfg_dict['fusion']['projection']
         voxel_m = cfg_dict['fusion']['lidar_online']['accumulate_voxel_m']
         # Cart surface occluders (1 cm voxel spacing) and targets 5 cm behind each surface.
         geometries = {
@@ -87,7 +88,8 @@ class OcclusionTests(unittest.TestCase):
                 with self.subTest(profile=profile, camera=cam_id):
                     calib = calibs[cam_id]
                     manifest = dict(streams={cam_id: dict(kind='rgb')}, calibration={cam_id: calib})
-                    col = RgbColouriser(manifest, rc, voxel_m, {'lidar_left': np.array([0.0, 0.8, 0.3])})
+                    col = RgbColouriser(manifest, rc, voxel_m, {'lidar_left': np.array([0.0, 0.8, 0.3])},
+                                        projection_cfg=proj)
                     self.addCleanup(col.close)
                     img = np.full((64, 64, 3), RED, np.uint8)
                     col.add_frame(cam_id, dict(sim_t=0.0), rgb=img)

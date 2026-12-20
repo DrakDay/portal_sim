@@ -11,12 +11,27 @@ RED, BLUE, GREEN = (255, 0, 0), (0, 0, 255), (0, 255, 0)
 W, H = 64, 48
 
 
+PROJECTION = dict(selection='nearest', min_depth_m=0.05, image_margin_px=0, occlusion=True,
+                  zbuffer_width_cells=32, zbuffer_dilate_voxels=0.75, zbuffer_max_dilate_cells=12,
+                  occlusion_tolerance_m=0.03)
+
+
+def projection(**over) -> dict:
+    """The shared fusion.projection block for a test (config/fusion/fusion.yaml `projection`)."""
+    return {**PROJECTION, **over}
+
+
 def cfg(**over) -> dict:
-    """Explicit test parameters (the shipped values live in config/fusion/fusion.yaml rgb_colour)."""
-    c = dict(enabled=True, max_frame_offset_s=0.2, frame_buffer_s=1.0, selection='nearest', min_depth_m=0.05,
-             image_margin_px=0, occlusion=True, zbuffer_width_cells=32, zbuffer_dilate_voxels=0.75,
-             zbuffer_max_dilate_cells=12, occlusion_tolerance_m=0.03, sample_width_px=W, decode_threads=0)
-    c.update(over)
+    """Explicit test parameters (the shipped values live in config/fusion/fusion.yaml rgb_colour).
+
+    A projection key passed here goes into this modality's `projection` OVERRIDE block, so a test can
+    still say `cfg(occlusion=False)` and mean "this colouriser only"; `colouriser(..., shared=...)`
+    changes the shared block instead.
+    """
+    c = dict(enabled=True, max_frame_offset_s=0.2, frame_buffer_s=1.0, sample_width_px=W, decode_threads=0)
+    overrides = {k: v for k, v in over.items() if k in PROJECTION}
+    c['projection'] = {k: overrides.get(k) for k in PROJECTION}
+    c.update({k: v for k, v in over.items() if k not in PROJECTION})
     return c
 
 
@@ -37,9 +52,10 @@ def image(colour, bottom=None) -> np.ndarray:
     return img
 
 
-def colouriser(cameras: dict, **over) -> RgbColouriser:
+def colouriser(cameras: dict, *, shared: dict | None = None, **over) -> RgbColouriser:
     manifest = dict(streams={c: dict(kind='rgb') for c in cameras}, calibration=dict(cameras))
-    return RgbColouriser(manifest, cfg(**over), 0.01, {'lidar_left': np.array([0.0, 1.0, 0.5])})
+    return RgbColouriser(manifest, cfg(**over), 0.01, {'lidar_left': np.array([0.0, 1.0, 0.5])},
+                         projection_cfg=projection(**(shared or {})))
 
 
 def scan(col: RgbColouriser, xyz, *, times=None, v_est=0.0, model=None):

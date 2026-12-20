@@ -78,9 +78,11 @@ def make_mapper(cameras: dict[str, dict], *, cfg_over: dict | None = None, proj_
         if 'hotspot' in cfg_over:
             tc['hotspot'] = dict(tc['hotspot'], **cfg_over['hotspot'])
         tc.update({k: v for k, v in cfg_over.items() if k != 'hotspot'})
-    rc = dict(cfg_dict['fusion']['rgb_colour'])
+    # The shared projection block, not the RGB colouriser's: this fixture used to pass
+    # fusion.rgb_colour, which is how the thermal projection inherited it (2026-12-19).
+    proj = dict(cfg_dict['fusion']['projection'])
     if proj_over:
-        rc.update(proj_over)
+        proj.update(proj_over)
     manifest = dict(
         streams={s: dict(kind='thermal', kelvin_per_lsb=0.01) for s in cameras},
         calibration=dict(cameras),
@@ -90,7 +92,7 @@ def make_mapper(cameras: dict[str, dict], *, cfg_over: dict | None = None, proj_
             manifest['streams'] = {s: dict(manifest['streams'].get(s, {}), **v) for s, v in val.items()}
         else:
             manifest[key] = val
-    return ThermalMapper(manifest, tc, voxel_m, projection_cfg=rc)
+    return ThermalMapper(manifest, tc, voxel_m, projection_cfg=proj)
 
 
 def synthetic_cart_points(x_origin: float = 1.37) -> np.ndarray:

@@ -21,6 +21,27 @@ PROJECTION_KEYS = ('selection', 'min_depth_m', 'image_margin_px', 'occlusion', '
                    'zbuffer_dilate_voxels', 'zbuffer_max_dilate_cells', 'occlusion_tolerance_m')
 
 
+def resolve_projection(shared: dict, override: dict | None) -> dict:
+    """The projection geometry one modality uses: `fusion.projection`, with its own non-null overrides.
+
+    `shared` is fusion.projection and is required: a caller that does not pass it gets no projection at
+    all rather than another modality's. Until 2026-12-19 ThermalMapper was handed `fusion.rgb_colour`
+    here, so the thermal projection inherited the RGB colouriser's settings with nothing in the
+    configuration to show for it.
+    """
+    missing = [k for k in PROJECTION_KEYS if k not in shared]
+    if missing:
+        raise KeyError(f'fusion.projection is missing {missing}')
+    out = {k: shared[k] for k in PROJECTION_KEYS}
+    for k in PROJECTION_KEYS:
+        value = (override or {}).get(k)
+        if value is not None:
+            out[k] = value
+    if out['selection'] not in SELECTION_RULES:
+        raise ValueError(f'projection selection: expected one of {SELECTION_RULES}, got {out["selection"]!r}')
+    return out
+
+
 def validate_camera_calibration(calib: dict | None, stream: str, *, label: str = 'camera',
                                 log: logging.Logger | None = None) -> dict | None:
     """Validate camera intrinsics and pose once; log and return None if malformed."""

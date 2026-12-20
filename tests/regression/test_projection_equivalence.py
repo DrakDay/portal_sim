@@ -59,24 +59,24 @@ class RgbProjectionBitIdentityTests(unittest.TestCase):
                         cal = cams[name]
                         intr = cal['intrinsics']
                         w, h = int(intr['width']), int(intr['height'])
-                        u, v, d, valid = project_points(pts, cal, min_depth_m=col.c['min_depth_m'])
-                        m = float(col.c['image_margin_px'])
+                        u, v, d, valid = project_points(pts, cal, min_depth_m=col.proj_cfg['min_depth_m'])
+                        m = float(col.proj_cfg['image_margin_px'])
                         inside = valid & (u >= m) & (u < w - m) & (v >= m) & (v < h - m)
                         vis = inside.copy()
                         if inside.any():
-                            ou, ov, od, ovl = project_points(occ, cal, min_depth_m=col.c['min_depth_m'])
+                            ou, ov, od, ovl = project_points(occ, cal, min_depth_m=col.proj_cfg['min_depth_m'])
                             au = np.concatenate([ou[ovl], u[inside]])
                             av = np.concatenate([ov[ovl], v[inside]])
                             ad = np.concatenate([od[ovl], d[inside]])
-                            cw = int(col.c['zbuffer_width_cells'])
+                            cw = int(col.proj_cfg['zbuffer_width_cells'])
                             sc = cw / float(w)
                             dil = dilate_cells_for_depth(ad, intr['fx'], intr['fy'], sc,
-                                                         float(col.c['zbuffer_dilate_voxels']) * 0.01,
-                                                         int(col.c['zbuffer_max_dilate_cells']))
+                                                         float(col.proj_cfg['zbuffer_dilate_voxels']) * 0.01,
+                                                         int(col.proj_cfg['zbuffer_max_dilate_cells']))
                             grid, sc = depth_buffer(au, av, ad, w, h, cw, dil)
                             idx = np.flatnonzero(inside)
                             zb = grid[np.floor(v[idx] * sc).astype(np.int64), np.floor(u[idx] * sc).astype(np.int64)]
-                            vis[idx] = d[idx] <= zb + float(col.c['occlusion_tolerance_m'])
+                            vis[idx] = d[idx] <= zb + float(col.proj_cfg['occlusion_tolerance_m'])
                         rad = np.full(len(pts), np.inf)
                         rad[inside] = np.hypot((u[inside] - intr['cx']) / intr['fx'],
                                                (v[inside] - intr['cy']) / intr['fy'])
@@ -100,7 +100,8 @@ class RgbProjectionBitIdentityTests(unittest.TestCase):
     def test_large_occluder_two_stage_and_roi_zbuffer_matches_naive_bit_for_bit(self):
         rng = np.random.default_rng(99)
         cams = calibrated_thermal_cameras(load_config(environ={}).as_dict())
-        cfg = load_config(environ={}).as_dict()['fusion']['rgb_colour']
+        # The shared projection block: these keys moved out of rgb_colour on 2026-12-19.
+        cfg = load_config(environ={}).as_dict()['fusion']['projection']
         # 4,000 occluders (> 2,000 threshold) with near + far layers so two-stage pruning and ROI crop both execute.
         occ = np.vstack([
             np.column_stack([rng.uniform(-0.35, 0.35, 2000), rng.uniform(0.38, 0.46, 2000), rng.uniform(0.0, 0.25, 2000)]),

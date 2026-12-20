@@ -78,8 +78,29 @@ class Config:
         return cfg
 
     def hashes(self, *sections: str, length: int | None = None) -> dict[str, str]:
-        names = (*sections, 'environment') if sections and 'environment' in self.files else sections or tuple(self.files)
+        """Byte hash of each named section's files; every section when none is named.
+
+        A section split across files (config/sensors/, 2026-12-19) is hashed in full: asking for
+        'sensors' returns sensors.yaml AND sensors.rgb, sensors.ptz and the rest. Naming only the parent
+        would leave a manifest's config_sha16 unchanged when a device's own file was edited, which is
+        exactly what the hash exists to catch.
+        """
+        if sections:
+            names = tuple(self._expand(sections))
+            if 'environment' in self.files:
+                names += ('environment',)
+        else:
+            names = tuple(self.files)
         return {k: file_sha256(self.files[k], length=length) for k in names}
+
+    def _expand(self, sections: tuple[str, ...]) -> list[str]:
+        """Each named section plus the part files loaded under it, in a stable order."""
+        out: list[str] = []
+        for section in sections:
+            for key in sorted(self.files):
+                if (key == section or key.startswith(f'{section}.')) and key not in out:
+                    out.append(key)
+        return out
 
 
 def section_types() -> dict:

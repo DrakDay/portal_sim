@@ -49,6 +49,27 @@ class ThermalAcceptsFramesWithoutAWriter(unittest.TestCase):
         source = ast.unparse(_method(THERMAL, 'ThermalCapture', '_process'))
         self.assertIn('writer is not None', source)
 
+    def test_finish_writes_nothing_to_a_writer_that_is_not_there(self):
+        """finish() reached write_thermal_events() unguarded, so an unsaved pass raised at the very end.
+
+        The frames had been synthesised and previewed correctly by then; only sealing the pass failed.
+        The other two writes in the same method were already guarded, three lines above.
+        """
+        finish = _method(THERMAL, 'ThermalCapture', 'finish')
+        writes = [n for n in ast.walk(finish)
+                  if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                  and n.func.attr.startswith('write_')]
+        self.assertTrue(writes, 'finish() still writes through the writer')
+        # Every write must sit under a test of the writer, not just the first two.
+        guards = [ast.unparse(n.test) for n in ast.walk(finish) if isinstance(n, ast.If)]
+        self.assertTrue(any('writer is not None' in g for g in guards))
+        for call in writes:
+            with self.subTest(call=call.func.attr):
+                guarding = [n for n in ast.walk(finish)
+                            if isinstance(n, ast.If) and 'writer is not None' in ast.unparse(n.test)
+                            and any(c is call for c in ast.walk(n))]
+                self.assertTrue(guarding, f'{call.func.attr}() is not guarded by `if writer is not None`')
+
 
 class RgbFinishesAnUnsavedPass(unittest.TestCase):
     def test_finish_does_not_dereference_the_png_sink_unconditionally(self):

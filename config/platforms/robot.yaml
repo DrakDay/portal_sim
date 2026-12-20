@@ -2,7 +2,9 @@
 # Schema: portal_core/config/schema/robot.py. Coordinates are the portal frame (config/scene/portal.yaml): +X along the
 # track, +Y left, +Z up, metres, z = 0 at the rail top. Floor is z = portal.ground_z = -0.317.
 #
-# 2026-12-17 用户决定：告警后机器狗离开 dock、走到各巡检点、各拍一组 4K RGB + 512 线热像、回 dock。
+# 2026-12-17 用户决定：告警后机器狗离开 dock、走到各巡检点、各拍一组 RGB + 512 线热像、回 dock。
+# （RGB 原为 4K，2026-12-20 用户决定降到 1080p：4K 云台按 multi-tick 渲染使 live mission 墙钟不可接受。
+#   分辨率现在写在 config/sensors/ptz.yaml。）
 # 巡检点位置可配置（见 waypoints），后期按仿真结果调整。
 
 # [USER 2026-12-18] 默认开启：机器狗每次都在场景里。模型一直在台上（九路仪器本来就该看得见它），

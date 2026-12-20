@@ -400,7 +400,11 @@ class ThermalCapture:
             diagnostics[stream] = dict(frames_expected=s.expected, frames_expected_nominal=s.expected_nominal,
                                        frames_kept=len(index), frames_missing=s.expected - len(index),
                                        deliveries=dict(ch['gate'].counters, **ch['counters']))
-        writer.write_thermal_events(events)
+        # Guarded like the two writes above: an unsaved pass has no writer, and this was the one call in
+        # the method that still assumed one, so finishing an unsaved pass raised AttributeError here
+        # after the frames had been synthesised and previewed correctly (2026-12-19).
+        if writer is not None:
+            writer.write_thermal_events(events)
         n = max(sum(ch['gate'].counters['kept'] for ch in self.channels.values()), 1)
         self.loop_timing = dict(callback_ms_per_kept_frame=round(self.time_s['callback'] * 1e3 / n, 3),
                                 synth_ms_per_frame=round(self.time_s['synth'] * 1e3 / n, 3),

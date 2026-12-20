@@ -45,6 +45,56 @@ class SourceContractTests(unittest.TestCase):
                         builds_yaml = any('.yaml' in s or '.yml' in s for s in strings)
                         self.assertFalse(builds_yaml and any('config' in s.split('/') for s in strings), path)
 
+    def test_robot_payload_code_never_reads_the_portal_rgb_block(self):
+        """The robot's cameras are not the portal's. Each device reads its own configuration section.
+
+        Until 2026-12-19 every camera read `sensors.rgb.video` for its recording settings, so the three
+        Basler cameras' 2x2 binned 1224x1024 was applied to the 640x480 portal thermal heads and to the
+        robot's 1920x1080 PTZ head, and turning the portal RGB video off turned all of them off. Nothing
+        in the code said so; it only showed up in the recorded MP4s.
+
+        The one legal reader is portal_core's video resolver, which is handed a single stream's block and
+        that stream's own native resolution, so it cannot reach another device's values.
+        """
+        watched = ('sim/scene_builder/robot/', 'sim/liveview/mission_phase.py', 'sim/acquisition/thermal.py')
+        allowed = ('portal_core/config/video.py',)
+        for path, tree in sources():
+            if not path.startswith(watched) or path in allowed:
+                continue
+            with self.subTest(path=path):
+                for node in ast.walk(tree):
+                    # sensors['rgb'] / ...['sensors']['rgb']
+                    if isinstance(node, ast.Subscript):
+                        key = node.slice
+                        if isinstance(key, ast.Constant) and key.value == 'rgb':
+                            source = ast.unparse(node)
+                            self.assertNotIn("['sensors']", source,
+                                             f'{path}: reads the portal RGB block; read this device\'s own section')
+                            self.assertFalse(source.startswith('sensors['),
+                                             f'{path}: reads the portal RGB block; read this device\'s own section')
+                    # sensors.rgb / cfg.sensors.rgb
+                    if isinstance(node, ast.Attribute) and node.attr == 'rgb':
+                        value = node.value
+                        if isinstance(value, ast.Attribute) and value.attr == 'sensors':
+                            self.fail(f'{path}: reads sensors.rgb; the payload has sensors.ptz.rgb')
+                        if isinstance(value, ast.Name) and value.id == 'sensors':
+                            self.fail(f'{path}: reads sensors.rgb; the payload has sensors.ptz.rgb')
+
+    def test_thermal_projection_does_not_inherit_the_rgb_colouriser(self):
+        """fusion.projection is resolved per modality; neither block is passed as the other's fallback.
+
+        ThermalMapper was constructed with `projection_cfg=rc`, the RGB colouriser's whole block, and read
+        the eight projection keys out of it as a fallback. Changing the RGB colouring silently changed the
+        thermal projection, with nothing in the configuration to show the two were linked (2026-12-19).
+        """
+        source = (ROOT / 'fusion' / 'online.py').read_text(encoding='utf-8-sig')
+        self.assertIn("fusion_cfg['projection']", source, 'the shared block must be read explicitly')
+        self.assertNotIn('projection_cfg=rc', source, "the RGB colouriser's block is not a projection source")
+        mapping = (ROOT / 'fusion' / 'thermal' / 'mapping.py').read_text(encoding='utf-8-sig')
+        self.assertIn('resolve_projection(', mapping)
+        # The old key-by-key fallback loop is what made the inheritance invisible.
+        self.assertNotIn('elif projection_cfg is not None and k in projection_cfg', mapping)
+
     def test_schema_fields_are_read_or_recorded(self):
         """Operational keys have a consumer. Spec-only keys ride in the manifest snapshot."""
         metadata = {

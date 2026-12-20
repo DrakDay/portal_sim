@@ -31,7 +31,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
-from fusion.projection import SAMPLING_METHODS, SELECTION_RULES, motion_compensate_to_frame, visible_in_camera
+from fusion.projection import (SAMPLING_METHODS, SELECTION_RULES, motion_compensate_to_frame,
+                               resolve_projection, visible_in_camera)
 from fusion.rgb.frames import FrameStore, JPEG_DECODERS
 from fusion.voxel_grid import voxel_keys
 
@@ -276,10 +277,13 @@ class RgbColouriser:
     colour is stable); they still update the voxel's observation range and are counted as skipped_stable.
     """
 
-    def __init__(self, manifest: dict, cfg: dict, voxel_m: float, sensor_origins: dict[str, np.ndarray]):
+    def __init__(self, manifest: dict, cfg: dict, voxel_m: float, sensor_origins: dict[str, np.ndarray],
+                 *, projection_cfg: dict):
         self.c = cfg
-        if cfg['selection'] not in SELECTION_RULES:
-            raise ValueError(f'rgb_colour.selection: expected one of {SELECTION_RULES}, got {cfg["selection"]!r}')
+        # fusion.projection plus this modality's own overrides. Required, and resolved the same way the
+        # thermal mapper resolves it: the eight projection keys used to live in this block alone, which
+        # is how the thermal projection ended up inheriting them (2026-12-19).
+        self.proj_cfg = resolve_projection(projection_cfg, cfg.get('projection'))
         self.policy = cfg.get('decode_policy', 'on_arrival')
         if self.policy not in DECODE_POLICIES:
             raise ValueError(f'rgb_colour.decode_policy: expected one of {DECODE_POLICIES}, got {self.policy!r}')
@@ -493,7 +497,7 @@ class RgbColouriser:
             t_f = item[0]
             pts, occ = motion_compensate_to_frame(xyz[active], times[active], displacement[0], times[0], v_est, t_f,
                                                   job.model_xyz)
-            view = visible_in_camera(pts, occ, store.calibration, self.c, voxel_m=self.voxel_m)
+            view = visible_in_camera(pts, occ, store.calibration, self.proj_cfg, voxel_m=self.voxel_m)
             intr = store.calibration['intrinsics']
             col = np.zeros((len(active), 3))
             if view['visible'].any():
@@ -504,7 +508,7 @@ class RgbColouriser:
             colours.append(col)
             used.append(cam)
             offsets[cam] = t_f - job.t_ref
-        rgb_a, coloured_a, chosen_a = select_colours(views, colours, self.c['selection'], len(active))
+        rgb_a, coloured_a, chosen_a = select_colours(views, colours, self.proj_cfg['selection'], len(active))
         rgb, coloured, chosen = np.zeros((n, 3)), np.zeros(n, bool), np.full(n, -1)
         rgb[active], coloured[active], chosen[active] = rgb_a, coloured_a, chosen_a
         if not views:
@@ -530,7 +534,7 @@ class RgbColouriser:
         return dict(rgb=rgb, count=count, range_m=rng, coloured=coloured,
                     summary=dict(available=True, voxels=n, coloured=int(coloured.sum()),
                                  coverage=float(coloured.mean()) if n else None,
-                                 selection=self.c['selection'], cameras=list(self.cameras),
+                                 selection=self.proj_cfg['selection'], cameras=list(self.cameras),
                                  sampling=self.sampling, accumulation=self.voxels.accumulation,
                                  accumulation_samples=self.voxels.k if self.voxels.robust else None,
                                  trim_fraction=(self.voxels.trim_fraction

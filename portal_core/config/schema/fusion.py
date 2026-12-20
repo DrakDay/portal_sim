@@ -52,12 +52,20 @@ class Online:
 
 
 @dataclass(frozen=True)
-class RgbColour:
-    """Data-level RGB-to-LiDAR colouring of the fused cart cloud (fusion/rgb/colouring.py)."""
+class Projection:
+    """How a camera's pixels are matched to the fused cloud's voxels (fusion/projection.py).
 
-    enabled: bool
-    max_frame_offset_s: Positive
-    frame_buffer_s: Positive
+    Shared by every modality that projects an image onto the cloud, because it describes the GEOMETRY of
+    that operation -- which voxel a pixel belongs to, and when a voxel is hidden behind another. Nothing
+    here is about what the camera measures, so the RGB trio and the thermal heads legitimately use the
+    same rules.
+
+    It is a block of its own since 2026-12-19. Before that only `rgb_colour` carried these eight keys and
+    `ThermalMapper` was handed that block as a fallback, so the thermal projection silently inherited the
+    RGB colouriser's settings and changing one changed the other with no way to tell from the config.
+    Each consumer now resolves `fusion.projection` explicitly, and may override any key in its own block.
+    """
+
     selection: Literal['nearest', 'centre', 'weighted']
     min_depth_m: Positive
     image_margin_px: Nonnegative
@@ -66,6 +74,30 @@ class RgbColour:
     zbuffer_dilate_voxels: Annotated[float, Bounds(0.0, 8.0)]
     zbuffer_max_dilate_cells: Annotated[int, Bounds(0, 64)]
     occlusion_tolerance_m: Nonnegative
+
+
+@dataclass(frozen=True)
+class ProjectionOverride:
+    """Per-modality overrides of fusion.projection; None = use the shared value."""
+
+    selection: Literal['nearest', 'centre', 'weighted'] | None = None
+    min_depth_m: Positive | None = None
+    image_margin_px: Nonnegative | None = None
+    occlusion: bool | None = None
+    zbuffer_width_cells: Annotated[int, Bounds(8, 4096)] | None = None
+    zbuffer_dilate_voxels: Annotated[float, Bounds(0.0, 8.0)] | None = None
+    zbuffer_max_dilate_cells: Annotated[int, Bounds(0, 64)] | None = None
+    occlusion_tolerance_m: Nonnegative | None = None
+
+
+@dataclass(frozen=True)
+class RgbColour:
+    """Data-level RGB-to-LiDAR colouring of the fused cart cloud (fusion/rgb/colouring.py)."""
+
+    enabled: bool
+    max_frame_offset_s: Positive
+    frame_buffer_s: Positive
+    projection: ProjectionOverride
     sample_width_px: Annotated[int, Bounds(16, 8192)]
     offline_source: Literal['png', 'jpeg']
     lossless_sample_width_px: Annotated[int, Bounds(16, 8192)]
@@ -117,6 +149,7 @@ class ThermalFusion:
     sampling: Literal['nearest', 'bilinear']
     accumulation_samples: PositiveInt
     min_observations: PositiveInt
+    projection: ProjectionOverride
     hotspot: ThermalHotspot
     nominal_parts: tuple[NominalPart, ...]
 
@@ -150,6 +183,7 @@ class DecisionConfig:
 class FusionConfig:
     compute: Compute
     lidar_online: Online
+    projection: Projection          # the shared geometry; each modality overrides in its own block
     rgb_colour: RgbColour
     thermal: ThermalFusion
     decision: DecisionConfig

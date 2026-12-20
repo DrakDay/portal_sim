@@ -45,19 +45,25 @@ class OnlineLidarFusion:
                                        {s: d.values['rotation_hz'] for s, d in self.devices.items()},
                                        backend=self.compute)
         self._accumulator = CartAccumulator(c['accumulate_voxel_m'], c['min_observations'])
+        # The shared projection geometry. Each modality below resolves it with its OWN overrides; it is
+        # never one modality's block handed to another (2026-12-19).
+        projection = fusion_cfg['projection']
         rc = fusion_cfg.get('rgb_colour') or {}
-        self._colour = (RgbColouriser(manifest, rc, c['accumulate_voxel_m'], {s: T[:3, 3] for s, T in transforms.items()})
+        self._colour = (RgbColouriser(manifest, rc, c['accumulate_voxel_m'], {s: T[:3, 3] for s, T in transforms.items()},
+                                      projection_cfg=projection)
                         if rc.get('enabled') else None)
         self._colour_errors = 0
         tc = fusion_cfg.get('thermal') or {}
-        self._thermal = (ThermalMapper(manifest, tc, c['accumulate_voxel_m'], projection_cfg=rc)
+        self._thermal = (ThermalMapper(manifest, tc, c['accumulate_voxel_m'], projection_cfg=projection)
                          if tc.get('enabled') else None)
         self._thermal_errors = 0
         self._last_thermal_hotspots: list[dict] = []
         self._extent_percentiles = tuple(c['extent_percentiles'])
         self._pass_id = manifest['pass_id']
         self._decision = fusion_cfg['decision']
-        self._hotspot_cfg = fusion_cfg['thermal']['hotspot']
+        # `.get`, matching how `tc` is read above: thermal fusion may be absent or disabled, and indexing
+        # it unconditionally raised before this line could ever be reached in that case (2026-12-19).
+        self._hotspot_cfg = tc.get('hotspot') or {}
         # stream id -> instrument kind, for the decision rules' required evidence (recorded streams, then devices)
         self._modalities = {s: v['kind'] for section in ('devices', 'streams')
                             for s, v in (manifest.get(section) or {}).items() if isinstance(v, dict) and 'kind' in v}
