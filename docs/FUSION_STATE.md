@@ -33,7 +33,7 @@
 | M4 九路融合 | **部分**（热像闭环 2026-12-15，实时验证 2026-12-18） | `fusion/decision.py` 热点→Alert JSON；网关转发；`evaluation/alert_accuracy.py` 算 P/R/F1。回放与实时均检出 `bearing_overheat @ axle_1_left`。声学、几何部件分割、多模态冲突处理未开始 |
 | V2a 回放 | **部分** 2026-12-15 | 支持时间轴 `seek`、多线程预取、界面切换实时/回放、界面配置并启停仿真；缺单帧步进 |
 | V2 / V3 / M5 / V4 | 未开始 | Fusion Lab A/B、多模态分析工作区、鲁棒性与实验扫参未开始（1-DoF 合成鲁棒性已量化） |
-| R 巡检机器狗（Spot） | **核心链路完成** 2026-12-18 | `robot.enabled` 默认 **true**，`capture.pass.defects` 默认注入 `hot_bearing:1:left:40`。R0–R5、A* 寻路、PTZ RGB（1080p，[USER 2026-12-20] 由 4K 下调）+ 640×512 辐射热像、live epoch 连续录制、自动派狗、统一 mesh（`simple.usdc`）与 `DockedRobotHold` 均已实跑通过。寻路后到位误差 wp_1 0.021 m / wp_2 0.056 m，偏航 13–14°。R7（查看器机器狗图层）待做 |
+| R 巡检机器狗（Spot） | **核心链路完成** 2026-12-18 | `robot.enabled` 默认 **true**，`capture.pass.defects` 默认注入 `hot_bearing:1:left:40`。R0–R5、A* 寻路、PTZ RGB（1080p，[USER 2026-12-20] 由 4K 下调）+ 640×512 辐射热像、live epoch 连续录制、自动派狗、统一 mesh（`simple.usdc`）与 `DockedRobotHold` 均已实跑通过。寻路后到位误差 wp_1 0.021 m / wp_2 0.056 m，偏航 13–14°。**2026-12-20 补齐**：PTZ 两路视频按 `ptz.video.rate_hz` 走 multi-tick，`pass_20261219_205719` 实测 607/607 帧零丢（20.233 s 视频 = 1214 更新 / 60 Hz，逐帧相等）；`robot/mission.json` 与 manifest `robot` 键落盘。R7（查看器机器狗图层）待做 |
 
 ## 阻塞与待用户决定
 
@@ -49,6 +49,8 @@
 - **1-DoF 运动模型**：`evaluation/motion_robustness.py` 合成量化：匀速 RMSE 0.005 m/s；±0.08 m/s 变速 0.043 m/s；±20 mm 横摆使融合宽度 +0.040 m、体素翻倍；±1° 偏航 0.016 m/s。
 - **性能与渲染**：所有耗时为桌面机（RTX 5080）数据，非 Jetson Orin/Thor 指标。**实时 RTF 的上限在 Isaac 自身（2026-12-19 实测）**：一遍 468 步里 `app_update`（渲染 + PhysX + RTX LiDAR）占 47.8 s / 约 51 s 墙钟（p50 94 ms/步），本仓库代码能动的部分只占其零头；`lidar.returns`（p50 96 ms）跑在 scan worker 线程上，不直接挡仿真循环，但两台 10 Hz LiDAR 每 50 ms 产出一圈而 worker 需约 96 ms，队列长期饱和，经 `lidar.queue_wait` 挡住循环（156 次提交里 67 次 > 50 ms，合计 5.7 s）。**加深队列无用**（吞吐赤字不是排队问题），**加线程不可行**：`ScanWorker` 单线程是为保证与 inline 处理逐位一致的随机数消耗顺序，单测钉死。要再提 RTF 只能从 Isaac 侧入手（DLSS、render product、LiDAR 线数/频率），属未决参数。回放 3 路 5 MP RGB 受 PNG 解码限制（6 线程约 0.36× 实时，`seek` 从头重算）。RTX 默认 `dlss.execMode = 0`（Performance）；实测按 render product 设 `Quality` 或 `rtxaa` 可提升清晰度，但会增加每帧耗时。
 - **机器狗限制**：坞站偏航误差约 18.5°；仿真 RTF 约 0.16–0.20。mission 期间**不可暂停**时间轴（pause 会冻死 PhysX，请看「巡检机器狗」页）；演示相机则会自动切 `robot_follow` 跟拍、回坞后恢复操作员原视角（`sim/liveview/session.py:512`，2026-12-19 live 实测 `pass_20261219_182725` 确认）。
+- **云台仍是瞬移（[USER 2026-12-20] 本轮不修）**：`ptz` 是当前 phase 的纯函数，`payload.aim()` 清空 xform op 后绝对写入，既无状态可插值也无角速度上限；wp_1 的 zoom 1.0→2.0（hfov 69.0→34.5°）在视频里就是一次硬切。丢帧已修完（见下），**视频时长现与 mission 仿真时长逐帧相等**，所以余下的硬切只剩云台这一项。修法是给 `aim()` 加 slew rate/插值，已记在 `wip/explore/FINDINGS_ptz_hardcuts.md`。
+- **过车录制在派狗时封口（[USER 2026-12-20]）**：小车出窗或派出机器狗后，五台 portal 相机不再写视频、两台龙门 LiDAR 不再写扫描；**引擎内 LiDAR 回波仍照常计算并推给前端**，浏览器 3D 点云在整个任务期间照常看到机器狗走动。manifest 里 `gantry_sealed` 与 `gantry_sealed_scans_published_not_written` 如实记账。
 - **小车 `.usd` 非逐字节可复现**：同输入两次 `--rebuild-cart` 几何与 28 张贴图逐字节相同，但二进制 `.usd` 哈希不同；比对内容以 `portal_sim:cart_sources` 为准。
 
 ## 实施计划（唯一待办清单，按依赖顺序）

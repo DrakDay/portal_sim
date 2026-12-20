@@ -12,6 +12,106 @@ FUSION_STATE "待办".
 ## Session log
 
 
+### 2026-12-20（续）PTZ 丢帧修复后的五项收尾：热像量程、1080p 云台、过车封口、mission.json
+
+全程在 `main` 上本地提交，未 push。承接 `0f2aa84`（PTZ 视频走 multi-tick）。按 [USER 2026-12-20] 的五项清单一次做完，
+最后用一次 1080p 完整 live mission 统一验证。
+
+#### 1. 热像预览量程 15→85 °C（`ba68671`）
+
+`config/sensors/sensors.yaml` `sensors.thermal.preview.range_c` 由 `[15.0, 80.0]` 改为 `[15.0, 85.0]`。
+**只影响伪彩预览/视频**：PNG16 辐射数据、fusion 的温度、热点阈值读的都是实测温度，不读这个量程。
+
+按要求审计了三条 NVENC 编码路径，**全部已从配置读 `range_c` 与 `palette`，没有任何一条硬编码自己的量程**，
+因此只改了配置值：
+
+| 视频 | 读取处 |
+|---|---|
+| `thermal_left.mp4` / `thermal_right.mp4` | `sim/acquisition/thermal.py:308`（`_submit_video` → `colourise(observed_c, pv['range_c'], …)`） |
+| `ptz_thermal.mp4` | `sim/liveview/mission_phase.py:233` 组装 → `sim/scene_builder/robot/capture.py:308` |
+
+#### 2. 云台 RGB 降到 1080p，仍 30 Hz（`4d81c24`）
+
+`config/platforms/robot.yaml` `3840×2160 → 1920×1080`，`ptz.video.rate_hz` 保持 30 Hz；
+`portal_core/config/schema/robot.py` 的 schema 默认同步跟下来，免得默认构造又回到 4K。
+原因是 4K 头单独按 30 Hz multi-tick 渲染让 live mission 慢到没法等（`pass_20261219_200305` 即为此中止）。
+`tests/unit/sim/scene_builder/test_instruments.py:31,34` 里剩下的两处 `3840, 2160` 是 `add_camera` 幂等性检查的
+任意入参，与这个头无关，未动。
+
+#### 3. 过车结束/派狗即封口龙门录制（`36fe14b`）
+
+**问题**：`pass_20261219_182725` 里小车停稳后，五台 portal 相机与两台龙门 LiDAR 还在录整场任务 ——
+龙门视频尾巴拖了几十秒静止画面（按播放速率看就是快进），每侧 LiDAR 写了 1274 帧站着不动的扫描，
+**离线融合回放因此判定根本没有车经过**（`v_est_final: -0.002 m/s`，`defects: []`）。
+
+**改法**：小车出窗或派出机器狗（以先到者为准）即封口，之后龙门不再写视频、不再写扫描，由机器狗的
+`ptz_*.mp4` 接棒。
+
+**前端实时显示按要求保留**：封口只停写盘。`CaptureSession` 新增 `processes_scan()` 与 `keeps_scan()` 并列 ——
+离线两者同义，live 会话把它们拆开：封口后的扫描**照常算回波、照常 publish**，
+浏览器 3D 点云在整个任务期间仍实时看到机器狗走动，只有落盘停了。
+manifest 记 `gantry_sealed` 与 `gantry_sealed_scans_published_not_written`，使“封口”与“坏掉”读起来不一样。
+
+PROJECT_SPEC「相机数据的两条流」不受影响：封口缩短的是视频，无损抓拍该怎么门控还怎么门控。
+
+#### 4. 两个小缺口
+
+- **`robot/mission.json` 缺失（`83ca0b8`）**：`portal_core.robot.trigger.write_mission` 写好了、测过了、
+  `mission_phase.py` 与 `session.py` 的注释都写明会写它 —— **但没有任何生产代码调用过它**。没报错，因为没人问。
+  现由 `MissionPhase.close()` 在释放 driver 之前写出。`trigger.alert` 取 `None` 是如实记账：live 派狗走的是
+  `mission` 命令，不带 alert（按下按钮的那条 alert 在网关手里），在这里编一个就是伪造证据。
+- **`rgb_top` seq 0–14 的 `render_latency_s = 0.0`（无需修复）**：这是预期的预热行为，不是漏打戳。
+  探针解析前该字段就是 0（`session.py:515-537` 在 `probe.ready()` 后才写入），而探针最后一个互质事件是第 29 次更新。
+  决定性证据：**被保留的帧（`frames.json`）里五台相机零个零延迟帧**，保留窗口都从 `sim_t ≥ 1.000`（即 `warmup_s`）起，
+  而所有零延迟帧都在 `sim_t ≤ 0.833`。它们只存在于视频索引里 —— 视频有意从第一次更新就开始录。
+
+#### 5. 验证中发现并修掉的两处（`1a3aecb`）
+
+第一次 1080p 实跑（`pass_20261219_203305`）暴露出两件事，都已修并补测：
+
+- **`ptz_thermal` 视频 607/607 帧全部 rejected**，报 `instance image must be (H, W), got ()`。分割标注器返回的是
+  `{'data': ids, 'info': {...}}`，对这个 dict 直接 `np.asarray` 得到 0 维 object 数组，`.size` 为 1，
+  于是躲过空缓冲检查、改在合成器里炸。按 `read()` 一直以来的拆法拆开即可。**这是 `0f2aa84` 自身的回归**
+  （把该路径改走标注器时没跟上 `read()` 的处理方式），航点静态图始终不受影响。
+  `video_id_to_path` 同样是空的、从未被填过 —— 即便 id 形状对了，合成器也认不出哪个实例是热轴承，现从同一份载荷里取。
+- **manifest 没有 `robot` 键**：整场派狗的 pass，清单里只字不提机器狗。现在把任务摘要跨 teardown 留存并写入，
+  附指向 `robot/mission.json` 的指针。写之前先验证可序列化：manifest 没有兜底编码器，
+  一个上报字段不该有本事让整遍 pass 的清单写不出来。
+
+#### 6. 统一验证：`pass_20261219_205719`（1080p 完整 live mission）
+
+| 检查项 | 结果 |
+|---|---|
+| PTZ 视频丢帧 | **`ptz_rgb` 607/607、`ptz_thermal` 607/607，零丢帧**（`empty_buffer`/`not_renderable`/`rejected` 全 0） |
+| 视频时长 vs mission 仿真时长 | **逐帧相等**：1214 更新 / 60 Hz = 20.233 s；607 帧 / 30 Hz = 20.233 s |
+| 龙门视频尾巴 | 三路 RGB 各 **131 帧 @ 20 fps = 6.6 s**，拖尾消失 |
+| 龙门 LiDAR | 每侧 **kept 56**（原 1274）；`gantry_sealed_scans_published_not_written: 2438` —— 这 2438 帧照常推给了前端 |
+| 离线融合回放 | **检出 `bearing_overheat @ axle_1_left`，confidence 1.0**；`v_est_final −0.251 m/s`、`accumulated_points 10840`、`scans_mapped 41`（原 `[]` / `−0.002` / `1596` / `1`） |
+| 热点可见性 | 热像视频肉眼可见亮橙热斑且有内部结构、未顶到调色板上限（`thermal_left` 峰值亮度 163、顶端像素占 0.004 %）；`ptz_thermal` 607 帧中 **124 帧含热斑**，峰值 156（航点特写帧，见下） |
+| `robot/mission.json` | **落盘**，`outcomes {wp_1: captured, wp_2: captured}`、`finished true`、physics 8.04 步/更新 |
+| manifest `robot` 键 | **有**，含 `payload_video_delivery`、`captures`、`mission_record` 指针 |
+| 九路传感器 | 未受影响：三路 RGB 各 117 帧、两路热像各 174 帧、两侧 LiDAR 0 写错误 |
+
+热点峰值 70.7 °C、`delta_c` 46.3 °C，匹配到 `bearing_1_left`（`part_distance_m` 0.0）。
+
+**一处自我更正**：中途我依据两张抽样帧（第 80、420 帧）判断 `ptz_thermal` 视频“整体发平、没有热斑”，
+是错的 —— 逐帧扫描全部 607 帧后，124 帧含热斑、峰值 156。那两帧只是机器狗行进途中对着空地的冷画面。
+单测与逐帧扫描脚本（`wip/explore/_scanvid.py`）保留。
+
+#### 7. 测试
+
+新增 `tests/unit/sim/liveview/test_recording_seal.py`（25 条）与 `test_mission_record_written.py`（13 条），
+`test_payload_video.py` 补 4 条（`SegmentationPayload`）。封口的扫描判定不是抄写注释，而是把
+`_LiveCapture.keeps_scan` / `processes_scan` 的真实源码从语法树里取出来执行。
+**反向验证**：把 `processes_scan` 门控、派狗封口、dict 拆包、`mission.json` 调用分别改回旧样子，
+对应用例确实失败。全套非 Isaac 单测 **784 通过 / 9 跳过**（本轮前 742）。
+
+#### 8. 未做（用户已明确本轮不强加）
+
+云台 slew 平滑。丢帧既然修净、视频时长又与 mission 逐帧相等，**余下的硬切只剩云台瞬移这一项**，
+修法记在 `wip/explore/FINDINGS_ptz_hardcuts.md`。
+
+
 ### 2026-12-20 关闭 Headless 默认 Viewport：渲染确实省下，但整遍过车无 RTF 收益且 p95 变差
 
 分支 `perf/disable-default-viewport`（从 `main` 切出，全程本地，未 push）。
