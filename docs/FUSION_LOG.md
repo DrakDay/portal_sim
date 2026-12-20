@@ -12,6 +12,65 @@ FUSION_STATE "待办".
 ## Session log
 
 
+### 2026-12-20 关闭 Headless 默认 Viewport：渲染确实省下，但整遍过车无 RTF 收益且 p95 变差
+
+分支 `perf/disable-default-viewport`（从 `main` 切出，全程本地，未 push）。
+
+#### 1. 前提成立：默认 Viewport 在白渲
+
+Headless 下 Kit 仍创建一个 1280×720 的 active viewport，并每次 app update 把舞台渲一遍，叠在配置好的传感器之上。
+项目里**没有任何代码读它**：九路仪器与演示相机各自持有 Replicator render product（`sim/liveview/session.py:200`），
+全仓无 `get_active_viewport` 调用（grep `sim/`、`portal_core/`、`tools/`）。
+这也解释了 12-19 `multitick_cadence.py` 里那多出来的约 1 次/更新渲染。
+
+关闭方式用 Isaac 自带的 `disable_viewport_updates`（`DEFAULT_LAUNCHER_CONFIG` 键，`SimulationApp` 内部置
+`updates_enabled = False`），**且其本身就按 `headless` 自我门控**（`simulation_app.py:350`），GUI 模式从结构上
+不可能受影响。它是 launcher 键，因此与 `MULTITICK_ARGS` 不同——放 `launch_config`，不走命令行。
+
+#### 2. 空载探针（`wip/explore/viewport_cost.py`，真实舞台、3 路 RGB 20 Hz tick、挂 writer、播放时间线、120 步）
+
+| viewport | 渲染次数/更新 | 每相机 | 目标 20/60 | 步均 |
+|---|---|---|---|---|
+| on | 2.000 | 0.6667 | 0.3333 | 32.95 ms |
+| off | 0.975 | **0.3250** | 0.3333 | **24.63 ms** |
+
+关掉后渲染器**正好只做配置要求的工作量，一次不多**，孤立看是干净的 −8.3 ms/步。
+
+#### 3. 整遍过车：开销确实省下，但 RTF 不动、p95 变差（各两遍，同机连续）
+
+| 指标 | viewport ON | viewport OFF | Δ |
+|---|---|---|---|
+| `render_and_engine_ms_per_update` | 106.98, 105.55 | 101.05, 100.68 | **−5.40** |
+| 步长 p50 | 164.41, 160.29 | 154.27, 155.26 | **−7.59** |
+| 步长 p95 | 215.78, 211.87 | 264.32, 251.56 | **+44.12** |
+| **RTF** | 0.1101, 0.1116 | 0.1103, 0.1111 | **−0.000** |
+| wall ms/更新 | 150.14, 148.02 | 149.87, 148.75 | +0.23 |
+
+两组在**每一行上都不重叠**，因此均非运行间噪声（空载噪声约 1.6 %）。
+
+**原因**：这一遍不是渲染瓶颈。`lidar.returns` 单项 ~122 ms p50，而 `app_update` 约 145 ms。省掉 1280×720 的渲染
+等于把 GPU 时间还给一个用不上它的流程，步骤只是重排；腾出的 GPU 让回波处理更容易扎堆，p95 恶化正源于此
+（`returns.gs_returns` p95 +21 ms、`raycast.static` +14 ms、`lidar.returns` +21 ms，方向一致）。
+
+#### 4. 无副作用（两遍均验证）
+
+`render_latency` 三路一致：writer 2 次、**get_data 1 次**（该路径即演示相机路径）、多 tick 20 Hz 2 次、30 Hz 2 次。
+3 路 RGB 各 134/134、0 缺、0 `same_slot`、0 空 buffer，dt 恒 0.050000 s；2 路热像各 201/201；
+2 路 LiDAR 各 67 圈、**0 空输出**、时间单调、无无回波环；`gs_returns` 替换约 635 万点、`same_prim` 比例一致。
+图像 0 黑帧、抽样全部互异、均值与标准差相差 < 0.3 %。单测 **730 通过、9 跳过**（新增 3 条钉住
+`disable_viewport_updates`、`extra_args` 与 `headless` 透传）。
+
+**未验证**：机器狗 mission。它只在 live viewer 会话（`sim/live.py` → `LiveSession`）里跑，需等浏览器指令、
+自身不会结束，本轮 headless 过车均未走到。演示相机已由探针 get_data 路径覆盖。
+
+#### 5. 结论
+
+[USER 2026-12-20] 在知悉 p95 代价后决定**合入**：不该渲的东西不该渲，GUI 结构上不受影响，
+且 live 会话（由查看器而非 LiDAR 定节拍）正是真正会受益的渲染瓶颈场景。p95 代价已写入
+`docs/SENSOR_FUSION.md`、本页与 `sim/runtime.py` 的注释，`tests/unit/sim/test_runtime.py` 钉住开关，
+以免日后仅凭过车数字又把它去掉。详细记录见 `wip/explore/FINDINGS_default_viewport.md`。
+
+
 ### 2026-12-19（续 3）渲染器 gate 修复；RGB 采集改 20 Hz 多 tick，整遍 RTF +37 %
 
 分支 `perf/rgb-multitick`（从 `main` 切出，全程本地，未 push）。承接“续 2”里“RGB 多 tick 无收益”的错误结论。

@@ -34,9 +34,32 @@ MULTITICK_ARGS = (
 
 
 def start_app(*, headless: bool = True):
-    """Start Kit. Load and validate configuration before calling this, so config errors fail fast."""
+    """Start Kit. Load and validate configuration before calling this, so config errors fail fast.
+
+    `disable_viewport_updates` switches off Kit's default 1280x720 Viewport, which otherwise renders
+    the stage once per app update on top of the configured sensors. Nothing in this project reads it:
+    the instruments and the presentation camera each own a Replicator render product
+    (sim/liveview/session.py creates the presentation one), and no module calls get_active_viewport.
+    Measured 2026-12-19 on the real stage, 3 RGB cameras at the configured 20 Hz tick with writers
+    attached: renders per update 2.000 -> 0.975, i.e. exactly the configured 3 x 20/60 = 1.0 and no
+    more, for -8.3 ms/step (32.95 -> 24.63). SimulationApp applies the key only when headless
+    (simulation_app.py:350), so the GUI keeps its viewport; it is a DEFAULT_LAUNCHER_CONFIG key, so
+    unlike MULTITICK_ARGS it belongs in launch_config rather than on the command line.
+
+    **On a full capture pass this buys no RTF and costs p95** (two passes each, 2026-12-20):
+    render_and_engine 106.26 -> 100.86 ms/update and step p50 162.35 -> 154.76 ms as predicted, but
+    RTF stays at 0.111 and step p95 goes 213.82 -> 257.94 ms. That pass is bound by LiDAR return
+    processing (lidar.returns ~122 ms p50 against ~145 ms of app_update), not by rendering, so the
+    freed GPU time is time the loop cannot use -- and it lets the return work bunch up
+    (returns.gs_returns, raycast.static and lidar.returns p95 all rise together). The groups do not
+    overlap on any of those rows, so this is the real behaviour and not run-to-run noise (~1.6 %).
+    [USER 2026-12-20] kept it anyway: not rendering what nothing reads is correct in itself, the GUI
+    cannot be affected, and a live viewer session -- paced by the viewer rather than by LiDAR -- is
+    the render-bound case that should benefit. See wip/explore/FINDINGS_default_viewport.md.
+    """
     from isaacsim import SimulationApp
-    return SimulationApp({'headless': headless, 'extra_args': list(MULTITICK_ARGS)})
+    return SimulationApp({'headless': headless, 'extra_args': list(MULTITICK_ARGS),
+                          'disable_viewport_updates': True})
 
 
 def update(app, count: int) -> None:
