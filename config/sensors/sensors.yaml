@@ -148,7 +148,13 @@ thermal:                    # FLIR A70 Image Streaming, 95° lens
   preview:                  # [USER 2026-12-14, D6] live display only (recorded frames are radiometric PNG)
     rate_hz: 15
     palette: iron
-    range_c: [15.0, 80.0]   # [PLACEHOLDER, to be confirmed by user] fixed colour range, deg C
+    # [USER 2026-12-20] 15..85 deg C. Display only: the recorded PNG16 is raw kelvin, and fusion's
+    # hotspot thresholds read temperatures, never this range -- widening the top end only changes where
+    # a hot bearing sits on the colour bar (70.8 deg C measured, previously 93 % of the way up the
+    # scale and close to saturated). Read by every colour-mapped stream: the live preview JPEG, the
+    # portal's thermal_*.mp4 (sim/acquisition/thermal.py) and the robot's ptz_thermal.mp4
+    # (sim/liveview/mission_phase.py -> sim/scene_builder/robot/capture.py).
+    range_c: [15.0, 85.0]
     jpeg_quality: 80
     grid: [160, 120]        # [CHOICE] radiometric float16 grid sent with each preview frame (cursor deg C readout)
   # Display colour scales (single source: preview JPEG in sim/ and backend replay, frontend colour bar and point colours
