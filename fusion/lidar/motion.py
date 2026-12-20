@@ -6,6 +6,59 @@ import numpy as np
 from fusion.compute.dispatch import NUMPY
 
 
+class WindowDisplacementTracker:
+    """One cart displacement per scan window, coalesced across the LiDARs that reported in it.
+
+    Moved out of fusion/online.py on 2026-12-20 (Commit 3.2), unchanged: it is motion state, and the
+    pipeline that owned it should only have to ask for a number.
+
+    Each LiDAR estimates the cart's displacement at the time of its own track update (`track_t`), and
+    the two sensors scan milliseconds apart. Projecting each to the window's common `t_end` and
+    averaging gives one figure per window rather than two that disagree by a scan's worth of travel.
+
+    No monotonic clamp: a genuine cart direction reversal updates immediately on the next window. When a
+    scan is unregistered (track lost, cart exited), the last VERIFIED window displacement is held rather
+    than dead-reckoned onwards -- an unregistered scan is precisely the case where the velocity estimate
+    cannot be trusted to extrapolate.
+    """
+
+    def __init__(self, *, expected_streams: int, min_accumulate_speed_mps: float):
+        self.expected_streams = max(1, int(expected_streams))
+        self.min_speed = float(min_accumulate_speed_mps)
+        self.displacement: float | None = None
+        self._t_end: float | None = None
+        self._s_end: dict[str, float] = {}
+
+    def update(self, stream: str, t_end: float, track: tuple[float, float] | None, v_est: float | None, *,
+               v_scan: float | None = None, registered: bool = True) -> float | None:
+        """Fold one scan's track estimate into the current window; returns the window displacement so far."""
+        if track is None or not registered:
+            return self.displacement
+        track_t, track_s = float(track[0]), float(track[1])
+        if v_scan is not None and abs(float(v_scan)) < self.min_speed:
+            v_proj = 0.0
+        else:
+            v_proj = float(v_est) if v_est is not None else 0.0
+        s_end = track_s + v_proj * (float(t_end) - track_t)
+        wk = round(float(t_end), 6)
+        if self._t_end is None or wk > self._t_end:
+            # A new window opens: if the previous one never heard from every sensor, average what it did
+            # hear rather than discarding it.
+            if self._s_end and len(self._s_end) < self.expected_streams:
+                self.displacement = float(np.mean(list(self._s_end.values())))
+            self._t_end = wk
+            self._s_end = {stream: s_end}
+        elif wk == self._t_end:
+            self._s_end[stream] = s_end
+        else:
+            # A scan from a window already closed: it cannot revise the answer, but if nothing has been
+            # established yet its own estimate is better than nothing.
+            return self.displacement if self.displacement is not None else s_end
+        if len(self._s_end) >= self.expected_streams:
+            self.displacement = float(np.mean(list(self._s_end.values())))
+        return self.displacement
+
+
 class MotionEstimator:
     def __init__(self, cfg: dict, x_edges: np.ndarray, z_range: tuple[float, float],
                  rotation_hz: dict[str, float], backend=None):

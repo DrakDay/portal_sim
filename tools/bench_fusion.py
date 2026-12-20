@@ -5,17 +5,20 @@
 Replays scans and RGB frames in acquisition order (as fast as possible, or paced with --rate like tools/run_fusion.py)
 and times
 each pipeline stage of docs/SENSOR_FUSION.md "Implemented fusion algorithms" by wrapping the component methods of one
-OnlineLidarFusion instance (fusion code itself is not modified):
+OnlineLidarFusion instance (fusion code itself is not modified). The two modality stages are timed through the
+pipeline's own StageObserver (fusion/stages.py); the four non-stage collaborators it names in `collaborators`
+are timed by wrapping one method each:
   1 preprocess   ScanPreprocessor.process minus the background lookup (device profile, transform, corridor)
   3 background   Background.contains
   4 motion       MotionEstimator.estimate
   5 accumulate   CartAccumulator.add
   6 extent       cart_cloud() + cloud_dimensions() on demand (what the gateway does every cloud_every_scans); measured
                  after every scan here, outside process(), on a copy so the fusion state is unchanged
-  7 align        OnlineLidarFusion._update_window_displacement (LiDAR window; RGB nearest-frame is inside stage 8)
-  8 colour       RgbColouriser.colour_scan
-  9 thermal      ThermalMapper.map_scan (M3; recorded thermal frames fed as deg C; --no-thermal to skip), plus the thermal
-                 layer build (thermal_cart_cloud) once at the end
+  7 align        WindowDisplacementTracker.update (LiDAR window; RGB nearest-frame is inside stage 8)
+  8 colour       the rgb_colour stage (RgbColouriser.colour_scan), via the observer
+  9 thermal      the thermal stage (ThermalMapper.map_scan), via the observer (M3; recorded thermal frames fed as
+                 deg C; --no-thermal to skip), plus the thermal layer build (thermal_cart_cloud) once at the end.
+                 A modality this tool predates is timed under its own stage name rather than dropped.
   total          OnlineLidarFusion.process (stage 2 has no separate step online)
 Also reports per-scan-period totals (both LiDARs) against lidar_online.latency_budget_s, and add_frame() time.
 Numbers are machine-specific measurements (record the host); never copy them into config.
@@ -44,7 +47,42 @@ STAGES = ('1_preprocess', '3_background', '4_motion', '5_accumulate', '6_extent'
           'total')
 
 
+class _StageTimer:
+    """Collects per-stage wall time for one scan, as fusion/stages.py StageObserver.
+
+    Until 2026-12-20 this benchmark timed the pipeline by replacing six private attributes' methods with
+    timing wrappers -- which meant it knew the pipeline's internal names, broke whenever one changed,
+    and could not time a modality it had not been taught about. The pipeline now reports its stages, so
+    the modality timings come from this and need no access at all.
+
+    `cur` is the sink the surrounding loop reads and clears per scan, keyed the way STAGES names them.
+    """
+
+    KEYS = {'rgb_colour': '8_colour', 'thermal': '9_thermal'}
+
+    def __init__(self, sink: dict):
+        self.sink = sink
+        self.unknown: set[str] = set()
+
+    def stage_started(self, name: str) -> None:
+        pass
+
+    def stage_finished(self, name: str, seconds: float, *, failed: bool = False) -> None:
+        key = self.KEYS.get(name)
+        if key is None:
+            # A modality this benchmark predates: timed under its own name rather than dropped, so a
+            # new stage shows up in the report instead of silently costing unattributed time.
+            key = name
+            self.unknown.add(name)
+        self.sink[key] = self.sink.get(key, 0.0) + seconds
+
+
 def _timed(obj, name: str, sink: dict, key: str):
+    """Time one method of a collaborator the pipeline exposes (preprocessor, motion, accumulator, background).
+
+    These four are not stages and have no observer; they are timed by wrapping, as before. The
+    modality stages are not wrapped -- see _StageTimer.
+    """
     fn = getattr(obj, name)
 
     def wrapper(*args, **kwargs):
@@ -75,19 +113,19 @@ def bench(app_cfg, replay: str, background: str | None, *, rgb: bool, save: Path
     bg = (Background.from_empty_run(Run(resources.run_input(background)), lidar_cfg, fc['background_voxel_m'],
                                     fc['background_dilate_voxels'], resources=resources) if background else None)
     run = Run(resources.run_input(replay))
-    fusion = OnlineLidarFusion(run.manifest, lidar_cfg, fusion_cfg, portal, bg, compute_device=app_cfg.runtime.gpu_device)
     cur: dict[str, float] = {}
-    _timed(fusion._preprocessor, 'process', cur, 'pre_total')
+    fusion = OnlineLidarFusion(run.manifest, lidar_cfg, fusion_cfg, portal, bg,
+                               compute_device=app_cfg.runtime.gpu_device, observer=_StageTimer(cur))
+    # The modality stages (8 colour, 9 thermal) report themselves through the observer above. These
+    # four do not: they are the pipeline's non-stage collaborators, timed by wrapping one method each.
+    parts = fusion.collaborators
+    _timed(parts['1_preprocess'], 'process', cur, 'pre_total')
     if bg is not None:
         _timed(bg, 'contains', cur, '3_background')
-    _timed(fusion._motion, 'estimate', cur, '4_motion')
-    _timed(fusion._accumulator, 'add', cur, '5_accumulate')
-    _timed(fusion, '_update_window_displacement', cur, '7_align')
-    if fusion._colour is not None:
-        _timed(fusion._colour, 'colour_scan', cur, '8_colour')
-    thermal = thermal and bool(run.thermal_streams) and fusion._thermal is not None
-    if thermal:
-        _timed(fusion._thermal, 'map_scan', cur, '9_thermal')
+    _timed(parts['4_motion'], 'estimate', cur, '4_motion')
+    _timed(parts['5_accumulate'], 'add', cur, '5_accumulate')
+    _timed(parts['7_align'], 'update', cur, '7_align')
+    thermal = thermal and bool(run.thermal_streams) and fusion.modality('thermal') is not None
     items = sorted([(e['t_end'], 1, s, e) for s in run.lidar_streams for e in run.scans(s)]
                    + ([(e['sim_t'], 0, s, e) for s in run.rgb_streams for e in run.frames(s)] if rgb else [])
                    + ([(e['sim_t'], 0, s, e) for s in run.thermal_streams for e in run.frames(s)] if thermal else []),

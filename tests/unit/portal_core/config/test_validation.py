@@ -95,7 +95,7 @@ class CaptureConfigValidation(unittest.TestCase):
 
 
 class SegmentationTrackingConfig(unittest.TestCase):
-    """The two cross-scan tracking knobs that were literals in fusion/lidar/segmentation.py until 2026-12-20.
+    """The two cross-scan tracking knobs that were literals in fusion/lidar/tracking.py until 2026-12-20.
 
     Commit 3.1 moved them into configuration without changing their values. These tests say what the
     shipped values are, and that the smoothing weight cannot be set to something that means "never

@@ -96,10 +96,26 @@ class SourceContractTests(unittest.TestCase):
         ThermalMapper was constructed with `projection_cfg=rc`, the RGB colouriser's whole block, and read
         the eight projection keys out of it as a fallback. Changing the RGB colouring silently changed the
         thermal projection, with nothing in the configuration to show the two were linked (2026-12-19).
+
+        Since Commit 3.2 (2026-12-20) the stages are built by fusion/stages.py build_stages, so that is
+        where the shared block is read and handed to each one; fusion/online.py no longer names either
+        modality's configuration at all.
         """
-        source = (ROOT / 'fusion' / 'online.py').read_text(encoding='utf-8-sig')
+        source = (ROOT / 'fusion' / 'stages.py').read_text(encoding='utf-8-sig')
         self.assertIn("fusion_cfg['projection']", source, 'the shared block must be read explicitly')
-        self.assertNotIn('projection_cfg=rc', source, "the RGB colouriser's block is not a projection source")
+        online = (ROOT / 'fusion' / 'online.py').read_text(encoding='utf-8-sig')
+        for text in (source, online):
+            self.assertNotIn('projection_cfg=rc', text, "the RGB colouriser's block is not a projection source")
+        # Every stage is built from one loop that passes the shared block, so no stage can be handed a
+        # different one: there is exactly one `factory(...)` call in build_stages.
+        tree = ast.parse(source)
+        builder = next(n for n in ast.walk(tree)
+                       if isinstance(n, ast.FunctionDef) and n.name == 'build_stages')
+        factory_calls = [n for n in ast.walk(builder)
+                         if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == 'factory']
+        self.assertEqual(len(factory_calls), 1, 'build_stages must construct every stage the same way')
+        kwargs = {kw.arg for kw in factory_calls[0].keywords}
+        self.assertIn('projection_cfg', kwargs, 'the shared block reaches every stage')
         mapping = (ROOT / 'fusion' / 'thermal' / 'mapping.py').read_text(encoding='utf-8-sig')
         self.assertIn('resolve_projection(', mapping)
         # The old key-by-key fallback loop is what made the inheritance invisible.

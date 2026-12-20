@@ -67,7 +67,7 @@ class ViewerDisplayColors:
     lidar_palette: Annotated[tuple[HexColor, ...], 'nonempty']
     fusion_accum: HexColor
     fusion_bbox: HexColor
-    fusion_track: HexColor          # objects that are NOT the cart (fusion/lidar/segmentation.py)
+    fusion_track: HexColor          # objects that are NOT the cart (fusion/lidar/tracking.py)
     rgb: HexColor
     thermal: HexColor
     acoustic: HexColor

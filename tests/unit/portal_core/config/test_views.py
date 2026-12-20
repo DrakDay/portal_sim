@@ -48,8 +48,8 @@ class FusionPortalConfig(unittest.TestCase):
                 fusion_portal_config(short)
 
     def test_what_segmentation_requires_is_what_this_view_provides(self):
-        """Read from fusion/lidar/segmentation.py, so the two cannot drift apart silently."""
-        source = (ROOT / 'fusion' / 'lidar' / 'segmentation.py').read_text(encoding='utf-8-sig')
+        """Read from fusion/lidar/tracking.py, so the two cannot drift apart silently."""
+        source = (ROOT / 'fusion' / 'lidar' / 'tracking.py').read_text(encoding='utf-8-sig')
         tree = ast.parse(source)
         required = None
         for node in ast.walk(tree):

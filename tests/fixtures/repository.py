@@ -10,7 +10,7 @@ CFG = load_config(environ={})             # config/*.yaml as shipped: no overlay
 
 
 def without_segmentation(online_cfg: dict) -> dict:
-    """fusion.lidar_online with object segmentation turned off (fusion/lidar/segmentation.py, 2026-12-18).
+    """fusion.lidar_online with object segmentation turned off (fusion/lidar/clustering.py, 2026-12-18).
 
     For cases that drive the pipeline with a handful of individually placed returns, or with a synthetic
     point body standing in for the cart. Segmentation needs whole scans: it groups returns into objects

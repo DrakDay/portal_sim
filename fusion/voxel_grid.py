@@ -41,7 +41,7 @@ class UnionFind:
 
     One copy for every clustering in fusion. Both callers need the same three things -- merge two
     items, find a representative, and read the groups out in a stable order -- and both used to carry
-    their own (fusion/thermal/hotspots.py on a Python list, fusion/lidar/segmentation.py on an
+    their own (fusion/thermal/hotspots.py on a Python list, fusion/lidar/clustering.py on an
     ndarray with min-root union). Keeping two meant two chances to get path compression wrong on the
     hot path of a 115 000-return scan.
     """

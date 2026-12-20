@@ -10,7 +10,8 @@ from unittest.mock import patch
 import numpy as np
 
 from fusion.decision import validate_alert
-from fusion.online import OnlineLidarFusion
+from fusion.online import RGB, THERMAL, OnlineLidarFusion
+from fusion.stages import ModalityStage, StageRunner
 from portal_core import LIDAR_DTYPE
 from portal_core.config import load_config
 from portal_core.sensors import thermal as th
@@ -175,6 +176,7 @@ class WindowDisplacement(unittest.TestCase):
             },
         }
         fusion = OnlineLidarFusion(manifest, lidar_cfg, _with_segmentation_off(cdict['fusion']), portal_cfg, None)
+        window = fusion._window        # the tracker the pipeline coalesces with, driven directly here
 
         # Forward motion: lidar_left sweeps at t_start+89ms (+4.5mm), lidar_right at t_start+9ms (-4.5mm)
         v_fwd = 0.25
@@ -186,7 +188,7 @@ class WindowDisplacement(unittest.TestCase):
                 tt = t_start + offset_s
                 raw_d = v_fwd * (tt - 1.0) + bias_m
                 raw_disps.append(raw_d)
-                win_disps.append(fusion._update_window_displacement(stream, t_end, (tt, raw_d), v_fwd))
+                win_disps.append(window.update(stream, t_end, (tt, raw_d), v_fwd))
 
         self.assertLess(float(np.diff(raw_disps).min()), -0.025)         # raw input reproduces A-B-A-B jump
         pub_fwd = [d for d in win_disps if d is not None]
@@ -206,7 +208,7 @@ class WindowDisplacement(unittest.TestCase):
             for stream, offset_s, bias_m in (('lidar_left', 0.089, -0.004), ('lidar_right', 0.009, +0.004)):
                 tt = t_start + offset_s
                 raw_d = s_turn + v_rev * (tt - t_turn) + bias_m
-                rev_disps.append(fusion._update_window_displacement(stream, t_end, (tt, raw_d), v_rev))
+                rev_disps.append(window.update(stream, t_end, (tt, raw_d), v_rev))
         self.assertLess(rev_disps[-1], s_turn - 0.09)
         self.assertLessEqual(float(np.diff(rev_disps).max()), 1e-9)
 
@@ -219,12 +221,14 @@ class ColouredCloud(unittest.TestCase):
         fusion = OnlineLidarFusion.__new__(OnlineLidarFusion)
         from fusion.lidar.accumulation import CartAccumulator
         fusion._accumulator = CartAccumulator(0.01, 1)
-        fusion._colour = colouriser({'cam': down_camera([0.0, 0.0, 2.0])})
-        fusion._colour.add_frame('cam', dict(sim_t=0.0), rgb=image(RED))
+        colour = colouriser({'cam': down_camera([0.0, 0.0, 2.0])})
+        fusion.stages = {RGB: ModalityStage(RGB, colour, scan_method='colour_scan', result_keys=('coloured',))}
+        fusion._runner = StageRunner()
+        colour.add_frame('cam', dict(sim_t=0.0), rgb=image(RED))
         xyz = np.array([[0.0, 0.0, 0.0], [5.0, 0.0, 0.0]])
         disp = np.zeros(2)
         fusion._accumulator.add(xyz, disp, 0)
-        fusion._colour.colour_scan('lidar_left', xyz, np.zeros(2), disp, 0.0, fusion._accumulator.positions())
+        colour.colour_scan('lidar_left', xyz, np.zeros(2), disp, 0.0, fusion._accumulator.positions())
         rows, colour = fusion.coloured_cart_cloud()
         np.testing.assert_allclose(rows, fusion.cart_cloud())
         by_x = {round(r[0], 2): (bool(f), tuple(c)) for r, f, c in zip(rows, colour['coloured'], colour['rgb'])}
@@ -265,8 +269,8 @@ class ColouredCloud(unittest.TestCase):
         self.addCleanup(fusion.close)
         for i in range(3):
             fusion.process(make_scan(i * 0.1, i * 0.025))
-        with (self.assertLogs('fusion.online', level='WARNING'),
-              patch.object(fusion._colour, 'colour_scan', side_effect=RuntimeError('synthetic colour boom'))):
+        with (self.assertLogs('fusion.stages', level='WARNING'),
+              patch.object(fusion.modality(RGB), 'colour_scan', side_effect=RuntimeError('synthetic colour boom'))):
             res = fusion.process(make_scan(0.3, 0.075))
         self.assertIsNotNone(res['v_est'])
         self.assertIsNotNone(res['bbox_portal'])
@@ -280,10 +284,10 @@ class ColouredCloud(unittest.TestCase):
         with self.assertLogs('fusion.rgb', level='WARNING'):
             r1 = fusion.process(make_scan(0.4, 0.100))
         self.assertIsNotNone(r1['v_est'])
-        err_after_first = fusion._colour.stores['rgb_top'].decode_errors
+        err_after_first = fusion.modality(RGB).stores['rgb_top'].decode_errors
         self.assertEqual(err_after_first, 1)
         fusion.process(make_scan(0.42, 0.105))
-        self.assertEqual(fusion._colour.stores['rgb_top'].decode_errors, 1)  # failed frame not retried
+        self.assertEqual(fusion.modality(RGB).stores['rgb_top'].decode_errors, 1)  # failed frame not retried
 
 
 class ThermalStage(unittest.TestCase):
@@ -342,8 +346,8 @@ class ThermalStage(unittest.TestCase):
         self.assertEqual(thermal['summary']['thermal_errors'], 0)
 
         # Exception inside map_scan: geometry/tracking still emitted, thermal marked unavailable.
-        with (self.assertLogs('fusion.online', level='WARNING'),
-              patch.object(fusion._thermal, 'map_scan', side_effect=RuntimeError('synthetic thermal boom'))):
+        with (self.assertLogs('fusion.stages', level='WARNING'),
+              patch.object(fusion.modality(THERMAL), 'map_scan', side_effect=RuntimeError('synthetic thermal boom'))):
             res_err = fusion.process(make_scan(1.4, 0.10))
         self.assertIsNotNone(res_err['v_est'])
         self.assertIsNotNone(res_err['bbox_portal'])
@@ -353,7 +357,7 @@ class ThermalStage(unittest.TestCase):
 
         # Exception inside cloud_thermal: geometry rows still returned, thermal is None.
         with (self.assertLogs('fusion.online', level='WARNING'),
-              patch.object(fusion._thermal, 'cloud_thermal', side_effect=RuntimeError('cloud thermal boom'))):
+              patch.object(fusion.modality(THERMAL), 'cloud_thermal', side_effect=RuntimeError('cloud thermal boom'))):
             rows_err, th_err = fusion.thermal_cart_cloud()
         self.assertEqual(len(rows_err), len(fusion.cart_cloud()))
         self.assertIsNone(th_err)
@@ -363,9 +367,9 @@ class ThermalStage(unittest.TestCase):
         with self.assertLogs('fusion.thermal', level='WARNING'):
             r_corrupt = fusion.process(make_scan(1.5, 0.125))
         self.assertIsNotNone(r_corrupt['v_est'])
-        self.assertEqual(fusion._thermal.stores['thermal_left'].decode_errors, 1)
+        self.assertEqual(fusion.modality(THERMAL).stores['thermal_left'].decode_errors, 1)
         fusion.process(make_scan(1.505, 0.126))
-        self.assertEqual(fusion._thermal.stores['thermal_left'].decode_errors, 1)
+        self.assertEqual(fusion.modality(THERMAL).stores['thermal_left'].decode_errors, 1)
 
         # Malformed calibration disables camera cleanly without raising.
         with self.assertLogs('fusion.thermal', level='WARNING'):

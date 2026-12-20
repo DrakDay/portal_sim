@@ -525,8 +525,10 @@ def run_ours_numpy(
         fc_local['rgb_colour'] = dict(fc_local['rgb_colour'], enabled=False)
     fusion = OnlineLidarFusion(manifest, lidar_cfg, fc_local, portal_cfg, background)
 
-    # Instrument MotionEstimator.estimate without modifying fusion/
-    orig_estimate = fusion._motion.estimate
+    # Instrument MotionEstimator.estimate without modifying fusion/. The pipeline names its non-stage
+    # collaborators (2026-12-20), so this no longer has to know which attribute holds the estimator.
+    motion = fusion.collaborators['4_motion']
+    orig_estimate = motion.estimate
     reg_times: list[float] = []
 
     def _timed_estimate(*args, **kwargs):
@@ -535,7 +537,7 @@ def run_ours_numpy(
         reg_times.append(time.perf_counter() - t0)
         return out
 
-    fusion._motion.estimate = _timed_estimate
+    motion.estimate = _timed_estimate
     samples = []
     per_period: dict[float, float] = {}
     try:

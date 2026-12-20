@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-# What fusion/lidar/segmentation.py requires of portal.cart. Named here so the one place that builds the
+# What fusion/lidar/tracking.py requires of portal.cart. Named here so the one place that builds the
 # mapping and the test that checks it agree, and so adding a dimension is a single edit.
 FUSION_CART_KEYS = ('width_y', 'height', 'length_x')
 FUSION_ENVELOPE_KEYS = ('lateral_tolerance', 'vertical_tolerance')

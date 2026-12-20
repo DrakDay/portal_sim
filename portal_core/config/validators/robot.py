@@ -108,7 +108,7 @@ def validate_robot(cfg: Config) -> None:
         # standing inside it put the robot's returns into the fused cart cloud: the pipeline decided what
         # was cart by subtracting an empty-track background, and a robot that was not there during the
         # empty-track pass had nothing to subtract. That made a weakness in fusion into a constraint on
-        # where the robot may stand. fusion/lidar/segmentation.py now identifies the cart as an object,
+        # where the robot may stand. fusion/lidar/tracking.py now identifies the cart as an object,
         # so a robot in the corridor is clustered separately and refused on its own merits (measured
         # 2026-12-18: injected quadruped returns left the fused cart at 0.755 m, against 3.291 m through
         # the old path). Robot placement is now governed by physical reach alone, which is the rule

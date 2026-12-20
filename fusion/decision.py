@@ -1,7 +1,13 @@
-"""Decision-level fusion (M4 thin slice, 2026-12-15): candidate thermal hotspots -> Alert JSON.
+"""Decision-level fusion (M4 thin slice, 2026-12-15): candidate anomalies -> Alert JSON.
 
-Input is fusion's own output only (stage-9 hotspots with their nominal-part association and evidence streams); no truth,
-labels or injected defect parameters. Rules come from config/fusion/fusion.yaml `decision`:
+Input is fusion's own output only (a candidate anomaly with its nominal-part association and evidence streams); no
+truth, labels or injected defect parameters. Today every candidate is a thermal hotspot, which is why the parameter
+is still called `hotspots` and `hotspot_cfg` -- renaming them would reach into every caller for no gain. What the
+rules below actually require of a candidate is `CANDIDATE_KEYS`: an id, a part name, a statistic, the temperature it
+had to exceed, and the streams that observed it. A second modality producing those is decided on by the same rules,
+with no edit here.
+
+Rules come from config/fusion/fusion.yaml `decision`:
 
   * a hotspot whose associated part name is <component>_<axle>_<side> and whose component has a rule becomes a defect
     {type, component, location: axle_<axle>_<side>, confidence, evidence};
@@ -25,9 +31,28 @@ PART_NAME = re.compile(r'(?P<component>[a-z]+)_(?P<axle>\d+)_(?P<side>left|right
 ALERT_KEYS = ('pass_id', 'cart_id', 'timestamp', 'defects')
 DEFECT_KEYS = ('type', 'component', 'location', 'confidence', 'evidence')
 
+# What the RULES need from a candidate anomaly, whatever modality produced it: who it is, which part it
+# sits on, how far past its threshold it reached, and who saw it. Nothing here is thermal-specific
+# except the units.
+CANDIDATE_KEYS = ('id', 'part', 't_stat_c', 't_reference_c', 'evidence')
+# What the DIAGNOSTICS sidecar reports beside them. A candidate without these is still decided on; the
+# sidecar simply records None, because a diagnostic that is merely absent must not cost a real defect
+# its alert. A thermal hotspot always carries all three.
+DETAIL_KEYS = ('t_peak_c', 'delta_c', 'n_voxels')
+
+
+def missing_candidate_keys(candidate: dict) -> list[str]:
+    """Which of CANDIDATE_KEYS a candidate does not carry; empty when the rules can be applied to it.
+
+    `part` may legitimately be None (no nominal part within range), so presence is what is checked, not
+    truthiness: a candidate whose part is missing abstains with a reason, which is different from a
+    candidate the rules cannot read at all.
+    """
+    return [k for k in CANDIDATE_KEYS if k not in candidate]
+
 
 def hotspot_threshold_c(hotspot: dict, hotspot_cfg: dict) -> float:
-    """Temperature the hotspot's voxels had to exceed (fusion/thermal_map.detect_hotspots: abs OR relative rule)."""
+    """Temperature the candidate had to exceed (fusion/thermal/hotspots.py detect_hotspots: abs OR relative rule)."""
     return min(float(hotspot_cfg['abs_threshold_c']),
                float(hotspot['t_reference_c']) + float(hotspot_cfg['apparent_rise_c']))
 
@@ -50,6 +75,14 @@ def decide(hotspots: list[dict], *, pass_id: str, timestamp: float, decision_cfg
     best: dict[tuple[str, str], dict] = {}
     abstained = []
     for h in hotspots:
+        # A candidate the rules cannot read abstains with a reason rather than failing the pass. It was
+        # previously a KeyError on the first missing field, which would have cost every LATER candidate
+        # its decision too -- including ones that were perfectly readable.
+        incomplete = missing_candidate_keys(h)
+        if incomplete:
+            abstained.append(dict(hotspot=h.get('id'), part=h.get('part'),
+                                  reason=f'candidate is missing {incomplete}'))
+            continue
         part = h.get('part')
         m = PART_NAME.fullmatch(part) if isinstance(part, str) else None
         if m is None:
@@ -71,8 +104,10 @@ def decide(hotspots: list[dict], *, pass_id: str, timestamp: float, decision_cfg
         key = (rule['type'], location)
         ev = (h.get('evidence') or {})
         detail = dict(hotspot_ids=[h['id']], part=part, part_candidates=[c['name'] for c in h.get('part_candidates') or []],
-                      score=score, excess_c=excess, t_stat_c=float(h['t_stat_c']), t_peak_c=float(h['t_peak_c']),
-                      delta_c=float(h['delta_c']), n_voxels=int(h['n_voxels']),
+                      score=score, excess_c=excess, t_stat_c=float(h['t_stat_c']),
+                      t_peak_c=None if h.get('t_peak_c') is None else float(h['t_peak_c']),
+                      delta_c=None if h.get('delta_c') is None else float(h['delta_c']),
+                      n_voxels=None if h.get('n_voxels') is None else int(h['n_voxels']),
                       t_first=float(ev.get('t_first', 0.0)), t_last=float(ev.get('t_last', 0.0)), streams=streams)
         cur = best.get(key)
         if cur is None:

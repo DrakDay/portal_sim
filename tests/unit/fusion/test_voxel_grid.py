@@ -11,7 +11,7 @@ import unittest
 
 import numpy as np
 
-from fusion.lidar.segmentation import cluster
+from fusion.lidar.clustering import cluster
 from fusion.thermal.hotspots import cluster_voxel_keys
 from fusion.voxel_grid import (KEY_OFFSET, KEY_STRIDE, UnionFind, key_indices, neighbour_offsets,
                                occupancy_grid, voxel_keys, yz_in_packed_range)

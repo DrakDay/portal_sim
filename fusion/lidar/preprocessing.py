@@ -7,8 +7,9 @@ the corridor that was not there during the empty-track pass" -- so an inspection
 fused into the cart cloud.
 
 Now the scan is segmented into objects and only the cart's cluster feeds the cart pipeline; the other
-clusters come back as tracks. See fusion/lidar/segmentation.py for why the identification asks "is this
-the cart?" rather than "what is this?".
+clusters come back as tracks. See fusion/lidar/clustering.py for how the objects are found and
+fusion/lidar/tracking.py for why the identification asks "is this the cart?" rather than "what is
+this?".
 
 Background subtraction is kept, but demoted. It no longer decides what the cart is -- it only removes
 returns already known to be static before clustering, which is cheap and keeps the walls from being
@@ -21,7 +22,8 @@ import numpy as np
 from portal_core import LidarProfile, select_mask
 
 from fusion.lidar.background import Background
-from fusion.lidar.segmentation import CartIdentifier, segment
+from fusion.lidar.clustering import segment
+from fusion.lidar.tracking import CartIdentifier
 
 
 class ScanPreprocessor:

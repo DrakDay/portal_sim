@@ -10,7 +10,7 @@ from .field_types import (Bounds, Interval, Nonnegative, Percent, Positive, Posi
 
 @dataclass(frozen=True)
 class Segmentation:
-    """Object segmentation ahead of the cart pipeline (fusion/lidar/segmentation.py, 2026-12-18).
+    """Object segmentation ahead of the cart pipeline (fusion/lidar/clustering.py and tracking.py, 2026-12-18).
 
     Holds no list of known object types, by design: the cart is identified and everything else is
     reported as an unclassified track, so a new kind of object needs no configuration at all.
