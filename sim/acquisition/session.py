@@ -497,8 +497,13 @@ class CaptureSession:
                         'rgb_capture = RGB check after update', rgb=rgb,
                    thermal=self.thermal_capture.loop_timing if self.thermal_capture is not None else None)
         if wall_s:
+            from sim.liveview.manifest import unmeasured_split
+            measured_s = st['app_update_s'] + st['rgb_capture_s'] + st['pose_s'] + st['presentation_s']
             out['wall_ms_per_update'] = ms(wall_s)
-            out['other_ms_per_update'] = ms(wall_s - st['app_update_s'] - st['rgb_capture_s'] - st['pose_s'] - st['presentation_s'])
+            other, why = unmeasured_split(wall_s, measured_s, st['updates'])
+            out['other_ms_per_update'] = other
+            if why is not None:
+                out['other_note'] = why
         return out
 
     def _write_one_scan(self, writer: RunWriter, stream: str, side: str, sc: dict, acc: dict,

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -58,9 +59,14 @@ def main(argv=None) -> int:
     from sim import runtime
 
     config = load_config(overrides=config_overrides(args))
-    app = runtime.start_app()
+    # Kit's own log. The pass id is minted inside CaptureSession.run(), after Kit has started, so this is
+    # named by the wall clock like sim/live.py's -- see the note there [USER 2026-12-20].
+    kit_log = (config.resources.runs / 'sim_live_logs'
+               / f'kit_capture_{datetime.now().strftime("%Y%m%d_%H%M%S")}.log')
+    app = runtime.start_app(kit_log_path=kit_log)
 
     def body():
+        from portal_core.diagnostics import format_kit_log_summary, scan_kit_log
         from sim.acquisition.session import CaptureSession  # needs Kit: import after the app has started
         profile = profiling.start_from_config('sim', config)
         try:
@@ -68,6 +74,7 @@ def main(argv=None) -> int:
         finally:
             if profile is not None:                         # before app.close(), which ends the process
                 profile.close()
+            print(format_kit_log_summary(scan_kit_log(kit_log)), flush=True)
 
     return runtime.run_and_close(app, body)
 

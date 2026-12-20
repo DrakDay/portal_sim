@@ -627,7 +627,15 @@ class LiveSession:
                     if self.state != MISSION:
                         continue
                     try:
+                        # Timed exactly like a RUNNING step: `cap.step_time` accumulates on every
+                        # `cap.timed_update`, and the mission does one per step (mission_coordinator.step).
+                        # Leaving this out made `step_wall_time_s` cover only the cart's window while the
+                        # per-update averages covered the whole dispatch, so `other_ms_per_update` came out
+                        # at -742 ms on pass_20261220_132624 [USER 2026-12-20].
+                        t_step = time.perf_counter()
                         self._step_mission()
+                        if self.pass_ is not None:
+                            self.pass_['wall_step'] += time.perf_counter() - t_step
                     except Exception as exc:  # noqa: BLE001 - end the mission, keep serving
                         logger.exception('[live] mission failed')
                         if self.mission is not None:

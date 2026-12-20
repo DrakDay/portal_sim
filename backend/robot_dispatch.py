@@ -145,7 +145,8 @@ class RobotDispatcher:
                 self.dispatched_pass = None
 
     def stats(self) -> dict:
-        """What the gateway reports about automatic dispatch (diagnostics; not an API contract)."""
+        """What the gateway reports about automatic dispatch, under `robot` in /api/snapshot's `gateway`
+        block and in `health` (backend/app.py stats(); diagnostics, not an API contract)."""
         return dict(trigger=self.trigger, source=self.source, armed=self.armed(),
                     dispatched_pass=self.dispatched_pass, dispatches=self.dispatches,
                     failures=self.failures, refused_not_live=self.refused_not_live)

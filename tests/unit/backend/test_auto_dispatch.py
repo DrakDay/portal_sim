@@ -190,5 +190,45 @@ class SourceGateTests(unittest.TestCase):
         return [c for c in src.calls if c[0] == 'mission']
 
 
+class DispatchIsVisibleAtRuntime(unittest.TestCase):
+    """The L2 acceptance of 2026-12-20 could not read `refused_not_live` from the running gateway:
+    RobotDispatcher.stats() existed but nothing called it, so the only evidence that a replay had
+    refused to dispatch was this file. Gateway.stats() feeds /api/snapshot's `gateway` block and the
+    `health` event, so these assert on the shape a browser actually receives."""
+
+    gateway = AutoDispatchTests.gateway
+    dispatched = AutoDispatchTests.dispatched
+
+    def test_the_gateway_reports_the_dispatcher(self):
+        g = self.gateway(FakeSource(dict(ok=True, state=COMPLETED)))
+        robot = g.stats()['robot']
+        self.assertEqual(robot['trigger'], 'on_alert')
+        self.assertEqual(robot['source'], 'live')
+        self.assertTrue(robot['armed'])
+        for key in ('dispatches', 'failures', 'refused_not_live'):
+            self.assertEqual(robot[key], 0, key)
+
+    def test_a_replay_refusal_is_readable_from_the_gateway_stats(self):
+        src = FakeSource(dict(ok=True, state=COMPLETED, epoch=1, pass_id='pass_0042'))
+        g = self.gateway(src, source_kind='replay')
+        self.assertEqual(g.stats()['robot']['refused_not_live'], 0)
+        g._on_fusion(fusion_result(alert()), None, {})
+        self.assertEqual(src.calls, [], 'the replay must not dispatch')
+        self.assertEqual(g.stats()['robot']['refused_not_live'], 1,
+                         'and the refusal must be readable without opening the process')
+        self.assertFalse(g.stats()['robot']['armed'])
+
+    def test_a_real_dispatch_is_counted_in_the_gateway_stats(self):
+        src = FakeSource(dict(ok=True, state=RUNNING, epoch=1, pass_id='pass_0042'))
+        g = self.gateway(src)
+        g._on_fusion(fusion_result(alert()), None, {})
+        self.dispatched(src)
+        g.robot.thread.join(timeout=5.0)
+        stats = g.stats()['robot']
+        self.assertEqual(stats['dispatches'], 1)
+        self.assertEqual(stats['refused_not_live'], 0)
+        self.assertEqual(stats['dispatched_pass'], 'pass_0042')
+
+
 if __name__ == '__main__':
     unittest.main()

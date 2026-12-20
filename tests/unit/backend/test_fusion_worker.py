@@ -591,6 +591,27 @@ class UnrecordedPreviewFrames(unittest.TestCase):
         self.assertEqual(seen, [('rgb_top', 0.04), ('rgb_top', 0.05)])
         self.assertEqual(w.previews_dropped, 0)
 
+    def test_the_gateway_reports_previews_dropped(self):
+        """The L2 acceptance of 2026-12-20 had to prove that the sealed gantry's viewer-only frames were
+        intercepted, and could not: the counter existed but Gateway.stats() did not carry it, so no
+        /api/snapshot or `health` event ever showed it. It does now."""
+        from backend.app import Gateway
+        seen: list = []
+        w, acq = self._worker(seen)
+        g = Gateway('live', viewer_cfg=CFG.viewer, presets=PRESETS, instruments=instruments())
+        g.fusion = w
+        self.assertEqual(g.stats()['fusion']['previews_dropped'], 0)
+        w.submit_frame(dict(entry=dict(stream='rgb_top', sim_t=0.01, recorded=False, sealed=True), jpeg=b'P'), acq)
+        w.submit_frame(dict(entry=dict(stream='thermal_left', sim_t=0.02, recorded=False), jpeg=b'P'), acq)
+        self.assertEqual(g.stats()['fusion']['previews_dropped'], 2,
+                         'the interception must be readable without opening the process')
+
+    def test_a_gateway_without_fusion_still_reports(self):
+        """stats() keeps `fusion: None` when fusion is off; the new key must not change that."""
+        from backend.app import Gateway
+        g = Gateway('live', viewer_cfg=CFG.viewer, presets=PRESETS, instruments=instruments())
+        self.assertIsNone(g.stats()['fusion'])
+
 
 class AlertRelay(unittest.TestCase):
     def test_worker_relays_the_fusion_alert_unchanged(self):

@@ -52,6 +52,23 @@ def live_diagnostics(*, end_reason: str, epoch: int, generation: str, live_dropp
         gantry_seal=seal_status)
 
 
+def unmeasured_split(wall_s: float, measured_s: float, updates: int) -> tuple[float | None, str | None]:
+    """`other` for loop_timing: the loop's wall time minus what was measured inside it, per update.
+
+    Meaningful only when the two cover the same steps. They do not when the caller times a subset of the
+    updates the capture session accumulated -- a robot mission stepping outside the pass loop, say -- and
+    the subtraction then states an impossible split: pass_20261220_132624 reported -742.37 ms per update,
+    its 1348 updates having measured 1018 s inside a 17.54 s window [USER 2026-12-20]. Returns (None,
+    why) in that case, so the manifest says the wall clock does not account for these updates instead of
+    publishing a negative duration.
+    """
+    n = max(updates, 1)
+    if wall_s + 1e-9 < measured_s:
+        return None, (f'not computed: the loop wall ({wall_s:.2f} s) is shorter than the time measured '
+                      f'inside it ({measured_s:.2f} s), so it does not cover all {updates} updates')
+    return round((wall_s - measured_s) * 1e3 / n, 3), None
+
+
 def step_timing(*, loop_timing: dict, step_wall_s: float, sim_s: float) -> dict:
     """The loop's own timing for the manifest: how much wall time whole steps took, and the RTF from it."""
     step_wall = max(step_wall_s, 1e-9)

@@ -311,8 +311,16 @@ class Gateway:
 
     def stats(self) -> dict:
         f = self.fusion
+        # `robot` and `fusion.previews_dropped` are here because the L2 acceptance of 2026-12-20 could not
+        # read either at runtime: RobotDispatcher.stats() was written but never called, so a replay refusing
+        # to dispatch (refused_not_live) and the sealed gantry's intercepted previews (previews_dropped)
+        # could only be shown from unit tests. Diagnostics, not an API contract.
         return dict(counts=dict(self.counts), browsers=self.hub.stats(), rejected_obsolete=dict(self.state.rejected),
+                    robot=self.robot.stats(),
                     fusion=None if f is None else dict(processed=f.processed, backlog=f.backlog(), errors=f.errors,
+                                                       # getattr: `fusion` is duck-typed, and a stand-in
+                                                       # that only relays need not count previews.
+                                                       previews_dropped=getattr(f, 'previews_dropped', 0),
                                                        background=f.background is not None))
 
     def _health_loop(self):
