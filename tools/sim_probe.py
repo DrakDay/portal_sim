@@ -160,7 +160,7 @@ def probe_ptz_video(app, config, out: Path, updates: int, checks: Checks) -> dic
     # Aim it at something: the payload looks along the body heading from the dock pose.
     dock = cfg['robot']['dock']
     rate = max(float(ptz[c]['video'].get('rate_hz') or 0.0) for c in ('rgb', 'thermal'))
-    cap = robot_capture.PayloadCapture(ctx, video_rate_hz=rate)
+    cap = robot_capture.PayloadCapture(ctx, updates_hz=cfg['capture']['timeline']['updates_hz'], video_rate_hz=rate)
     payload.aim(stage, ctx, body_xyz=dock['position_xyz_m'], body_yaw_deg=dock['yaw_deg'],
                 pan_deg=0.0, tilt_deg=-10.0, zoom=1.0)
     # The timeline must PLAY: the payload renders on an RTX multi-tick product (tick_rate = the video

@@ -139,7 +139,8 @@ class MissionPhase:
             rates = [float(ptz[ch]['video'].get('rate_hz') or 0.0) for ch in ('rgb', 'thermal')
                      if ptz[ch]['video']['enabled']]
             rate = max(rates) if rates else 0.0
-            self.capture = robot_capture.PayloadCapture(ctx, video_rate_hz=rate if self.save else 0.0)
+            self.capture = robot_capture.PayloadCapture(ctx, updates_hz=s.plan.updates_hz,
+                                                        video_rate_hz=rate if self.save else 0.0)
             if ptz['thermal']:
                 from synth.thermal import ThermalSynthesizer
                 # The payload's OWN thermal block: its NETD, its PSF, its kelvin_per_lsb and its 640x512

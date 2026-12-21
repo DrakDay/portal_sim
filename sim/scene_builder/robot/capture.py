@@ -28,6 +28,7 @@ that caveat belongs to both.
 from __future__ import annotations
 
 import logging
+import math
 from pathlib import Path
 
 import numpy as np
@@ -39,19 +40,36 @@ logger = logging.getLogger(__name__)
 SEGMENTATION = 'instance_id_segmentation_fast'
 
 
+# Updates between writing a camera pose and the first frame rendered from it, when that frame is delivered at once.
+# [MEASURED 2026-12-21 wip/explore/settle_latency.py, Isaac 6.3] A count of updates, so it does not vary with speed.
+RENDER_LATENCY_UPDATES = 3
+
+
+def settle_updates(updates_hz: float, tick_hz: float) -> int:
+    """How long to wait after aiming before a photograph shows the new aim, whatever the cameras' tick phase.
+
+    A ticked camera delivers every `updates_hz / tick_hz` updates, so the new view can be ready and still wait for
+    the next delivery. Waiting the bare latency photographed the old aim whenever the phase was unlucky (measured
+    2026-12-21: both waypoints of one mission were off by the robot's 12-14 degree heading error). The second
+    interval is one more delivery of the still view, which the renderer's accumulation needs to sharpen.
+    """
+    interval = math.ceil(updates_hz / tick_hz) if tick_hz > 0 else 1
+    return RENDER_LATENCY_UPDATES + 2 * interval
+
+
 class PayloadCapture:
     """The payload's render products, attached for the life of the run.
 
     Create once after the payload cameras exist, call `read()` at a capture, and `close()` at the end.
     """
 
-    def __init__(self, ctx, *, settle_updates: int = 3, video_rate_hz: float = 0.0):
+    def __init__(self, ctx, *, updates_hz: float, video_rate_hz: float = 0.0):
         import omni.replicator.core as rep
 
         from sim.scene_builder.robot import payload
 
         self.ctx = ctx
-        self.settle_updates = settle_updates
+        self.settle_updates = settle_updates(updates_hz, video_rate_hz)
         self.channels: dict[str, dict] = {}
         self.videos: dict[str, object] = {}       # set by start_video(); close() is safe without it
         self.video_frames = 0

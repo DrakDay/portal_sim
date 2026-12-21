@@ -378,5 +378,18 @@ class PerChannelResolution(unittest.TestCase):
         self.assertNotIn("d['sensors']['rgb']['video']", source)
 
 
+class SettleBeforeAPhotograph(unittest.TestCase):
+    def test_the_frame_read_shows_the_new_aim_at_every_tick_phase(self):
+        """A waypoint photograph used to show the aim before the gimbal turned, whenever the phase was unlucky."""
+        from sim.scene_builder.robot.capture import RENDER_LATENCY_UPDATES, settle_updates
+        for updates_hz, tick_hz in ((60, 30), (60, 15), (60, 60), (60, 0)):
+            interval = round(updates_hz / tick_hz) if tick_hz else 1
+            wait = settle_updates(updates_hz, tick_hz)
+            for phase in range(interval):
+                with self.subTest(tick_hz=tick_hz, phase=phase):
+                    delivered = [u for u in range(wait + 1) if u % interval == phase]
+                    self.assertGreaterEqual(delivered[-1], RENDER_LATENCY_UPDATES)
+
+
 if __name__ == '__main__':
     unittest.main()
