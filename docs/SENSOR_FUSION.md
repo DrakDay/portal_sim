@@ -710,3 +710,68 @@ Code:  `portal_core/sensors/thermal.py` (pure; encoders, decoders, validators, `
 - **Part association.** Nominal part volumes are spheres and overlap: the bearing sphere lies inside the wheel hub. When the centroid lies inside one or more volumes, the part with the nearest centre is chosen (ties: smaller sphere), so a centroid in the bearing volume is the bearing. The other containing parts become `part_candidates`. Otherwise the nearest sphere surface within `max_part_distance_m` is chosen. Implemented in `portal_core.thermal.associate_part_candidates`.
 
 **Generation config.** `config/sensors/temperatures.yaml` (all values placeholders, D2): `ambient_c` (also the reflected temperature), `background`, `cart_parts` (fnmatch on the prim path relative to `scene.paths.cart_component`, first match wins, last rule `*`), `static_parts` (scene.paths keys), `faults.{hot_bearing, hot_wheel}` (`parts` patterns with `{axle}`/`{side}`, allowed `delta_c`), `batch` (D9: 10 passes, types, sides, axles). `capture.yaml pass.defects`: `[{type, axle, side, delta_c}]`. Apparent temperature: T_app⁴ = ε T⁴ + (1 − ε) T_ambient⁴ (kelvin, broadband simplification). `sensors.thermal`: `recording {format, kelvin_per_lsb}`, `preview {rate_hz, palette, range_c, jpeg_quality, grid}`, `synthesis {psf_sigma_px, bolometer_tau_s}` (D5: 0), `render_mode` (D7: `rtx_multitick` after the T2 validation, `every_update` fallback). Boundary test: `fusion/` and `backend/` never read `temperatures` or import `synth`.
+
+## Inspection orchestration · implemented 2026-12-21
+
+AMIP system design step 2 ([AMIP_System_Design_v1.md](AMIP_System_Design_v1.md) §7-§10, §14, §17). Every live
+pass is one inspection: the gantry window, a first judgement, at most `inspection.max_missions` robot dispatches,
+a judgement after each, and an archived report. The platform mainly serves a re-inspection Agent workflow, so the
+decision is a replaceable seat and the orchestrator around it is deterministic.
+
+**Who owns what.**
+
+| Piece | Code | Owns |
+|---|---|---|
+| Simulation | `sim/liveview/session.py` `lifecycle` | Reports, as a level in every status: `pass_id`, `cart_stopped_t` (first update at or after the plan's `t_move1`, i.e. parked at `x_end`), `window_closed_t` and `coverage` (scans published per LiDAR), `missions_finished` and `last_mission`. Never decides. |
+| Orchestration | `orchestration/inspection.py` (pure) | The inspection's state, the view put to the seat, every check on a request, the report. |
+| Decision | `decision/policy.py` | Reads the view, answers `dispatch` with a request or `conclude`. `robot.mission.trigger` picks the occupant: `on_alert` = `RulePolicy` (same behaviour as the old per-alert dispatch), `manual` = the operator (the interface's button), `off` = never dispatches. An agent implements the same `Policy`. |
+| Host | `backend/inspection_host.py` | Turns status levels and fusion results into events, decides when perception has caught up, calls the seat on its own thread, sends `mission` with the requested waypoints, writes the record. |
+| Contracts | `portal_core/inspection/contracts.py` | `inspection_view/1`, `policy_decision/1`, `inspection_report/1`, checked at the seat's boundary. |
+
+**States.** `recording` -> (window closed) `awaiting_perception` -> (every LiDAR's fused `t_end` reaches its last
+scan boundary at or before the seal, or `perception_catchup_timeout_s`) `awaiting_decision` -> `mission` ->
+`awaiting_decision` ... -> `archived`; any open state -> `aborted` (reset, a new pass, source switch, shutdown).
+The judgement rests on the newest fused result with `t_end` <= the seal, so nothing the gantry saw after the
+window counts.
+
+**Checks on a dispatch request**, in order; a refusal goes back to the seat with the reason (AMIP §14):
+the source is live; the robot is enabled; the mission budget is not used up; the cart has been reported parked;
+every requested waypoint is configured. A malformed decision is refused with the contract error. Rounds are
+bounded by `max_policy_calls`, and `decision_timeout_s` ends a seat that never answers, so every inspection
+reaches exactly one end. The interface's dispatch button is an operator answer and goes through the same checks;
+it never reaches the simulator around the orchestrator.
+
+**The view** (what a seat may know): findings from the alert and its sidecar (type, component, location,
+`value_c`, `threshold_c`, `defect_confidence` with its definition, `measurement_confidence` and
+`association_confidence` = `not computed`, `severity` = `unknown`, evidence streams and interval); gaps
+(`perception_incomplete`, `no_perception_output`, `unattributed_candidate`, `stream_silent`), each with a
+sentence, so missing evidence is never read as health; capabilities (robot enabled, payload, waypoints with
+`covers: not configured`); budget; history of missions with their outcomes; earlier refusals. No truth, no
+recording paths, no simulator state.
+
+**The record.** `runtime.runs_root / inspection.output_dir / <inspection_id>/` (`inspection_id` =
+`insp_` + the pass's timestamp): `decisions.jsonl` (opened, every view, every round's decision and verdict, in
+order) and `report.json` (times on the pass's physics clock, initial and final findings and gaps, rounds,
+missions, conclusion, limitations). Written whether or not the pass is saved; a few kB. The run lister ignores
+the directory (no `manifest.json`).
+
+**The robot after the window.** The seat is asked after the pass, so the robot leaves after `_finish_pass` and
+records into its own writer (`runs/<pass>/robot/`, when saved) rather than inside the pass, as AMIP §7 asks
+("Spot 另开窗口"). The mission starts the timeline itself and pauses it again once the robot is held at its dock:
+the pause `_finish_pass` requested lands on the next update, so the dispatch must not test `is_playing()`. The
+`mission` command takes an optional ordered `waypoints` list (`portal_core.robot.mission.select_waypoints`).
+
+**Limits today.** Re-inspection images are recorded but not processed by perception, so initial and final
+findings are the same and the report says so. The robot saves images only when the pass is saved (no forced
+saving, user decision 2026-12-21). Waypoint coverage (`covers`) is not configured, so a seat cannot yet choose a
+waypoint by the part it sees. Replay sources carry no lifecycle, so no inspection is formed on replay yet.
+
+**Verified 2026-12-21** (simulation, RTX 5080, default configuration, unsaved passes; `wip/explore/inspection_e2e.py`
+through `python -m backend --live`): two inspections in one simulator process, each `archived` in 161-166 s wall;
+seal at 7.771 / 7.779 s, cart parked at 7.404 / 7.412 s, judgement through 7.7 s with perception caught up; one
+finding `bearing_overheat @ axle_1_left` 70.56 C; one dispatch each to `wp_1`, `wp_2`, both `captured` (RGB and
+thermal); the dispatch button afterwards refused with HTTP 409 "nothing is waiting for a decision". The robot path
+after a pass: `sim_probe --mode mission-short --after-pass` (fast_smoke) 15/15, same trajectory as an in-pass
+dispatch. Unit: `tests/unit/orchestration/`, `tests/unit/decision/`, `tests/unit/backend/test_inspection_host.py`
+(AMIP §17's three paths, the second dispatch refused, replay never dispatches, malformed and late answers,
+timeouts, abort).

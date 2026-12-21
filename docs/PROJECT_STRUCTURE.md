@@ -12,9 +12,11 @@ flowchart LR
     SYN[synth/ · thermal synthesis] --> SIM
     RUNS --> CORE[portal_core/ · contracts: config, runs, sensors, calibration, live, profiling]
     CORE --> FUS[fusion/ · inference]
+    CORE --> DEC[decision/ · the decision seat]
+    CORE --> ORC[orchestration/ · one inspection, pure]
     CORE --> EVAL[evaluation/ · the only reader of truth]
     FUS --> EVAL
-    CORE & FUS --> BE[backend/ · local HTTP + SSE]
+    CORE & FUS & DEC & ORC --> BE[backend/ · local HTTP + SSE, hosts the orchestrator]
     SIM -. live channel: scans, frames, status; control channel: commands, acks .-> BE
     BE --> FE[frontend/ · browser]
 ```
@@ -27,14 +29,17 @@ Allowed imports between packages (everything else is a violation):
 | `synth/` | `portal_core` |
 | `sim/` | `portal_core`, `synth` |
 | `fusion/` | `portal_core` |
+| `decision/` | `portal_core` |
+| `orchestration/` | `portal_core` |
 | `evaluation/` | `portal_core`, `fusion` |
-| `backend/` | `portal_core`, `fusion` |
+| `backend/` | `portal_core`, `fusion`, `decision`, `orchestration` |
 | `tools/` | any package (entry scripts) |
 
 | Rule | Enforcement |
 |---|---|
 | The table above, for every module and sub-package, imports inside functions included; no import cycles. | `tests/architecture/test_layer_dependencies.py` |
 | Only `sim/` and `tools/` import `isaacsim`, `omni`, `pxr` or `carb`, or start a `SimulationApp`. Everything else, and the Isaac-free part of `sim/`, imports without them and without side effects. | `tests/architecture/test_layer_dependencies.py`, `tests/architecture/test_isaac_isolation.py` |
+| `decision/` and `orchestration/` see perception only as the inspection view (`portal_core/inspection`) and never read truth, a recording or the simulator. Both are pure (no Isaac, no I/O), so every path of an inspection is a unit test. | `tests/architecture/test_truth_isolation.py`, `tests/architecture/test_isaac_isolation.py`, `tests/architecture/test_layer_dependencies.py` |
 | `fusion/` and `backend/` read observations only through `portal_core` readers with the manifest allowlist. They never import the truth module, open `labels.json` or `truth/`, or read the generation temperatures. The simulator's command-line contract (`portal_core/simulator_cli.py`) is used by `sim/`, `backend/` and `tools/` only, so inference does not depend on how the simulator is started. | `tests/architecture/test_truth_isolation.py`, `tests/architecture/test_layer_dependencies.py` |
 | `evaluation/` is the only consumer of truth; `tools/pointcloud_view.py` is the one allowlisted diagnostic exception. | `tests/architecture/test_truth_isolation.py` |
 | `frontend/` talks only to `backend/` over localhost HTTP. It never reaches the Isaac Sim python_server (127.0.0.1:8226). The backend talks to the simulator only through the live channel (`runtime.live.port`) and the control channel (`runtime.live.control_port`). Neither computes a fusion quantity. | The backend binds `runtime.gateway` (loopback, schema-checked); `portal_core.live.check_loopback` rejects non-loopback hosts and port 8226; `tests/architecture/test_backend_frontend_roles.py` |
@@ -93,9 +98,11 @@ portal_sim/
 │  ├─ calibration/                   pinhole.py, presentation.py, scene_baseline.py
 │  ├─ live/                          channel.py, control.py, metrics.py
 │  ├─ profiling/                     recorder.py, analysis.py, live_stats.py
-│  ├─ robot/                         mission.py: mission plan and arrival state machine; command.py: phase +
-│  │                                 observed pose -> base-frame velocity; trigger.py: alert -> dispatch and
+│  ├─ robot/                         mission.py: mission plan, waypoint selection and arrival state machine;
+│  │                                 command.py: phase + observed pose -> base-frame velocity; trigger.py:
 │  │                                 runs/<pass>/robot/mission.json (an observation, never truth). All pure.
+│  ├─ inspection/                    contracts.py: the inspection view, the policy decision and the report
+│  │                                 (JSON shapes and their checks; the decision seat's whole interface)
 │  └─ simulator_cli.py               command-line contract of sim/capture.py and sim/live.py
 │
 ├─ fusion/                           inference from observations
@@ -108,6 +115,14 @@ portal_sim/
 │  │                                 subprocess evaluation/thermal_accuracy.py used to spawn)
 │  └─ projection.py  voxel_grid.py  decision.py
 │
+├─ decision/                         the decision seat (AMIP §8): policy.py -- Policy, and today's occupants
+│                                    RulePolicy (on_alert), OperatorPolicy (manual), OffPolicy (off); an agent
+│                                    takes the same seat. Reads the inspection view only.
+│
+├─ orchestration/                    one inspection from the gantry window to the report (AMIP §7-§10):
+│                                    inspection.py (state machine, budget and request checks, report),
+│                                    view.py (findings and gaps from perception's alert). Pure, no I/O.
+│
 ├─ evaluation/                       metrics against truth: m1_lidar, colour_accuracy, thermal_accuracy, alert_accuracy,
 │  │                                 render_latency, motion_robustness
 │  ├─ surface_match.py               matching fused voxels to the reference surface, shared by colour and thermal
@@ -118,6 +133,8 @@ portal_sim/
 ├─ backend/                          web backend (python -m backend): loopback HTTP + SSE; no Isaac, no truth
 │  ├─ __main__.py                    start-up wiring only
 │  ├─ app.py  state.py  client_config.py  fusion_worker.py  sim_launcher.py  profile_history.py
+│  ├─ inspection_host.py             hosts orchestration/: simulator lifecycle and fusion results in, the
+│  │                                 seat asked, the robot sent, runs/inspections/<id>/ written
 │  ├─ api/                           server.py (routes, static files, SSE), hub.py (per-browser queues)
 │  └─ sources/                       live.py (link to the simulator), replay.py (a recorded pass in the live format)
 │
@@ -158,6 +175,7 @@ file to one and a directory to the other (2026-12-18):
 | what carries sensors around | `platforms/` robot | `platforms/<name>/` |
 | how observations are processed | `fusion/` fusion, hit_classes, evaluation | — |
 | what a person sees | `ui/` viewer, presentation | — |
+| how an inspection is run | `inspection/` inspection (budget, waits, output) | — |
 
 `config/runtime.yaml` stays at the top level: it is the only one about how THIS machine runs (paths,
 seed, GPU, profiling), not about the system being simulated.
@@ -198,6 +216,7 @@ rebuilds them on the first scene build from the selection parameters and source 
 | A new sensor modality | contract in `portal_core/sensors/`, simulated acquisition in `sim/acquisition/`, synthesis in `synth/`, inference in `fusion/<modality>/` | manifest fields documented in SENSOR_FUSION |
 | A real sensor recorder | a new top-level package that writes `runs/<pass_id>/` with `portal_core.runs.RunWriter` or publishes on `portal_core.live` | no change in `fusion/`, `evaluation/`, `backend/` (see DEVELOPER_GUIDE "Connecting real sensors") |
 | A metric against truth | `evaluation/` | the truth files it reads listed in `portal_core/runs/truth.py`; surface matching comes from `evaluation/surface_match.py`, a replay of a pass from `fusion.replay.replay_pass` (never a subprocess), `--output-root` from `portal_core.config.cli` |
+| A decision policy (a rule, an agent) | `decision/`, implementing `Policy.decide(view) -> decision or None` | reads only the view (`portal_core/inspection`); chosen in `decision.policy_for`; a unit test under `tests/unit/decision/` |
 | A backend endpoint | route in `backend/api/server.py`, behaviour in `backend/app.py` | the payload documented in SENSOR_FUSION §9 |
 | A page or panel of the viewer | `frontend/pages/`, drawing in `frontend/render/`, anything computable without the DOM in `frontend/logic/` | the script tag in `frontend/index.html`, in dependency order (`tests/unit/frontend/test_page_wiring.py`, which also forbids a page calling another page and a `render/` or `logic/` module reaching into a page) |
 | A test | `tests/unit/<same path as the module>/test_<module>.py`; `tests/integration/` when it needs several packages | shared builders in `tests/fixtures/` |

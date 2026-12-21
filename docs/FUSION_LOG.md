@@ -11,6 +11,18 @@ FUSION_STATE "待办".
 
 ## Session log
 
+- 2026-12-21（续二）— **AMIP 第二步：巡检编排与可替换的决策席位**。提交 `e1f690b`（AMIP 文档入库、修正 6.3 与时钟根因两处、AGENTS 路由）、`7102578`（编排）、`a2a99be`（过车后派狗修复）。
+  - **用户决定**：AMIP 为上位设计，代码逐步演进、不重写；平台主要服务复检 Agent 工作流（决策是 Agent 可坐的席位，编排保持确定性）；复检图进感知（闭环）暂不做；不强制保存（怕硬盘满）；Agent 接入方式按“编排调用席位”。
+  - **新增**：`portal_core/inspection/`（view / decision / report 契约与严格校验）、`decision/`（Policy、RulePolicy、OperatorPolicy、OffPolicy、operator_dispatch）、`orchestration/`（纯状态机 Inspection、view 构建）、`backend/inspection_host.py`（宿主）、`config/inspection/inspection.yaml`（max_missions 1、max_policy_calls 4、perception_catchup_timeout_s 60、decision_timeout_s 300、output_dir inspections）。仿真状态新增 `lifecycle` 电平（停稳、窗口关闭与覆盖、任务回坞计数与摘要）；`mission` 命令可带有序 `waypoints`（`select_waypoints`）。
+  - **删除**：`backend/robot_dispatch.py`、`dispatch_once`/`should_dispatch`/`dispatch_reason` 及其测试；派狗按钮改经编排。架构测试纳入两个新包（层依赖、Isaac 隔离、真值隔离、配置访问）。
+  - **端到端第 1 轮**（`wip/explore/inspection_e2e.py`，`python -m backend --live`，默认配置，2 遍不保存）：两次均 archived，但 (1) 融合只到 7.7 s、封存 7.77 s，每次等满 60 s 超时；(2) wp_1/wp_2 全部 timeout、0 张图。
+  - **根因 1**：封存时在途那圈扫描 7.8 s 才结束，过车已停，永不到达。改为追到每台 LiDAR 封存前最后一个完整扫描（`nominal_period_s`），单测补齐。
+  - **根因 2**（第 2 轮修 `is_playing()` 判断后仍复现，遂用探针取证）：新增 `sim_probe --mode mission-short --after-pass` 与机器狗位姿轨迹。修前：sim 时间停在 2.21 s 400 次更新、机器狗在坞站不动、`playing=False`。`_finish_pass` 的 pause 下一次更新才生效，派狗时 `is_playing()` 仍为真而跳过 play。改为无过车在录时一律 play，回坞并保持后再 pause；顺带：过车后派狗的摘要不再并入下一遍 manifest。修后探针 15/15，轨迹与过车中派狗逐点相同（t+1 s 均为 (0.876, 3.311)）。
+  - **端到端第 3 轮（最终）**：`insp_20261221_071840`、`_072126` 均 archived，166/161 s 墙钟；停稳 7.404/7.412 s、封存 7.771/7.779 s、判断至 7.7 s 且感知已追上；发现 `bearing_overheat @ axle_1_left` 70.56 °C；各派狗 1 次，wp_1/wp_2 均 captured（RGB+热像）；结束后派狗按钮 409。数据 `wip/data/inspection_e2e/20261221_071819/`、报告 `runs/inspections/`。
+  - **单测**：1289 通过、12 跳过（临时目录需在仓库外，否则 `test_builder_writes_logical_paths_when_roots_point_elsewhere` 误报）。
+  - **未验证**：manual 席位与超时只有单测；回放源不形成巡检；派狗录像只在保存时落盘（本轮均未保存）。
+  - **下一步**：用户提供每个复检点能覆盖的部件（`covers`），之后可接第一个 AgentPolicy。
+
 ### 2026-12-21（续）删除渲染延迟机制；修机器狗 PTZ 热像存图
 
 **改动**（本地 `main`）：`cb00203` 删除 `sim/acquisition/render_latency.py`、`capture.render_latency`、`--render-latency`、`probe_event_updates` 及所有过车循环中的探针钩子与延迟扣减（41 文件，+95/−996）；新录制不再写 `render_latency_s` / `delivered_sim_t` / `time_base.render_latency`；演示相机偏移移至 `presentation.live.frame_lag_updates: 2`；保留离线检查 `tools/check_render_latency.py`（`_stamp_shift` 对无 `delivered_sim_t` 的录制返回 0）。`69a8f0c` PTZ 热像航点 PNG 改用 `portal_core.sensors.thermal.encode_png16`：Pillow 13.0.0（Isaac 6.3 自带）对 uint16 + `mode='I;16'` 报 "Invalid mode for data type"，此前每个航点的辐射 PNG 都未落盘而任务仍报 captured。
