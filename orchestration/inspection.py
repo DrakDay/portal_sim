@@ -145,9 +145,12 @@ class Inspection:
             return []
         captures = {wp: sorted(k for k in (shots or {}) if k != 'error')
                     for wp, shots in (summary.get('captures') or {}).items()}
+        # Coming home and bringing evidence are different things (AMIP §9 "到达观察点与取得有效证据分别记录"):
+        # a mission whose every waypoint timed out still "finished".
         self.missions[-1]['outcome'] = dict(
             state='finished' if summary.get('finished') and not summary.get('failure') else 'failed',
             failure=summary.get('failure'), waypoints=dict(summary.get('outcomes') or {}), captures=captures,
+            evidence_obtained=any(captures.values()), recording_errors=list(summary.get('acquisition_errors') or []),
             saved=bool(summary.get('saved')), perception=NOT_PERCEIVED)
         self.state = AWAITING_DECISION
         return self._ask()

@@ -129,6 +129,55 @@ class Flow(unittest.TestCase):
         self.assertIn('a mission is already running', report['missions'][0]['outcome']['failure'])
 
 
+class ReviewFindings(unittest.TestCase):
+    """Defects the Codex review of 2026-12-21 pointed at, each pinned."""
+
+    def test_a_seal_on_a_scan_boundary_waits_for_that_boundarys_scan(self):
+        h = Harness()
+        h.host.on_status(lifecycle(cart_stopped_t=6.4, window_closed_t=7.7))
+        h.host.on_fusion(result('lidar_left', 7.6))
+        h.host.on_fusion(result('lidar_right', 7.6))
+        self.assertEqual(h.host.current.state, 'awaiting_perception', '7.6 s is one scan short of a 7.7 s seal')
+        h.host.on_fusion(result('lidar_left', 7.7))
+        h.host.on_fusion(result('lidar_right', 7.7))
+        self.assertEqual(h.host.current.times['perception_through_t'], 7.7)
+
+    def test_a_result_after_the_seal_cannot_become_the_basis_even_if_it_arrives_first(self):
+        h = Harness()
+        h.host.on_status(lifecycle(cart_stopped_t=6.4))
+        h.host.on_fusion(result('lidar_left', 6.9, alert=None))
+        h.host.on_fusion(result('lidar_left', 7.2))             # fused before the seal was reported
+        h.host.on_status(lifecycle(cart_stopped_t=6.4, window_closed_t=7.0))
+        h.host.on_fusion(result('lidar_right', 7.2))
+        self.assertEqual(h.report()['times']['perception_through_t'], 6.9)
+
+    def test_the_button_does_not_override_the_rule_seat(self):
+        h = Harness(trigger='on_alert')
+        ack = h.host.operator_request({})
+        self.assertFalse(ack['ok'])
+        self.assertIn('answers only the operator seat', ack['error'])
+
+    def test_losing_the_simulator_aborts_the_open_inspection(self):
+        h = Harness()
+        h.host.on_status(lifecycle())
+        h.host.on_disconnect('connection reset')
+        report = h.report()
+        self.assertEqual(report['state'], 'aborted')
+        self.assertIn('connection reset', report['end_reason'])
+
+    def test_home_without_images_is_not_evidence(self):
+        h = Harness()
+        h.seal_and_fuse()
+        wait_until(lambda: h.sent, timeout=5.0)
+        h.host.on_status(lifecycle(cart_stopped_t=6.4, window_closed_t=7.0, missions_finished=1, last_mission=dict(
+            finished=True, failure=None, outcomes={'wp_1': 'timeout'}, captures={}, saved=True,
+            acquisition_errors=['TypeError: boom'])))
+        outcome = h.report()['missions'][0]['outcome']
+        self.assertEqual(outcome['state'], 'finished')
+        self.assertFalse(outcome['evidence_obtained'])
+        self.assertEqual(outcome['recording_errors'], ['TypeError: boom'])
+
+
 class Operator(unittest.TestCase):
     def test_manual_seat_waits_for_the_button_then_times_out(self):
         h = Harness(trigger='manual')

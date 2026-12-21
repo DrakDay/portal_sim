@@ -364,9 +364,11 @@ class MissionCoordinator:
                 scan_streams, scan_diag = cap._write_scans(writer, s.sensors, s.devices)
                 streams.update(scan_streams)
                 diagnostics.update(scan_diag)
+                # No pass_id here: the writer adds its own, and passing it twice raised TypeError on every saved
+                # dispatch after a pass (sim_probe --after-pass kit.log, Codex review 2026-12-21).
                 path = writer.finish(dict(streams=streams, devices=s.devices,
                                           capture_diagnostics=diagnostics,
-                                          pass_id=writer.pass_id, of_pass=s.pass_id, kind='mission',
+                                          of_pass=s.pass_id, kind='mission',
                                           calibration=s.calibration))
                 out['written'] = str(path)
                 print(f'[live] mission acquisition written: {display_path(path, s.root)}', flush=True)

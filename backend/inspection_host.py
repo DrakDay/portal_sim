@@ -21,12 +21,13 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import threading
 import time
 from pathlib import Path
 
 from decision import operator_dispatch, policy_for
-from orchestration import AWAITING_DECISION, AWAITING_PERCEPTION, OPEN, RECORDING, Inspection
+from orchestration import AWAITING_DECISION, AWAITING_PERCEPTION, MISSION, OPEN, RECORDING, Inspection
 
 from backend.state import LIVE
 
@@ -38,6 +39,13 @@ def capabilities(robot_cfg) -> dict:
     return dict(robot_enabled=bool(robot_cfg.enabled), payload=robot_cfg.payload,
                 waypoints=[dict(id=w.id, position_xyz_m=list(w.position_xyz_m), yaw_deg=w.yaw_deg,
                                 covers='not configured') for w in robot_cfg.waypoints])
+
+
+def last_boundary(t: float, period: float | None) -> float:
+    """The last scan boundary at or before t on the pass clock (scans end on multiples of the period)."""
+    if not period:
+        return t
+    return math.floor(t / period + 1e-6) * period
 
 
 class InspectionHost:
@@ -56,7 +64,9 @@ class InspectionHost:
         self.missions_seen = 0                   # lifecycle.missions_finished already handed over
         self.saving = False                      # the pass's own choice, followed by its missions
         self.reached: dict[str, float] = {}      # LiDAR stream -> latest fused t_end
-        self.basis: tuple[float, dict | None, dict | None] | None = None   # (t_end, alert, sidecar) <= seal
+        # Every fused (t_end, alert, sidecar) of the current pass. The judgement takes the newest one at or
+        # before the seal when it is made, so a result that arrives before the seal is reported cannot leak in.
+        self.results: list[tuple[float, dict | None, dict | None]] = []
         self.catchup_deadline: float | None = None
         self.decision_deadline: float | None = None
         self.reports = 0
@@ -101,15 +111,19 @@ class InspectionHost:
             t_end = float(result['t_end'])
             stream = result.get('stream')
             self.reached[stream] = max(t_end, self.reached.get(stream, float('-inf')))
-            sealed = cur.times['sealed_t']
-            if (sealed is None or t_end <= sealed) and (self.basis is None or t_end >= self.basis[0]):
-                self.basis = (t_end, alert, result.get('alert_diagnostics'))
+            self.results.append((t_end, alert, result.get('alert_diagnostics')))
             self._try_perception()
 
     def operator_request(self, args: dict) -> dict:
         """The interface's dispatch button: the operator answering the seat's pending question."""
         with self.lock:
             cur = self.current
+            if self.policy.name != 'operator':
+                # The button answers the operator's seat only. Under the rule or `off` it would be a second
+                # occupant overriding the configured one (Codex review 2026-12-21).
+                return dict(ok=False, cmd='mission', error=f'the decision seat is {self.policy.name}; the button '
+                                                           'answers only the operator seat (robot.mission.trigger: '
+                                                           'manual)')
             if cur is None or cur.state != AWAITING_DECISION:
                 state = 'no inspection' if cur is None else f'inspection {cur.inspection_id} is {cur.state}'
                 return dict(ok=False, cmd='mission', error=f'nothing is waiting for a decision ({state})')
@@ -119,6 +133,12 @@ class InspectionHost:
             self._run(actions)
             return dict(ok=accepted, cmd='mission', inspection_id=cur.inspection_id,
                         **({} if accepted else dict(error=f'refused: {reason}')))
+
+    def on_disconnect(self, reason: str | None) -> None:
+        """The simulator went away: an open inspection can no longer hear its window close or its robot return."""
+        with self.lock:
+            if self.current is not None and self.current.state in OPEN:
+                self._run(self.current.abort(f'the simulator disconnected ({reason or "no reason given"})'))
 
     def switch_source(self, source: str) -> None:
         with self.lock:
@@ -143,7 +163,7 @@ class InspectionHost:
         insp = Inspection(inspection_id=f"insp_{pass_id.removeprefix('pass_')}", pass_id=pass_id,
                           source=self.source, limits=self.limits, capabilities=self.caps, started_wall=self._wall())
         self.current, self.missions_seen = insp, int(lc.get('missions_finished', 0))
-        self.reached, self.basis, self.catchup_deadline, self.decision_deadline = {}, None, None, None
+        self.reached, self.results, self.catchup_deadline, self.decision_deadline = {}, [], None, None
         self._log(insp, dict(kind='opened', pass_id=pass_id, seat=self.policy.name, source=self.source))
         self._announce(insp)
         return insp
@@ -156,15 +176,19 @@ class InspectionHost:
         # seal itself: the scan in flight at the seal ends one period later, after the pass has stopped
         # delivering, so waiting for it ran out the whole timeout on every pass (insp_20261221_065228:
         # fused to 7.7 s, sealed at 7.77 s, 10 Hz LiDAR).
+        # The boundary is computed, not approximated as seal - period: a seal exactly on a boundary needs that
+        # boundary's scan too (Codex review 2026-12-21).
         streams = self._lidar_streams() or {}
         sealed = cur.times['sealed_t']
-        if streams and all(self.reached.get(s, float('-inf')) >= sealed - (period or 0.0) - 1e-6
+        if streams and all(self.reached.get(s, float('-inf')) >= last_boundary(sealed, period) - 1e-6
                            for s, period in streams.items()):
             self._perceive(caught_up=True)
 
     def _perceive(self, *, caught_up: bool) -> None:
         cur = self.current
-        t_end, alert, sidecar = self.basis if self.basis is not None else (None, None, None)
+        sealed = cur.times['sealed_t']
+        before = [r for r in self.results if r[0] <= sealed + 1e-9]
+        t_end, alert, sidecar = max(before, key=lambda r: r[0]) if before else (None, None, None)
         self._run(cur.perception(alert=alert, sidecar=sidecar, through_t=t_end, caught_up=caught_up))
 
     def _run(self, actions: list) -> None:
@@ -193,7 +217,8 @@ class InspectionHost:
     def _ask(self, insp: Inspection, view: dict) -> None:
         """Put the view to the seat on a thread of its own: a seat may take its time (an agent)."""
         try:
-            decision = self.policy.decide(view)
+            # A copy: the seat must not be able to edit what the orchestrator checks its answer against.
+            decision = self.policy.decide(json.loads(json.dumps(view, default=str)))
         except Exception as exc:  # noqa: BLE001 - a broken seat is a malformed answer, refused with the reason
             logger.exception('decision seat %s failed', self.policy.name)
             decision = dict(error=f'{type(exc).__name__}: {exc}')
@@ -207,7 +232,13 @@ class InspectionHost:
 
     def _dispatch(self, insp: Inspection, request: dict) -> None:
         """Send the robot as the seat asked. A refusal or a failure goes back to the orchestrator."""
-        args = dict(save=self.saving, waypoints=list(request['waypoints']))
+        with self.lock:
+            # Checked again at the moment of sending: a reset, a new pass or a source switch may have ended the
+            # inspection since the orchestrator allowed this request (Codex review 2026-12-21).
+            if self.current is not insp or insp.state != MISSION:
+                logger.info('inspection %s: dispatch dropped, the inspection is %s', insp.inspection_id, insp.state)
+                return
+            args = dict(save=self.saving, waypoints=list(request['waypoints']))
         try:
             result = self._control('mission', args, f'inspection-{insp.inspection_id}-{time.time_ns()}')
             error = None if result.get('ok') else (result.get('error') or 'refused')
@@ -223,9 +254,12 @@ class InspectionHost:
 
     def _archive(self, insp: Inspection, report: dict) -> None:
         insp.finish_wall(self._wall())
-        self.done_passes.add(insp.pass_id)
         path = self._dir(insp) / 'report.json'
-        path.write_text(json.dumps(insp.report, indent=1, default=str), encoding='utf-8', newline='\n')
+        tmp = path.with_suffix('.json.tmp')
+        tmp.write_text(json.dumps(insp.report, indent=1, default=str), encoding='utf-8', newline='\n')
+        tmp.replace(path)
+        # Only once the report is on disk: a pass whose report failed to write is not marked inspected.
+        self.done_passes.add(insp.pass_id)
         self.reports += 1
         self.last_report = str(path)
         self.decision_deadline = self.catchup_deadline = None

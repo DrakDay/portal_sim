@@ -814,6 +814,10 @@ def probe_mission_short(app, config, out: Path, updates: int, checks: Checks, *,
         status = (session.lifecycle or {}).get('last_mission') or {}
         checks.check('the mission reported no failure', not status.get('failure'),
                      str(status.get('failure')))
+        # The probe dispatches with save=True, so its recording must be written. A TypeError in the writer
+        # sat in kit.log behind a 15/15 report until the Codex review of 2026-12-21 read the log.
+        checks.check('the saved mission wrote its recording without error', not status.get('acquisition_errors'),
+                     str(status.get('acquisition_errors')))
         captures = status.get('captures') or {}
         checks.check('the payload photographed a waypoint', bool(captures), f'{sorted(captures)}')
         outcomes = status.get('outcomes')

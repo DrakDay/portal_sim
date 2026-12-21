@@ -565,6 +565,8 @@ class LiveSession:
             return
         lc['missions_finished'] += 1
         lc['last_mission'] = {k: summary.get(k) for k in ('finished', 'failure', 'outcomes', 'captures', 'saved')}
+        acq = summary.get('acquisition') or {}
+        lc['last_mission']['acquisition_errors'] = list(acq.get('errors') or []) + ([acq['error']] if acq.get('error') else [])
 
     def _seal_recording(self, why: str) -> None:
         """Stop the gantry's recording (sim/liveview/recording.py); the LiDAR keeps streaming."""

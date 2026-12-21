@@ -157,6 +157,8 @@ class Gateway:
             changed = connected != self.state.sim_connected or not connected
             if changed and (connected or reason):
                 self._publish(self.state.on_connection(connected, reason))
+        if not connected and self.inspections is not None and self.state.source == LIVE:
+            self.inspections.on_disconnect(reason)
 
     def _on_fusion(self, result: dict, cloud: dict | None, acq: dict) -> None:
         wall = result.pop('_origin_wall', None) if result is not None else None     # profiling only (FusionWorker)
