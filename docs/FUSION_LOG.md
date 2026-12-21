@@ -11,6 +11,23 @@ FUSION_STATE "待办".
 
 ## Session log
 
+### 2026-12-21 仿真改为单一时钟（物理钟）+ 会话级唯一物理场景 + 配置化渲染延迟
+
+**改动**（本地 `main`，未推送）：`41c2d26` 事件时刻改读物理钟（`sim/runtime.py` `sim_now()`；`drive_pass` 注入时钟；`delivered_timeline_s` → `delivered_sim_s`；manifest `time_base.clock = physics`）；`5992d47` `capture.render_latency.mode: apply|measure` + `writer_updates: 0` / `get_data_updates: 2`，每遍过车不再跑探针；`c954e28` 两条会话在首次 `play()` 前建唯一 `/World/PhysicsScene`（480 Hz），派狗/回坞只增删碰撞体、放开/停住机器狗并 `invalidate_physics` + `initialize_physics`，删除 `remove_physics_scene` / `physics_scene_removed`；`DockedRobotHold` 增加 `kinematicEnabled`。38 个文件，+707/−515。
+
+**依据**：
+- Isaac 6.3 重跑 `wip/explore/z_phase_origin.py`（0/60/120/240/480 Hz）：`play()` 后首次 update 多 2 个物理步，与 6.2 逐项一致（6.2 结果存 `wip/explore/z_phase_origin_6.2/`）；源码 `simulation_manager.py:834/866` 两次 `simulate()`。
+- 原型（`wip/explore/candidate_z_validate.py`，可逆 monkeypatch）：生产停坞方式在场景常驻时下坠 25.12 m、派狗报 `Pattern '/World/Robot/body' did not match`；kinematic 停坞 + 派狗重解析后 3/3 任务成功但回坞再停住下坠 5.86 m；回坞后也重解析 → 3 遍 0.0 m。记录见 `wip/explore/RUN_physics_clock.md`。
+
+**实测（仿真，RTX 5080）**：
+- L0 全套 1302 OK / 12 skipped（`wip/data/clock_migration/l0_final.log`）；`tools/sim_probe.py` short-pass 13/13、mission-short 16/16。
+- 同进程 3 遍、每遍派狗回坞（`wip/explore/clock_u3_three_passes.py` → `wip/data/clock_migration/u3_three_passes/report.json`）：场景始终 1 个 480 Hz；物理 480.0 步/s；停坞/回坞后连杆位移 0.0 m；回坞偏差 0.102–0.104 m；RGB 19.98 Hz、热像 29.93–30.07 Hz；每遍落盘 RGB 22、热像 33 帧；派狗重解析后闸门 anomalies 0；派狗 93.0–94.5 ms/update（基线 mission-short 822.6）；每次重解析物理钟 +0.004166667 s。
+- 告警对比（`sim/capture.py` 完整过车 + `tools/run_fusion.py --replay --rate 0`）：基线 `pass_20261221_031259`（HEAD `9e52c30`）vs 改后 `pass_20261221_040451`：告警均为 `bearing_overheat @ axle_1_left` conf 1.0、证据 lidar_left/thermal_left/thermal_right；热点 70.68 → 70.69 °C、温升 43.83 → 43.85 °C、体素 78 → 73、质心差约 2 mm；RGB 着色覆盖 0.8729 → 0.8790；热像覆盖 0.4421 → 0.4628；累积点 19436 → 18824（−3.1 %，未单独解释）。
+
+**未解决**：measure 模式在 480 Hz 场景下多 tick 路径失败（`wip/data/clock_migration/u3_short_pass_measure/probe.json`："4 probe changes for 3 pose changes"；多 tick 帧显示插值位置）；writer 路径测得 0。L0 中 2 个错误源于 `%TEMP%\portal_sim_physx_schema` 旧缓存指向 6.2 路径（`tests/fixtures/usd.py` 只在缺失时写），清缓存后通过。
+
+**下一步**：让 measure 模式的探针按秒判定并接受插值帧（`wip/explore/fractional_latency.py`），使"单独复核延迟"在 480 Hz 下对所有路径有效。
+
 ### 2026-12-20 L2 端到端验收暴露的四个缺陷（A/B/C 与过车窗派狗时机）
 
 - **背景**：六阶段重构收官后按出厂默认配置跑完整 L2（`pass_20261220_132624`，33 分钟墙钟）。核心链路全通——自动派狗、`wp_1`/`wp_2` 均 `captured`、自主回坞、模拟器 exit 0、7 路 MP4 容器字节全中（`ptz_rgb` 1920×1080、`ptz_thermal` 640×512、门架 RGB 1224×1024、热像 640×480）、离线回放 `v_est_final -0.2515 m/s` 与 `bearing_overheat @ axle_1_left` 复现、切源后不误派狗。验收过程本身查出四个真缺陷。
