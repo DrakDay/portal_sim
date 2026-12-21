@@ -41,6 +41,17 @@ class PtzPose:
 
 
 @dataclass(frozen=True)
+class Covers:
+    """The parts one waypoint sees with the cart parked, per camera: the two heads have different fields of view.
+
+    Each entry is '<component>@<location>' in a finding's own words, e.g. 'bearing@axle_1_left'.
+    """
+
+    rgb: tuple[str, ...] = ()
+    thermal: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class Waypoint:
     """One inspection stop: where to stand, which way to face, where to point the head.
 
@@ -54,6 +65,7 @@ class Waypoint:
     yaw_deg: Yaw = 0.0
     ptz: PtzPose = PtzPose()
     capture: bool = True            # false = a via point the robot only passes through
+    covers: Covers | None = None    # None = not worked out for this pose; the seat is told so
 
 
 @dataclass(frozen=True)

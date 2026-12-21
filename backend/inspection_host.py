@@ -35,10 +35,11 @@ logger = logging.getLogger(__name__)
 
 
 def capabilities(robot_cfg) -> dict:
-    """What the robot can do, as the seat sees it. Waypoint coverage is not configured yet, so it says so."""
+    """What the robot can do, as the seat sees it. A waypoint whose coverage is not configured says so."""
     return dict(robot_enabled=bool(robot_cfg.enabled), payload=robot_cfg.payload,
                 waypoints=[dict(id=w.id, position_xyz_m=list(w.position_xyz_m), yaw_deg=w.yaw_deg,
-                                covers='not configured') for w in robot_cfg.waypoints])
+                                covers=dict(rgb=list(w.covers.rgb), thermal=list(w.covers.thermal))
+                                if w.covers else 'not configured') for w in robot_cfg.waypoints])
 
 
 def last_boundary(t: float, period: float | None) -> float:

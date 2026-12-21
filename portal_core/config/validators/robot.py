@@ -94,6 +94,15 @@ def validate_robot(cfg: Config) -> None:
     require(len(set(ids)) == len(ids), 'robot.waypoints', f'duplicate waypoint id in {ids}')
     require(any(w.capture for w in r.waypoints), 'robot.waypoints', 'at least one waypoint must have capture: true')
 
+    # A misspelt part would tell the seat that no waypoint sees it.
+    parts = [q.name.split('_') for q in cfg.fusion.thermal.nominal_parts]
+    known = {f'{kind}@axle_{axle}_{side}' for kind, axle, side in parts}
+    for w in r.waypoints:
+        for camera in ('rgb', 'thermal'):
+            unknown = sorted(set(getattr(w.covers, camera, ())) - known)
+            require(not unknown, f'robot.waypoints.{w.id}.covers.{camera}',
+                    f'unknown part {unknown}; expected any of {sorted(known)}')
+
     validate_ptz(cfg)
 
     half_w = r.body_size_xyz_m[1] / 2

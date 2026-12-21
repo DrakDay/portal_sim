@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -248,6 +249,19 @@ class Operator(unittest.TestCase):
         self.assertEqual(status, 409)
         self.assertIn('nothing is waiting for a decision', body['error'])
         self.assertEqual([c for c in src.calls if c[0] == 'mission'], [], 'the simulator never sees it')
+
+
+class Capabilities(unittest.TestCase):
+    def test_every_bearing_can_be_looked_at_in_both_cameras(self):
+        seen = [w['covers'] for w in capabilities(CFG.robot)['waypoints']]
+        for camera in ('rgb', 'thermal'):
+            parts = {p for c in seen for p in c[camera]}
+            for location in ('axle_1_left', 'axle_1_right', 'axle_2_left', 'axle_2_right'):
+                self.assertIn(f'bearing@{location}', parts, camera)
+
+    def test_an_unknown_coverage_is_said_not_left_empty(self):
+        bare = replace(CFG.robot, waypoints=(replace(CFG.robot.waypoints[0], covers=None),))
+        self.assertEqual(capabilities(bare)['waypoints'][0]['covers'], 'not configured')
 
 
 class Replay(unittest.TestCase):

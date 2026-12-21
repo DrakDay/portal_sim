@@ -91,7 +91,9 @@ class FastSmokeOverlay(unittest.TestCase):
         for waypoint in fast:
             with self.subTest(waypoint=waypoint['id']):
                 self.assertIn(waypoint['id'], shipped, 'not a shipped waypoint')
-                self.assertEqual(waypoint, shipped[waypoint['id']],
+                # What it sees depends on where the cart parks, which this overlay changes.
+                self.assertIsNone(waypoint['covers'])
+                self.assertEqual(waypoint, {**shipped[waypoint['id']], 'covers': None},
                                  'a selected waypoint must be the shipped one, unmodified')
 
     def test_it_really_is_shorter(self):

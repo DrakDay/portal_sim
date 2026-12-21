@@ -56,12 +56,20 @@ dock:
 #   wp_1 左侧：两个左轴承、两个左轮、左侧架，RGB 与热像都入画
 #   wp_2 右后斜视：两个右轴承与右前轮，RGB 与热像都入画；两个前轮同时在 RGB 里（[USER 2026-12-18] 的要求）
 #        左前轮不在 wp_2 的热像里，由 wp_1 覆盖
+#
+# covers：小车停在 x_end 时，该点每台相机能看清的部件（未被遮挡且在画面内的轮廓 ≥ 60%），写法与发现一致：
+# <component>@<location>。RGB 与热像分开写，因为视场不同。换机位、zoom 或 x_end 后要用上面的脚本重算。
 waypoints:
   - id: wp_1                      # 朝 −Y 看整个左侧
-    position_xyz_m: [-0.80, 2.70, -0.317]
+    position_xyz_m: [-0.65, 2.70, -0.317]
     yaw_deg: -90.0
-    # zoom 由「两个左轴承在最差站位下仍在热像里」定出；俯角对准轴承高度 z = 0.114。
-    ptz: {pan_deg: 0.0, tilt_deg: -7.8, zoom: 1.1}
+    # [USER 2026-12-21] 要求拉近。x 不对准车心（−0.80）：狗停下时偏航几乎总是偏 −12…−16°（wp_1 录制的 34 次里 33 次），
+    # 镜头在机身前方 0.5 m，会随之往 −X 移约 0.12 m，站位先往 +X 补上，才有余量放大。
+    # zoom 1.5 时两个左轴承在偏航 −12…−20°、位置 ±0.10 m 内都不出热像画面；偏航若反向 +20°，左前轴承会出画。
+    ptz: {pan_deg: 0.0, tilt_deg: -8.0, zoom: 1.5}
+    covers:
+      rgb: [bearing@axle_1_left, bearing@axle_2_left, wheel@axle_1_left, wheel@axle_2_left]
+      thermal: [bearing@axle_1_left, bearing@axle_2_left, wheel@axle_1_left, wheel@axle_2_left]
   - id: wp_2                      # 从 −X 端右侧斜着看右侧面
     # 小车右侧离墙约 2 cm，站不进去；轨道尽头外（x < −1.5）可以站到 −Y 侧。
     # 机身朝右前（−60°）、云台左转 83° 看向小车：镜头在机身前方 0.5 m，这样它落在 y ≈ −0.95，
@@ -69,6 +77,9 @@ waypoints:
     position_xyz_m: [-2.50, -0.50, -0.317]
     yaw_deg: -60.0
     ptz: {pan_deg: 83.0, tilt_deg: -8.8, zoom: 1.25}
+    covers:                       # 右侧是斜视；wheel@axle_2_right 只露约 1/3，不算
+      rgb: [bearing@axle_1_right, bearing@axle_2_right, wheel@axle_1_right, wheel@axle_1_left]
+      thermal: [bearing@axle_1_right, bearing@axle_2_right, wheel@axle_1_right]
 
 mission:
   speed_mps: 1.0            # [PLACEHOLDER] 命令速度；实际由步态策略达成
@@ -96,7 +107,7 @@ mission:
   #
   # 障碍膨胀半径 = 机身半宽 + 步态落点误差，这样"规划出来有路"就等于"机器狗真能走过去"。
   # [MEASURED 2026-12-18] 按 0.25 + 0.35 = 0.60 m 膨胀后 70% 的格子被封，但三段路线**全部可达**：
-  # dock→wp_1 2.34 m（无绕行）、wp_1→wp_2 3.70 m（绕行 +2%）、wp_2→dock 5.97 m（+6%），共 12.01 m（2026-12-21 新机位）。
+  # dock→wp_1 2.20 m（无绕行）、wp_1→wp_2 3.80 m（绕行 +3%）、wp_2→dock 5.97 m（+6%），共 11.97 m（2026-12-21 新机位）。
   # 路线从轨道**尽头**（x ≈ −1.9）绕过去，根本不穿门架——原先那条"穿门架风险"的判断因此不成立。
   route_planning: true
   route_cell_m: 0.05        # 占据栅格分辨率；实测全房间 155 × 133 格

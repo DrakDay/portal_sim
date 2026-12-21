@@ -770,7 +770,8 @@ it never reaches the simulator around the orchestrator, and it answers only the 
 `association_confidence` = `not computed`, `severity` = `unknown`, evidence streams and interval); gaps
 (`perception_incomplete`, `no_perception_output`, `thermal_missing`, `unattributed_candidate`, `stream_silent`), each with a
 sentence, so missing evidence is never read as health; capabilities (robot enabled, payload, waypoints with
-`covers: not configured`); budget; history of missions with their outcomes; earlier refusals. No truth, no
+`covers`: the parts each camera sees there, `{rgb: [...], thermal: [...]}`, each `<component>@<location>` as in a
+finding, or `not configured`); budget; history of missions with their outcomes; earlier refusals. No truth, no
 recording paths, no simulator state.
 
 **The record.** `runtime.runs_root / inspection.output_dir / <inspection_id>/` (`inspection_id` =
@@ -789,8 +790,9 @@ the pause `_finish_pass` requested lands on the next update, so the dispatch mus
 
 **Limits today.** Re-inspection images are recorded but not processed by perception, so initial and final
 findings are the same and the report says so. The robot saves images only when the pass is saved (no forced
-saving, user decision 2026-12-21). Waypoint coverage (`covers`) is not configured, so a seat cannot yet choose a
-waypoint by the part it sees. Replay sources carry no lifecycle, so no inspection is formed on replay yet.
+saving, user decision 2026-12-21). Waypoint coverage (`robot.waypoints[].covers`) is computed from
+geometry for the parked cart and written by hand; nothing recomputes it when a pose or `x_end` changes. The rule seat
+does not read it and still visits every waypoint. Replay sources carry no lifecycle, so no inspection is formed on replay yet.
 
 **Verified 2026-12-21** (simulation, RTX 5080, default configuration, unsaved passes; `wip/explore/inspection_e2e.py`
 through `python -m backend --live`): two inspections in one simulator process, each `archived` in 161-166 s wall;

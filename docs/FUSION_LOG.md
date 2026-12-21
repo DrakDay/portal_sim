@@ -11,6 +11,16 @@ FUSION_STATE "待办".
 
 ## Session log
 
+- 2026-12-21（续六）— **wp_1 拉近、`covers` 写入配置、修复检照片读到旧画面**（前两项为用户要求；第三项在验证时发现）。
+  - **wp_1**：(−0.80, 2.70) zoom 1.1 → (−0.65, 2.70)、tilt −8.0、zoom 1.5。狗停下时偏航几乎总偏 −12…−16°（wp_1 录制 34 次里 33 次），镜头随之往 −X 移约 0.12 m，站位往 +X 预补。几何（`wip/explore/waypoint_search.py --zoom`）：热像里左轴承约 650 → 1250 px；偏航 −12…−20°、位置 ±0.10 m 内两个左轴承都不出画；偏航 +20° 时左前轴承出热像画面。
+  - **`covers`**：`portal_core/config/schema/robot.py` `Covers{rgb, thermal}`，写法 `<component>@<location>`；加载时按 `fusion.thermal.nominal_parts` 校验拼写；`backend/inspection_host.py` 放进席位视图。规则席位不读它，仍跑全部点。`fast_smoke` 停车位不同，故不写。
+  - **旧画面缺陷**：`PayloadCapture.settle` 固定等 3 次更新。实测（`wip/explore/settle_latency.py`）新画面最早在第 3 次更新到，30 Hz 出图即每 2 次更新一帧，相位错开就读到转动前的图。`waypoints_v3` 两张都偏了狗的偏航误差（12.3°/13.8°）。改为 `settle_updates(updates_hz, tick_hz)` = 延迟 3 + 两个出图间隔（30 Hz 时为 7 次更新）。
+  - **实跑（仿真，默认配置、两个点、只存照片）**：`waypoints_v4a`（自然相位）与 `waypoints_v4b`（拍照前多走一次更新，相位相反）共 4 张热像，轴承像素列与按机位推算的相差 ≤ 5 px（修前差约 120–260 px）。左前轴承 70.8 °C。各 15/16 项通过，未过的一项检查“只有一个巡检点”。
+  - **清理**：按用户要求删除 `wip/data/probes/waypoints_v2` 的传感器录制（2.1 GB），保留四张照片、`mission.json`、`probe.json`。
+  - **测试**：tests/unit/sim 379、portal_core 332、architecture 42、巡检相关 80，均通过。未跑全套。
+  - **未验证**：右侧轴承过热没有实跑；不保存的派狗（相机每次更新都出图）没有单独测延迟。
+  - **下一步**：接第一个 AgentPolicy，按 `covers` 选点。
+
 - 2026-12-21（续五）— **调整 wp_1、wp_2，四个轴承都能复检**（用户要求）。
   - **起因**：旧机位只有 `axle_1_left` 轴承同时有 RGB 和热像；`axle_2_left` 无热像，两个右轴承基本看不到。wp_2 当初按 RGB 视场（69°）定 zoom，热像视场只有 45°，左前轮不在热像里。
   - **改动**：只改 `config/platforms/robot.yaml`（及 `config/env/fast_smoke.yaml` 里的 wp_1 副本）。wp_1 → (−0.80, 2.70)、yaw −90、tilt −7.8、zoom 1.1；wp_2 → (−2.50, −0.50)、yaw −60、pan 83、tilt −8.8、zoom 1.25。

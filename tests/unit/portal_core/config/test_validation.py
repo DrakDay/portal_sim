@@ -429,3 +429,12 @@ class PayloadVideoValidation(unittest.TestCase):
         self.assertTrue(cfg.sensors.thermal.video.enabled)
         self.assertTrue(cfg.sensors.ptz.rgb.video.enabled)
         self.assertTrue(cfg.sensors.ptz.thermal.video.enabled)
+
+
+class WaypointCoverage(unittest.TestCase):
+    def test_a_part_the_gantry_cannot_report_is_refused(self):
+        """A misspelt part would read to the seat as "no waypoint sees it"."""
+        waypoint = dict(id='wp_1', position_xyz_m=[-0.65, 2.70, -0.317], yaw_deg=-90.0,
+                        covers=dict(rgb=['bearing@axle_1_left'], thermal=['bearing@axle_9_left']))
+        with self.assertRaisesRegex(ConfigError, r'robot\.waypoints\.wp_1\.covers\.thermal: unknown part'):
+            load_config(environ={}, overrides={'robot': {'waypoints': [waypoint]}})
