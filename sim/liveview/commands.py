@@ -84,6 +84,7 @@ def _reset_or_shutdown(session, cmd, applied: dict) -> None:
         session.mission = None
         session.continuous_mission = False
         session._restore_view_after_mission()
+        session.missions.release_timeline()
     if cmd.cmd == 'reset':
         session.epoch += 1                             # new epoch: clean queues, no pass until start
         session.pass_id, session.pass_ = None, None

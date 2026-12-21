@@ -6,9 +6,10 @@ presentation camera at the robot, rebuilding the LiDAR's return processing so th
 posed body, stepping the timeline while it is out, and writing what the mission recorded.
 
 **The simulator never dispatches on its own alert.** It sends its alerts out and whoever acts on them
-decides (the user's architecture). The decision is taken in the gateway, where fusion runs
-(backend/app.py `_maybe_dispatch_robot`, automatic when `robot.mission.trigger` is on_alert); the
-interface's button issues the same command by hand. Either way it arrives at `start`.
+decides (the user's architecture). The decision is taken in the gateway, where fusion runs: the
+inspection orchestrator (backend/inspection_host.py, orchestration/) asks the decision seat once the window
+is sealed and sends the waypoints it chose; the interface's button is the operator answering that seat.
+Either way it arrives at `start`.
 
 **Two kinds of dispatch, and the difference is whether a pass is still recording.**
 
@@ -52,6 +53,7 @@ class MissionCoordinator:
 
     def __init__(self, session):
         self.session = session
+        self.played_timeline = False   # this dispatch started the timeline, and pauses it when the robot is home
 
     # ---- starting -----------------------------------------------------------------------------------------------
     def start(self, *, save: bool, waypoints: list[str] | None = None) -> dict:
@@ -76,8 +78,26 @@ class MissionCoordinator:
         # so nothing is ever written without one.
         if s.pass_id is None:
             s.pass_id = new_pass_id()
+        # A dispatch after the pass finds the timeline paused: _finish_pass pauses it. PhysX does not step a
+        # paused timeline and the gait never recovers from one, so every waypoint timed out with the robot
+        # standing still (measured 2026-12-21, the first dispatches the orchestrator sent after the window,
+        # insp_20261221_065228 and _065729). Since the orchestrator decides after the window, this is now
+        # the ordinary path, not the rare one: play it here and pause it again when the robot is home.
+        # Unconditionally when no pass is recording, NOT on `not is_playing()`: the pause _finish_pass asked
+        # for takes effect on the next update, so right after a pass is_playing() still reads True, the
+        # play was skipped, and the pause then froze the robot at the dock (sim_probe mission-short
+        # --after-pass, 2026-12-21: sim time stuck at 2.21 s for 400 updates). play() is queued after the
+        # pause, so it wins.
+        if not (s.pass_ is not None and s.cap.capturing):
+            s.timeline.play()
+            s.pacer.reanchor()
+            self.played_timeline = True
         phase = MissionPhase(s, save=save, waypoints=waypoints)
-        started = phase.start()                 # rolls its own stage edits back if it raises
+        try:
+            started = phase.start()             # rolls its own stage edits back if it raises
+        except Exception:
+            self.release_timeline()
+            raise
         s.mission = phase
         self.switch_to_robot_view()
         try:
@@ -94,8 +114,19 @@ class MissionCoordinator:
                 s.cap.capturing = False
             phase.close()
             self.restore_view_after_mission()
+            self.release_timeline()
             raise
         return dict(mission=started, pass_id=s.pass_id)
+
+    def release_timeline(self) -> None:
+        """Pause the timeline again if this dispatch started it: the session is back where the pass left it.
+
+        Only after the robot is held at its dock again (MissionPhase.close), since a pause with the gait
+        running freezes it."""
+        if self.played_timeline:
+            self.played_timeline = False
+            if self.session.timeline.is_playing():
+                self.session.timeline.pause()
 
     def start_capture(self, *, save: bool) -> None:
         """Begin acquisition for the mission: the nine instruments record while the robot walks.
@@ -266,8 +297,12 @@ class MissionCoordinator:
         # Kept for the manifest: this pass is written further down (or back in the RUNNING branch), by
         # which time the mission object is gone. [USER 2026-12-20] Without it the manifest of a pass
         # that carried a whole dispatch said nothing about the robot at all.
-        s.last_mission_summary = summary
+        # Only for a dispatch inside its pass: one after the pass has a writer and a record of its own, and
+        # keeping it here would fold this robot into the NEXT pass's manifest.
+        if continuous:
+            s.last_mission_summary = summary
         self.restore_view_after_mission()
+        self.release_timeline()
         s.state = next_state(s.state, MISSION_COMPLETE)
         print(f'[live] mission over: {summary.get("outcomes")}'
               f'{"; " + summary["failure"] if summary.get("failure") else ""}', flush=True)

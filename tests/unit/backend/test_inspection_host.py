@@ -48,7 +48,7 @@ class Harness:
             limits=LIMITS, trigger=trigger, capabilities=capabilities(CFG.robot), output_root=self.dir,
             control=lambda cmd, args, rid: self.sent.append((cmd, args)) or reply,
             publish=lambda kind, payload: self.events.append((kind, payload)),
-            lidar_streams=lambda: ['lidar_left', 'lidar_right'], source=source, clock=lambda: self.now)
+            lidar_streams=lambda: {'lidar_left': 0.1, 'lidar_right': 0.1}, source=source, clock=lambda: self.now)
 
     def seal_and_fuse(self, alert=ALERT):
         self.host.on_status(lifecycle(cart_stopped_t=6.4))
@@ -95,6 +95,15 @@ class Flow(unittest.TestCase):
         report = h.report()
         self.assertEqual(report['findings']['initial'], [])
         self.assertEqual(report['times']['perception_through_t'], 6.9)
+
+    def test_the_scan_in_flight_at_the_seal_is_not_waited_for(self):
+        """Sealed at 7.77 s with 10 Hz LiDARs: 7.7 s is the last scan that can arrive (measured 2026-12-21)."""
+        h = Harness()
+        h.host.on_status(lifecycle(cart_stopped_t=6.4, window_closed_t=7.77))
+        h.host.on_fusion(result('lidar_left', 7.7))
+        self.assertEqual(h.host.current.state, 'awaiting_perception')
+        h.host.on_fusion(result('lidar_right', 7.7))
+        self.assertTrue(h.host.current.caught_up)
 
     def test_perception_that_never_catches_up_is_a_gap(self):
         h = Harness()

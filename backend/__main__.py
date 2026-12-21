@@ -210,7 +210,7 @@ def main(argv=None) -> int:
         capabilities=inspection_capabilities(app_cfg.robot),
         output_root=app_cfg.resources.writable(app_cfg.resources.runs / app_cfg.inspection.output_dir),
         control=lambda *a: gateway.source.control(*a), publish=gateway.publish_event,
-        lidar_streams=lambda: [s for s, d in gateway.state.devices.items() if d.kind == 'lidar'],
+        lidar_streams=lambda: {s: d.nominal_period_s for s, d in gateway.state.devices.items() if d.kind == 'lidar'},
         source=source_kind))
     print(f'[inspection] decision seat: {gateway.inspections.policy.name} '
           f'(robot.mission.trigger {app_cfg.robot.mission.trigger}); budget {app_cfg.inspection.max_missions} '

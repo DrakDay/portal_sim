@@ -91,6 +91,16 @@ class _Session:
     def _restore_view_after_mission(self):
         self.calls.append('restore_view')
 
+    @property
+    def missions(self):
+        """The coordinator's one method the dispatcher calls: the timeline a dispatch started goes back."""
+        session = self
+
+        class _Missions:
+            def release_timeline(self):
+                session.calls.append('release_timeline')
+        return _Missions()
+
     def _set_pose(self, x):
         self.calls.append(('set_pose', x))
 

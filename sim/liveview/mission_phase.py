@@ -14,8 +14,8 @@ The simulator never dispatches on its own alert, and that is the design rather t
 its alerts out, and whoever acts on them decides whether to send the robot (the user's architecture,
 2026-12-18). A simulator that dispatched on its own alert would be deciding something that is not its to
 decide. The decision is taken in the gateway, which is where fusion runs and where an operator's AI agent
-would sit: `backend/app.py` `_maybe_dispatch_robot` issues this command on an alerting pass when
-`robot.mission.trigger` is `on_alert`, and the interface's button issues exactly the same command by hand.
+would sit: the inspection orchestrator (backend/inspection_host.py) issues this command, with the waypoints
+the decision seat chose, once the gantry window is sealed; the interface's button is the operator's answer.
 """
 from __future__ import annotations
 
@@ -413,8 +413,8 @@ class MissionPhase:
 
         `trigger.dispatched` is True because reaching close() means the robot went out. `configured` is the
         configured policy, and `alert` is None: a live dispatch arrives as the `mission` command, which
-        carries no alert -- the gateway holds the alert that pressed the button (backend/app.py
-        _maybe_dispatch_robot). Claiming an alert here would invent evidence the simulator never saw.
+        carries no alert -- the gateway's inspection report holds the findings behind it
+        (runs/inspections/<id>/). Claiming an alert here would invent evidence the simulator never saw.
 
         Never raises: a missing record must not cost the session its teardown.
         """

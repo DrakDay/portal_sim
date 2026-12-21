@@ -44,8 +44,8 @@ class InspectionHost:
     def __init__(self, *, limits, trigger: str, capabilities: dict, output_root: Path, control, publish,
                  lidar_streams, source: str = LIVE, clock=time.monotonic, wall=time.time):
         """limits: InspectionConfig. trigger: robot.mission.trigger (picks the seat). control(cmd, args, id) reaches
-        the simulator; publish(kind, payload) broadcasts to the browsers; lidar_streams() names the LiDAR streams
-        whose fused results must reach the seal time."""
+        the simulator; publish(kind, payload) broadcasts to the browsers; lidar_streams() gives {stream: scan period s}
+        for the LiDARs whose fused results must reach the seal."""
         self.limits, self.caps, self.root = limits, capabilities, Path(output_root)
         self.policy = policy_for(trigger)
         self._control, self._publish, self._lidar_streams = control, publish, lidar_streams
@@ -152,9 +152,14 @@ class InspectionHost:
         cur = self.current
         if cur is None or cur.state != AWAITING_PERCEPTION:
             return
-        streams = list(self._lidar_streams() or [])
+        # Caught up = every LiDAR's fused results reach its last scan boundary at or before the seal. Not the
+        # seal itself: the scan in flight at the seal ends one period later, after the pass has stopped
+        # delivering, so waiting for it ran out the whole timeout on every pass (insp_20261221_065228:
+        # fused to 7.7 s, sealed at 7.77 s, 10 Hz LiDAR).
+        streams = self._lidar_streams() or {}
         sealed = cur.times['sealed_t']
-        if streams and all(self.reached.get(s, float('-inf')) >= sealed for s in streams):
+        if streams and all(self.reached.get(s, float('-inf')) >= sealed - (period or 0.0) - 1e-6
+                           for s, period in streams.items()):
             self._perceive(caught_up=True)
 
     def _perceive(self, *, caught_up: bool) -> None:

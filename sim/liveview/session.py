@@ -457,8 +457,8 @@ class LiveSession:
     def queue_mission(self, *, save: bool, waypoints: list[str] | None = None) -> dict:
         """Hold a dispatch until the cart's window closes. Asking twice changes nothing but `save`.
 
-        Idempotent rather than rejected: the gateway dispatches on an alert, fusion raises one per scan,
-        and `dispatch_once` only guards within a pass_id. A second ack saying `queued` is the honest
+        Idempotent rather than rejected: the orchestrator only dispatches after the window closes, but an
+        operator or a test may still ask mid-window, twice. A second ack saying `queued` is the honest
         answer to a second request that will produce exactly one robot.
         """
         already = self.pending_mission is not None
@@ -708,6 +708,7 @@ class LiveSession:
                         self._note_mission(dict(finished=False, failure=f'mission ended by error: {exc}'))
                         self.continuous_mission = False
                         self._restore_view_after_mission()
+                        self.missions.release_timeline()
                         self.state = next_state(self.state, MISSION_COMPLETE)
                         print(f'[live] mission ended by error: {exc}', flush=True)
                         self._publish_status(force=True)

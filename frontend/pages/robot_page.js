@@ -58,8 +58,8 @@ function missionWillSave() {
 
 // Dispatch the robot from the interface. The simulator still never dispatches on its own alert: the
 // decision is made outside it, by whoever acts on the alert (the user's architecture, 2026-12-18).
-// Since 2026-12-18 the gateway makes it automatically when robot.mission.trigger is on_alert
-// (backend/app.py _maybe_dispatch_robot), and this button is the same command issued by hand.
+// Since 2026-12-21 the gateway's inspection orchestrator asks the decision seat once the window is sealed
+// (backend/inspection_host.py); this button is the operator answering that seat, checked like any answer.
 function dispatchRobot(save) {
   send('mission', { save: !!save });
 }

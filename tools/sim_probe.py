@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 import time
 from datetime import datetime, timezone
@@ -72,6 +73,8 @@ def parse_args(argv=None) -> argparse.Namespace:
                     help='mission-short: seal without pausing the cameras (the configured default)')
     ap.add_argument('--no-seal', dest='seal', action='store_false', default=None,
                     help='mission-short: capture.seal.enabled off -- all seven gantry streams keep recording')
+    ap.add_argument('--after-pass', action='store_true',
+                    help='mission-short: dispatch after the pass is finished (the orchestrator\'s path), not during it')
     ap.add_argument('--json', default=None, help='also write the result JSON here')
     ap.add_argument('--keep-going', action='store_true',
                     help='report failed checks instead of exiting non-zero')
@@ -641,7 +644,7 @@ def probe_short_pass(app, config, out: Path, updates: int, checks: Checks) -> di
                 streams={s: streams[s].get('frames', streams[s].get('scans')) for s in sorted(recorded)})
 
 
-def probe_mission_short(app, config, out: Path, updates: int, checks: Checks) -> dict:
+def probe_mission_short(app, config, out: Path, updates: int, checks: Checks, *, after_pass: bool = False) -> dict:
     """One near waypoint: PhysX, the dock hold, PTZ aiming, and the gantry pause at the seal.
 
     Drives a real `LiveSession` by calling the same methods its control loop calls, rather than talking
@@ -706,11 +709,22 @@ def probe_mission_short(app, config, out: Path, updates: int, checks: Checks) ->
         checks.check('the pass is publishing scans', sum(pass_scans.values()) > 0,
                      f'{pass_scans}')
 
+        if after_pass:
+            # The orchestrator's path since 2026-12-21: the seat is asked once the window is sealed, so the
+            # robot leaves after the pass has been finished -- and the timeline paused by _finish_pass.
+            from sim.acquisition.plan import FLUSH_UPDATES
+            p = session.pass_
+            while p['updates'] < p['n_updates'] or p['flush'] < FLUSH_UPDATES:
+                session._step()
+            session._finish_pass('completed')
+            session.state = next_state(session.state, 'pass_complete')
         started = time.perf_counter()
         session._start_mission(save=True)
         session.state = next_state(session.state, 'mission')
+        # After the pass the mission opens a recording of its own, unsealed: the seal checks are the in-pass
+        # dispatch's contract only.
         checks.check('the dispatch applied the configured seal',
-                     session.recording.sealed is sealing,
+                     after_pass or session.recording.sealed is sealing,
                      f'sealed={session.recording.sealed} with capture.seal.enabled={sealing}'
                      + (f' ({session.recording.why})' if session.recording.why else ''))
         paused = session.recording.paused_cameras
@@ -741,9 +755,25 @@ def probe_mission_short(app, config, out: Path, updates: int, checks: Checks) ->
         # `self.mission is not None` is the loop's own condition for a dispatch still being out
         # (_step_mission clears it and moves the state on when the state machine ends).
         steps = timed
+        # Where the robot is, on which clock, every simulated second: "every waypoint timed out" says the
+        # robot did not arrive, not whether it stood, fell or walked elsewhere (2026-12-21).
+        trace = []
         while session.mission is not None and steps < updates:
+            if steps % int(session.plan.updates_hz) == 0:
+                st = session.mission.status()
+                trace.append(dict(step=steps, sim_s=round(sim_runtime.sim_now(), 3),
+                                  playing=bool(session.timeline.is_playing()), phase=st.get('phase'),
+                                  waypoint=st.get('waypoint'), xyz=st.get('position_xyz_m'), yaw=st.get('yaw_deg')))
+                print(f"  t={trace[-1]['sim_s']:.2f} {trace[-1]['phase']} {trace[-1]['waypoint']} "
+                      f"xyz={trace[-1]['xyz']} yaw={trace[-1]['yaw']} playing={trace[-1]['playing']}", flush=True)
             session._step_mission()
             steps += 1
+        result['robot_trace'] = trace
+        if trace:
+            moved = math.dist(trace[0]['xyz'] or (0, 0, 0), trace[-1]['xyz'] or (0, 0, 0))
+            checks.check('the simulation clock advanced through the mission', trace[-1]['sim_s'] > trace[0]['sim_s'],
+                         f"{trace[0]['sim_s']} -> {trace[-1]['sim_s']} s")
+            checks.check('the robot left the dock', moved > 0.2, f'{moved:.2f} m between the first and last sample')
         checks.check('the mission ended within the update budget', session.mission is None,
                      f'still out after {steps} steps')
         elapsed = time.perf_counter() - started
@@ -754,7 +784,7 @@ def probe_mission_short(app, config, out: Path, updates: int, checks: Checks) ->
         # With the seal on, scans are published and deliberately not written; with it off they are
         # written like any other, so there is nothing withheld to count.
         checks.check('the seal withheld scans from disk exactly when configured',
-                     (session.cap.sealed_scans > 0) is sealing,
+                     after_pass or (session.cap.sealed_scans > 0) is sealing,
                      f'{session.cap.sealed_scans} published and not written, '
                      f'capture.seal.enabled={sealing}')
         # Reported, not asserted: a mission update does different work from a pass update (PhysX
@@ -781,7 +811,7 @@ def probe_mission_short(app, config, out: Path, updates: int, checks: Checks) ->
 
         # The mission object is gone once its state machine ends (_step_mission closes it and keeps the
         # summary for the manifest), so the summary is what there is to read.
-        status = session.last_mission_summary or {}
+        status = (session.lifecycle or {}).get('last_mission') or {}
         checks.check('the mission reported no failure', not status.get('failure'),
                      str(status.get('failure')))
         captures = status.get('captures') or {}
@@ -905,7 +935,8 @@ def main(argv=None) -> int:
         try:
             result.update(probe(app, config, out, updates, checks,
                                 **({'include': args.include, 'bisect': args.bisect,
-                                    'verify_pause': args.verify_pause} if args.mode == 'render-load' else {})))
+                                    'verify_pause': args.verify_pause} if args.mode == 'render-load' else
+                                   {'after_pass': args.after_pass} if args.mode == 'mission-short' else {})))
         except Exception as exc:  # noqa: BLE001 - recorded in the report, then re-raised for the exit code
             failure = f'{type(exc).__name__}: {exc}'
             checks.check('probe ran to completion', False, failure)
