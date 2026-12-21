@@ -11,6 +11,14 @@ FUSION_STATE "待办".
 
 ## Session log
 
+- 2026-12-21（续三）— **离线时间扰动测试：热像晚到 35 ms 即漏报，且报告不提示**。新增 `evaluation/timing_robustness.py`、`experiments/timing_robustness.yaml`、`tests/unit/evaluation/test_timing_robustness.py`；融合与现有流程未改。
+  - **命令**：`python evaluation/timing_robustness.py wip/data/clock_migration/after_delete/pass_20261221_042817 --output-root wip/data/timing_robustness`；41 种情形 × 2 组设置，共 154 次回放。基线与正式回放一致（73 体素、覆盖 0.459、温升 43.8 °C）。
+  - **结果（回放，单遍仿真录制）**：时间戳抖动 1σ ≤ 10 ms、热像时钟偏差 ≤ 100 ms、热像随机丢帧 ≤ 60 % 告警均正确；热像偏差 200 ms 报错部件；热像送达晚 30 ms 仍正确、晚 35 ms 起漏报；停稳后才送达（AMIP §17）漏报，402 帧中 384 帧被拒收。右雷达偏差 100 ms 时 126 圈只融合 21 圈，原因未查。
+  - **原因**：每圈雷达到达即映射，只用当时已缓冲的热像，之后不补算。让雷达圈同样晚 100/200 ms 再融合，结果与基线完全一致。热像容差放宽到 34 ms 只把临界点推到 60–80 ms 之间。
+  - **静默**：热像全部缺失时 `orchestration.view.gaps()` 返回空，报告不提示缺温度数据。
+  - **未验证**：只有一遍录制、一个强故障（+40 °C），弱故障会更早失效；RGB 未纳入；真实设备的延迟与抖动未知，扫描点均为自选。
+  - **下一步**：融合让雷达圈等到对应热像到达或超时再映射；热像缺失写进视图的 `gaps`。
+
 - 2026-12-21（续二）— **AMIP 第二步：巡检编排与可替换的决策席位**。提交 `e1f690b`（AMIP 文档入库、修正 6.3 与时钟根因两处、AGENTS 路由）、`7102578`（编排）、`a2a99be`（过车后派狗修复）。
   - **用户决定**：AMIP 为上位设计，代码逐步演进、不重写；平台主要服务复检 Agent 工作流（决策是 Agent 可坐的席位，编排保持确定性）；复检图进感知（闭环）暂不做；不强制保存（怕硬盘满）；Agent 接入方式按“编排调用席位”。
   - **新增**：`portal_core/inspection/`（view / decision / report 契约与严格校验）、`decision/`（Policy、RulePolicy、OperatorPolicy、OffPolicy、operator_dispatch）、`orchestration/`（纯状态机 Inspection、view 构建）、`backend/inspection_host.py`（宿主）、`config/inspection/inspection.yaml`（max_missions 1、max_policy_calls 4、perception_catchup_timeout_s 60、decision_timeout_s 300、output_dir inspections）。仿真状态新增 `lifecycle` 电平（停稳、窗口关闭与覆盖、任务回坞计数与摘要）；`mission` 命令可带有序 `waypoints`（`select_waypoints`）。

@@ -1,0 +1,78 @@
+# Timing robustness of online fusion on a recorded pass (evaluation/timing_robustness.py).
+#
+# The simulator delivers every stream on one clock, in order and without loss; real devices do not. Each case
+# perturbs one recorded pass and re-runs the unchanged fusion over it. All values here are [CHOICE] sweep points,
+# not measurements of any device.
+#
+# A target is a stream name (thermal_left) or a modality (thermal, rgb, lidar). Effects on both add up.
+#   offset_ms        the device's clock is wrong by this much: every stamp shifts, the content does not
+#   jitter_ms        1-sigma Gaussian error of each stamp, independent per sample (a LiDAR scan shifts as a whole)
+#   drop             share of samples lost at random
+#   gap_s            [start, end]: every sample captured in this interval is lost
+#   delay_ms         delivery later than capture by this much, stamps correct
+#   delay_jitter_ms  extra delivery delay, uniform in [0, value], independent per sample (can reorder a stream)
+#   hold_s           [start, end, release]: samples captured in the interval are delivered at `release`
+# Cases with a random effect run once per seed; the others once.
+
+seeds: [1, 2, 3]
+
+# Fusion settings compared under every selected case; dotted keys under the `fusion` configuration section.
+variants:
+  - name: current
+    overrides: {}
+  - name: gate_34ms                        # thermal gate at one full 30 Hz frame interval instead of half
+    overrides: {thermal.max_frame_offset_s: 0.034}
+
+cases:
+  - {name: baseline, group: baseline}
+
+  - {name: thermal_jitter_1, group: stamp jitter, jitter_ms: {thermal: 1}}
+  - {name: thermal_jitter_2, group: stamp jitter, jitter_ms: {thermal: 2}}
+  - {name: thermal_jitter_5, group: stamp jitter, jitter_ms: {thermal: 5}}
+  - {name: thermal_jitter_10, group: stamp jitter, jitter_ms: {thermal: 10}}
+  - {name: lidar_jitter_2, group: stamp jitter, jitter_ms: {lidar: 2}}
+  - {name: lidar_jitter_5, group: stamp jitter, jitter_ms: {lidar: 5}}
+  - {name: lidar_jitter_10, group: stamp jitter, jitter_ms: {lidar: 10}}
+
+  - {name: thermal_offset_10, group: clock offset, offset_ms: {thermal: 10}}
+  - {name: thermal_offset_20, group: clock offset, offset_ms: {thermal: 20}}
+  - {name: thermal_offset_50, group: clock offset, offset_ms: {thermal: 50}}
+  - {name: thermal_offset_100, group: clock offset, offset_ms: {thermal: 100}}
+  - {name: thermal_offset_200, group: clock offset, offset_ms: {thermal: 200}}
+  - {name: lidar_right_offset_5, group: clock offset, offset_ms: {lidar_right: 5}}
+  - {name: lidar_right_offset_10, group: clock offset, offset_ms: {lidar_right: 10}}
+  - {name: lidar_right_offset_20, group: clock offset, offset_ms: {lidar_right: 20}}
+  - {name: lidar_right_offset_50, group: clock offset, offset_ms: {lidar_right: 50}}
+  - {name: lidar_right_offset_100, group: clock offset, offset_ms: {lidar_right: 100}}
+
+  - {name: thermal_drop_10, group: loss, drop: {thermal: 0.1}}
+  - {name: thermal_drop_30, group: loss, drop: {thermal: 0.3}}
+  - {name: thermal_drop_60, group: loss, drop: {thermal: 0.6}}
+  - {name: thermal_gap_2s, group: loss, gap_s: {thermal: [3.0, 5.0]}}
+  - {name: thermal_left_lost, group: loss, drop: {thermal_left: 1.0}}
+  - {name: thermal_lost, group: loss, drop: {thermal: 1.0}}
+  - {name: lidar_drop_30, group: loss, drop: {lidar: 0.3}}
+
+  - {name: thermal_delay_20, group: late delivery, delay_ms: {thermal: 20}}
+  - {name: thermal_delay_30, group: late delivery, delay_ms: {thermal: 30}}
+  - {name: thermal_delay_35, group: late delivery, delay_ms: {thermal: 35}}
+  - {name: thermal_delay_40, group: late delivery, delay_ms: {thermal: 40}}
+  - {name: thermal_delay_60, group: late delivery, delay_ms: {thermal: 60}}
+  - {name: thermal_delay_80, group: late delivery, delay_ms: {thermal: 80}}
+  - {name: thermal_delay_100, group: late delivery, delay_ms: {thermal: 100}}
+  - {name: thermal_delay_200, group: late delivery, delay_ms: {thermal: 200}}
+  - {name: thermal_reorder_50, group: late delivery, delay_jitter_ms: {thermal: 50}}
+  - {name: thermal_reorder_100, group: late delivery, delay_jitter_ms: {thermal: 100}}
+  # AMIP section 17: the thermal images are captured before the stop (7.4 s) and arrive after it.
+  - {name: thermal_held_past_stop, group: late delivery, hold_s: {thermal: [0.0, 7.4, 7.6]}}
+
+  # What waiting would buy: the same late frames, with every LiDAR scan fused that much later too.
+  - {name: thermal_delay_100_scans_wait_100, group: scans wait, delay_ms: {thermal: 100, lidar: 100}}
+  - {name: thermal_delay_200_scans_wait_200, group: scans wait, delay_ms: {thermal: 200, lidar: 200}}
+  - {name: thermal_reorder_100_scans_wait_100, group: scans wait, delay_ms: {lidar: 100}, delay_jitter_ms: {thermal: 100}}
+
+  - {name: realistic, group: combined, offset_ms: {thermal: 5, lidar_right: 2}, jitter_ms: {thermal: 2, lidar: 1},
+     drop: {thermal: 0.02}, delay_ms: {thermal: 30}, delay_jitter_ms: {thermal: 20}}
+  - {name: realistic_scans_wait_100, group: combined, offset_ms: {thermal: 5, lidar_right: 2},
+     jitter_ms: {thermal: 2, lidar: 1}, drop: {thermal: 0.02}, delay_ms: {thermal: 30, lidar: 100},
+     delay_jitter_ms: {thermal: 20}}

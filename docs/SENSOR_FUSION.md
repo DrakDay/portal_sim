@@ -711,6 +711,27 @@ Code:  `portal_core/sensors/thermal.py` (pure; encoders, decoders, validators, `
 
 **Generation config.** `config/sensors/temperatures.yaml` (all values placeholders, D2): `ambient_c` (also the reflected temperature), `background`, `cart_parts` (fnmatch on the prim path relative to `scene.paths.cart_component`, first match wins, last rule `*`), `static_parts` (scene.paths keys), `faults.{hot_bearing, hot_wheel}` (`parts` patterns with `{axle}`/`{side}`, allowed `delta_c`), `batch` (D9: 10 passes, types, sides, axles). `capture.yaml pass.defects`: `[{type, axle, side, delta_c}]`. Apparent temperature: T_app⁴ = ε T⁴ + (1 − ε) T_ambient⁴ (kelvin, broadband simplification). `sensors.thermal`: `recording {format, kelvin_per_lsb}`, `preview {rate_hz, palette, range_c, jpeg_quality, grid}`, `synthesis {psf_sigma_px, bolometer_tau_s}` (D5: 0), `render_mode` (D7: `rtx_multitick` after the T2 validation, `every_update` fallback). Boundary test: `fusion/` and `backend/` never read `temperatures` or import `synth`.
 
+## Timing robustness · measured 2026-12-21
+
+`evaluation/timing_robustness.py` replays a recorded pass through the unchanged fusion after perturbing stamps (clock offset, jitter), loss and delivery time (`experiments/timing_robustness.yaml`). One simulated pass (`pass_20261221_042817`, hot bearing +40 °C, 0.25 m/s), replay evidence; RGB not fed. Delays are relative to a LiDAR scan delivered the moment it ends.
+
+| Perturbation | Result with the current settings |
+|---|---|
+| Stamp jitter, thermal or LiDAR, 1σ up to 10 ms | alert correct |
+| Thermal clock offset | correct to 100 ms (hotspot shifted 17.5 mm); at 200 ms the alert names the wrong part |
+| Right LiDAR clock offset | alert correct to 100 ms, but at 100 ms only 21 of 126 scans are fused (cause not investigated) |
+| Random thermal loss up to 60 %, or a 2 s gap | alert correct, coverage falls |
+| Thermal delivered 20–30 ms late | alert correct, 31 % of scans get no thermal frame |
+| **Thermal delivered ≥ 35 ms late** | **alert missed** |
+| **Thermal held until after the stop (AMIP §17)** | **alert missed**, 384 of 402 frames refused |
+| One or both thermal cameras lost | alert missed |
+
+**Cause of the late-delivery misses.** A scan is mapped once, on arrival, with the frames already buffered; a frame that arrives later is never applied to it, and a frame older than the newest buffered one is refused. Delaying the scans by the same 100 or 200 ms restores the unperturbed result exactly. Widening `thermal.max_frame_offset_s` to 34 ms only moves the limit to between 60 and 80 ms.
+
+**The miss is silent.** `orchestration/view.py` `gaps()` returns nothing for a pass with no thermal data: the coverage it receives counts LiDAR scans only.
+
+**Limits.** The recorded content never changes, so an exposure really taken at another moment is not modelled. One pass and one strong fault: a weaker fault will fail earlier.
+
 ## Inspection orchestration · implemented 2026-12-21
 
 AMIP system design step 2 ([AMIP_System_Design_v1.md](AMIP_System_Design_v1.md) §7-§10, §14, §17). Every live

@@ -60,7 +60,7 @@ Names that did not change with the directories, because recorded data and config
 portal_sim/
 ├─ config/        every runtime parameter, grouped by what it describes (see below); runtime.yaml at the top, optional env/<name>.yaml overlays
 ├─ assets/        portal_scene.usd/.json, and one directory per environment/, subject/ and platform/ (see below)
-├─ experiments/   versioned experiment plans (icp_comparison.yaml)
+├─ experiments/   versioned experiment plans (icp_comparison.yaml, timing_robustness.yaml)
 ├─ docs/          the documents of this project (see AGENTS.md for which one records what)
 │
 ├─ sim/                              Isaac Sim side; the only code that starts a SimulationApp
@@ -124,7 +124,8 @@ portal_sim/
 │                                    view.py (findings and gaps from perception's alert). Pure, no I/O.
 │
 ├─ evaluation/                       metrics against truth: m1_lidar, colour_accuracy, thermal_accuracy, alert_accuracy,
-│  │                                 render_latency, motion_robustness
+│  │                                 render_latency, motion_robustness, timing_robustness (a recorded pass
+│  │                                 replayed with clock errors, jitter, loss and late delivery)
 │  ├─ surface_match.py               matching fused voxels to the reference surface, shared by colour and thermal
 │  └─ icp/                           the offline ICP benchmark (2026-12-20, was one 1340-line file): se3.py,
 │                                    frames.py, runners.py, metrics.py, plots.py, report.py; icp_benchmark.py
