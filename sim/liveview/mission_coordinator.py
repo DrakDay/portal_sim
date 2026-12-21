@@ -40,6 +40,7 @@ from portal_core import RunWriter, profiling
 from portal_core.config import display_path
 from portal_core.live.control import MISSION_COMPLETE, RUNNING, CommandRejected, next_state
 from portal_core.runs.writer import new_pass_id
+from sim import runtime as sim_runtime
 from sim.acquisition.lidar.returns import ReturnProcessor
 from sim.acquisition.plan import FLUSH_UPDATES, epoch_origin_ns
 
@@ -122,7 +123,7 @@ class MissionCoordinator:
                   f'(one pass, one manifest; saving={s.saving})', flush=True)
             return
         s.continuous_mission = False
-        origin = epoch_origin_ns(float(s.timeline.get_current_time()), s.period_ns)
+        origin = epoch_origin_ns(sim_runtime.sim_now(), s.period_ns)
         writer = None
         if save:
             root = s.config.resources.writable(s.config.resources.output / s.pass_id / 'robot')
@@ -248,8 +249,7 @@ class MissionCoordinator:
                         # the probe's offset must still be applied or its pose changes never happen and
                         # the pass fails its latency measurement.
                         x += s.cap.probe.offset(p['updates'])
-                        s.cap._probe_step = (p['updates'],
-                                             float(s.timeline.get_current_time()) + s.plan.dt)
+                        s.cap._probe_step = (p['updates'], sim_runtime.sim_now() + s.plan.dt)
                     s._set_pose(x)
             s.cap.timed_update(s.app.update)
             if p is not None:

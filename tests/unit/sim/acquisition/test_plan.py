@@ -64,13 +64,36 @@ class StepsMotion(unittest.TestCase):
             t = 0.0
             def play(self): pass
             def stop(self): pass
-            def get_current_time(self): return self.t
         tl = TL()
 
         def update():
             tl.t += plan.dt
-        res = drive_pass(plan, tl, update, lambda x: x + 0.05, clock=iter(range(10 ** 6)).__next__)
+        res = drive_pass(plan, tl, update, lambda x: x + 0.05, sim_now=lambda: tl.t,
+                         wall_clock=iter(range(10 ** 6)).__next__)
         self.assertAlmostEqual(res.traj[0][1], plan.cart_x(plan.dt) + 0.05)
+
+    def test_the_pose_follows_the_simulation_clock_not_the_timeline(self):
+        """Physics time leads timeline time by 2 physics steps after play() (measured 2026-12-21), and RTX
+        stamps every sample on physics time. A pose set from the timeline is therefore set for the wrong
+        moment; drive_pass must read the clock it is given and never the timeline's own time."""
+        plan = self.plan('constant')
+        lead = 2 * plan.dt / 8                                     # two 480 Hz physics steps
+
+        class TL:
+            t = 0.0
+            def play(self): pass
+            def stop(self): pass
+            def get_current_time(self):
+                raise AssertionError('drive_pass read the timeline as a time')
+        tl, sim = TL(), [lead]
+
+        def update():
+            sim[0] += plan.dt
+        xs = []
+        run = drive_pass(plan, tl, update, xs.append, sim_now=lambda: sim[0])
+        np.testing.assert_allclose(xs, [plan.cart_x(lead + (k + 1) * plan.dt) for k in range(plan.n_updates)],
+                                   atol=1e-12)
+        self.assertAlmostEqual(run.traj[0][0], lead + plan.dt)
 
 
 class EpochTests(unittest.TestCase):
@@ -83,19 +106,19 @@ class EpochTests(unittest.TestCase):
         plan = PassPlan.from_config(CFG.as_dict()['capture'])
         period_ns = round(1e9 / CFG.sensors.lidar.rotation_hz)
         self.assertEqual(epoch_updates(plan, 0.0, epoch_origin_ns(0.0, period_ns)), plan.n_updates)   # first pass
-        # Smoke 2026-12-12: reset at timeline 3.8167 s -> origin 3.9 s; the pass must cover the window measured from 3.9.
-        for timeline_s in (3.8 + plan.dt, 7.75, 1.234):
-            origin = epoch_origin_ns(timeline_s, period_ns)
-            n = epoch_updates(plan, timeline_s, origin)
-            end_rel = timeline_s + n * plan.dt - origin * 1e-9          # pass-relative time after the last update
-            self.assertGreaterEqual(end_rel, plan.n_updates * plan.dt - 1e-9, timeline_s)
-            self.assertLess(end_rel, plan.n_updates * plan.dt + plan.dt, timeline_s)
+        # Smoke 2026-12-12: reset at 3.8167 s -> origin 3.9 s; the pass must cover the window measured from 3.9.
+        for sim_s in (3.8 + plan.dt, 7.75, 1.234):
+            origin = epoch_origin_ns(sim_s, period_ns)
+            n = epoch_updates(plan, sim_s, origin)
+            end_rel = sim_s + n * plan.dt - origin * 1e-9               # pass-relative time after the last update
+            self.assertGreaterEqual(end_rel, plan.n_updates * plan.dt - 1e-9, sim_s)
+            self.assertLess(end_rel, plan.n_updates * plan.dt + plan.dt, sim_s)
 
     def test_rebase_keeps_raw_device_times(self):
-        sc = dict(ts_ns=7_900_000_000, frame_start_ns=7_900_000_000, frame_end_ns=8_000_000_000, delivered_timeline_s=8.05)
+        sc = dict(ts_ns=7_900_000_000, frame_start_ns=7_900_000_000, frame_end_ns=8_000_000_000, delivered_sim_s=8.05)
         rebase_scan(sc, 7_800_000_000)
         self.assertEqual((sc['ts_ns'], sc['raw_ts_ns'], sc['frame_end_ns']), (100_000_000, 7_900_000_000, 200_000_000))
-        self.assertAlmostEqual(sc['delivered_timeline_s'], 0.25)
+        self.assertAlmostEqual(sc['delivered_sim_s'], 0.25)
 
 
 class FakePublisher:
@@ -108,6 +131,8 @@ class FakePublisher:
 
 
 class FakeTimeline:
+    """play()/stop() only: drive_pass never reads the timeline as a time. `t` is the fake simulation clock."""
+
     def __init__(self, dt):
         self.dt, self.t, self.playing, self.events = dt, 0.0, False, []
 
@@ -117,7 +142,7 @@ class FakeTimeline:
     def stop(self):
         self.playing = False; self.events.append('stop')
 
-    def get_current_time(self):
+    def sim_now(self):
         return self.t
 
 
@@ -150,8 +175,8 @@ class DrivePassResources(unittest.TestCase):
     def test_normal_pass(self):
         box, open_live = self.live()
         clock = iter([10.0, 12.5]).__next__
-        run = drive_pass(self.plan, self.tl, self.update_failing_at(0), self.carts.append, open_live=open_live,
-                         prepare_live=lambda pub: self.tl.events.append('wait'), clock=clock)
+        run = drive_pass(self.plan, self.tl, self.update_failing_at(0), self.carts.append, sim_now=self.tl.sim_now,
+                         open_live=open_live, prepare_live=lambda pub: self.tl.events.append('wait'), wall_clock=clock)
         self.assertEqual(self.tl.events, ['open', 'wait', 'play', 'stop', 'close'])
         self.assertEqual((run.updates, run.live_dropped, run.wall_s), (self.plan.n_updates, 2, 2.5))
         self.assertEqual(len(run.traj), self.plan.n_updates)
@@ -164,7 +189,8 @@ class DrivePassResources(unittest.TestCase):
             self.tl = FakeTimeline(self.plan.dt)
             box, open_live = self.live()
             with self.assertRaisesRegex(RuntimeError, 'update failed'):
-                drive_pass(self.plan, self.tl, self.update_failing_at(k), self.carts.append, open_live=open_live)
+                drive_pass(self.plan, self.tl, self.update_failing_at(k), self.carts.append, sim_now=self.tl.sim_now,
+                           open_live=open_live)
             self.assertFalse(self.tl.playing)
             self.assertEqual(self.tl.events[-2:], ['stop', 'close'])
             self.assertTrue(box['pub'].closed)
@@ -175,7 +201,8 @@ class DrivePassResources(unittest.TestCase):
         def prepare(pub):
             raise TimeoutError('no subscriber')
         with self.assertRaises(TimeoutError):
-            drive_pass(self.plan, self.tl, self.update_failing_at(0), self.carts.append, open_live=open_live, prepare_live=prepare)
+            drive_pass(self.plan, self.tl, self.update_failing_at(0), self.carts.append, sim_now=self.tl.sim_now,
+                       open_live=open_live, prepare_live=prepare)
         self.assertEqual(self.tl.events, ['open', 'close'])
 
     def test_stop_error_still_closes_live_channel(self):
@@ -185,7 +212,8 @@ class DrivePassResources(unittest.TestCase):
             raise RuntimeError('stop failed')
         self.tl.stop = stop
         with self.assertRaisesRegex(RuntimeError, 'stop failed'):
-            drive_pass(self.plan, self.tl, self.update_failing_at(0), self.carts.append, open_live=open_live)
+            drive_pass(self.plan, self.tl, self.update_failing_at(0), self.carts.append, sim_now=self.tl.sim_now,
+                       open_live=open_live)
         self.assertTrue(box['pub'].closed)
 
     def test_before_close_runs_after_stop_and_before_the_live_channel_closes(self):
@@ -196,11 +224,11 @@ class DrivePassResources(unittest.TestCase):
             flush = lambda: self.tl.events.append('rgb_stop')  # noqa: E731
             if k:
                 with self.assertRaisesRegex(RuntimeError, 'update failed'):
-                    drive_pass(self.plan, self.tl, self.update_failing_at(k), self.carts.append, open_live=open_live,
-                               before_close=flush)
+                    drive_pass(self.plan, self.tl, self.update_failing_at(k), self.carts.append,
+                               sim_now=self.tl.sim_now, open_live=open_live, before_close=flush)
             else:
-                drive_pass(self.plan, self.tl, self.update_failing_at(0), self.carts.append, open_live=open_live,
-                           before_close=flush)
+                drive_pass(self.plan, self.tl, self.update_failing_at(0), self.carts.append, sim_now=self.tl.sim_now,
+                           open_live=open_live, before_close=flush)
             self.assertEqual(self.tl.events[-3:], ['stop', 'rgb_stop', 'close'])
 
     def test_before_close_error_still_closes_live_channel(self):
@@ -209,8 +237,8 @@ class DrivePassResources(unittest.TestCase):
         def flush():
             raise OSError('disk full')
         with self.assertRaisesRegex(OSError, 'disk full'):
-            drive_pass(self.plan, self.tl, self.update_failing_at(0), self.carts.append, open_live=open_live,
-                       before_close=flush)
+            drive_pass(self.plan, self.tl, self.update_failing_at(0), self.carts.append, sim_now=self.tl.sim_now,
+                       open_live=open_live, before_close=flush)
         self.assertTrue(box['pub'].closed)
 
     def test_rgb_acquisition_only_with_an_rgb_instrument(self):
@@ -238,9 +266,6 @@ class DrivePassProfiling(unittest.TestCase):
             def stop(self):
                 pass
 
-            def get_current_time(self):
-                return self.t
-
         plan = PassPlan(cart_present=True, speed_mps=0.25, x_start=0.8, x_end=-0.8, warmup_s=0.1, tail_s=0.0,
                         updates_hz=60.0)
         tl = Timeline()
@@ -250,7 +275,7 @@ class DrivePassProfiling(unittest.TestCase):
             with profiling.get().span('app_update', cat='sim'):
                 pass
         p = install_profiler(self)
-        run = drive_pass(plan, tl, update, lambda x: None)
+        run = drive_pass(plan, tl, update, lambda x: None, sim_now=lambda: tl.t)
         steps = [e for e in p.drain() if e[0] == 'X' and e[1] == 'step']
         self.assertEqual(len(steps), plan.n_updates + FLUSH_UPDATES)
         self.assertEqual(sum(1 for e in steps if (e[6] or {}).get('flush')), FLUSH_UPDATES)
@@ -268,14 +293,11 @@ class DrivePassProfiling(unittest.TestCase):
 
             def stop(self):
                 pass
-
-            def get_current_time(self):
-                return self.t
         plan = PassPlan(cart_present=True, speed_mps=0.25, x_start=-0.8, x_end=0.8, warmup_s=0.1, tail_s=0.0,
                         updates_hz=60.0)
         tl = Timeline()
         xs = []
-        run = drive_pass(plan, tl, lambda: setattr(tl, 't', tl.t + plan.dt), xs.append)
+        run = drive_pass(plan, tl, lambda: setattr(tl, 't', tl.t + plan.dt), xs.append, sim_now=lambda: tl.t)
         self.assertIs(profiling.get(), profiling.NULL)
         self.assertEqual(len(run.traj), plan.n_updates)
         import numpy as np

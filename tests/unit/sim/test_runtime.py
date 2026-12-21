@@ -72,5 +72,35 @@ class LaunchConfig(unittest.TestCase):
         self.assertIs(self.launch_config(headless=True)['headless'], True)
 
 
+class SimulationClock(unittest.TestCase):
+    """sim_now() is PhysX's clock, the one RTX stamps samples on -- never the timeline's.
+
+    Physics time leads timeline time by 2 physics steps after play() (measured 2026-12-21 at every
+    physics rate). An event timed on the timeline is therefore early against every stamp it is
+    compared with: that offset is what the render-latency probe measured as "2 updates" at 60 Hz.
+    """
+
+    def test_reads_the_physics_simulation_time(self):
+        import sys
+        import types
+
+        manager = type('SimulationManager', (), dict(get_simulation_time=staticmethod(lambda: 1.2541666)))
+        names = ('isaacsim', 'isaacsim.core', 'isaacsim.core.simulation_manager')
+        saved = {n: sys.modules.get(n) for n in names}
+        for n in names:
+            sys.modules[n] = types.ModuleType(n)
+        sys.modules['isaacsim.core.simulation_manager'].SimulationManager = manager
+        try:
+            now = runtime.sim_now()
+        finally:
+            for n, m in saved.items():
+                if m is None:
+                    del sys.modules[n]
+                else:
+                    sys.modules[n] = m
+        self.assertIsInstance(now, float)
+        self.assertEqual(now, 1.2541666)
+
+
 if __name__ == '__main__':
     unittest.main()

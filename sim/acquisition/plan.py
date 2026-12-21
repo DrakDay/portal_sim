@@ -98,7 +98,7 @@ class PassPlan:
 
 @dataclass(frozen=True)
 class PassRun:
-    traj: list[tuple[float, float]]        # (timeline time after the update, cart x actually set before it)
+    traj: list[tuple[float, float]]        # (simulation time after the update, cart x actually set before it)
     wall_s: float
     updates: int
     live_dropped: int | None
@@ -115,12 +115,15 @@ def thermal_acquisition_enabled(capture_cfg: dict, sensors_cfg: dict) -> bool:
 
 
 def drive_pass(plan: PassPlan, timeline, update: Callable[[], None], set_cart_x: Callable[[float], None], *,
+               sim_now: Callable[[], float],
                open_live: Callable[[], object] | None = None, prepare_live: Callable[[object], None] | None = None,
                before_close: Callable[[], None] | None = None,
-               clock: Callable[[], float] = time.perf_counter) -> PassRun:
+               wall_clock: Callable[[], float] = time.perf_counter) -> PassRun:
     """Play the timeline through the plan: before every update set the cart to its planned x at the next step.
 
-    timeline: play() / stop() / get_current_time() (omni.timeline interface). open_live() creates the live publisher
+    timeline: play() / stop() (omni.timeline interface) -- it starts and stops the simulation and is never read
+    as a time. sim_now(): now on the simulation clock (sim/runtime.py), the clock the RTX samples are stamped on;
+    the cart is set to plan.cart_x(sim_now() + dt) before each update. open_live() creates the live publisher
     (port and thread open from then on); prepare_live(publisher) sends the meta message and waits for a subscriber.
     The publisher is owned here from the moment it exists and the timeline from the moment it plays: both are released
     in finally, also when an update, the wait or the publisher setup raises. before_close() runs after the timeline
@@ -135,15 +138,15 @@ def drive_pass(plan: PassPlan, timeline, update: Callable[[], None], set_cart_x:
                 prepare_live(publisher)
         timeline.play()
         played = True
-        wall0 = clock()
+        wall0 = wall_clock()
         prof = profiling.get()
         for _ in range(plan.n_updates):
             with prof.span('step', cat='sim') as step:           # profiler: one span per timeline update
-                t_next = float(timeline.get_current_time()) + plan.dt      # the update renders the next timeline step
+                t_next = sim_now() + plan.dt    # the update renders the state one update step ahead
                 x = plan.cart_x(t_next)
                 actual = set_cart_x(x)          # may return the pose actually set (e.g. a warm-up latency probe offset)
                 update()
-                t_after = float(timeline.get_current_time())
+                t_after = sim_now()
                 step.set(sim_t=t_after)
             traj.append((t_after, x if actual is None else float(actual)))
         for _ in range(FLUSH_UPDATES):          # flush writers without advancing past the plan by much
@@ -153,7 +156,7 @@ def drive_pass(plan: PassPlan, timeline, update: Callable[[], None], set_cart_x:
         try:
             if played:
                 timeline.stop()
-                wall1 = clock()                 # wall time of the pass itself, before the live channel drains
+                wall1 = wall_clock()            # wall time of the pass itself, before the live channel drains
         finally:
             try:
                 if before_close is not None:
@@ -166,16 +169,16 @@ def drive_pass(plan: PassPlan, timeline, update: Callable[[], None], set_cart_x:
 
 
 # ---- live acquisition epochs (V1 live viewer, sim/liveview/session.py) ----------------------------------------------------
-# One simulator process runs several passes on one continuous timeline. The timeline is never stopped or rewound (the
-# RTX LiDAR clock does not follow a timeline reset); each pass is an acquisition epoch whose origin is the next scan
+# One simulator process runs several passes on one continuous simulation clock. The timeline is never stopped or rewound
+# (the RTX LiDAR clock does not follow a timeline reset); each pass is an acquisition epoch whose origin is the next scan
 # boundary after the start command. Scan and point times are rebased to that origin, so a live pass has the same
 # pass-relative time base as a standalone capture (origin 0).
 
-def epoch_origin_ns(timeline_s: float, period_ns: int) -> int:
-    """First scan boundary at or after the current timeline time (ns); scans before it belong to no pass."""
+def epoch_origin_ns(sim_s: float, period_ns: int) -> int:
+    """First scan boundary at or after the current simulation time (ns); scans before it belong to no pass."""
     if period_ns <= 0:
         raise ValueError('period_ns must be positive')
-    t_ns = round(timeline_s * 1e9)
+    t_ns = round(sim_s * 1e9)
     return -(-t_ns // period_ns) * period_ns
 
 
@@ -187,18 +190,18 @@ def rebase_scan(scan: dict, origin_ns: int) -> dict:
     for key in RAW_SCAN_TIME_KEYS:
         scan[f'raw_{key}'] = scan[key]
         scan[key] = scan[key] - origin_ns
-    scan['delivered_timeline_s'] = scan['delivered_timeline_s'] - origin_ns * 1e-9
+    scan['delivered_sim_s'] = scan['delivered_sim_s'] - origin_ns * 1e-9
     return scan
 
 
-def epoch_updates(plan: PassPlan, timeline_s: float, origin_ns: int) -> int:
-    """Timeline updates for one live pass started at timeline_s with its origin at origin_ns.
+def epoch_updates(plan: PassPlan, sim_s: float, origin_ns: int) -> int:
+    """Timeline updates for one live pass started at simulation time sim_s with its origin at origin_ns.
 
     The origin is rounded up to the next scan boundary, so the first updates of the pass happen before t = 0 (cart held
     at x_start). They are added to the plan's own count, so the pass still runs to the end of its window and delivers
     its last scan, wherever the start command fell (V1 smoke 2026-12-12: without the lead a later pass lost its last
     scan).
     """
-    lead_s = origin_ns * 1e-9 - timeline_s
+    lead_s = origin_ns * 1e-9 - sim_s
     lead = max(0, math.ceil(lead_s / plan.dt - WINDOW_TOLERANCE_S * plan.updates_hz))
     return plan.n_updates + lead

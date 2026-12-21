@@ -77,6 +77,23 @@ def update(app, count: int) -> None:
         app.update()
 
 
+def sim_now() -> float:
+    """Now on the simulation clock, in seconds: PhysX's own time (`SimulationManager.get_simulation_time`).
+
+    The one clock of the simulator. Every RTX sample is stamped on it (a writer's reference time maps to
+    `/ExternalSimulationTime`, which mirrors this value), so every event time -- the cart pose set before
+    an update, an epoch origin, a scan's delivery, a robot pose -- reads it as well.
+
+    The timeline's own time is a different clock and is never read as an event time: the first
+    `app.update()` after `play()` takes 2 extra physics steps at every physics rate, so physics time leads
+    timeline time by 2 physics steps for the rest of the process (measured 2026-12-21 at 60/120/240/480 Hz,
+    wip/explore/FINDINGS_z_phase_origin.md), and each re-parse of the physics scene adds 2 more. The
+    timeline is still what plays, pauses and stops the simulation.
+    """
+    from isaacsim.core.simulation_manager import SimulationManager
+    return float(SimulationManager.get_simulation_time())
+
+
 def wait_until_loaded(app, *, warmup_updates: int, timeout_s: float | None = None) -> None:
     """warmup_updates app updates, then update until the stage reports loaded (TimeoutError after timeout_s)."""
     from isaacsim.core.experimental.utils import stage as su

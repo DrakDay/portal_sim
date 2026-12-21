@@ -308,7 +308,8 @@ class CaptureSession:
                 self.thermal_capture.metadata(devices, calibration)
                 self.thermal_capture.start(writer, origin_s=0.0, generation=self.generation, epoch=1,
                                            defects=cap['pass']['defects'])
-            time_base = dict(unit='s', dtype='float64', origin='timeline start (t = 0)', lidar_clock='GMO timestampNs + timeOffsetNs, same origin',
+            time_base = dict(unit='s', dtype='float64', clock='physics', origin='physics clock start (t = 0)',
+                             lidar_clock='GMO timestampNs + timeOffsetNs, same origin',
                              timeline_update_s=dt, timecodes_per_second=tcps)
             self.period_ns = next(iter(devices.values()))['scan_period_ns']
             self.returns = ReturnProcessor.from_config(cap['lidar']['return_processing'], cap['lidar'], self.lidar_cfg,
@@ -324,7 +325,7 @@ class CaptureSession:
                 with profiling.get().span('pose', cat='sim'):
                     k = next(updates)
                     x_set = x + (self.probe.offset(k) if self.probe is not None else 0.0)
-                    self._probe_step = (k, float(omni.timeline.get_timeline_interface().get_current_time()) + plan.dt)
+                    self._probe_step = (k, sim_runtime.sim_now() + plan.dt)
                     with Usd.EditContext(stage, session_layer):
                         tr.Set(Gf.Vec3d(x_set, 0, 0))
                 self.step_time['pose_s'] += time.perf_counter() - t0
@@ -350,7 +351,7 @@ class CaptureSession:
                             thermal.stop()
             profiling.get().mark('pass_start', cat='sim', pass_id=writer.pass_id, mode='dataset')
             result = drive_pass(plan, omni.timeline.get_timeline_interface(), update, set_cart_x,
-                                before_close=before_close, **live)
+                                sim_now=sim_runtime.sim_now, before_close=before_close, **live)
             profiling.get().mark('pass_end', cat='sim', pass_id=writer.pass_id, end_reason='completed')
             wall = result.wall_s
             if self.probe is not None:
@@ -463,8 +464,7 @@ class CaptureSession:
                 self.rgb_capture.check()         # frames were handled by the writer callbacks inside app.update()
             if self.thermal_capture is not None:
                 self.thermal_capture.check()
-            self.probe_after_update(float(omni.timeline.get_timeline_interface().get_current_time()),
-                                    self.origin_ns * 1e-9 + self.plan.window[0])
+            self.probe_after_update(sim_runtime.sim_now(), self.origin_ns * 1e-9 + self.plan.window[0])
         st['updates'] += 1
         st['app_update_s'] += t1 - t0
         st['max_update_s'] = max(st['max_update_s'], t1 - t0)
@@ -579,7 +579,7 @@ class CaptureSession:
                        cart_asset_sha16=file_sha256(self.root / cfg['portal']['cart']['asset'], length=SHORT),
                        mode=scene_cfg['architecture'],
                        session_overrides=dict(hidden_prims=hidden + ([] if plan.cart_present else [paths.cart]),
-                                              cart_translate=f'{paths.cart} xformOp:translate set before each update to the planned x at the next timeline step')),
+                                              cart_translate=f'{paths.cart} xformOp:translate set before each update to the planned x at simulation time now + one update step')),
             software=dict(isaac_sim=version, generator=GENERATOR,
                           config_sha16=self.config.hashes('capture', 'sensors', 'portal', 'scene', 'runtime', length=16)),
             capture_diagnostics=dict(diagnostics, live_published=self.live, live_dropped=live_dropped,

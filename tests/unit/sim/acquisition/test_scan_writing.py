@@ -36,7 +36,7 @@ def points(n=8, t0=0.0):
 
 def scan(ts_ns, latency_s=0.0):
     return dict(ts_ns=ts_ns, frame_start_ns=ts_ns, frame_end_ns=ts_ns + PERIOD_NS,
-                delivered_timeline_s=ts_ns * 1e-9 + 0.01, render_latency_s=latency_s)
+                delivered_sim_s=ts_ns * 1e-9 + 0.01, render_latency_s=latency_s)
 
 
 def paths_for(n=8):

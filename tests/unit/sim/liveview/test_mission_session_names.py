@@ -60,7 +60,7 @@ class MissionReadsOfTheSession(unittest.TestCase):
     def test_the_search_finds_the_names_it_should(self):
         """A check that matched nothing would pass for ever. These are read on the dispatch path."""
         used = session_attributes_used(MISSION)
-        for name in ('stage', 'cap', 'config', 'plan', 'timeline', 'publisher'):
+        for name in ('stage', 'cap', 'config', 'plan', 'ctx_for_robot', 'publisher'):
             self.assertIn(name, used)
 
     def test_the_session_is_not_asked_for_paths_directly(self):

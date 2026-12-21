@@ -26,6 +26,7 @@ from pathlib import Path
 import numpy as np
 
 from portal_core.config.video import resolve_video_mapping
+from sim import runtime as sim_runtime
 from sim.liveview.physics_lifecycle import MissionPhysicsScope
 from sim.liveview.pose_track import PoseTrack, world_from_body
 from sim.liveview.robot_runners import spawn_runner
@@ -237,8 +238,8 @@ class MissionPhase:
         self.driver.observe(sim_t)
         position, yaw = self.driver.pose()
         # Read from the robot's own articulation, as a real one would report from odometry -- never truth.
-        # Stamped on the acquisition clock (timeline minus the capture's epoch origin), NOT on sim_t: the
-        # LiDAR's ray times are rebased to that origin, and the two zeros differ by up to a scan period.
+        # Stamped on the acquisition clock (simulation time minus the capture's epoch origin), NOT on sim_t:
+        # the LiDAR's ray times are rebased to that origin, and the two zeros differ by up to a scan period.
         self.pose_track.append(self._acq_t(), position, yaw)
 
         # The payload follows the robot every update, not only at a capture: a camera that snaps into
@@ -349,9 +350,9 @@ class MissionPhase:
                                          rendered_wall=time.time()), jpeg)
 
     def _acq_t(self) -> float:
-        """Now on the acquisition clock: timeline seconds minus the capture epoch's origin, the same base
+        """Now on the acquisition clock: simulation seconds minus the capture epoch's origin, the same base
         the LiDAR's per-return times carry after rebase_scan."""
-        return float(self.session.timeline.get_current_time()) - self.session.cap.origin_ns * 1e-9
+        return sim_runtime.sim_now() - self.session.cap.origin_ns * 1e-9
 
     def body_pose_now(self) -> np.ndarray:
         """World-from-body as the robot stands right now, (4, 4). The frame the LiDAR collects its

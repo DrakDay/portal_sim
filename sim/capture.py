@@ -1,9 +1,10 @@
 """Single Pass capture (M1: both LiDARs) -> runs/<pass_id>/.
 
-One Isaac Sim process, one stage (assets/portal_scene.usd), one continuous timeline. Before every update the cart
-translate is set (session layer) to the planned pose at the next timeline step: hold at x_start for warmup_s, then
-constant speed to x_end. LiDAR scans arrive in a replicator writer callback; points are
-stored in the sensor frame with pass-relative float64 times. Nothing is saved back to the scene file.
+One Isaac Sim process, one stage (assets/portal_scene.usd), one clock: physics time (sim/runtime.py sim_now), which
+RTX stamps every sample on. Before every update the cart translate is set (session layer) to the planned pose at
+simulation time now + one update step: hold at x_start for warmup_s, then constant speed to x_end. LiDAR scans
+arrive in a replicator writer callback; points are stored in the sensor frame with pass-relative float64 times.
+Nothing is saved back to the scene file.
 
 Run:  & "$env:ISAAC_SIM_DIR\\python.bat" sim\\capture.py [--empty]      (--empty: cart invisible, empty-track baseline)
 Truth (generation / evaluation only) goes to runs/<pass_id>/truth/: cart trajectory and per-point hit prims.

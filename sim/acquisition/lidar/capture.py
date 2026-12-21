@@ -18,12 +18,12 @@ import time
 
 import numpy as np
 import omni.replicator.core as rep
-import omni.timeline
 from isaacsim.sensors.experimental.rtx import (Lidar, LidarSensor, parse_generic_model_output_data,
                                                parse_stable_id_map_data)
 from pxr import Usd, UsdGeom
 
 from portal_core import profiling
+from sim import runtime as sim_runtime
 from sim.acquisition.lidar.returns import StableIdTable, object_id_words, rtx_hidden_body_ids
 
 logger = logging.getLogger(__name__)
@@ -50,7 +50,6 @@ class ScanWriter(rep.Writer):
                 self.session.step_time['lidar_callback_s'] += time.perf_counter() - t0
 
     def _handle(self, data):                         # not _write: that name is Replicator's internal Writer method
-        tl = omni.timeline.get_timeline_interface()
         for d in data.get('renderProducts', {}).values():
             sid = d.get('StableIdMap')
             sid = sid.get('data') if isinstance(sid, dict) else sid
@@ -66,7 +65,7 @@ class ScanWriter(rep.Writer):
                 self.empty += 1
                 continue
             self.scans.append(dict(
-                delivered_timeline_s=float(tl.get_current_time()), ts_ns=int(g.timestampNs),
+                delivered_sim_s=sim_runtime.sim_now(), ts_ns=int(g.timestampNs),
                 render_latency_s=self.session.render_latency_s if self.session is not None else 0.0,
                 frame_start_ns=int(g.frameStart.timestampNs), frame_end_ns=int(g.frameEnd.timestampNs),
                 coords=str(g.elementsCoordsType),

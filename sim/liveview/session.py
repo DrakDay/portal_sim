@@ -10,9 +10,10 @@ processing and runs/<pass_id>/ output); in addition the session
   * takes control commands (portal_core.live.control) between updates and acknowledges each one only after the state
     changed: start, pause, resume, reset, speed (requested sim rate cap), view (presentation preset), shutdown.
 
-Passes are acquisition epochs on one continuous timeline (sim/acquisition/plan.py epoch_origin_ns): the timeline is paused,
-never stopped or rewound, between passes. Reset ends the current pass (the data acquired so far is written, marked
-end_reason=reset) and starts a new epoch with clean queues. Nothing is saved back to the scene file.
+Passes are acquisition epochs on one continuous simulation clock (sim/acquisition/plan.py epoch_origin_ns; the clock
+is sim/runtime.py sim_now): the timeline is paused, never stopped or rewound, between passes. Reset ends the current
+pass (the data acquired so far is written, marked end_reason=reset) and starts a new epoch with clean queues. Nothing
+is saved back to the scene file.
 """
 from __future__ import annotations
 
@@ -278,9 +279,10 @@ class LiveSession:
         return int(self.pc['jpeg_quality'])
 
     def _time_base(self, origin_ns: int) -> dict:
-        return dict(unit='s', dtype='float64', origin='acquisition epoch start (first LiDAR scan boundary after the start command)',
+        return dict(unit='s', dtype='float64', clock='physics',
+                    origin='acquisition epoch start (first LiDAR scan boundary after the start command)',
                     lidar_clock='GMO timestampNs + timeOffsetNs minus lidar_clock_origin_ns', lidar_clock_origin_ns=origin_ns,
-                    timeline_origin_s=origin_ns * 1e-9, timeline_update_s=self.plan.dt,
+                    clock_origin_s=origin_ns * 1e-9, timeline_update_s=self.plan.dt,
                     timecodes_per_second=self.cap.tcps, render_latency=self._render_latency_meta())
 
     def _render_latency_meta(self) -> dict | None:
@@ -324,7 +326,7 @@ class LiveSession:
     def _sim_t(self) -> float | None:
         if self.pass_ is None:
             return None
-        return float(self.timeline.get_current_time()) - self.pass_['origin_ns'] * 1e-9
+        return sim_runtime.sim_now() - self.pass_['origin_ns'] * 1e-9
 
     def _grab_frame(self, playing: bool = False) -> None:
         self.presentation.grab_frame(playing)
@@ -388,8 +390,8 @@ class LiveSession:
         the cost is.
         """
         cap = self.cap
-        timeline_s = float(self.timeline.get_current_time())
-        origin = epoch_origin_ns(timeline_s, self.period_ns)
+        now_s = sim_runtime.sim_now()
+        origin = epoch_origin_ns(now_s, self.period_ns)
         for s in self.sensors.values():
             s['writer'].scans.clear()
             s['writer'].empty = 0
@@ -405,7 +407,7 @@ class LiveSession:
         self.saving = save
         self.pending_mission = None        # a queue belongs to the pass it was asked for, never the next
         self.pass_ = dict(origin_ns=origin, writer=writer, traj=[], updates=0, flush=0, wall_active=0.0, wall_step=0.0,
-                          n_updates=epoch_updates(self.plan, timeline_s, origin),
+                          n_updates=epoch_updates(self.plan, now_s, origin),
                           started_wall=time.time(), frames0=self.frames_rendered, encode_dropped0=self.encoder.dropped,
                           live_dropped0=dict(self.publisher.dropped_by_kind))
         cap.origin_ns, cap.published = origin, {}
@@ -445,7 +447,7 @@ class LiveSession:
         self.timeline.play()
         self.timeline_has_played = True
         profiling.get().mark('pass_start', cat='sim', pass_id=self.pass_id, epoch=self.epoch, mode='live')
-        print(f'[live] epoch {self.epoch}: {self.pass_id} started, origin {origin * 1e-9:.3f} s timeline', flush=True)
+        print(f'[live] epoch {self.epoch}: {self.pass_id} started, origin {origin * 1e-9:.3f} s simulation clock', flush=True)
 
     def cart_window_open(self) -> bool:
         """Is a pass running with the cart still inside its planned window.
@@ -531,7 +533,7 @@ class LiveSession:
                 x = plan.cart_x(t_next)
                 if self.cap.probe is not None:
                     x += self.cap.probe.offset(p['updates'])
-                    self.cap._probe_step = (p['updates'], float(self.timeline.get_current_time()) + plan.dt)
+                    self.cap._probe_step = (p['updates'], sim_runtime.sim_now() + plan.dt)
                 self._set_pose(x)
         t0 = time.perf_counter()
         self.cap.timed_update(self.app.update)

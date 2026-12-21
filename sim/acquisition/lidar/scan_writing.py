@@ -68,7 +68,7 @@ def write_scan(writer, stream: str, sc: dict, points: np.ndarray, paths, *, peri
     writer.write_lidar_scan(stream, points, t0, t1, dict(
         ts_ns=sc['ts_ns'], frame_start_ns=sc['frame_start_ns'], frame_end_ns=sc['frame_end_ns'],
         render_latency_s=sc.get('render_latency_s', 0.0),
-        delivered_timeline_s=round(sc['delivered_timeline_s'], 6)))
+        delivered_sim_s=round(sc['delivered_sim_s'], 6)))
     idx = np.array([hit_table.setdefault(q, len(hit_table)) for q in paths], np.uint16)   # same order
     writer.write_lidar_hits(stream, t0, idx)
 
@@ -76,7 +76,7 @@ def write_scan(writer, stream: str, sc: dict, points: np.ndarray, paths, *, peri
 def record_delivery_lag(acc: dict, sc: dict) -> None:
     """Keep the first few delivery lags; one per scan would grow without bound in a long recording."""
     if len(acc['lag']) < MAX_LAG_SAMPLES:
-        acc['lag'].append(round(sc['delivered_timeline_s'] - sc['frame_end_ns'] * 1e-9, 4))
+        acc['lag'].append(round(sc['delivered_sim_s'] - sc['frame_end_ns'] * 1e-9, 4))
 
 
 def release_arrays(sc: dict) -> None:

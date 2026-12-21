@@ -1,16 +1,18 @@
 """RTX render-pipeline latency, measured at run time (SENSOR_FUSION "Time base: render-state time").
 
-Isaac Sim 6.2 RTX renders the scene state of an earlier timeline update than the time it stamps on the result (measured
-2026-12-14: 2 updates at 60 Hz for cameras and RTX LiDAR, same for every sensor). Recorded samples must describe what
-was rendered, so every RTX sample is stamped with its render-state time = stamped time - latency.
+Recorded samples must describe what was rendered, so every RTX sample is stamped with its render-state time = stamped
+time - latency. Every time here is on the simulation clock (sim/runtime.py sim_now): the stamps RTX writes and the
+state times of the pose changes alike. The 2 updates measured on 2026-12-14 at 60 Hz were not render latency: the pose
+changes were timed on the timeline clock, which trails the physics clock the stamps are on by 2 physics steps
+(wip/explore/FINDINGS_z_phase_origin.md).
 
 The latency is measured on every run during warm-up, never assumed: a temporary probe camera (instance segmentation,
 optics copied from a configured instrument and recentred over the cart's start pose) watches the cart while it is
 offset by a known step for a few updates. For each probe frame the cart mask is compared with the previous one; the
 first frame showing the pose change gives the latency between the update that changed the pose and the stamp of the
 frame that shows it. Two paths are measured: the Replicator writer path (stamp = payload reference_time, used by RGB and,
-via the same clock, RTX LiDAR) and the annotator get_data path read after an update (stamp = timeline time, used by the
-presentation camera). The on and off events must agree; otherwise the run fails.
+via the same clock, RTX LiDAR) and the annotator get_data path read after an update (stamp = simulation time after the
+update, used by the presentation camera). The on and off events must agree; otherwise the run fails.
 
 Module import is side-effect free and needs no Isaac Sim (the probe imports it inside its methods).
 """
@@ -57,7 +59,7 @@ def render_state_time(stamp_s: float, latency_s: float) -> float:
 
 class RenderLatencyProbe:
     """Warm-up probe of one pass. Drive it from the loop: offset(update) before the update (added to the planned cart
-    x), after_update(update, state_time, timeline_after) after it. result is None until both events were seen."""
+    x), after_update(update, state_time, sim_after) after it. result is None until both events were seen."""
 
     WRITER = 'LatencyProbeWriter'
 
@@ -92,7 +94,7 @@ class RenderLatencyProbe:
         self.stage = stage
         self.cart_prefix = str(paths.cart).rstrip('/') + '/'
         self.frames: dict[float, list] = {r: [] for r in self.rates}   # writer path per tick rate: (reference time, mask)
-        self.polled: list[tuple[float, object]] = []      # get_data path: (timeline time after the update, cart mask)
+        self.polled: list[tuple[float, object]] = []      # get_data path: (simulation time after the update, cart mask)
         self.events: list[float] = []                     # state times of the pose changes
         self.result: dict | None = None
         global _active, _registered
@@ -159,15 +161,15 @@ class RenderLatencyProbe:
         passed = sum(1 for u in ev if u <= update)
         return float(self.cfg['step_m']) if passed % 2 else 0.0
 
-    def after_update(self, update: int, state_time: float, timeline_after: float) -> None:
-        """update: index of the update just run; state_time: the timeline time whose state it set (t_next)."""
+    def after_update(self, update: int, state_time: float, sim_after: float) -> None:
+        """update: index of the update just run; state_time: the simulation time whose state it set (t_next)."""
         if self.result is not None:
             return
         rl = self.cfg
         if update in self.event_updates():
             self.events.append(state_time)
         seg = self.annotator.get_data()
-        self.polled.append((timeline_after, self._mask(seg)))
+        self.polled.append((sim_after, self._mask(seg)))
         if update >= self.event_updates()[-1] + rl['max_latency_updates']:
             self._finish()
 
