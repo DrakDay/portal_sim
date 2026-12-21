@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from portal_core.inspection import CONCLUDE, DECISION_SCHEMA, DISPATCH
+from portal_core.inspection import CONCLUDE, DECISION_SCHEMA, DISPATCH, THERMAL_MISSING
 
 
 class Policy(Protocol):
@@ -56,6 +56,9 @@ class RulePolicy:
             gaps = _gap_lines(view)
             summary = ('the gantry reported no defect' if not gaps else
                        'the gantry reported no defect, but the evidence is incomplete: health cannot be stated')
+            if any(g['kind'] == THERMAL_MISSING for g in view['gaps']):
+                summary = ('no defect was reported, but temperature is unknown for at least part of the cart: '
+                           'health cannot be stated')
             return conclude('no finding to re-inspect', summary, gaps)
         if view['history']:
             last = view['history'][-1]['outcome'] or {}

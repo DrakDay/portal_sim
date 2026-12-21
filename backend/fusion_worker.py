@@ -245,7 +245,9 @@ class FusionWorker:
                       track_t=r.get('track_t'), bbox_portal=bbox, alert=r.get('alert'),
                       # The alert's sidecar (measured value, threshold, interval, abstentions): fusion's own
                       # output, relayed so the inspection's findings can say how hot and since when.
-                      alert_diagnostics=r.get('alert_diagnostics'), removed_bg=removed_bg,
+                      alert_diagnostics=r.get('alert_diagnostics'),
+                      # Per thermal camera, scans with and without a frame: the inspection states what is missing.
+                      thermal_alignment=r.get('thermal_alignment'), removed_bg=removed_bg,
                       accumulated=r['accumulated'], colour=r.get('colour'),
                       proc_ms=(r['proc_s'] + extra_s) * 1e3, latency_ms=latency_ms, budget_ms=self.budget_s * 1e3,
                       processed=self.processed, backlog=self.backlog(), background=self.background is not None)

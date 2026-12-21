@@ -10,11 +10,12 @@ from portal_core.inspection.contracts import (
     DECISION_SCHEMA,
     DISPATCH,
     REPORT_SCHEMA,
+    THERMAL_MISSING,
     VIEW_SCHEMA,
     validate_decision,
     validate_report,
     validate_view,
 )
 
-__all__ = ['CONCLUDE', 'ContractError', 'DECISION_SCHEMA', 'DISPATCH', 'REPORT_SCHEMA', 'VIEW_SCHEMA',
-           'validate_decision', 'validate_report', 'validate_view']
+__all__ = ['CONCLUDE', 'ContractError', 'DECISION_SCHEMA', 'DISPATCH', 'REPORT_SCHEMA', 'THERMAL_MISSING',
+           'VIEW_SCHEMA', 'validate_decision', 'validate_report', 'validate_view']

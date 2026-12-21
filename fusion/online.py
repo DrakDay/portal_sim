@@ -207,6 +207,11 @@ class OnlineLidarFusion:
         if colour is not None:
             colour.close()
 
+    def thermal_alignment(self) -> dict | None:
+        """Per thermal camera, how many scans had a frame of it (ThermalMapper.alignment); None when thermal is off."""
+        thermal = self._impl(THERMAL)
+        return None if thermal is None else thermal.alignment()
+
     # Decision ---------------------------------------------------------------------------------------
 
     def alert(self, hotspots: list[dict], timestamp: float) -> tuple[dict, dict] | tuple[None, None]:
@@ -278,7 +283,7 @@ class OnlineLidarFusion:
                       # (gateway, viewer, evaluation, recorded results) keeps working; they are now
                       # whatever the registry produced rather than two hand-written branches.
                       colour=stage_results.get(RGB), thermal=stage_results.get(THERMAL),
-                      thermal_hotspots=hotspots,
+                      thermal_hotspots=hotspots, thermal_alignment=self.thermal_alignment(),
                       alert=alert, alert_diagnostics=alert_diagnostics,
                       # Every object the scan was segmented into, the cart included (is_cart marks it).
                       # The single-object fields above still describe the cart alone, so existing readers

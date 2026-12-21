@@ -64,9 +64,9 @@ class InspectionHost:
         self.missions_seen = 0                   # lifecycle.missions_finished already handed over
         self.saving = False                      # the pass's own choice, followed by its missions
         self.reached: dict[str, float] = {}      # LiDAR stream -> latest fused t_end
-        # Every fused (t_end, alert, sidecar) of the current pass. The judgement takes the newest one at or
+        # Every fused (t_end, alert, sidecar, thermal alignment) of the current pass. The judgement takes the newest one at or
         # before the seal when it is made, so a result that arrives before the seal is reported cannot leak in.
-        self.results: list[tuple[float, dict | None, dict | None]] = []
+        self.results: list[tuple[float, dict | None, dict | None, dict | None]] = []
         self.catchup_deadline: float | None = None
         self.decision_deadline: float | None = None
         self.reports = 0
@@ -111,7 +111,8 @@ class InspectionHost:
             t_end = float(result['t_end'])
             stream = result.get('stream')
             self.reached[stream] = max(t_end, self.reached.get(stream, float('-inf')))
-            self.results.append((t_end, alert, result.get('alert_diagnostics')))
+            self.results.append((t_end, alert, result.get('alert_diagnostics'),
+                                 result.get('thermal_alignment')))
             self._try_perception()
 
     def operator_request(self, args: dict) -> dict:
@@ -188,8 +189,9 @@ class InspectionHost:
         cur = self.current
         sealed = cur.times['sealed_t']
         before = [r for r in self.results if r[0] <= sealed + 1e-9]
-        t_end, alert, sidecar = max(before, key=lambda r: r[0]) if before else (None, None, None)
-        self._run(cur.perception(alert=alert, sidecar=sidecar, through_t=t_end, caught_up=caught_up))
+        t_end, alert, sidecar, thermal = max(before, key=lambda r: r[0]) if before else (None,) * 4
+        self._run(cur.perception(alert=alert, sidecar=sidecar, through_t=t_end, caught_up=caught_up,
+                                 thermal=thermal))
 
     def _run(self, actions: list) -> None:
         """Carry out the orchestrator's actions in order. Caller holds the lock."""

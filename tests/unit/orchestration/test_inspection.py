@@ -25,14 +25,21 @@ FINISHED = {'finished': True, 'failure': None, 'outcomes': {'wp_1': 'captured', 
 
 def make(*, max_missions=1, max_calls=4, source='live', caps=CAPS):
     return Inspection(inspection_id='insp_1', pass_id='pass_1', source=source,
-                      limits=SimpleNamespace(max_missions=max_missions, max_policy_calls=max_calls),
+                      limits=SimpleNamespace(max_missions=max_missions, max_policy_calls=max_calls,
+                                             max_thermal_missing_share=0.3),
                       capabilities=caps, started_wall=0.0)
 
 
-def to_decision(insp, alert=ALERT, sidecar=SIDECAR):
+def thermal(left=126, right=126, scans=126):
+    """Fusion's thermal alignment: how many of `scans` had a frame of each camera."""
+    return {s: dict(scans=scans, with_frame=n, newest_t=7.4 if n else None)
+            for s, n in (('thermal_left', left), ('thermal_right', right))}
+
+
+def to_decision(insp, alert=ALERT, sidecar=SIDECAR, thermal=thermal()):
     insp.cart_stopped(6.4)
     insp.window_closed(7.4, {'scans_published': {'lidar_left': 70, 'lidar_right': 70}})
-    return insp.perception(alert=alert, sidecar=sidecar, through_t=7.4, caught_up=True)
+    return insp.perception(alert=alert, sidecar=sidecar, through_t=7.4, caught_up=True, thermal=thermal)
 
 
 def kinds(actions):
@@ -180,6 +187,37 @@ class Checks(unittest.TestCase):
         self.assertEqual(kinds_, {'perception_incomplete', 'no_perception_output', 'stream_silent'})
         drive(insp, RulePolicy(), [('ask', view)])
         self.assertIn('health cannot be stated', insp.report['conclusion']['summary'])
+
+
+class MissingThermal(unittest.TestCase):
+    """No temperature measured must read as unknown, never as nothing found (AMIP §17, a late thermal image)."""
+
+    CLEAN = dict(alert=dict(ALERT, defects=[]), sidecar={'defects': [], 'abstained': []})
+
+    def gaps(self, **kw):
+        return to_decision(make(), **self.CLEAN, **kw)[0][1]['gaps']
+
+    def test_a_lost_camera_makes_the_conclusion_unknown_not_healthy(self):
+        insp = make()
+        drive(insp, RulePolicy(), to_decision(insp, **self.CLEAN, thermal=thermal(left=0)))
+        conclusion = insp.report['conclusion']
+        self.assertIn('temperature is unknown', conclusion['summary'])
+        self.assertIn('126 of 126 scans', conclusion['unresolved'][0])
+        self.assertIn('thermal_left', conclusion['unresolved'][0])
+
+    def test_only_a_share_above_the_limit_is_a_gap(self):
+        self.assertEqual(self.gaps(thermal=thermal(left=70, scans=100)), [])
+        self.assertEqual([g['kind'] for g in self.gaps(thermal=thermal(left=69, scans=100))], ['thermal_missing'])
+
+    def test_no_thermal_at_all_and_no_scan_mapped_are_gaps(self):
+        self.assertEqual([g['kind'] for g in self.gaps(thermal=None)], ['thermal_missing'])
+        self.assertEqual(len(self.gaps(thermal=thermal(0, 0, scans=0))), 2)
+
+    def test_a_seat_that_never_answers_still_leaves_the_gap_in_the_report(self):
+        insp = make()
+        to_decision(insp, **self.CLEAN, thermal=thermal(left=0))
+        insp.decision_timed_out()
+        self.assertIn('thermal_left', insp.report['conclusion']['unresolved'][0])
 
 
 if __name__ == '__main__':

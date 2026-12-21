@@ -90,6 +90,7 @@ class ThermalMapper:
         self.voxels = VoxelThermal(int(cfg['accumulation_samples']), int(cfg['min_observations']))
         self.last: dict | None = None
         self.totals = dict(scans=0, points=0, mapped=0, no_frame=0, per_camera={})
+        self._with_frame = {s: 0 for s in self.cameras}      # scans each camera had a usable frame for
 
     def _lidar_bit(self, stream: str) -> int:
         idx = self._lidar_index.get(stream)
@@ -141,6 +142,7 @@ class ThermalMapper:
                 offsets[cam] = None
                 continue
             had_frame = True
+            self._with_frame[cam] += 1
             t_f, seq = item[0], item[1]
             offsets[cam] = t_f - t_ref
             per_cam[cam] = 0
@@ -192,6 +194,16 @@ class ThermalMapper:
         self.last = dict(available=True, points=n, mapped=mapped, per_camera=per_cam,
                          frame_offset_s=offsets, thermal_s=time.perf_counter() - t0)
         return self.last
+
+    def alignment(self) -> dict[str, dict]:
+        """Per camera: scans offered, how many had a usable frame of it, and the newest frame time received.
+
+        What tells "nothing hot" from "no temperature measured": a camera that is silent, late or refused
+        shows up here as scans without a frame, whatever the other camera did.
+        """
+        return {s: dict(scans=self.totals['scans'], with_frame=self._with_frame[s],
+                        newest_t=self.stores[s].frames[-1][0] if self.stores[s].frames else None)
+                for s in self.cameras}
 
     def _resolve_cart_center_x(self, rows: np.ndarray, cart_center_x: float | None,
                                extent_percentiles: tuple[float, float]) -> float:

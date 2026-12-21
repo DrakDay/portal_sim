@@ -18,6 +18,11 @@ perception_catchup_timeout_s: 60.0
 # operator in manual mode, later an agent). Then it concludes with the request recorded as unanswered.
 decision_timeout_s: 300.0
 
+# [CHOICE] Per thermal camera: when more than this share of the pass's scans had no thermal frame, the view says the
+# temperature is unknown there. Random loss of 30 % still gave the correct alert, on one replayed pass with one strong
+# fault (docs/SENSOR_FUSION.md, Timing robustness); weaker faults are untested, so it is not a detection guarantee.
+max_thermal_missing_share: 0.3
+
 # One directory per inspection under runtime.runs_root: report.json and decisions.jsonl. Small (JSON only), and
 # written whether or not the pass itself is saved: the report is the inspection's conclusion, not its recording.
 output_dir: inspections

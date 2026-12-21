@@ -179,6 +179,18 @@ class ThermalTimeAlignmentTests(unittest.TestCase):
                          temp_c=np.full((48, 64), 22.0, np.float32))
         self.assertEqual(len(mapper.stores['thermal_left'].frames), 1)
 
+    def test_alignment_counts_scans_without_a_frame_per_camera(self):
+        cam = down_camera([0.0, 0.0, 2.0])
+        mapper = make_mapper({'thermal_left': cam, 'thermal_right': cam})
+        mapper.add_frame('thermal_left', thermal_entry('thermal_left', 1.0, 1, width=64, height=48),
+                         temp_c=np.full((48, 64), 30.0, np.float32))
+        for t in (1.0, 2.0):
+            mapper.map_scan('lidar_left', np.zeros((1, 3)), np.array([t]), np.zeros(1), 0.0, np.zeros((0, 3)))
+        got = mapper.alignment()
+        self.assertEqual((got['thermal_left']['scans'], got['thermal_left']['with_frame']), (2, 1))
+        self.assertEqual((got['thermal_right']['scans'], got['thermal_right']['with_frame']), (2, 0))
+        self.assertEqual((got['thermal_left']['newest_t'], got['thermal_right']['newest_t']), (1.0, None))
+
     def test_fusion_maps_every_scan_at_preview_cadence(self):
         """15 Hz preview frames vs 10 Hz scans whose mean time sits 17.2 ms from the nearest frame."""
         import numpy as np

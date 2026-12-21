@@ -6,6 +6,8 @@ It never reads a recording, the simulator or a label.
 """
 from __future__ import annotations
 
+from portal_core.inspection.contracts import THERMAL_MISSING
+
 UNCALIBRATED = 'not computed'
 SEVERITY_UNKNOWN = 'unknown'
 CONFIDENCE_DEFINITION = ('defect_confidence is the alert score: the median temperature\'s excess over the '
@@ -40,11 +42,15 @@ def findings(alert: dict | None, sidecar: dict | None) -> list[dict]:
 
 
 def gaps(*, alert: dict | None, sidecar: dict | None, caught_up: bool, through_t: float | None,
-         sealed_t: float | None, coverage: dict | None) -> list[dict]:
+         sealed_t: float | None, coverage: dict | None, thermal: dict | None = None,
+         max_thermal_missing_share: float = 0.0) -> list[dict]:
     """What the seat should know is missing, each with a kind and a sentence. Empty when nothing is.
 
     A missing piece is stated, never silently read as "nothing found" (AMIP §14: a failed check is not a
     normal result).
+
+    thermal: per thermal camera {scans, with_frame, newest_t}, fusion's own count. A camera whose share of scans
+    without a frame exceeds max_thermal_missing_share leaves its side's temperature unknown.
     """
     out = []
     if not caught_up:
@@ -59,7 +65,26 @@ def gaps(*, alert: dict | None, sidecar: dict | None, caught_up: bool, through_t
         out.append(dict(kind='unattributed_candidate',
                         detail=f"candidate {item.get('hotspot')} on part {item.get('part')!r} was not reported: "
                                f"{item.get('reason')}"))
+    if alert is not None:                 # with no output at all, no_perception_output already says it
+        out += _thermal_gaps(thermal, max_thermal_missing_share)
     for stream, scans in sorted((coverage or {}).get('scans_published', {}).items()):
         if not scans:
             out.append(dict(kind='stream_silent', detail=f'{stream} delivered no scan inside the window'))
+    return out
+
+
+def _thermal_gaps(thermal: dict | None, max_missing_share: float) -> list[dict]:
+    if not thermal:
+        return [dict(kind=THERMAL_MISSING, detail='temperature unknown: no thermal camera took part in fusion')]
+    out = []
+    for stream, c in sorted(thermal.items()):
+        scans, missing = c['scans'], c['scans'] - c['with_frame']
+        if not scans:
+            out.append(dict(kind=THERMAL_MISSING, detail=f'temperature unknown for {stream}: no scan was mapped'))
+        elif missing / scans > max_missing_share:
+            newest = c.get('newest_t')
+            last = 'it delivered no frame' if newest is None else f'its newest frame is from t={newest:.2f} s'
+            out.append(dict(kind=THERMAL_MISSING,
+                            detail=f'temperature unknown for {stream}: {missing} of {scans} scans had no thermal '
+                                   f'frame; {last}'))
     return out

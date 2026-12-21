@@ -17,7 +17,7 @@ from tests.fixtures.live_session import FakeSource, PRESETS, instruments, wait_u
 from tests.fixtures.repository import CFG
 
 LIMITS = SimpleNamespace(max_missions=1, max_policy_calls=4, perception_catchup_timeout_s=30.0,
-                         decision_timeout_s=60.0)
+                         decision_timeout_s=60.0, max_thermal_missing_share=0.3)
 ALERT = {'pass_id': 'pass_7', 'cart_id': 'pass_7_cart_0', 'timestamp': 7.0,
          'defects': [{'type': 'bearing_overheat', 'component': 'bearing', 'location': 'axle_1_left',
                       'confidence': 1.0, 'evidence': ['lidar_left', 'thermal_left']}]}
@@ -34,8 +34,13 @@ def lifecycle(**kw):
     return dict(lifecycle=lc, saving=False)
 
 
-def result(stream, t_end, alert=ALERT):
-    return dict(stream=stream, t_end=t_end, alert=alert, alert_diagnostics=SIDECAR if alert else None)
+def thermal(with_frame=126):
+    return {s: dict(scans=126, with_frame=with_frame, newest_t=7.0) for s in ('thermal_left', 'thermal_right')}
+
+
+def result(stream, t_end, alert=ALERT, thermal=thermal()):
+    return dict(stream=stream, t_end=t_end, alert=alert, alert_diagnostics=SIDECAR if alert else None,
+                thermal_alignment=thermal)
 
 
 class Harness:
@@ -114,6 +119,15 @@ class Flow(unittest.TestCase):
         report = h.report()
         self.assertIn('perception_incomplete', {g['kind'] for g in report['findings']['gaps']})
         self.assertIn('health cannot be stated', report['conclusion']['summary'])
+
+    def test_missing_thermal_reaches_the_report(self):
+        h = Harness()
+        h.host.on_status(lifecycle(cart_stopped_t=6.4, window_closed_t=7.0))
+        for stream in ('lidar_left', 'lidar_right'):
+            h.host.on_fusion(result(stream, 7.0, alert=dict(ALERT, defects=[]), thermal=thermal(with_frame=0)))
+        report = h.report()
+        self.assertEqual({g['kind'] for g in report['findings']['gaps']}, {'thermal_missing'})
+        self.assertIn('temperature is unknown', report['conclusion']['summary'])
 
     def test_a_reset_mid_inspection_aborts_it_with_the_reason(self):
         h = Harness()

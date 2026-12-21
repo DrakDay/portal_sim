@@ -728,7 +728,7 @@ Code:  `portal_core/sensors/thermal.py` (pure; encoders, decoders, validators, `
 
 **Cause of the late-delivery misses.** A scan is mapped once, on arrival, with the frames already buffered; a frame that arrives later is never applied to it, and a frame older than the newest buffered one is refused. Delaying the scans by the same 100 or 200 ms restores the unperturbed result exactly. Widening `thermal.max_frame_offset_s` to 34 ms only moves the limit to between 60 and 80 ms.
 
-**The miss is silent.** `orchestration/view.py` `gaps()` returns nothing for a pass with no thermal data: the coverage it receives counts LiDAR scans only.
+**Missing thermal is stated.** Every fused result carries `thermal_alignment`: per thermal camera, the scans offered, how many had a usable frame, and the newest frame time. When a camera's share of scans without a frame exceeds `inspection.max_thermal_missing_share` (0.3, a choice), or no thermal camera took part, the inspection view gets a `thermal_missing` gap and the rule seat concludes that temperature is unknown rather than that nothing was found. The count is time alignment only: a camera that delivers frames but is blocked is not caught.
 
 **Limits.** The recorded content never changes, so an exposure really taken at another moment is not modelled. One pass and one strong fault: a weaker fault will fail earlier.
 
@@ -766,7 +766,7 @@ it never reaches the simulator around the orchestrator, and it answers only the 
 **The view** (what a seat may know): findings from the alert and its sidecar (type, component, location,
 `value_c`, `threshold_c`, `defect_confidence` with its definition, `measurement_confidence` and
 `association_confidence` = `not computed`, `severity` = `unknown`, evidence streams and interval); gaps
-(`perception_incomplete`, `no_perception_output`, `unattributed_candidate`, `stream_silent`), each with a
+(`perception_incomplete`, `no_perception_output`, `thermal_missing`, `unattributed_candidate`, `stream_silent`), each with a
 sentence, so missing evidence is never read as health; capabilities (robot enabled, payload, waypoints with
 `covers: not configured`); budget; history of missions with their outcomes; earlier refusals. No truth, no
 recording paths, no simulator state.

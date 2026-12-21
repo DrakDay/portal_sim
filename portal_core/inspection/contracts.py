@@ -21,6 +21,9 @@ DISPATCH = 'dispatch'
 CONCLUDE = 'conclude'
 ACTIONS = (DISPATCH, CONCLUDE)
 
+# Gap kind: a side's temperature was not measured, so no finding there means unknown, not healthy.
+THERMAL_MISSING = 'thermal_missing'
+
 VIEW_KEYS = ('schema', 'inspection_id', 'pass_id', 'source', 'round', 'cart', 'perception', 'findings', 'gaps',
              'capabilities', 'budget', 'history', 'rejections')
 FINDING_KEYS = ('id', 'type', 'component', 'location', 'value_c', 'threshold_c', 'defect_confidence',

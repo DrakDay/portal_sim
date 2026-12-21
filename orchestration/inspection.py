@@ -44,10 +44,12 @@ LIMITATIONS = (view_parts.CONFIDENCE_DEFINITION,
 class Inspection:
     def __init__(self, *, inspection_id: str, pass_id: str, source: str, limits, capabilities: dict,
                  started_wall: float):
-        """limits: InspectionConfig (max_missions, max_policy_calls). capabilities: what the robot can do,
+        """limits: InspectionConfig (max_missions, max_policy_calls, max_thermal_missing_share).
+        capabilities: what the robot can do,
         {'robot_enabled', 'payload', 'waypoints': [{'id', ...}]}, shown to the seat as is."""
         self.inspection_id, self.pass_id, self.source = inspection_id, pass_id, source
         self.max_missions, self.max_calls = int(limits.max_missions), int(limits.max_policy_calls)
+        self.max_thermal_missing_share = float(limits.max_thermal_missing_share)
         self.capabilities = capabilities
         self.state = RECORDING
         self.times = dict(clock='physics, s since the pass origin; *_wall keys are Unix wall seconds',
@@ -85,7 +87,7 @@ class Inspection:
 
     # ---- perception ---------------------------------------------------------------------------------------------
     def perception(self, *, alert: dict | None, sidecar: dict | None, through_t: float | None,
-                   caught_up: bool) -> list:
+                   caught_up: bool, thermal: dict | None = None) -> list:
         """Fusion has reached the seal time (or the wait ran out): form the first judgement's view."""
         if self.state != AWAITING_PERCEPTION:
             return []
@@ -93,7 +95,8 @@ class Inspection:
         self.times['perception_through_t'] = through_t
         self.findings = view_parts.findings(alert, sidecar)
         self.gaps = view_parts.gaps(alert=alert, sidecar=sidecar, caught_up=caught_up, through_t=through_t,
-                                    sealed_t=self.times['sealed_t'], coverage=self.coverage)
+                                    sealed_t=self.times['sealed_t'], coverage=self.coverage, thermal=thermal,
+                                    max_thermal_missing_share=self.max_thermal_missing_share)
         return self._ask()
 
     # ---- the decision seat --------------------------------------------------------------------------------------
@@ -216,6 +219,7 @@ class Inspection:
 
     def _default_conclusion(self, why: str) -> dict:
         unresolved = [f"{f['id']} {f['type']} at {f['location']}: not confirmed ({why})" for f in self.findings]
+        unresolved += [f"gap: {g['detail']}" for g in self.gaps]
         return dict(summary=f'{len(self.findings)} finding(s); {why}', unresolved=unresolved)
 
     def _archive(self, state: str, reason: str, conclusion: dict) -> list:
