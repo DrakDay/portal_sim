@@ -731,15 +731,16 @@ decision is a replaceable seat and the orchestrator around it is deterministic.
 **States.** `recording` -> (window closed) `awaiting_perception` -> (every LiDAR's fused `t_end` reaches its last
 scan boundary at or before the seal, or `perception_catchup_timeout_s`) `awaiting_decision` -> `mission` ->
 `awaiting_decision` ... -> `archived`; any open state -> `aborted` (reset, a new pass, source switch, shutdown).
-The judgement rests on the newest fused result with `t_end` <= the seal, so nothing the gantry saw after the
-window counts.
+The judgement rests on the newest fused result with `t_end` <= the seal, chosen from every fused result when
+the judgement is made (a result that arrived before the seal was reported cannot leak in), so nothing the gantry
+saw after the window counts. The boundary waited for is `floor(seal / period) * period` per LiDAR.
 
 **Checks on a dispatch request**, in order; a refusal goes back to the seat with the reason (AMIP §14):
 the source is live; the robot is enabled; the mission budget is not used up; the cart has been reported parked;
 every requested waypoint is configured. A malformed decision is refused with the contract error. Rounds are
 bounded by `max_policy_calls`, and `decision_timeout_s` ends a seat that never answers, so every inspection
 reaches exactly one end. The interface's dispatch button is an operator answer and goes through the same checks;
-it never reaches the simulator around the orchestrator.
+it never reaches the simulator around the orchestrator, and it answers only the operator seat (`manual`): under `on_alert` or `off` it is refused rather than overriding the configured seat. The dispatch thread rechecks that its inspection is still current before sending, and a lost simulator connection aborts the open inspection.
 
 **The view** (what a seat may know): findings from the alert and its sidecar (type, component, location,
 `value_c`, `threshold_c`, `defect_confidence` with its definition, `measurement_confidence` and
@@ -752,7 +753,9 @@ recording paths, no simulator state.
 **The record.** `runtime.runs_root / inspection.output_dir / <inspection_id>/` (`inspection_id` =
 `insp_` + the pass's timestamp): `decisions.jsonl` (opened, every view, every round's decision and verdict, in
 order) and `report.json` (times on the pass's physics clock, initial and final findings and gaps, rounds,
-missions, conclusion, limitations). Written whether or not the pass is saved; a few kB. The run lister ignores
+missions, conclusion, limitations; a mission's outcome keeps coming home (`state`) apart from bringing evidence
+(`evidence_obtained`, `recording_errors`)). Written atomically, before the pass is marked inspected, whether or
+not the pass is saved; a few kB. The run lister ignores
 the directory (no `manifest.json`).
 
 **The robot after the window.** The seat is asked after the pass, so the robot leaves after `_finish_pass` and

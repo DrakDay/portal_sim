@@ -22,6 +22,7 @@ FUSION_STATE "待办".
   - **单测**：1289 通过、12 跳过（临时目录需在仓库外，否则 `test_builder_writes_logical_paths_when_roots_point_elsewhere` 误报）。
   - **未验证**：manual 席位与超时只有单测；回放源不形成巡检；派狗录像只在保存时落盘（本轮均未保存）。
   - **下一步**：用户提供每个复检点能覆盖的部件（`covers`），之后可接第一个 AgentPolicy。
+  - **独立审查（Codex，`device-codex`，ao standalone-2）后修复，`c42d541`**：(1) 过车后派狗且保存时写 manifest 报 `TypeError: dict() got multiple values for keyword argument 'pass_id'`（探针 15/15 但 kit.log 有错，探针此前不检查），删重复参数，探针新增「保存的任务录制无错」检查，`mission_after_pass3` 实测落盘；(2) 派狗按钮只答操作员席位；(3) 派狗线程发送前复查巡检仍有效，仿真断连即中止巡检；(4) 等待精确的最后扫描边界，判断从全部结果中按封存时刻事后选取；(5) 席位拿视图副本；报告原子写入后才标记已巡检；任务结果区分回坞与 `evidence_obtained`/`recording_errors`。单测 1294 通过、12 跳过。未采纳或仅记录：任务本身无墙钟上限（依赖仿真侧 mission_wall_timeout_s 与断连中止）；与旧「首个告警即派」不再等价（现判封存时的最终告警，这是 AMIP 的本意）；AMIP §17 两个必测场景（热图晚到、复检无有效图）未做。
 
 ### 2026-12-21（续）删除渲染延迟机制；修机器狗 PTZ 热像存图
 
