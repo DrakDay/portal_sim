@@ -69,6 +69,7 @@ class OnlineLidarFusion:
         self._modalities = {s: v['kind'] for section in ('devices', 'streams')
                            for s, v in (manifest.get(section) or {}).items() if isinstance(v, dict) and 'kind' in v}
         self._last_dims: dict | None = None
+        self._evidence_t: float | None = None         # end of the last scan accumulated into the cart
         self.results: list[dict] = []
 
     # Stage access -----------------------------------------------------------------------------------
@@ -287,6 +288,7 @@ class OnlineLidarFusion:
         stage_results: dict[str, dict] = {}
         hotspots = list(self._last_hotspots)
         if displacement is not None:
+            self._evidence_t = float(t_end)
             new_points = self._accumulator.add(foreground, displacement, self._source_index[stream])
             if len(foreground):
                 stage_results = self._run_stages(stream, foreground, times, displacement, t_end)
@@ -318,6 +320,9 @@ class OnlineLidarFusion:
                       colour=stage_results.get(RGB), thermal=stage_results.get(THERMAL),
                       thermal_hotspots=hotspots, thermal_alignment=self.thermal_alignment(),
                       alert=alert, alert_diagnostics=alert_diagnostics,
+                      # What the alert rests on ends here, however late the result was made: a parked cart adds
+                      # nothing, and thermal mapped late belongs to scans already accumulated.
+                      evidence_t=self._evidence_t,
                       # Every object the scan was segmented into, the cart included (is_cart marks it).
                       # The single-object fields above still describe the cart alone, so existing readers
                       # keep working; a reader that wants the robot or anything else reads tracks.

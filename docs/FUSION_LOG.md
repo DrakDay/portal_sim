@@ -11,6 +11,15 @@ FUSION_STATE "待办".
 
 ## Session log
 
+- 2026-12-21（续四）— **晚到的热像能赶上判断；缺热像写成“温度未知”**。用户选定方案：按相机统计缺帧 + 每台热像各自排队。提交 `fd18790`（缺口）、`33454b6`（排队），以及本条所在提交（判断前等待）。
+  - **改动**：`fusion/thermal/mapping.py`（`_WaitingScan` 队列、`drain`、`alignment`）、`fusion/thermal/frames.py`（乱序帧按时间插入）、`fusion/online.py`（`drain_thermal`、`late_update`、`evidence_t`）、`backend/fusion_worker.py`（空闲时补算并重发最后结果）、`backend/inspection_host.py`（追上 = 雷达到封存且无圈等热像；按 `evidence_t` 选结果）、`orchestration/view.py` 与 `decision/policy.py`（`thermal_missing`）。新配置 `inspection.max_thermal_missing_share` 0.3、`thermal.pending_poll_s` 0.05，均为自选值。
+  - **扰动测试（回放，同一录制，`--variant current`，输出 `wip/data/timing_robustness_waiting/`）**：基线不变（73 体素、覆盖 0.459、43.8 °C）；晚到 20–200 ms、乱序 50/100 ms 均正确，73 体素、覆盖 0.450–0.453；停稳后才到正确，74 体素、覆盖 0.436、拒收 0；realistic 31 → 74 体素。热像时钟偏差 200 ms 仍报错部件，整台热像丢失仍漏报。
+  - **网关链路（回放，`wip/explore/late_thermal_inspection.py`，真实 FusionWorker + InspectionHost，等待上限设 15 s）**：按时、晚 100 ms、封存后才到均得 `bearing_overheat @ axle_1_left` 70.56 °C、无缺口；热像全丢等满 15 s 后报两条 `thermal_missing`。
+  - **实跑（仿真，`wip/explore/inspection_e2e.py --passes 1`，不保存）**：`insp_20261221_142750` archived，165 s；70.57 °C、无缺口、wp_1/wp_2 均拍到；开窗到首次判断 31.5 s（此前三次 29.2–31.1 s）。
+  - **融合耗时（回放，各一次）**：每圈 p50 26.8 ms / p95 33.3 ms（此前 25.6 / 29.3），每周期最大 66 ms，预算 100 ms 内；单次测量，差异未判定是否为噪声。
+  - **未验证**：只有一遍录制、一个强故障；实跑中热像按时到达，晚到只在回放里验证过；画面被挡住但有帧时不会报缺口。整台热像坏掉时，结论要等满 60 s。
+  - **下一步**：查右雷达偏差 100 ms 只融合 21 圈的原因，或由用户给出复检点覆盖部件（`covers`）后接第一个 Agent。
+
 - 2026-12-21（续三）— **离线时间扰动测试：热像晚到 35 ms 即漏报，且报告不提示**。新增 `evaluation/timing_robustness.py`、`experiments/timing_robustness.yaml`、`tests/unit/evaluation/test_timing_robustness.py`；融合与现有流程未改。
   - **命令**：`python evaluation/timing_robustness.py wip/data/clock_migration/after_delete/pass_20261221_042817 --output-root wip/data/timing_robustness`；41 种情形 × 2 组设置，共 154 次回放。基线与正式回放一致（73 体素、覆盖 0.459、温升 43.8 °C）。
   - **结果（回放，单遍仿真录制）**：时间戳抖动 1σ ≤ 10 ms、热像时钟偏差 ≤ 100 ms、热像随机丢帧 ≤ 60 % 告警均正确；热像偏差 200 ms 报错部件；热像送达晚 30 ms 仍正确、晚 35 ms 起漏报；停稳后才送达（AMIP §17）漏报，402 帧中 384 帧被拒收。右雷达偏差 100 ms 时 126 圈只融合 21 圈，原因未查。

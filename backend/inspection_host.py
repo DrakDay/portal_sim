@@ -64,9 +64,10 @@ class InspectionHost:
         self.missions_seen = 0                   # lifecycle.missions_finished already handed over
         self.saving = False                      # the pass's own choice, followed by its missions
         self.reached: dict[str, float] = {}      # LiDAR stream -> latest fused t_end
-        # Every fused (t_end, alert, sidecar, thermal alignment) of the current pass. The judgement takes the newest one at or
-        # before the seal when it is made, so a result that arrives before the seal is reported cannot leak in.
-        self.results: list[tuple[float, dict | None, dict | None, dict | None]] = []
+        # Every fused result of the current pass (t_end, evidence_t, alert, sidecar, thermal). The judgement takes
+        # the newest one whose evidence ends at or before the seal when it is made, so a result that arrives
+        # before the seal is reported cannot leak in, and thermal mapped late for a scan before it still counts.
+        self.results: list[dict] = []
         self.catchup_deadline: float | None = None
         self.decision_deadline: float | None = None
         self.reports = 0
@@ -111,8 +112,10 @@ class InspectionHost:
             t_end = float(result['t_end'])
             stream = result.get('stream')
             self.reached[stream] = max(t_end, self.reached.get(stream, float('-inf')))
-            self.results.append((t_end, alert, result.get('alert_diagnostics'),
-                                 result.get('thermal_alignment')))
+            evidence_t = result.get('evidence_t')
+            self.results.append(dict(t_end=t_end, evidence_t=t_end if evidence_t is None else float(evidence_t),
+                                     alert=alert, sidecar=result.get('alert_diagnostics'),
+                                     thermal=result.get('thermal_alignment')))
             self._try_perception()
 
     def operator_request(self, args: dict) -> dict:
@@ -154,7 +157,7 @@ class InspectionHost:
             if cur is None:
                 return
             if cur.state == AWAITING_PERCEPTION and self.catchup_deadline is not None and now >= self.catchup_deadline:
-                self._perceive(caught_up=False)
+                self._perceive(caught_up=self._lidars_reached())      # only thermal missing: said by its own gap
             elif cur.state == AWAITING_DECISION and self.decision_deadline is not None and now >= self.decision_deadline:
                 self._run(cur.decision_timed_out())
 
@@ -179,19 +182,28 @@ class InspectionHost:
         # fused to 7.7 s, sealed at 7.77 s, 10 Hz LiDAR).
         # The boundary is computed, not approximated as seal - period: a seal exactly on a boundary needs that
         # boundary's scan too (Codex review 2026-12-21).
-        streams = self._lidar_streams() or {}
-        sealed = cur.times['sealed_t']
-        if streams and all(self.reached.get(s, float('-inf')) >= last_boundary(sealed, period) - 1e-6
-                           for s, period in streams.items()):
+        # And no scan may still wait for a thermal frame: one held back until after the stop belongs to this
+        # window (AMIP §17). A dead camera is waited for until the timeout, then named in the gaps.
+        if self._lidars_reached() and not any(c.get('waiting') for c in (self._judged().get('thermal') or {}).values()):
             self._perceive(caught_up=True)
 
+    def _lidars_reached(self) -> bool:
+        streams, sealed = self._lidar_streams() or {}, self.current.times['sealed_t']
+        return bool(streams) and all(self.reached.get(s, float('-inf')) >= last_boundary(sealed, period) - 1e-6
+                                     for s, period in streams.items())
+
+    def _judged(self) -> dict:
+        """The result the judgement rests on; {} when none is inside the window. Of equal t_end the later one,
+        which is the same scan's result sent again after late thermal was mapped."""
+        sealed = self.current.times['sealed_t']
+        before = [(r['t_end'], i) for i, r in enumerate(self.results) if r['evidence_t'] <= sealed + 1e-9]
+        return self.results[max(before)[1]] if before else {}
+
     def _perceive(self, *, caught_up: bool) -> None:
-        cur = self.current
-        sealed = cur.times['sealed_t']
-        before = [r for r in self.results if r[0] <= sealed + 1e-9]
-        t_end, alert, sidecar, thermal = max(before, key=lambda r: r[0]) if before else (None,) * 4
-        self._run(cur.perception(alert=alert, sidecar=sidecar, through_t=t_end, caught_up=caught_up,
-                                 thermal=thermal))
+        cur, r = self.current, self._judged()
+        through_t = min(r['t_end'], cur.times['sealed_t']) if r else None
+        self._run(cur.perception(alert=r.get('alert'), sidecar=r.get('sidecar'), through_t=through_t,
+                                 caught_up=caught_up, thermal=r.get('thermal')))
 
     def _run(self, actions: list) -> None:
         """Carry out the orchestrator's actions in order. Caller holds the lock."""

@@ -34,13 +34,13 @@ def lifecycle(**kw):
     return dict(lifecycle=lc, saving=False)
 
 
-def thermal(with_frame=126):
-    return {s: dict(scans=126, with_frame=with_frame, newest_t=7.0) for s in ('thermal_left', 'thermal_right')}
+def thermal(with_frame=126, waiting=0):
+    return {s: dict(scans=126, with_frame=with_frame, waiting=waiting, newest_t=7.0) for s in ('thermal_left', 'thermal_right')}
 
 
-def result(stream, t_end, alert=ALERT, thermal=thermal()):
+def result(stream, t_end, alert=ALERT, thermal=thermal(), **extra):
     return dict(stream=stream, t_end=t_end, alert=alert, alert_diagnostics=SIDECAR if alert else None,
-                thermal_alignment=thermal)
+                thermal_alignment=thermal, **extra)
 
 
 class Harness:
@@ -119,6 +119,33 @@ class Flow(unittest.TestCase):
         report = h.report()
         self.assertIn('perception_incomplete', {g['kind'] for g in report['findings']['gaps']})
         self.assertIn('health cannot be stated', report['conclusion']['summary'])
+
+    def late(self):
+        """Both LiDARs are through the window, but its thermal frames have not arrived."""
+        h = Harness(trigger='off')
+        h.host.on_status(lifecycle(cart_stopped_t=6.4, window_closed_t=7.0))
+        for stream in ('lidar_left', 'lidar_right'):
+            h.host.on_fusion(result(stream, 7.2, alert=dict(ALERT, defects=[]), evidence_t=6.4,
+                                    thermal=thermal(with_frame=0, waiting=126)))
+        self.assertEqual(h.host.current.state, 'awaiting_perception')
+        return h
+
+    def test_thermal_arriving_after_the_stop_is_in_time_for_the_judgement(self):
+        """AMIP §17: captured inside the window, delivered after it. The same scan's result comes again."""
+        h = self.late()
+        h.host.on_fusion(result('lidar_right', 7.2, evidence_t=6.4))
+        report = h.report()
+        self.assertEqual([f['location'] for f in report['findings']['initial']], ['axle_1_left'])
+        self.assertEqual(report['findings']['gaps'], [])
+        self.assertEqual(report['times']['perception_through_t'], 7.0)
+
+    def test_thermal_that_never_arrives_ends_the_wait_as_a_gap(self):
+        h = self.late()
+        h.now = 31.0
+        h.host.tick()
+        gaps = h.report()['findings']['gaps']
+        self.assertEqual({g['kind'] for g in gaps}, {'thermal_missing'})
+        self.assertIn('126 of them still waiting', gaps[0]['detail'])
 
     def test_missing_thermal_reaches_the_report(self):
         h = Harness()

@@ -11,7 +11,8 @@ max_missions: 1
 max_policy_calls: 4
 
 # [CHOICE] Wall seconds. Fusion runs behind the simulator; the first judgement waits until every LiDAR's fused
-# result has reached the seal time, or this long, after which it is made on what arrived and the gap is recorded.
+# result has reached the seal time and no scan waits for a late thermal frame, or this long, after which it is made
+# on what arrived and the gap is recorded. A dead thermal camera therefore costs this whole wait.
 perception_catchup_timeout_s: 60.0
 
 # [CHOICE] Wall seconds the orchestrator waits for an answer from a seat that does not answer at once (the

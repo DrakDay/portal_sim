@@ -50,7 +50,8 @@ def gaps(*, alert: dict | None, sidecar: dict | None, caught_up: bool, through_t
     normal result).
 
     thermal: per thermal camera {scans, with_frame, newest_t}, fusion's own count. A camera whose share of scans
-    without a frame exceeds max_thermal_missing_share leaves its side's temperature unknown.
+    without a frame exceeds max_thermal_missing_share, or that scans still waited for, leaves its side's
+    temperature unknown.
     """
     out = []
     if not caught_up:
@@ -81,10 +82,11 @@ def _thermal_gaps(thermal: dict | None, max_missing_share: float) -> list[dict]:
         scans, missing = c['scans'], c['scans'] - c['with_frame']
         if not scans:
             out.append(dict(kind=THERMAL_MISSING, detail=f'temperature unknown for {stream}: no scan was mapped'))
-        elif missing / scans > max_missing_share:
+        elif missing / scans > max_missing_share or c.get('waiting'):
             newest = c.get('newest_t')
+            waiting = f", {c['waiting']} of them still waiting when the wait ran out" if c.get('waiting') else ''
             last = 'it delivered no frame' if newest is None else f'its newest frame is from t={newest:.2f} s'
             out.append(dict(kind=THERMAL_MISSING,
                             detail=f'temperature unknown for {stream}: {missing} of {scans} scans had no thermal '
-                                   f'frame; {last}'))
+                                   f'frame{waiting}; {last}'))
     return out

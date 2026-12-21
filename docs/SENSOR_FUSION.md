@@ -723,13 +723,13 @@ Code:  `portal_core/sensors/thermal.py` (pure; encoders, decoders, validators, `
 | Random thermal loss up to 60 %, or a 2 s gap | alert correct, coverage falls |
 | Thermal delivered 20–200 ms late, or reordered by up to 100 ms | alert correct, no scan without thermal, coverage 0.450–0.453 against 0.459 |
 | Thermal held until after the stop (AMIP §17) | alert correct, no frame refused, coverage 0.436 |
-| One or both thermal cameras lost | alert missed (the inspection states it, below) |
+| One or both thermal cameras lost | alert missed; the inspection states that temperature is unknown (below) |
 
 **Late thermal waits, geometry does not** (`fusion/thermal/mapping.py`). A scan's speed, position and accumulation are computed on arrival. Its thermal mapping is queued per camera until that camera's nearest frame is certain: a frame within half the camera's period, or any frame in tolerance once a later one is in. On-time frames are mapped in the same call, so the unperturbed result is unchanged. The cameras wait separately, so a stuck one does not hold back the other; frames ready together compete per point, and one that comes later fills only the points not yet measured. A frame delivered out of order is inserted by its time. Late scans are occluded against the cart model as it is when they are mapped, which is why their coverage differs slightly. The gateway completes waiting scans when idle (`thermal.pending_poll_s`) and sends the last result again with its new alert.
 
 Before this change (same recording) a scan was mapped once with the frames already buffered: thermal 35 ms late or held past the stop missed the alert, and out-of-order frames were refused.
 
-**Missing thermal is stated.** Every fused result carries `thermal_alignment`: per thermal camera, the scans offered, how many had a usable frame, and the newest frame time. When a camera's share of scans without a frame exceeds `inspection.max_thermal_missing_share` (0.3, a choice), or no thermal camera took part, the inspection view gets a `thermal_missing` gap and the rule seat concludes that temperature is unknown rather than that nothing was found. The count is time alignment only: a camera that delivers frames but is blocked is not caught.
+**Missing thermal is stated.** Every fused result carries `thermal_alignment`: per thermal camera, the scans offered, how many had a usable frame, and the newest frame time. When a camera's share of scans without a frame exceeds `inspection.max_thermal_missing_share` (0.3, a choice), or no thermal camera took part, the inspection view gets a `thermal_missing` gap and the rule seat concludes that temperature is unknown rather than that nothing was found. Scans still waiting when the inspection's wait ran out are a gap whatever their share. The count is time alignment only: a camera that delivers frames but is blocked is not caught.
 
 **Limits.** The recorded content never changes, so an exposure really taken at another moment is not modelled. One pass and one strong fault: a weaker fault will fail earlier.
 
@@ -751,11 +751,12 @@ decision is a replaceable seat and the orchestrator around it is deterministic.
 | Contracts | `portal_core/inspection/contracts.py` | `inspection_view/1`, `policy_decision/1`, `inspection_report/1`, checked at the seat's boundary. |
 
 **States.** `recording` -> (window closed) `awaiting_perception` -> (every LiDAR's fused `t_end` reaches its last
-scan boundary at or before the seal, or `perception_catchup_timeout_s`) `awaiting_decision` -> `mission` ->
+scan boundary at or before the seal and no scan waits for a thermal frame, or `perception_catchup_timeout_s`) `awaiting_decision` -> `mission` ->
 `awaiting_decision` ... -> `archived`; any open state -> `aborted` (reset, a new pass, source switch, shutdown).
-The judgement rests on the newest fused result with `t_end` <= the seal, chosen from every fused result when
-the judgement is made (a result that arrived before the seal was reported cannot leak in), so nothing the gantry
-saw after the window counts. The boundary waited for is `floor(seal / period) * period` per LiDAR.
+The judgement rests on the newest fused result whose evidence ends at or before the seal (`evidence_t`, the end of
+the last scan accumulated into the cart), chosen from every fused result when the judgement is made, so nothing the
+gantry saw after the window counts, while a thermal frame captured inside it and delivered after it does. A thermal
+camera that never delivers costs the whole timeout and is then named in a `thermal_missing` gap. The boundary waited for is `floor(seal / period) * period` per LiDAR.
 
 **Checks on a dispatch request**, in order; a refusal goes back to the seat with the reason (AMIP §14):
 the source is live; the robot is enabled; the mission budget is not used up; the cart has been reported parked;
