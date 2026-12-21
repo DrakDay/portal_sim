@@ -137,6 +137,7 @@ class PayloadCapture:
         """
         from PIL import Image
 
+        from portal_core.sensors.thermal import encode_png16
         from sim.scene_builder.robot import payload
 
         if not self.enabled:
@@ -180,8 +181,9 @@ class PayloadCapture:
             frame = synthesizer.frame(ids, id_to_path, seq)
             if write:
                 name = f'{waypoint_id}_thermal.png'
-                # 16-bit radiometric PNG, the encoding the portal's thermal streams already record.
-                Image.fromarray(frame.raw.astype('uint16'), mode='I;16').save(out_dir / name)
+                # 16-bit radiometric PNG through the encoder the portal's thermal streams use. Its own
+                # copy passed mode='I;16', which Pillow 13 (Isaac Sim 6.3) rejects for a uint16 array.
+                (out_dir / name).write_bytes(encode_png16(frame.raw.astype(np.uint16)))
                 entry['file'] = name
             entry.update(radiometric=True,
                          apparent_c=dict(min=float(frame.apparent_c.min()),
