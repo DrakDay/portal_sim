@@ -14,7 +14,7 @@ from __future__ import annotations
 import unittest
 
 
-from portal_core.config import ConfigError, load_config
+from portal_core.config import load_config
 from tests.fixtures.repository import ROOT
 
 OVERLAY = ROOT / 'config' / 'env' / 'fast_smoke.yaml'
@@ -110,18 +110,6 @@ class FastSmokeOverlay(unittest.TestCase):
         top = {line.split(':')[0] for line in OVERLAY.read_text(encoding='utf-8-sig').splitlines()
                if line[:1].isalpha() and ':' in line}
         self.assertEqual(top, {'capture', 'robot'})
-
-    def test_the_overlay_keeps_render_latency_measure_mode_runnable(self):
-        """`tools/sim_probe.py --mode short-pass --render-latency measure` runs under this overlay, and the
-        measure-mode probe needs 35 updates inside the warm-up; the overlay keeps 60.
-
-        Asserted because it is the one duration that is NOT free to shrink: a future edit that trimmed it
-        for speed would leave the configured render latency with no way to be checked.
-        """
-        measure = {'mode': 'measure'}
-        load_config(environ=ENV, overrides={'capture': {'render_latency': measure}})
-        with self.assertRaises(ConfigError):
-            load_config(environ=ENV, overrides={'capture': {'pass': {'warmup_s': 0.3}, 'render_latency': measure}})
 
 
 if __name__ == '__main__':

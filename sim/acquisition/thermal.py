@@ -21,7 +21,6 @@ from isaacsim.core.simulation_manager import SimulationManager
 
 from portal_core import profiling
 from sim.acquisition.camera_common import set_channels_rendering
-from sim.acquisition.render_latency import configured_latency
 from portal_core.calibration.pinhole import instrument_camera_calibration
 from portal_core.config.video import resolve_video_mapping
 from portal_core.sensors.image_stream import DeliveryGate, FrameSchedule
@@ -116,18 +115,11 @@ class ThermalCapture:
         # Whether on_frame() takes frames at all. Separate from `writer` on purpose: a pass may be running
         # without being saved, and then frames are still synthesised, counted and previewed (2026-12-19).
         self.accepting = False
-        # Writer-path latency applied to every frame, multi-tick included: configured, checked by measure mode.
-        self.render_latency_s = configured_latency(config['capture']['render_latency'], plan.dt)['writer_s']
         self.failure: BaseException | None = None
         self.stopped = True
         self.closed = False
         self.loop_timing: dict | None = None
         self.video_summaries: dict[str, dict] = {}
-
-    @property
-    def tick_rates(self) -> list[float]:
-        """Render tick rates of the thermal cameras (0 = every update); the latency probe measures each."""
-        return sorted({float(ch['tick_rate']) for ch in self.channels.values()})
 
     def metadata(self, devices: dict, calibration: dict) -> None:
         th = self.th
@@ -203,9 +195,8 @@ class ThermalCapture:
         try:
             data = ids.numpy() if hasattr(ids, 'numpy') else (None if ids is None else np.asarray(ids))
             to_sim_t = SimulationManager._simulation_manager_interface.get_simulation_time_at_time
-            lat = self.render_latency_s           # render-state time = delivered reference time - render latency
             anomalies = ch['gate'].anomalies      # before accept(): tells the preview path whether the gate counted this one
-            kept = ch['gate'].accept(ref, data, lambda r: float(to_sim_t(r)) - self.origin_s - lat)
+            kept = ch['gate'].accept(ref, data, lambda r: float(to_sim_t(r)) - self.origin_s)
             # The palette video is the main storage stream and runs past the cart's window; the
             # radiometric PNG16 below stays gated. Two streams, two purposes: the video is what a person
             # watches, the PNG16 is the measurement (the user's rule, 2026-12-18, PROJECT_SPEC
@@ -219,14 +210,14 @@ class ThermalCapture:
             # thermal panels went dark in the viewer for the whole mission.
             if kept is None and (self.publisher is not None
                                  or (ch.get('video') is not None and not self.sealed)):
-                self._ungated_frame(stream, ch, ref, data, dict(labels), float(to_sim_t(ref)), lat,
+                self._ungated_frame(stream, ch, ref, data, dict(labels), float(to_sim_t(ref)),
                                     anomalies_before=anomalies)
             if kept is None:
                 return
             seq, sim_t = kept
             ref = (int(ref[0]), int(ref[1]))
             entry = dict(self.identity, stream=stream, instrument=True, kind=KIND, seq=seq, sim_t=sim_t,
-                         raw_sim_t=float(to_sim_t(ref)), delivered_sim_t=sim_t + lat, render_latency_s=lat,
+                         raw_sim_t=float(to_sim_t(ref)),
                          reference_time=dict(referenceTimeNumerator=ref[0], referenceTimeDenominator=ref[1]),
                          encoding=ENCODING, kelvin_per_lsb=float(self.th['recording']['kelvin_per_lsb']))
             frame = np.array(data, copy=True)
@@ -314,7 +305,7 @@ class ThermalCapture:
             quality=cfg['quality'], max_queue=cfg['max_queue'], codec=codec,
             output_params=list(cfg['nvenc_params']) if codec.endswith('nvenc') else None)
 
-    def _ungated_frame(self, stream: str, ch: dict, ref, data, labels: dict, raw_sim_t: float, lat: float,
+    def _ungated_frame(self, stream: str, ch: dict, ref, data, labels: dict, raw_sim_t: float,
                        *, anomalies_before: int) -> None:
         """Synthesise one frame the cadence gate rejected, for the video and the viewer. Never raises.
 
@@ -356,9 +347,8 @@ class ThermalCapture:
                 return
         entry = dict(self.identity, stream=stream, instrument=True, kind=KIND,
                      seq=len(video.index) if video is not None else 0,
-                     sim_t=raw_sim_t - self.origin_s - lat,
-                     raw_sim_t=raw_sim_t, delivered_sim_t=raw_sim_t - self.origin_s,
-                     render_latency_s=lat, recorded=False, sealed=bool(self.sealed),
+                     sim_t=raw_sim_t - self.origin_s, raw_sim_t=raw_sim_t,
+                     recorded=False, sealed=bool(self.sealed),
                      rendered_wall=time.time())
         frame = np.array(data, copy=True)
         try:

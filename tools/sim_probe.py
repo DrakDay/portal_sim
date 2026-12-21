@@ -21,9 +21,6 @@ Modes:
                                   and whether the 3DGS survived. --verify-pause measures what
                                   set_rendering(False) actually saves and that resuming is clean.
   --mode short-pass   (~1-2 min)  a very short Single Pass under PORTAL_SIM_ENV=fast_smoke.
-                                  --render-latency measure: the "measure once" lever -- the warm-up
-                                  probe runs and the pass fails unless it matches
-                                  capture.render_latency writer_updates / get_data_updates.
   --mode mission-short(~2-3 min)  one near waypoint, for PhysX, the dock hold and PTZ aiming.
 
 Output goes to wip/data/probes/<timestamp>/ (see the user's rule on intermediate files). It NEVER writes
@@ -75,9 +72,6 @@ def parse_args(argv=None) -> argparse.Namespace:
                     help='mission-short: seal without pausing the cameras (the configured default)')
     ap.add_argument('--no-seal', dest='seal', action='store_false', default=None,
                     help='mission-short: capture.seal.enabled off -- all seven gantry streams keep recording')
-    ap.add_argument('--render-latency', dest='render_latency', choices=('apply', 'measure'), default=None,
-                    help='short-pass / mission-short: capture.render_latency.mode (measure = run the warm-up '
-                         'probe and fail the pass unless it matches the configured latency)')
     ap.add_argument('--json', default=None, help='also write the result JSON here')
     ap.add_argument('--keep-going', action='store_true',
                     help='report failed checks instead of exiting non-zero')
@@ -564,9 +558,9 @@ def _gantry_deliveries(session) -> dict:
 def _step_many(session, count: int, *, mission: bool = False) -> float:
     """Drive the live session's OWN step `count` times; returns ms per update.
 
-    A bare `app.update()` renders and delivers, but it does not advance the pass: the cart's pose, the
-    warm-up latency probe and `cap.timed_update` (which is where every writer callback fires) all live
-    inside `_step`/`_step_mission`. Timing the app directly measures the render and nothing else, and
+    A bare `app.update()` renders and delivers, but it does not advance the pass: the cart's pose and
+    `cap.timed_update` (which is where every writer callback fires) both live inside
+    `_step`/`_step_mission`. Timing the app directly measures the render and nothing else, and
     leaves the pass unable to finish its warm-up.
     """
     step = session._step_mission if mission else session._step
@@ -590,8 +584,7 @@ def _time_updates(app, count: int) -> float:
 # --------------------------------------------------------------------------- pass modes
 
 def probe_short_pass(app, config, out: Path, updates: int, checks: Checks) -> dict:
-    """A very short Single Pass: every instrument delivers, the configured render latency is applied (or, with
-    --render-latency measure, measured and matched), nothing fails.
+    """A very short Single Pass: every instrument delivers, nothing fails.
 
     Requires PORTAL_SIM_ENV=fast_smoke, which shortens the travel to 0.25 m each way. Without it this
     would be the ordinary ~20 minute pass and there would be no point running it here.
@@ -643,31 +636,9 @@ def probe_short_pass(app, config, out: Path, updates: int, checks: Checks) -> di
     for stream in sorted(recorded):
         frames = streams[stream].get('frames', streams[stream].get('scans'))
         checks.check(f'{stream} delivered frames', bool(frames), f'{frames} frames')
-    latency = (manifest.get('time_base') or {}).get('render_latency') or {}
-    _check_render_latency(cfg['capture']['render_latency'], latency, checks)
     print(f'  short pass recorded {recording.name} in {elapsed:.1f} s wall', flush=True)
     return dict(elapsed_s=round(elapsed, 2), recording=str(recording),
-                streams={s: streams[s].get('frames', streams[s].get('scans')) for s in sorted(recorded)},
-                render_latency=latency)
-
-
-def _check_render_latency(configured: dict, recorded: dict, checks: Checks) -> None:
-    """The pass applied the configured render latency; in measure mode the probe also measured and matched it."""
-    paths = ('writer_updates', 'get_data_updates')
-    applied = {k: recorded.get(k) for k in paths}
-    checks.check('the configured render latency was applied', applied == {k: configured[k] for k in paths}
-                 and recorded.get('mode') == configured['mode'],
-                 f"mode {recorded.get('mode')}, {applied}; configured {configured['mode']}, "
-                 f"{ {k: configured[k] for k in paths} }")
-    if configured['mode'] == 'measure':
-        measured = recorded.get('measured') or {}
-        checks.check('measure mode: the probe matched the configured latency', recorded.get('check') == 'passed',
-                     f"check {recorded.get('check')}; measured writer {measured.get('writer_updates')}, multi-tick "
-                     f"{ {r: v['updates'] for r, v in (measured.get('multi_tick') or {}).items()} }, get_data "
-                     f"{measured.get('get_data_updates')}")
-    else:
-        checks.check('apply mode: no probe measured or moved the cart', 'measured' not in recorded,
-                     'a measurement is recorded' if 'measured' in recorded else '')
+                streams={s: streams[s].get('frames', streams[s].get('scans')) for s in sorted(recorded)})
 
 
 def probe_mission_short(app, config, out: Path, updates: int, checks: Checks) -> dict:
@@ -720,10 +691,9 @@ def probe_mission_short(app, config, out: Path, updates: int, checks: Checks) ->
         # channel sends. Passing the state names raised CommandRejected("unknown command 'running'")
         # on the first run of this mode (2026-12-20).
         session.state = next_state(IDLE, 'start')
-        # `session._step()`, NEVER a bare app.update(): the pass's pose, its warm-up latency probe and
-        # every writer callback hang off `cap.timed_update` inside it. Driving the app directly left the
-        # probe unmeasured and no scan processed, and the pass then failed with "render latency not
-        # measured before the acquisition window" (measured 2026-12-20, second run of this mode).
+        # `session._step()`, NEVER a bare app.update(): the pass's pose and every writer callback hang off
+        # `cap.timed_update` inside it. Driving the app directly left no scan processed (measured
+        # 2026-12-20, second run of this mode).
         #
         # Long enough to clear warm-up and reach the acquisition window, so the cart is in frame and the
         # LiDAR is delivering before the robot is dispatched.
@@ -733,9 +703,6 @@ def probe_mission_short(app, config, out: Path, updates: int, checks: Checks) ->
         pass_scans = dict(session.cap.published)
         print(f'  pass running: {before:.2f} ms/update, '
               f'{sum(pass_scans.values())} scans published so far', flush=True)
-        _check_render_latency(cfg['capture']['render_latency'], session.cap.render_latency, checks)
-        checks.check('no probe is still moving the cart', session.cap.probe is None,
-                     'still measuring; the pass would fail at the window' if session.cap.probe is not None else '')
         checks.check('the pass is publishing scans', sum(pass_scans.values()) > 0,
                      f'{pass_scans}')
 
@@ -913,8 +880,6 @@ def main(argv=None) -> int:
                               ('pause_camera_rendering', args.pause_gantry)) if v is not None}
     if seal:
         overrides.setdefault('capture', {})['seal'] = seal
-    if args.render_latency is not None:
-        overrides.setdefault('capture', {})['render_latency'] = {'mode': args.render_latency}
     config = load_config(overrides=overrides)
     # Guard the rule rather than trust it: a probe must never be mistaken for a recording. Checked the
     # other way round from the obvious -- the probe directory must not sit inside the PROJECT's runs

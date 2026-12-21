@@ -33,7 +33,7 @@ def parse_defect(text: str) -> dict:
 
 
 def capture_overrides(*, empty: bool = False, speed_mps: float | None = None, rgb: bool | None = None,
-                      defects: list[dict] | None = None, render_latency: str | None = None, motion: str | None = None,
+                      defects: list[dict] | None = None, motion: str | None = None,
                       lidar_bodies: str | None = None) -> dict:
     """The `capture` configuration override of one simulator invocation; only what was given is set."""
     capture, pass_ = {}, {}
@@ -49,8 +49,6 @@ def capture_overrides(*, empty: bool = False, speed_mps: float | None = None, rg
         capture['pass'] = pass_
     if rgb is not None:
         capture['rgb_enabled'] = bool(rgb)
-    if render_latency is not None:                      # 'apply' | 'measure' (capture.render_latency.mode)
-        capture['render_latency'] = {'mode': render_latency}
     if lidar_bodies is not None:
         capture['lidar'] = {'lidar_bodies': lidar_bodies}
     return capture
@@ -71,7 +69,6 @@ def config_overrides(args) -> dict:
     capture = capture_overrides(
         empty=bool(getattr(args, 'empty', False)), speed_mps=getattr(args, 'speed', None), rgb=switch('rgb'),
         defects=[parse_defect(d) for d in getattr(args, 'defect', None) or []],
-        render_latency=getattr(args, 'render_latency', None),
         motion=getattr(args, 'motion', None), lidar_bodies=getattr(args, 'lidar_bodies', None))
     overrides = {}
     if runtime:

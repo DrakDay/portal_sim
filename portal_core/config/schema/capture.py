@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Annotated, Literal
 
-from .field_types import Bounds, Fraction, Nonnegative, Positive, PositiveInt, Resolution, Side, Unsigned
+from .field_types import Bounds, Fraction, Nonnegative, Positive, PositiveInt, Side, Unsigned
 
 
 @dataclass(frozen=True)
@@ -81,24 +81,6 @@ class ThermalIo:
 
 
 @dataclass(frozen=True)
-class RenderLatency:
-    """RTX render pipeline latency (SENSOR_FUSION time base): RTX samples are stamped with the time of the scene state
-    they rendered. `apply` uses the configured latency on every pass; `measure` runs the warm-up probe (a temporary
-    probe camera watches a known cart step) and fails the pass when the measurement differs from the configuration."""
-
-    mode: Literal['apply', 'measure']
-    writer_updates: Unsigned          # Replicator writer path (RGB, thermal, RTX LiDAR), in timeline updates
-    get_data_updates: Unsigned        # annotator get_data path (presentation frames), in timeline updates
-    step_m: Positive                  # temporary cart offset during warm-up
-    step_update: PositiveInt          # warm-up update at which the offset is applied
-    hold_updates: PositiveInt         # updates the offset is held before it is removed (two measured events)
-    max_latency_updates: PositiveInt  # no change seen within this many updates -> the run fails (never guessed)
-    probe_resolution: Resolution
-    min_changed_fraction: Annotated[float, Bounds(0, 1)]   # mask change counted above this share of cart pixels
-    probe_cameras: tuple[str, ...]    # preference order: the first configured camera instrument's optics are copied
-
-
-@dataclass(frozen=True)
 class Seal:
     """Sealing the gantry's live recording: the cart left its window, or the robot was dispatched.
 
@@ -133,7 +115,6 @@ class CaptureConfig:
     lidar: LidarCapture
     rgb_io: RgbIo
     thermal_io: ThermalIo
-    render_latency: RenderLatency
     seal: Seal = field(default_factory=Seal)
     rgb_enabled: bool = True
     thermal_enabled: bool = True

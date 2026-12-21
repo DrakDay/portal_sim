@@ -22,7 +22,6 @@ from portal_core.sensors.instruments import rgb_acquisition_parameters
 from portal_core.sensors.rgb import rgb_device_record
 from portal_core import profiling
 from sim.acquisition.camera_common import set_channels_rendering
-from sim.acquisition.render_latency import configured_latency
 from portal_core.sensors import video_stream
 from portal_core.sensors.image_stream import DeliveryGate, FrameSchedule, JpegPublisher, PngSink
 
@@ -151,13 +150,6 @@ class RgbCapture:
         self.loop_timing: dict | None = None
         self.stopped = True
         self.closed = False
-        # Writer-path latency applied to every frame: render-state time = reference time - latency (configured).
-        self.render_latency_s = configured_latency(config['capture']['render_latency'], plan.dt)['writer_s']
-
-    @property
-    def tick_rates(self) -> list[float]:
-        """Render tick rates of the RGB cameras (empty when every_update); the latency probe measures each."""
-        return sorted({float(ch['tick_rate']) for ch in self.channels.values() if ch['tick_rate'] > 0})
 
     def metadata(self, devices: dict, calibration: dict) -> None:
         for stream, channel in self.channels.items():
@@ -229,8 +221,7 @@ class RgbCapture:
         gate = channel['gate']
         anomalies = gate.anomalies
         to_sim_t = SimulationManager._simulation_manager_interface.get_simulation_time_at_time
-        lat = self.render_latency_s           # render-state time = delivered reference time - render latency
-        kept = gate.accept(ref, data, lambda r: float(to_sim_t(r)) - self.origin_s - lat)
+        kept = gate.accept(ref, data, lambda r: float(to_sim_t(r)) - self.origin_s)
         if gate.anomalies != anomalies and (gate.anomalies == 1 or gate.anomalies % 100 == 0):
             logger.warning('RGB %s: delivery skipped (%s); %d anomalous skips this pass', stream, gate.last_skip, gate.anomalies)
         # The video records BEFORE the gate, because the gate is the cart's plan window and the video is
@@ -247,8 +238,7 @@ class RgbCapture:
             try:
                 raw = float(to_sim_t(ref))
                 video.submit(self._video_frame(data, channel['video_cfg']['resolution']),
-                             dict(seq=len(video.index), sim_t=raw - self.origin_s - lat, raw_sim_t=raw,
-                                  delivered_sim_t=raw - self.origin_s, render_latency_s=lat,
+                             dict(seq=len(video.index), sim_t=raw - self.origin_s, raw_sim_t=raw,
                                   exposure_s=channel['profile']['exposure_s'], rendered_wall=time.time()))
             except Exception:  # noqa: BLE001 - the video must never cost a pass its lossless frames
                 logger.exception('RGB %s: video frame rejected; the recording continues', stream)
@@ -283,7 +273,6 @@ class RgbCapture:
         t2 = time.perf_counter()
         self.time_s['copy'] += t2 - t1
         entry = dict(self.identity, stream=stream, instrument=True, seq=seq, sim_t=sim_t, raw_sim_t=float(to_sim_t(ref)),
-                     delivered_sim_t=sim_t + lat, render_latency_s=lat,
                      reference_time=dict(referenceTimeNumerator=ref[0], referenceTimeDenominator=ref[1]),
                      exposure_s=channel['profile']['exposure_s'], rendered_wall=time.time())
         if self.png is not None:                 # None: this pass is not being saved
@@ -309,8 +298,7 @@ class RgbCapture:
             rgb = np.array(data, copy=True, order='C')
             raw = float(to_sim_t((int(ref[0]), int(ref[1]))))
             self.jpeg.submit(rgb, dict(self.identity, stream=stream, instrument=True, seq=seq,
-                                       sim_t=raw - self.origin_s - self.render_latency_s, raw_sim_t=raw,
-                                       render_latency_s=self.render_latency_s, recorded=False,
+                                       sim_t=raw - self.origin_s, raw_sim_t=raw, recorded=False,
                                        sealed=bool(self.sealed), camera=channel['calibration'],
                                        width=rgb.shape[1], height=rgb.shape[0],
                                        exposure_s=channel['profile']['exposure_s'],
@@ -478,6 +466,5 @@ class RgbCapture:
                     channel['product'].destroy()
                 else:
                     # Multi-tick: the render product belongs to the CameraSensor wrapper and is
-                    # released with it (it is a Usd prim, not a Replicator product with destroy()),
-                    # as sim/acquisition/render_latency.py does for its probe sensors.
+                    # released with it (it is a Usd prim, not a Replicator product with destroy()).
                     channel['sensor'] = channel['camera'] = channel['product'] = None

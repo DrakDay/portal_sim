@@ -273,22 +273,10 @@ class SensorConfigValidation(unittest.TestCase):
         ok = load_config(environ={}, overrides={'sensors': {'rgb': {'profiles': {'live': {'resolution': [612, 512]}}}}})
         self.assertEqual(ok.sensors.rgb.profiles.live.resolution, (612, 512))
 
-    def test_render_latency_measure_mode_needs_a_cart_and_a_warm_up(self):
-        """2026-12-21: a pass applies the configured latency and moves nothing; only measure mode runs the
-        probe, which watches the cart step inside the warm-up. So an empty pass or a short warm-up is
-        fine in apply mode and refused in measure mode."""
-        empty = {'pass': {'cart_present': False}}
-        short = {'pass': {'warmup_s': 0.3}}
-        for capture in (empty, short):
-            load_config(environ={}, overrides={'capture': capture})
-            with self.subTest(capture), self.assertRaises(ConfigError) as ctx:
-                load_config(environ={}, overrides={'capture': dict(capture, render_latency={'mode': 'measure'})})
-            self.assertIn('capture.render_latency', str(ctx.exception))
-
     def test_rgb_multitick_fps_must_divide_the_timeline(self):
         """[USER 2026-12-19] 20 Hz, not the 23 fps sensor maximum: an fps that does not divide
-        capture.timeline.updates_hz puts multi-tick frames off the update grid, and render_latency's
-        probe then fails the whole pass. The loader refuses that combination instead."""
+        capture.timeline.updates_hz puts multi-tick frames off the update grid. The loader refuses that
+        combination."""
         cfg = load_config(environ={})
         self.assertEqual((cfg.sensors.rgb.render_mode, cfg.sensors.rgb.profiles.live.fps,
                           cfg.sensors.rgb.profiles.dataset.fps), ('rtx_multitick', 20.0, 20.0))

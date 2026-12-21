@@ -8,7 +8,8 @@
 # 巡检点位置可配置（见 waypoints），后期按仿真结果调整。
 
 # [USER 2026-12-18] 默认开启：机器狗每次都在场景里。模型一直在台上（九路仪器本来就该看得见它），
-# 物理仍然只在派出时才建——有 PhysicsScene 在台上会让渲染延迟探针失败（见 sim/liveview/mission_phase.py）。
+# 整个会话只有一个 PhysicsScene，开播前建好；派出时才加房间碰撞体、放开机器狗，回坞后撤掉碰撞体、
+# 重新固定机器狗（sim/scene_builder/robot/physics_stage.py，sim/liveview/physics_lifecycle.py）。
 enabled: true
 
 asset: assets/platforms/spot/spot.usd   # [THIRD-PARTY] NVIDIA Isaac 资产库的 Boston Dynamics Spot（licence 由用户补充）

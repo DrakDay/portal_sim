@@ -215,7 +215,6 @@ function renderPropertyPanel(id) {
     const f = currentFrame(id);
     if (f) {
       sample.push(['帧号', `#${f.seq}`], ['采集时间（渲染状态）', fmt(f.sim_t, 4, ' s')], ['分辨率', `${f.width} × ${f.height}`]);
-      if (f.render_latency_s !== undefined) sample.push(['渲染延迟（配置）', `${fmt(f.render_latency_s * 1000, 1)} ms`]);
       if (inst.type === 'rgb') sample.push(['曝光', f.exposure_s ? `${fmt(f.exposure_s * 1000, 2)} ms` : '0（理想）'], ['预览 JPEG', `${fmt((f.jpeg_bytes || 0) / 1024, 0)} KB`]);
       if (inst.type === 'thermal') {
         const st = thermalStats(id);

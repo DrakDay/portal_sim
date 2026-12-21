@@ -57,21 +57,6 @@ class StepsMotion(unittest.TestCase):
         self.assertTrue(np.all(np.abs(xs - s.x_start) <= np.abs(xc - c.x_start) + 1e-9))
         self.assertAlmostEqual(float(xs[-1]), s.x_end)
 
-    def test_drive_pass_records_the_pose_actually_set(self):
-        plan = self.plan('constant')
-
-        class TL:
-            t = 0.0
-            def play(self): pass
-            def stop(self): pass
-        tl = TL()
-
-        def update():
-            tl.t += plan.dt
-        res = drive_pass(plan, tl, update, lambda x: x + 0.05, sim_now=lambda: tl.t,
-                         wall_clock=iter(range(10 ** 6)).__next__)
-        self.assertAlmostEqual(res.traj[0][1], plan.cart_x(plan.dt) + 0.05)
-
     def test_the_pose_follows_the_simulation_clock_not_the_timeline(self):
         """Physics time leads timeline time by 2 physics steps after play() (measured 2026-12-21), and RTX
         stamps every sample on physics time. A pose set from the timeline is therefore set for the wrong
@@ -94,6 +79,7 @@ class StepsMotion(unittest.TestCase):
         np.testing.assert_allclose(xs, [plan.cart_x(lead + (k + 1) * plan.dt) for k in range(plan.n_updates)],
                                    atol=1e-12)
         self.assertAlmostEqual(run.traj[0][0], lead + plan.dt)
+        np.testing.assert_allclose([x for _, x in run.traj], xs)      # the trajectory records the pose set
 
 
 class EpochTests(unittest.TestCase):

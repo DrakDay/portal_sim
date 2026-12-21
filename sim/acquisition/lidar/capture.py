@@ -66,7 +66,6 @@ class ScanWriter(rep.Writer):
                 continue
             self.scans.append(dict(
                 delivered_sim_s=sim_runtime.sim_now(), ts_ns=int(g.timestampNs),
-                render_latency_s=self.session.render_latency_s if self.session is not None else 0.0,
                 frame_start_ns=int(g.frameStart.timestampNs), frame_end_ns=int(g.frameEnd.timestampNs),
                 coords=str(g.elementsCoordsType),
                 az=np.array(g.x[:n], np.float64), el=np.array(g.y[:n], np.float64), r=np.array(g.z[:n], np.float64),

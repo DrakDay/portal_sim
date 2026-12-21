@@ -30,11 +30,6 @@ capture:
     # 0.5 m/s instead of 0.25: half a metre of travel in ~1 s of simulated time. The cart's speed is a
     # [CHOICE], not a measurement, and fusion estimates it per pass rather than reading it.
     speed_mps: 0.5
-    # Warm-up stays at 1.0 s: render-latency measure mode (tools/sim_probe.py --render-latency measure runs
-    # under this overlay) needs step_update 6 + hold_updates 9 + max_latency_updates 20 = 35 updates inside
-    # it, and 1.0 s at 60 Hz is 60. Shortening it below 0.6 s makes load_config refuse the overlay in measure
-    # mode (capture.render_latency), which is the behaviour we want -- the probe must stay runnable here.
-    warmup_s: 1.0
     tail_s: 0.1              # enough to finish the scan in flight (10 Hz LiDAR -> 0.1 s is one period)
 
 robot:

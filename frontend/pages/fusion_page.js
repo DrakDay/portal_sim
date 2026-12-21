@@ -169,9 +169,6 @@ function renderSide() {
   // pass info
   const ci = FusionLogic.fusedCloudColourInfo(S.cloud);
   const ti = thermalInfo();
-  // the configured latency the pass applied (capture.render_latency): manifest / meta time_base, else status
-  const rlMeta = S.meta && S.meta.time_base && S.meta.time_base.render_latency;
-  const rl = rlMeta && rlMeta.writer_s !== undefined ? rlMeta : (S.status && S.status.render_latency);
   const rows = [
     ['过车', S.pass_id || '—'],
     ['数据来源', isReplay() ? `回放录制 ${S.cfg.replay_pass || ''}` : '实时仿真'],
@@ -179,7 +176,6 @@ function renderSide() {
     ['空轨背景基准', (S.cfg && S.cfg.fusion && S.cfg.fusion.background_pass) || '未配置（不去背景）'],
     ['RGB 着色覆盖', ci.state === 'ok' ? `${(100 * ci.coverage).toFixed(1)}%（${fmtInt(ci.coloured)} / ${fmtInt(ci.voxels)}）` : (ci.state === 'no_rgb' ? '无 RGB 数据' : '—')],
     ['热像测温覆盖', ti.state === 'ok' ? `${(100 * ti.coverage).toFixed(1)}%` : (S.thermalLive ? '等待' : '无热像数据')],
-    ['渲染延迟（配置）', rl && rl.writer_s !== undefined ? `${fmt(rl.writer_s * 1000, 1)} ms` : '—'],
     ['融合延迟', f ? `${fmt(f.latency_ms, 0)} ms` : '—'],
   ];
   $('pass-info').innerHTML = rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join('');

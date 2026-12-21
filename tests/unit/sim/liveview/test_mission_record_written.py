@@ -59,8 +59,8 @@ class TheCallExists(unittest.TestCase):
         self.assertIn('if not self.save or self.driver is None:', _source('_write_mission_record'))
 
     def test_it_cannot_break_teardown(self):
-        """close() releases the PhysicsScene; a failed record must not leave it on the stage, which fails
-        the render-latency probe of every later pass in the process."""
+        """close() strips the room colliders and holds the robot again; a failed record must not stop that,
+        or every later pass in the process runs with the robot released."""
         src = _source('_write_mission_record')
         self.assertIn('except Exception:', src)
         self.assertIn('return None', src)

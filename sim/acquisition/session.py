@@ -27,7 +27,6 @@ from sim.acquisition.lidar import scan_writing
 from sim.acquisition.lidar.capture import LidarCapture
 from sim.acquisition.lidar.returns import BodyContext, RaycastContext, ReturnProcessor, body_occluder_ids
 from sim.acquisition.lidar.rtx_attributes import rtx_range_attributes
-from sim.acquisition.render_latency import configured_latency, latency_mismatches
 from sim.scene_builder.authoring.prim_paths import ScenePaths
 
 logger = logging.getLogger(__name__)
@@ -64,12 +63,7 @@ class CaptureSession:
         self.generation = uuid.uuid4().hex[:12]
         self.rgb_capture = None
         self.thermal_capture = None
-        # The render latency every RTX sample is corrected by, from configuration (sim/acquisition/render_latency.py).
-        self.render_latency = configured_latency(self.cap['render_latency'], self.plan.dt)
-        self.render_latency_s = self.render_latency['writer_s']     # writer path: LiDAR scans read it per scan
         self.physics_dt: float | None = None            # the session's PhysicsScene step, once it is authored
-        self.probe = None                               # measure mode only: the warm-up probe checking it
-        self._probe_step = None                         # (update index, absolute state time) of the last pose set
         self.origin_ns = 0                              # live: epoch origin of the running pass (sim/liveview/session.py)
         from sim.acquisition.lidar.worker import ScanWorker
         self.scan_worker = ScanWorker(self.cap['lidar']['processing_queue']) if self.cap['lidar']['processing_queue'] else None
@@ -149,7 +143,7 @@ class CaptureSession:
                 self.step_time['lidar_scans'] += 1
             if publisher is not None and 'final' in sc:
                 pts = sc['final'][0]
-                t_start = sc['ts_ns'] * 1e-9 - sc.get('render_latency_s', 0.0)   # render-state time
+                t_start = sc['ts_ns'] * 1e-9
                 with prof.span('lidar.publish', cat='sim', side=side):
                     publisher.publish_scan(self.lidar.stream(side),
                                            dict(t_start=t_start, t_end=t_start + period_ns * 1e-9,
@@ -314,19 +308,12 @@ class CaptureSession:
                                                        raycast=self._raycast_context(stage, calibration),
                                                        bodies=self._body_context(stage, calibration))
 
-            self.start_render_latency_probe(stage, paths, plan)
-            updates = iter(range(10 ** 9))
-
-            def set_cart_x(x: float) -> float:
+            def set_cart_x(x: float) -> None:
                 t0 = time.perf_counter()
                 with profiling.get().span('pose', cat='sim'):
-                    k = next(updates)
-                    x_set = x + (self.probe.offset(k) if self.probe is not None else 0.0)
-                    self._probe_step = (k, sim_runtime.sim_now() + plan.dt)
                     with Usd.EditContext(stage, session_layer):
-                        tr.Set(Gf.Vec3d(x_set, 0, 0))
+                        tr.Set(Gf.Vec3d(x, 0, 0))
                 self.step_time['pose_s'] += time.perf_counter() - t0
-                return x_set
 
             live = dict(open_live=self._open_live,
                         prepare_live=lambda pub: self._prepare_live(pub, writer, time_base, calibration, devices)) if self.live else {}
@@ -351,9 +338,6 @@ class CaptureSession:
                                 sim_now=sim_runtime.sim_now, before_close=before_close, **live)
             profiling.get().mark('pass_end', cat='sim', pass_id=writer.pass_id, end_reason='completed')
             wall = result.wall_s
-            if self.probe is not None:
-                raise RuntimeError('render latency probe did not finish')
-            time_base['render_latency'] = self.render_latency
             streams, diagnostics = self._write_scans(writer, sensors, devices)
             rgb_errors = rgb.finish(streams, diagnostics) if rgb is not None else []
             rgb_errors += thermal.finish(streams, diagnostics) if thermal is not None else []
@@ -387,52 +371,6 @@ class CaptureSession:
     def thermal_wanted(self) -> bool:
         return thermal_acquisition_enabled(self.cap, self.cfg['sensors'])
 
-    def start_render_latency_probe(self, stage, paths, plan) -> None:
-        """Measure mode (capture.render_latency.mode) only: the warm-up probe that checks the configured latency.
-
-        Called at the start of every pass; it also resets the pass's latency record to the configured value, so a
-        measurement never outlives the pass that took it."""
-        from sim.acquisition.render_latency import RenderLatencyProbe, latency_window_check
-        rl = self.cap['render_latency']
-        self.render_latency = configured_latency(rl, plan.dt)
-        if rl['mode'] != 'measure':
-            return
-        # Every multi-tick delivery path of this run: thermal and (render_mode rtx_multitick) RGB. The
-        # probe measures one per rate, and the longest frame period decides how many pose changes it
-        # needs, so the warm-up budget is checked against the same number.
-        rates = list(self.thermal_capture.tick_rates) if self.thermal_capture is not None else []
-        if self.rgb_capture is not None:
-            rates += self.rgb_capture.tick_rates
-        period = max((max(1, round(plan.updates_hz / r)) for r in rates if r > 0), default=1)
-        latency_window_check(rl, int(plan.warmup_s * plan.updates_hz + 1e-9), period)
-        self.probe = RenderLatencyProbe(stage, self.cfg, paths, plan, matrix_col, tick_rates=rates)
-
-    def probe_after_update(self, t_after: float, window_start: float) -> None:
-        """Measure mode: feed the probe; once it has measured, the pass fails unless every path matches the
-        configured latency (which is what every sample of the pass is corrected by either way)."""
-        if self.probe is None or self._probe_step is None:
-            return
-        k, t_state = self._probe_step
-        self._probe_step = None
-        self.probe.after_update(k, t_state, t_after)
-        if self.probe.ready():
-            measured, self.probe = self.probe.result, None
-            mismatches = latency_mismatches(self.render_latency, measured)
-            self.render_latency = dict(self.render_latency, measured=measured,
-                                       check='failed: ' + '; '.join(mismatches) if mismatches else 'passed')
-            got = measured['get_data_updates']
-            print(f"[capture] render latency measured: writer path {measured['writer_updates']} updates"
-                  + ''.join(f", multi-tick {r} Hz {v['updates']}" for r, v in measured['multi_tick'].items())
-                  + f", get_data path {got if got is not None else 'inconsistent'}; configured writer "
-                  f"{self.render_latency['writer_updates']}, get_data {self.render_latency['get_data_updates']}: "
-                  f"{self.render_latency['check']}", flush=True)
-            if mismatches:
-                raise RuntimeError('render latency measure mode: ' + '; '.join(mismatches)
-                                   + ' (capture.render_latency writer_updates / get_data_updates)')
-        elif t_after >= window_start - 1e-9:
-            raise RuntimeError('render latency not measured before the acquisition window '
-                               '(capture.render_latency measure mode)')
-
     def rgb_wanted(self) -> bool:
         """RGB acquisition runs only when enabled and at least one rgb instrument is configured."""
         return rgb_acquisition_enabled(self.cap, self.cfg['sensors'])
@@ -449,7 +387,6 @@ class CaptureSession:
                 self.rgb_capture.check()         # frames were handled by the writer callbacks inside app.update()
             if self.thermal_capture is not None:
                 self.thermal_capture.check()
-            self.probe_after_update(sim_runtime.sim_now(), self.origin_ns * 1e-9 + self.plan.window[0])
         st['updates'] += 1
         st['app_update_s'] += t1 - t0
         st['max_update_s'] = max(st['max_update_s'], t1 - t0)

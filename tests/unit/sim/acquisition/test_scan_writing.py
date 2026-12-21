@@ -34,9 +34,9 @@ def points(n=8, t0=0.0):
     return p
 
 
-def scan(ts_ns, latency_s=0.0):
+def scan(ts_ns):
     return dict(ts_ns=ts_ns, frame_start_ns=ts_ns, frame_end_ns=ts_ns + PERIOD_NS,
-                delivered_sim_s=ts_ns * 1e-9 + 0.01, render_latency_s=latency_s)
+                delivered_sim_s=ts_ns * 1e-9 + 0.01)
 
 
 def paths_for(n=8):
@@ -44,14 +44,6 @@ def paths_for(n=8):
 
 
 class BoundsTests(unittest.TestCase):
-    def test_render_latency_shifts_both_ends_equally(self):
-        """The latency restates WHEN the scan was rendered; it must not change its duration, and window
-        membership stays on the raw device clock."""
-        raw0, raw1 = sw.scan_bounds_s(scan(0), PERIOD_NS)
-        lat0, lat1 = sw.scan_bounds_s(scan(0, latency_s=0.0333), PERIOD_NS)
-        self.assertAlmostEqual(raw1 - raw0, lat1 - lat0, places=9)
-        self.assertAlmostEqual(raw0 - lat0, 0.0333, places=9)
-
     def test_the_end_follows_from_the_scan_period(self):
         t0, t1 = sw.scan_bounds_s(scan(500_000_000), PERIOD_NS)
         self.assertAlmostEqual(t0, 0.5, places=9)

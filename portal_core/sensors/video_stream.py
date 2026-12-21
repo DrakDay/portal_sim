@@ -36,10 +36,9 @@ logger = logging.getLogger(__name__)
 SUFFIX = '.mp4'
 
 # Per-frame fields indexed beside the video. Chosen to be what a capture box would stamp and an
-# inference host would need: the acquisition clock, the raw device time it came from, the render
-# latency already taken off, and the sequence the camera itself counted.
-INDEX_KEYS = ('seq', 'sim_t', 'raw_sim_t', 'delivered_sim_t', 'render_latency_s', 'rendered_wall',
-              'exposure_s')
+# inference host would need: the acquisition clock, the raw device time it came from, and the
+# sequence the camera itself counted.
+INDEX_KEYS = ('seq', 'sim_t', 'raw_sim_t', 'rendered_wall', 'exposure_s')
 
 _STOP = object()
 _CODECS: set[str] | None = None        # ffmpeg's H.264 encoders, listed once

@@ -77,7 +77,7 @@ class SimulationClock(unittest.TestCase):
 
     Physics time leads timeline time by 2 physics steps after play() (measured 2026-12-21 at every
     physics rate). An event timed on the timeline is therefore early against every stamp it is
-    compared with: that offset is what the render-latency probe measured as "2 updates" at 60 Hz.
+    compared with: that offset is what was taken for a render latency of "2 updates" at 60 Hz.
     """
 
     def test_reads_the_physics_simulation_time(self):

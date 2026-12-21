@@ -397,28 +397,3 @@ class ProfilerSpans(unittest.TestCase):
         names = [(e[1], (e[6] or {}).get('stream')) for e in p.drain() if e[0] == 'X']
         self.assertIn(('rgb.jpeg_encode', 'rgb_top'), names)
         self.assertIn(('rgb.png_backpressure', 'rgb_top'), names)
-
-
-class ProbeEventUpdates(unittest.TestCase):
-    """The updates at which render_latency steps the cart, one change per render phase."""
-
-    def test_two_changes_up_to_period_two(self):
-        from portal_core.sensors.image_stream import probe_event_updates
-        for period in (1, 2):
-            self.assertEqual(probe_event_updates(6, 9, period), [6, 15])
-
-    def test_one_change_per_phase_from_period_three(self):
-        """[2026-12-19] 20 Hz RGB on a 60 Hz timeline: two changes bound the latency to two lags that
-        differ by at most one, so they never pin it. A change per residue mod period does."""
-        from portal_core.sensors.image_stream import probe_event_updates
-        self.assertEqual(probe_event_updates(7, 9, 3), [7, 18, 29])
-        for period in (3, 4, 5, 6):
-            updates = probe_event_updates(6, 9, period)
-            self.assertEqual(len(updates), period)
-            self.assertEqual(updates[0], 6)                                      # first change unmoved
-            self.assertTrue(all(b - a >= 9 for a, b in zip(updates, updates[1:])))  # each pose held
-            # Every period of the run is measured from these same events, not just the longest: the
-            # probe runs one camera per tick rate. A gap that stalls mod 2 fails thermal's 30 Hz.
-            for p in range(1, period + 1):
-                self.assertEqual(len({u % p for u in updates}), p,
-                                 f'max_period {period}: {updates} misses a phase mod {p}')

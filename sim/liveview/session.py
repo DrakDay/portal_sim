@@ -289,7 +289,7 @@ class LiveSession:
                     origin='acquisition epoch start (first LiDAR scan boundary after the start command)',
                     lidar_clock='GMO timestampNs + timeOffsetNs minus lidar_clock_origin_ns', lidar_clock_origin_ns=origin_ns,
                     clock_origin_s=origin_ns * 1e-9, timeline_update_s=self.plan.dt,
-                    timecodes_per_second=self.cap.tcps, render_latency=self.cap.render_latency)
+                    timecodes_per_second=self.cap.tcps)
 
     def _view_name(self) -> str:
         return self.presentation.view_name()
@@ -353,7 +353,7 @@ class LiveSession:
         return dict(mission=mission,
                     state=self.state, epoch=self.epoch, generation=self.generation, pass_id=self.pass_id, sim_t=self._sim_t(),
                     rtf_measured=self.rtf.value(), rtf_window_s=self.rtf.span_s(), requested_rate=self.pacer.rate,
-                    preset=self._view_name(), camera=self._presentation_camera(), render_latency=self.cap.render_latency,
+                    preset=self._view_name(), camera=self._presentation_camera(),
                     progress=None if p is None else min(1.0, p['updates'] / p['n_updates']),
                     pass_sim_s=self.plan.t_total, frames_rendered=self.frames_rendered, frames_encoded=self.encoder.encoded,
                     frames_dropped_encode=self.encoder.dropped,
@@ -416,7 +416,6 @@ class LiveSession:
         # 2026-12-18, pass_20261218_192540: 1270 scans a side). Nothing to stream when the pass is not
         # being saved -- there is no writer and no directory.
         cap.start_streaming(writer, self.devices)
-        cap.start_render_latency_probe(self.stage, cap.paths, self.plan)     # the configured latency; measure mode: probe
         if cap.rgb_capture is not None:
             cap.rgb_capture.start(writer, origin_s=origin * 1e-9, generation=self.generation, epoch=self.epoch,
                                   publisher=self.publisher, pass_id=self.pass_id)
@@ -515,11 +514,7 @@ class LiveSession:
         if p['updates'] < p['n_updates']:
             with prof.span('pose', cat='sim'):
                 t_next = self._sim_t() + plan.dt
-                x = plan.cart_x(t_next)
-                if self.cap.probe is not None:
-                    x += self.cap.probe.offset(p['updates'])
-                    self.cap._probe_step = (p['updates'], sim_runtime.sim_now() + plan.dt)
-                self._set_pose(x)
+                self._set_pose(plan.cart_x(t_next))
         t0 = time.perf_counter()
         self.cap.timed_update(self.app.update)
         p['wall_active'] += time.perf_counter() - t0
@@ -597,9 +592,6 @@ class LiveSession:
         if self.timeline.is_playing():
             self.timeline.pause()
         cap.capturing = False
-        if cap.probe is not None:                  # measure mode, pass ended inside warm-up: latency not measured
-            cap.probe.close()
-            cap.probe = None
         writer = p['writer']
         rgb_errors = []
         if cap.scan_worker is not None:

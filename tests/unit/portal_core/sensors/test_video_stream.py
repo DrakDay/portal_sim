@@ -161,8 +161,7 @@ class FrameIndexTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             v = vs.VideoStream(Path(tmp) / 'v.mp4', 23.0, quality=7, max_queue=8)
             for i in range(5):
-                v.submit(frame(), dict(seq=i, sim_t=i / 23.0, raw_sim_t=i / 23.0,
-                                       render_latency_s=0.0333, rendered_wall=1000.0 + i))
+                v.submit(frame(), dict(seq=i, sim_t=i / 23.0, raw_sim_t=i / 23.0, rendered_wall=1000.0 + i))
             out = v.close()
             self.assertEqual(len(out['index']), 5)
             self.assertEqual([e['seq'] for e in out['index']], [0, 1, 2, 3, 4])

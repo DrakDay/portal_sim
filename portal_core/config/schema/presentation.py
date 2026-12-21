@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Annotated
 
-from .field_types import Bounds, Clip, Positive, PositiveInt, Resolution, Vec3
+from .field_types import Bounds, Clip, Positive, PositiveInt, Resolution, Unsigned, Vec3
 
 
 @dataclass(frozen=True)
@@ -28,6 +28,7 @@ class PresentationLive:
     rate_hz: Positive          # frames per simulated second; rounded to whole timeline updates
     encode_queue: PositiveInt  # frames waiting for JPEG encoding; the oldest is dropped when full
     still_updates: PositiveInt  # renderer updates for a still frame while time stands (paused, idle, view change)
+    frame_lag_updates: Unsigned  # updates a frame read with get_data after an update lags the clock (frame_time)
     # 2026-12-19: robot_preview_width moved to sensors.ptz.preview.width. It bounds the ROBOT payload's
     # thumbnails, not this camera's frames, and sitting here is what led the payload code to borrow
     # presentation.jpeg_quality as well.

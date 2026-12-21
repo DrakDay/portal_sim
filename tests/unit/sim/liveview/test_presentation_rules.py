@@ -32,39 +32,30 @@ def _frame_time():
     return ns['frame_time']
 
 
-class _Cap:
-    def __init__(self, render_latency=None, probe=None):
-        self.render_latency, self.probe = render_latency, probe
-
-
 class _Self:
-    def __init__(self, sim_t, cap):
-        self.session = type('S', (), dict(_sim_t=lambda _s, t=sim_t: t, cap=cap))()
+    """A PresentationController stand-in: the session's clock and update period, and its config."""
+
+    def __init__(self, sim_t, lag_updates=2, dt=1 / 60):
+        plan = type('Plan', (), dict(dt=dt))()
+        self.session = type('S', (), dict(_sim_t=lambda _s, t=sim_t: t, plan=plan))()
+        self.pc = dict(live=dict(frame_lag_updates=lag_updates))
 
 
 class FrameTime(unittest.TestCase):
-    """A frame that follows a timeline update shows the state of the configured get_data latency earlier."""
+    """A frame read with get_data after an update lags the clock by presentation.live.frame_lag_updates."""
 
     def setUp(self):
         self.frame_time = _frame_time()
 
-    def test_a_playing_frame_is_stamped_with_render_state_time(self):
-        s = _Self(2.0, _Cap(dict(mode='apply', get_data_s=0.05)))
-        self.assertAlmostEqual(self.frame_time(s, True), 1.95)
+    def test_a_playing_frame_is_stamped_the_configured_lag_earlier(self):
+        self.assertAlmostEqual(self.frame_time(_Self(2.0, lag_updates=3, dt=0.05), True), 1.85)
 
     def test_a_still_frame_keeps_the_raw_time(self):
         """Time is not advancing, so nothing stands between the clock and what is on screen."""
-        s = _Self(2.0, _Cap(dict(mode='apply', get_data_s=0.05)))
-        self.assertAlmostEqual(self.frame_time(s, False), 2.0)
-
-    def test_the_configured_latency_applies_from_the_first_update(self):
-        """Nothing waits for a measurement any more (2026-12-21): the latency is configured, so a warm-up
-        frame is corrected as well -- also while a measure-mode probe is still running."""
-        s = _Self(0.1, _Cap(dict(mode='measure', get_data_s=2 / 60), probe=object()))
-        self.assertAlmostEqual(self.frame_time(s, True), 0.1 - 2 / 60)
+        self.assertAlmostEqual(self.frame_time(_Self(2.0), False), 2.0)
 
     def test_no_pass_has_no_time_at_all(self):
-        self.assertIsNone(self.frame_time(_Self(None, _Cap(dict(mode='apply', get_data_s=0.05))), True))
+        self.assertIsNone(self.frame_time(_Self(None), True))
 
 
 class StillRenderRefusesDuringAMission(unittest.TestCase):

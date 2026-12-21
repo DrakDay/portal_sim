@@ -57,6 +57,11 @@ live:
   rate_hz: 15          # 每仿真秒帧数（按时间轴更新取整：updates_hz / rate_hz 次更新出一帧）。实际墙钟 fps 由查看器实测显示
   encode_queue: 2      # 等待 JPEG 编码的帧数上限；满时丢弃最旧帧并计数，不阻塞采集
   still_updates: 6     # 时间不推进时（空闲、暂停、切换视角）渲染静帧所需的更新次数；2026-12-12 探查：切换视角后约 5 次更新画面才稳定
+  # [MEASURED 2026-12-21] 播放时每次更新后用 get_data 取到的帧比物理时钟晚 2 次更新（Isaac Sim 6.3，物理时钟，60 Hz；
+  # 由当时的 warm-up 渲染延迟探针测得，探针同日删除）。帧时间戳减去这么多次更新（sim/liveview/presentation.py
+  # frame_time）；静帧不减。
+  # 只影响演示画面，不是仪器：九路仪器走 Replicator writer，时间戳就是渲染状态的时间。
+  frame_lag_updates: 2
   # 2026-12-19: robot_preview_width 迁到 config/sensors/ptz.yaml `preview.width`。它量的是机器狗云台
   # 的缩略图，和这台演示相机没有关系；放在这里只会让云台代码顺手把 presentation.jpeg_quality 也借走。
 

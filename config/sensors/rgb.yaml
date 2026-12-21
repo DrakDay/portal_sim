@@ -43,8 +43,8 @@ png_compress_level: 6      # [CHOICE] zlib level 0-9 of the recorded PNG (lossle
 profiles:
   # [USER 2026-12-19] 20 Hz <= 23 fps sensor max; divides 60 Hz timeline & 10 Hz LiDAR evenly.
   # Supersedes the 2026-12-14 choice of 23 (the Basler maximum). 23 Hz is not a divisor of 60, so
-  # RTX multi-tick frames land off the update grid and render_latency's probe fails the pass; at
-  # 20 Hz the tick renders every 3rd update and the probe passes. See SENSOR_FUSION "Simulation speed".
+  # RTX multi-tick frames land off the update grid (the config loader refuses it); at 20 Hz the tick
+  # renders every 3rd update. See SENSOR_FUSION "Simulation speed".
   live: {resolution: [1224, 1024], fps: 20}     # [CHOICE 2026-12-14] 2x2 binning: same FOV, 1/4 pixels (viewer, RTF)
   dataset: {resolution: [2448, 2048], fps: 20}  # [USER 2026-12-14] full sensor resolution
 # [USER 2026-12-19, D7] RTX multi-tick: each camera renders at its profile fps instead of every

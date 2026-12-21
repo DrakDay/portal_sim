@@ -144,11 +144,11 @@ def drive_pass(plan: PassPlan, timeline, update: Callable[[], None], set_cart_x:
             with prof.span('step', cat='sim') as step:           # profiler: one span per timeline update
                 t_next = sim_now() + plan.dt    # the update renders the state one update step ahead
                 x = plan.cart_x(t_next)
-                actual = set_cart_x(x)          # may return the pose actually set (e.g. a warm-up latency probe offset)
+                set_cart_x(x)
                 update()
                 t_after = sim_now()
                 step.set(sim_t=t_after)
-            traj.append((t_after, x if actual is None else float(actual)))
+            traj.append((t_after, x))
         for _ in range(FLUSH_UPDATES):          # flush writers without advancing past the plan by much
             with prof.span('step', cat='sim', flush=True):
                 update()

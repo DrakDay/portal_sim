@@ -42,13 +42,8 @@ def ring_elevations_deg(points: np.ndarray) -> dict[int, float]:
 
 
 def scan_bounds_s(sc: dict, period_ns: int) -> tuple[float, float]:
-    """(start, end) of a scan in seconds, on render-state time.
-
-    Window membership stays on the raw device clock, so the latency is subtracted from both ends rather
-    than changing which scans belong to the pass.
-    """
-    lat = sc.get('render_latency_s', 0.0)
-    return sc['ts_ns'] * 1e-9 - lat, (sc['ts_ns'] + period_ns) * 1e-9 - lat
+    """(start, end) of a scan in seconds, on the device clock."""
+    return sc['ts_ns'] * 1e-9, (sc['ts_ns'] + period_ns) * 1e-9
 
 
 def write_scan(writer, stream: str, sc: dict, points: np.ndarray, paths, *, period_ns: int,
@@ -67,7 +62,6 @@ def write_scan(writer, stream: str, sc: dict, points: np.ndarray, paths, *, peri
         acc['ring_el'].setdefault(ring, []).append(el)
     writer.write_lidar_scan(stream, points, t0, t1, dict(
         ts_ns=sc['ts_ns'], frame_start_ns=sc['frame_start_ns'], frame_end_ns=sc['frame_end_ns'],
-        render_latency_s=sc.get('render_latency_s', 0.0),
         delivered_sim_s=round(sc['delivered_sim_s'], 6)))
     idx = np.array([hit_table.setdefault(q, len(hit_table)) for q in paths], np.uint16)   # same order
     writer.write_lidar_hits(stream, t0, idx)

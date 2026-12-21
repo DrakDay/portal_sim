@@ -13,9 +13,9 @@ for the rest of the run, with the loop still updating and physics_steps never mo
 expected to check the state, but a dispatch is too expensive to lose to one that forgets, so
 `render_still` refuses on its own as well.
 
-**A frame that follows a timeline update is older than the clock says.** It shows the state of the
-render-state time `get_data` latency earlier, so `frame_time` subtracts the measured latency for a
-playing frame and leaves a still alone (SENSOR_FUSION "Time base: render-state time").
+**A frame that follows a timeline update is older than the clock says.** The annotator's `get_data`
+returns a frame `presentation.live.frame_lag_updates` updates old, so `frame_time` subtracts that for a
+playing frame and leaves a still alone. Display only: no instrument reads this path.
 
 Needs Isaac: it reads an annotator and drives the renderer.
 """
@@ -96,19 +96,19 @@ class PresentationController:
 
     # ---- frames -------------------------------------------------------------------------------------------------
     def frame_time(self, playing: bool) -> float | None:
-        """The sim time to stamp a frame with: render-state time while playing (the configured get_data latency
-        earlier), raw time for a still."""
+        """The sim time to stamp a frame with: the configured frame lag earlier while playing, raw time for a
+        still."""
         s = self.session
         t = s._sim_t()
         if t is None or not playing:
             return t
-        return t - s.cap.render_latency['get_data_s']
+        return t - self.pc['live']['frame_lag_updates'] * s.plan.dt
 
     def grab_frame(self, playing: bool = False) -> None:
         """Read the annotator and hand one frame to the encoder.
 
-        `playing`: the frame follows a timeline update, so it shows the state of the configured render_latency
-        get_data_updates earlier (render-state time); a still render shows the current state.
+        `playing`: the frame follows a timeline update, so it shows the state `frame_time` stamps it with;
+        a still render shows the current state.
 
         A buffer the renderer has not filled yet is SKIPPED, never substituted: a missing presentation
         frame is honest, an invented one is not.

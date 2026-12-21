@@ -242,15 +242,7 @@ class MissionCoordinator:
             p = s.pass_ if s.continuous_mission else None
             if p is not None and p['updates'] < p['n_updates']:
                 with profiling.get().span('pose', cat='sim'):
-                    x = s.plan.cart_x(s._sim_t() + s.plan.dt)
-                    if s.cap.probe is not None:
-                        # Measure mode: the warm-up probe still owns the cart's pose. A dispatch cannot normally land
-                        # this early (fusion needs scans before it can raise an alert), but if one does,
-                        # the probe's offset must still be applied or its pose changes never happen and
-                        # the pass fails its latency measurement.
-                        x += s.cap.probe.offset(p['updates'])
-                        s.cap._probe_step = (p['updates'], sim_runtime.sim_now() + s.plan.dt)
-                    s._set_pose(x)
+                    s._set_pose(s.plan.cart_x(s._sim_t() + s.plan.dt))
             s.cap.timed_update(s.app.update)
             if p is not None:
                 if p['updates'] < p['n_updates']:

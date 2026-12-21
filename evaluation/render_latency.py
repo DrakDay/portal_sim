@@ -192,6 +192,8 @@ def _image_informative(t, jumps) -> bool:
     return bool(len(t) > 1 and not np.all(image_offset_violations(t, np.ones(len(t), bool), jumps, [0.0]) == 0))
 
 
-def _stamp_shift(frames) -> float | None:
+def _stamp_shift(frames) -> float:
+    """Delivered minus stamped time. Only passes recorded 2026-12-14..21 subtracted a configured latency, and they
+    carry delivered_sim_t; every other pass, before and after, stamps the delivered time itself."""
     d = [f['delivered_sim_t'] - f['sim_t'] for f in frames if 'delivered_sim_t' in f]
-    return float(np.median(d)) if d else None
+    return float(np.median(d)) if d else 0.0

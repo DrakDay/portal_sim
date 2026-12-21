@@ -9,41 +9,6 @@ import numpy as np
 from portal_core import profiling
 
 
-def probe_event_updates(step_update: int, hold_updates: int, max_period: int = 1) -> list[int]:
-    """Updates at which the render-latency probe changes the cart pose.
-
-    Lives here, not in sim/, so the configuration validation can size the warm-up budget without
-    importing the simulator (portal_core imports nothing else).
-    `sim.acquisition.render_latency.RenderLatencyProbe.event_updates` is the one caller that acts on it.
-
-    Two changes (offset on, offset off) suffice while frames land every update or every 2nd: an odd
-    `hold_updates` then puts them on different update phases. From period 3 up, two changes cannot pin
-    the latency at all -- one change at lag m only bounds it to [m-k+1, m], two lags differ by at most
-    one, and the bounds never intersect in exactly one integer (measured 2026-12-19: hold_updates 8, 9,
-    10 and 11 all ambiguous at 20 Hz). So the cart is stepped max_period times, with a constant gap that
-    walks the events through every update phase.
-
-    max_period is the longest frame period of the run, but every shorter period is measured from the
-    same events, so the schedule has to cover each one's phases too -- the probe runs one camera per
-    tick rate. A gap chosen only against max_period can stand still modulo a divisor of it: at 20 Hz
-    (period 3) a gap of 10 puts every event on an odd update, so thermal's 30 Hz (period 2) sees one
-    phase and the pass fails (measured 2026-12-19, the first live pass of the RGB 20 Hz path). A gap
-    coprime to lcm(1..max_period) walks every period at once, so max_period events cover all residues
-    of each: at 60 Hz updates, 20 Hz RGB and 30 Hz thermal that is updates 7, 18, 29 (verified for
-    max_period 3..8 and latencies 0..5).
-    """
-    start, hold = int(step_update), int(hold_updates)
-    if max_period < 3:
-        return [start, start + hold]
-    # hold keeps each pose visible long enough for the slowest sensor to deliver a frame; the gap grows
-    # from it to the first value coprime to the periods, which is what shifts the phase every event.
-    cycle = math.lcm(*range(1, max_period + 1))
-    gap = max(hold, 1)
-    while math.gcd(gap, cycle) != 1:
-        gap += 1
-    return [start + i * gap for i in range(max_period)]
-
-
 class FrameSchedule:
     """Select at most one real acquisition per cadence slot in [start, end).
 
@@ -60,8 +25,8 @@ class FrameSchedule:
             raise ValueError('image schedule step must be a positive finite timeline period')
         self.start, self.end, self.fps = start, end, fps
         # Slot / window tolerance. Frame times lie on the timeline grid (or the cadence grid without step) but arrive
-        # quantized to integer nanoseconds and, with render-state time (2026-12-14), shifted by a float latency such as
-        # 2/60 s: a frame exactly on a slot boundary can land a few ns early. A fixed 1 ns tolerance put such a 30 Hz
+        # quantized to integer nanoseconds (and, 2026-12-14..21, shifted by a float latency such as 2/60 s): a frame
+        # exactly on a slot boundary can land a few ns early. A fixed 1 ns tolerance put such a 30 Hz
         # thermal frame into the previous, already used slot (same_slot; 200/201 kept, review M3 round 1). The
         # tolerance is 1e-3 of the grid period: far above timestamp quantization and float error, far below any period.
         self.tolerance_s = (step if step is not None else 1.0 / fps) * 1e-3
