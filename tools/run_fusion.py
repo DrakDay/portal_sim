@@ -167,8 +167,7 @@ def main():
     if alert is not None:
         summary['alert'] = alert
     if thermal is not None:
-        summary['thermal'] = dict(thermal['summary'], hotspots=thermal['layer']['hotspots'],
-                                  scans_mapped=sum(1 for r in res if r.get('thermal') and r['thermal'].get('mapped')))
+        summary['thermal'] = dict(thermal['summary'], hotspots=thermal['layer']['hotspots'])
     fusion.close()
     if colour is not None:
         cs = np.array([r['colour']['colour_s'] for r in res if r.get('colour') and r['colour'].get('colour_s') is not None])

@@ -659,6 +659,74 @@ class AlertRelay(unittest.TestCase):
         self.assertIsNone(done[1]['alert'])
 
 
+class LateThermal(unittest.TestCase):
+    """Thermal frames that arrive after the last scan still reach the inspection, as an updated result."""
+
+    def test_the_last_result_is_sent_again_when_late_thermal_changes_it(self):
+        import backend.fusion_worker as fw
+        published, state = [], dict(waiting=1, with_frame=0, frames=0)
+
+        class FakeFusion:
+            source_names = ['lidar_left']
+
+            def __init__(self, *a, **k):
+                pass
+
+            def thermal_alignment(self):
+                return {'thermal_left': dict(scans=1, with_frame=state['with_frame'], waiting=state['waiting'],
+                                             newest_t=None)}
+
+            @property
+            def pending_thermal(self):
+                return state['waiting']
+
+            def process(self, scan):
+                return dict(stream='lidar_left', t_start=0.0, t_end=0.1, points=1, foreground=1, v_scan=0.2,
+                            v_est=0.2, accumulated=1, proc_s=0.001, latency_s=0.0, alert=dict(defects=[]),
+                            thermal_alignment=self.thermal_alignment())
+
+            def add_frame(self, stream, entry, **kw):
+                state['frames'] += 1
+                if entry['hit']:
+                    state['ready'] = True
+                else:
+                    state['waiting'] = 0                       # the camera has passed the scan: nothing to map
+
+            def drain_thermal(self):
+                if not state.pop('ready', False):
+                    return 0
+                state.update(waiting=0, with_frame=1)
+                return 5
+
+            def late_update(self, t):
+                return dict(alert=dict(defects=['hot'] if state['with_frame'] else []), alert_diagnostics=None,
+                            thermal_hotspots=[], thermal_alignment=self.thermal_alignment())
+
+            def cart_cloud(self):
+                return np.zeros((0, 4))
+
+        cfg = load_config(environ={}).as_dict()
+        acq = dict(generation='g', epoch=1)
+        for hit, defects in ((True, ['hot']), (False, [])):
+            published.clear()
+            state.update(waiting=1, with_frame=0)
+            with patch.object(fw, 'OnlineLidarFusion', FakeFusion):
+                w = fw.FusionWorker(cfg['sensors']['lidar'], cfg['fusion'], cfg['portal'], None, cloud_every_scans=100,
+                                    cloud_max_points=10, on_result=lambda r, c, a: published.append((r, c, a)))
+                self.addCleanup(w.close)
+                w.new_epoch(dict(pass_id='p', devices={'x': 1}), acq)
+                w.submit(dict(stream='lidar_left', entry=dict(t_start=0.0, t_end=0.1), published_wall=None), acq)
+                self.assertTrue(wait_until(lambda: len(published) == 1))
+                w.submit_frame(dict(entry=dict(stream='thermal_left', hit=hit)), acq)
+                self.assertTrue(wait_until(lambda: len(published) == 2), f'hit={hit}')
+                time.sleep(0.2)
+            result, _, got = published[1]
+            self.assertEqual(len(published), 2, 'sent once, not on every poll')
+            self.assertEqual((result['alert']['defects'], result['t_end'], got), (defects, 0.1, acq))
+            self.assertEqual(result['thermal_alignment']['thermal_left']['waiting'], 0)
+            self.assertEqual(w.errors, 0)
+
+
 class ThermalLayerRelay(unittest.TestCase):
     """What the worker sends is fusion's thermal layer, strided to the display cloud and nothing else.
 

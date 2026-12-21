@@ -170,6 +170,7 @@ def bench(app_cfg, replay: str, background: str | None, *, rgb: bool, save: Path
             per[k].append(row[k])
         periods[round(r['t_start'], 3)] = periods.get(round(r['t_start'], 3), 0.0) + total
     f0 = time.perf_counter()
+    fusion.drain_thermal(final=True)
     flushed = fusion.flush_colour()
     flush_s = time.perf_counter() - f0
     rows, colour = fusion.coloured_cart_cloud()

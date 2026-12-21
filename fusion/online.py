@@ -212,6 +212,35 @@ class OnlineLidarFusion:
         thermal = self._impl(THERMAL)
         return None if thermal is None else thermal.alignment()
 
+    @property
+    def pending_thermal(self) -> int:
+        """Scans still waiting for a thermal frame that may come, summed over the cameras."""
+        return sum(c['waiting'] for c in (self.thermal_alignment() or {}).values())
+
+    def drain_thermal(self, *, final: bool = False) -> int:
+        """Map waiting scans whose thermal frames have arrived and refresh the hotspots; returns points mapped.
+
+        final: the pass is over and no frame will follow. Never raises: a thermal failure must not cost geometry.
+        """
+        stage = self.stages.get(THERMAL)
+        if stage is None:
+            return 0
+        try:
+            mapped = stage.impl.drain(self._accumulator.positions(), final=final)
+        except Exception:  # noqa: BLE001 - thermal failure must never drop geometry
+            self._runner.count_error(THERMAL)
+            logger.warning('Thermal drain failed', exc_info=True)
+            return 0
+        if mapped:
+            self._refresh_hotspots(stage)
+        return mapped
+
+    def late_update(self, timestamp: float) -> dict:
+        """The result fields that change when late thermal frames are mapped after a scan's result was made."""
+        alert, diagnostics = self.alert(list(self._last_hotspots), float(timestamp))
+        return dict(alert=alert, alert_diagnostics=diagnostics, thermal_hotspots=list(self._last_hotspots),
+                    thermal_alignment=self.thermal_alignment())
+
     # Decision ---------------------------------------------------------------------------------------
 
     def alert(self, hotspots: list[dict], timestamp: float) -> tuple[dict, dict] | tuple[None, None]:
@@ -230,7 +259,8 @@ class OnlineLidarFusion:
         for name, stage in self.stages.items():
             out[name] = self._runner.run(stage, stream, foreground, times, displacement, float(self.v_est),
                                          model_xyz, t_end=t_end)
-            if name == THERMAL and out[name].get('available') and out[name].get('mapped', 0) > 0:
+            if name == THERMAL and out[name].get('available') and (out[name].get('mapped', 0) > 0
+                                                                   or out[name].get('late_mapped', 0) > 0):
                 self._refresh_hotspots(stage)
         return out
 
@@ -261,8 +291,11 @@ class OnlineLidarFusion:
             if len(foreground):
                 stage_results = self._run_stages(stream, foreground, times, displacement, t_end)
                 hotspots = list(self._last_hotspots)
-        elif self.pending_colour:
-            self.drain_colour()                       # no accumulation (stall/tail): still complete decoded scans
+        else:                                         # no accumulation (stall/tail): still complete waiting scans
+            if self.pending_colour:
+                self.drain_colour()
+            if self.drain_thermal():
+                hotspots = list(self._last_hotspots)
         proc = time.perf_counter() - t0
         track = self._motion.track
         win_disp = self._window.update(stream, t_end, track, self.v_est,

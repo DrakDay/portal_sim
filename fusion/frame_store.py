@@ -38,6 +38,7 @@ class TimedFrameStore:
     Holds the buffer and the two rules both modalities share:
       * a frame at or before the newest buffered time is REFUSED. Out of order or repeated, the first
         delivery is the one kept -- a later duplicate of a frame already fused would be counted twice.
+        (The thermal store replaces this rule: it inserts a late frame by time, because its scans wait.)
       * a frame older than keep_s behind the newest is evicted, with `_on_evict` to let a subclass drop
         whatever it cached alongside (a decoded array, a pending future).
 

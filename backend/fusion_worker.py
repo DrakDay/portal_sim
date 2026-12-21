@@ -49,10 +49,13 @@ class FusionWorker:
         # Deferred RGB colour (fusion decode_policy on_demand) can finish after the last scan of a pass: while fusion
         # reports pending colour work and no message arrives, poll at this interval and publish the completed cloud.
         self.pending_poll_s = (fusion_cfg.get('rgb_colour') or {}).get('pending_poll_s')
+        # The same for scans waiting for a late thermal frame (fusion/thermal/mapping.py).
+        self.thermal_poll_s = (fusion_cfg.get('thermal') or {}).get('pending_poll_s')
         self.colour_dropped = 0                       # pending colour scans dropped at reset/shutdown (never re-used)
         self.previews_dropped = 0                     # viewer-only frames (recorded: False) kept out of fusion
         self.late_clouds = 0                          # cloud-only updates published after deferred colour completed
         self._last_r: dict | None = None
+        self._last_out: dict | None = None            # the last result published, re-sent when late thermal changes it
         self.thread = threading.Thread(target=self._run, daemon=True, name='fusion')
         self.thread.start()
 
@@ -85,13 +88,27 @@ class FusionWorker:
     def _pending_colour(self) -> int:
         return int(getattr(self.fusion, 'pending_colour', 0) or 0) if self.fusion is not None else 0
 
+    def _poll_s(self) -> float | None:
+        """How long to wait for a message before completing deferred work; None = nothing is pending."""
+        waits = [self.pending_poll_s if self._pending_colour() else None,
+                 self.thermal_poll_s if getattr(self.fusion, 'pending_thermal', 0) or self._thermal_changed() else None]
+        return min((w for w in waits if w), default=None)
+
+    def _thermal_changed(self) -> bool:
+        """Whether the thermal counts differ from those last published. A frame can end a wait without mapping
+        anything (the camera has passed the scan), and the inspection must hear of that too."""
+        if self._last_out is None or not hasattr(self.fusion, 'thermal_alignment'):
+            return False
+        def counts(alignment):
+            return {s: (c['with_frame'], c['waiting']) for s, c in (alignment or {}).items()}
+        return counts(self.fusion.thermal_alignment()) != counts(self._last_out.get('thermal_alignment'))
+
     def _run(self):
         while True:
-            timeout = self.pending_poll_s if self.pending_poll_s and self._pending_colour() else None
             try:
-                item = self.q.get(timeout=timeout)
+                item = self.q.get(timeout=self._poll_s())
             except queue.Empty:
-                self._idle_colour()
+                self._idle()
                 continue
             if item is _STOP:
                 return
@@ -105,6 +122,7 @@ class FusionWorker:
                     with prof.span('fusion.new_epoch', cat='fusion'):
                         self._close_fusion()                  # pending colour of the old acquisition is dropped, counted
                         self.acq, self.processed, self._last_r, self._last_cloud_wall = acq, 0, None, None
+                        self._last_out = None
                         if data.get('pass_id') and data.get('devices'):
                             self.fusion = OnlineLidarFusion(data, self.lidar_cfg, self.fusion_cfg, self.portal_cfg,
                                                             self.background, compute_device=self.compute_device)
@@ -121,18 +139,31 @@ class FusionWorker:
                 self.errors += 1
                 logger.exception('fusion failed on %s', kind)
 
-    def _idle_colour(self) -> None:
-        """No message while colour work is pending: complete decoded scans and publish the cloud for this acquisition."""
+    def _idle(self) -> None:
+        """No message while work is pending: complete it and publish what changed for this acquisition.
+
+        Late thermal can change the alert, so the last result is sent again with its new conclusion: the
+        inspection waits for it (backend/inspection_host.py). Late colour changes the cloud alone.
+        """
         try:
-            if self.fusion is None or self._last_r is None or not self.fusion.drain_colour():
+            if self.fusion is None or self._last_r is None:
+                return
+            mapped = self.fusion.drain_thermal() if getattr(self.fusion, 'pending_thermal', 0) else 0
+            result = None
+            if mapped or self._thermal_changed():
+                result = self._last_out = dict(self._last_out, **self.fusion.late_update(self._last_r['t_end']))
+            coloured = self.fusion.drain_colour() if self._pending_colour() else 0
+            if not (mapped or coloured):
+                if result is not None:
+                    self.on_result(dict(result), None, self.acq)
                 return
             with profiling.get().span('fusion.cloud', cat='fusion', idle=True):
                 cloud, _ = self._cloud(self._last_r)
             self.late_clouds += 1
-            self.on_result(None, cloud, self.acq)
+            self.on_result(None if result is None else dict(result), cloud, self.acq)
         except Exception:  # noqa: BLE001 - keep serving
             self.errors += 1
-            logger.exception('fusion idle colour drain failed')
+            logger.exception('completing deferred fusion work failed')
 
     def _cloud(self, r: dict) -> tuple[dict, dict | None]:
         """Display cloud from fusion outputs (relay only) and the refreshed portal bbox."""
@@ -259,6 +290,7 @@ class FusionWorker:
         # from the cart rather than fused into it. Geometry only -- small enough to send per scan.
         if r.get('tracks'):
             result['tracks'] = [dict(t) for t in r['tracks']]
+        self._last_out = dict(result, removed_bg=None)
         if prof.enabled and pub_wall is not None:
             prof.latency_since_wall('scan.publish_to_fusion_result', pub_wall)
             result['_origin_wall'] = pub_wall            # popped by Gateway._on_fusion (end-to-end delay to the browser)

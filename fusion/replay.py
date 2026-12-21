@@ -38,6 +38,7 @@ def drive_fusion(fusion, scans, *, on_scan=None) -> list[float]:
         result = fusion.process(scan)
         if on_scan is not None:
             on_scan(result)
+    fusion.drain_thermal(final=True)          # the recording is over: no thermal frame will follow
     return frame_s
 
 
@@ -130,9 +131,7 @@ def replay_pass(run, *, app_cfg, background=None, rate: float | None = None, los
     if alert is not None:
         summary['alert'] = alert
     if thermal is not None:
-        summary['thermal'] = dict(thermal['summary'], hotspots=thermal['layer']['hotspots'],
-                                  scans_mapped=sum(1 for r in fusion.results
-                                                   if r.get('thermal') and r['thermal'].get('mapped')))
+        summary['thermal'] = dict(thermal['summary'], hotspots=thermal['layer']['hotspots'])
     fusion.close()
     out = resources.result_dir(run.manifest['pass_id'], f'fusion_online_{mode}')
     write_fusion_output(out, fusion, summary, resources=resources, resolved_config=resolved_config,

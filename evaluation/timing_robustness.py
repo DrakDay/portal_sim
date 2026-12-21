@@ -164,8 +164,7 @@ def run_case(run, samples: list[dict], cache: SampleCache, app_cfg, fusion_cfg: 
         hotspots = thermal['layer']['hotspots']
         alert, _ = fusion.alert(hotspots, max((r['t_end'] for r in fusion.results), default=0.0))
         accumulated = [r for r in fusion.results if r['scan_accumulated']]
-        no_frame = sum(1 for r in accumulated
-                       if not any(o is not None for o in ((r['thermal'] or {}).get('frame_offset_s') or {}).values()))
+        no_frame = thermal['summary']['scans_without_frame']           # after late frames were mapped
         fed = sum(1 for s in samples if s['is_scan'] != MODALITY_SCAN)
         hot = max(hotspots, key=lambda h: h['n_voxels'], default=None)
         dims = fusion.cart_dimensions()

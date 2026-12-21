@@ -33,9 +33,9 @@ def _decode_raw_celsius(raw: np.ndarray, kelvin_per_lsb: float) -> np.ndarray:
 class ThermalFrameStore(TimedFrameStore):
     """Recent radiometric frames of one thermal camera (current acquisition only).
 
-    The time buffer, the refusal of out-of-order frames and the keep_s eviction are
-    fusion.frame_store.TimedFrameStore, shared with the RGB store. What is thermal's own is the
-    radiometry: accepts 16-bit PNG bytes (png16_kelvin), uint16 raw arrays, float deg C arrays, or live
+    The time buffer and the keep_s eviction are fusion.frame_store.TimedFrameStore, shared with the RGB
+    store. Thermal's own are the late frames -- one delivered out of order is inserted by its time, not
+    refused, since scans wait for it (fusion/thermal/mapping.py) -- and the radiometry: accepts 16-bit PNG bytes (png16_kelvin), uint16 raw arrays, float deg C arrays, or live
     radiometric preview grids (entry['radiometric']). Never derives temperature from false-colour JPEG
     previews. Decodes lazily on first use (on the calling thread -- there is no decode pool here) and
     permanently marks corrupt frames failed so they are never retried.
@@ -64,14 +64,35 @@ class ThermalFrameStore(TimedFrameStore):
 
     def add(self, entry: dict, *, png16: bytes | None = None, raw: np.ndarray | None = None,
             temp_c: np.ndarray | None = None) -> bool:
+        return self.accept(entry, png16=png16, raw=raw, temp_c=temp_c) is not None
+
+    def accept(self, entry: dict, *, png16: bytes | None = None, raw: np.ndarray | None = None,
+               temp_c: np.ndarray | None = None) -> tuple | None:
+        """The frame's item, buffered in time order, or None for a frame without radiometry or a repeat.
+
+        A frame already older than keep_s behind the newest is returned but not buffered: a scan still
+        waiting for it can take it, and no later scan could.
+        """
         if png16 is None and raw is None and temp_c is None and entry.get('radiometric') is None:
-            return False
-        t = self._accept_time(entry, require_finite=True)
-        if t is None:
-            return False                  # out of order or duplicate: keep first delivery
+            return None
+        t = float(entry['sim_t'])
+        if not math.isfinite(t):          # NaN would match no scan and poison the eviction comparison
+            raise ValueError(f'{self.stream} frame sim_t must be finite, got {entry["sim_t"]!r}')
+        if any(f[0] == t for f in self.frames):
+            return None                   # repeat: keep the first delivery
         seq = int(entry['seq']) if entry.get('seq') is not None else None
-        self._append((t, seq, entry, png16, raw, temp_c))
-        return True
+        item = (t, seq, entry, png16, raw, temp_c)
+        if self.newest_t is None or t > self.newest_t:
+            self._append(item)
+            return item
+        self.received += 1
+        if t >= self.newest_t - self.keep_s:
+            self.frames.insert(sum(1 for f in self.frames if f[0] < t), item)
+        return item
+
+    @property
+    def newest_t(self) -> float | None:
+        return self.frames[-1][0] if self.frames else None
 
     def _decode(self, item) -> np.ndarray:
         _, _, entry, png16, raw, temp_c = item
@@ -92,8 +113,12 @@ class ThermalFrameStore(TimedFrameStore):
         raise ValueError(f'thermal frame for {self.stream} has no radiometric payload')
 
     def image(self, item) -> np.ndarray | None:
-        """Decoded float32 deg C 2D array for a buffered frame, or None if corrupt (marked failed permanently)."""
+        """Decoded float32 deg C 2D array of one frame, or None if corrupt (marked failed permanently).
+
+        Cached only while the frame is buffered: a frame a waiting scan held on to is decoded and let go.
+        """
         t = item[0]
+        keep = any(f is item for f in self.frames)
         cached = self._decoded.get(t)
         if cached is _FAILED:
             return None
@@ -102,11 +127,13 @@ class ThermalFrameStore(TimedFrameStore):
         try:
             img = self._decode(item)
         except Exception:  # noqa: BLE001 - corrupt thermal frame must never fail online fusion or be retried
-            self._decoded[t] = _FAILED
+            if keep:
+                self._decoded[t] = _FAILED
             self.decode_errors += 1
             logger.warning('Thermal decode failed for %s at sim_t=%.6f; marking frame failed',
                            self.stream, t, exc_info=True)
             return None
-        self._decoded[t] = img
+        if keep:
+            self._decoded[t] = img
         self.decoded += 1
         return img

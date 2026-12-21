@@ -713,7 +713,7 @@ Code:  `portal_core/sensors/thermal.py` (pure; encoders, decoders, validators, `
 
 ## Timing robustness · measured 2026-12-21
 
-`evaluation/timing_robustness.py` replays a recorded pass through the unchanged fusion after perturbing stamps (clock offset, jitter), loss and delivery time (`experiments/timing_robustness.yaml`). One simulated pass (`pass_20261221_042817`, hot bearing +40 °C, 0.25 m/s), replay evidence; RGB not fed. Delays are relative to a LiDAR scan delivered the moment it ends.
+`evaluation/timing_robustness.py` replays a recorded pass through online fusion after perturbing stamps (clock offset, jitter), loss and delivery time (`experiments/timing_robustness.yaml`). One simulated pass (`pass_20261221_042817`, hot bearing +40 °C, 0.25 m/s), replay evidence; RGB not fed. Delays are relative to a LiDAR scan delivered the moment it ends.
 
 | Perturbation | Result with the current settings |
 |---|---|
@@ -721,12 +721,13 @@ Code:  `portal_core/sensors/thermal.py` (pure; encoders, decoders, validators, `
 | Thermal clock offset | correct to 100 ms (hotspot shifted 17.5 mm); at 200 ms the alert names the wrong part |
 | Right LiDAR clock offset | alert correct to 100 ms, but at 100 ms only 21 of 126 scans are fused (cause not investigated) |
 | Random thermal loss up to 60 %, or a 2 s gap | alert correct, coverage falls |
-| Thermal delivered 20–30 ms late | alert correct, 31 % of scans get no thermal frame |
-| **Thermal delivered ≥ 35 ms late** | **alert missed** |
-| **Thermal held until after the stop (AMIP §17)** | **alert missed**, 384 of 402 frames refused |
-| One or both thermal cameras lost | alert missed |
+| Thermal delivered 20–200 ms late, or reordered by up to 100 ms | alert correct, no scan without thermal, coverage 0.450–0.453 against 0.459 |
+| Thermal held until after the stop (AMIP §17) | alert correct, no frame refused, coverage 0.436 |
+| One or both thermal cameras lost | alert missed (the inspection states it, below) |
 
-**Cause of the late-delivery misses.** A scan is mapped once, on arrival, with the frames already buffered; a frame that arrives later is never applied to it, and a frame older than the newest buffered one is refused. Delaying the scans by the same 100 or 200 ms restores the unperturbed result exactly. Widening `thermal.max_frame_offset_s` to 34 ms only moves the limit to between 60 and 80 ms.
+**Late thermal waits, geometry does not** (`fusion/thermal/mapping.py`). A scan's speed, position and accumulation are computed on arrival. Its thermal mapping is queued per camera until that camera's nearest frame is certain: a frame within half the camera's period, or any frame in tolerance once a later one is in. On-time frames are mapped in the same call, so the unperturbed result is unchanged. The cameras wait separately, so a stuck one does not hold back the other; frames ready together compete per point, and one that comes later fills only the points not yet measured. A frame delivered out of order is inserted by its time. Late scans are occluded against the cart model as it is when they are mapped, which is why their coverage differs slightly. The gateway completes waiting scans when idle (`thermal.pending_poll_s`) and sends the last result again with its new alert.
+
+Before this change (same recording) a scan was mapped once with the frames already buffered: thermal 35 ms late or held past the stop missed the alert, and out-of-order frames were refused.
 
 **Missing thermal is stated.** Every fused result carries `thermal_alignment`: per thermal camera, the scans offered, how many had a usable frame, and the newest frame time. When a camera's share of scans without a frame exceeds `inspection.max_thermal_missing_share` (0.3, a choice), or no thermal camera took part, the inspection view gets a `thermal_missing` gap and the rule seat concludes that temperature is unknown rather than that nothing was found. The count is time alignment only: a camera that delivers frames but is blocked is not caught.
 

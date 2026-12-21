@@ -134,7 +134,9 @@ thermal:
   enabled: true
   max_frame_offset_s: 0.017      # [CHOICE] half the 30 Hz frame interval at the full sensor rate; a channel delivering fewer
                                  # frames (live / replay preview, meta streams.<s>.preview_hz) scales it by fps / preview_hz
-  frame_buffer_s: 0.5            # [CHOICE] recent frames kept per camera
+  frame_buffer_s: 0.5            # [CHOICE] recent frames kept per camera for scans still to come; a scan already waiting
+                                 # for a frame takes it however late it arrives
+  pending_poll_s: 0.05           # [CHOICE] gateway: how often late thermal is mapped while no new scan arrives
   sampling: nearest              # [CHOICE] nearest | bilinear on deg C values
   accumulation_samples: 32       # [CHOICE] per-voxel temperature observations kept (float32 ring)
   min_observations: 2            # [CHOICE] fewer observations -> voxel not reported as observed

@@ -3,8 +3,9 @@
 Frame buffering is in frames.py, hotspot detection (step 5 below) in hotspots.py; ThermalMapper here ties them together.
 
 Per LiDAR scan (parameters from config/fusion/fusion.yaml thermal + projection/occlusion from rgb_colour):
-  1. Nearest-frame time alignment: for each thermal camera take the buffered radiometric frame closest in simulation
-     time to the scan's mean foreground-point time, if within max_frame_offset_s (no interpolation, never from palette).
+  1. Nearest-frame time alignment: for each thermal camera take the radiometric frame closest in simulation time to
+     the scan's mean foreground-point time, if within max_frame_offset_s (no interpolation, never from palette).
+     A scan whose frame has not arrived waits, per camera, and is mapped when it does; geometry never waits.
   2. Motion compensation to frame time t_f, projection through recorded intrinsics/extrinsics/OpenCV distortion, and
      per-camera depth-scaled z-buffer occlusion (reusing fusion/projection.py, identical to stage 8).
   3. Radiometric sampling (nearest or bilinear on deg C; raw == 0 no-data pixels are treated as NaN and excluded) and
@@ -35,6 +36,23 @@ from fusion.thermal.hotspots import HOTSPOT_STATS, detect_hotspots
 from fusion.thermal.voxels import VoxelThermal
 from fusion.voxel_grid import voxel_keys
 from portal_core.sensors.thermal import KIND, encode_thermal_layer
+
+
+class _WaitingScan:
+    """One accumulated scan until every thermal camera has contributed its frame or the pass ends."""
+
+    __slots__ = ('stream', 'xyz', 'times', 'displacement', 'v_est', 't_ref', 'waiting', 'hits', 'offsets',
+                 'per_camera', 'mapped', 'done')
+
+    def __init__(self, stream, xyz, times, displacement, v_est, cameras):
+        self.stream, self.xyz, self.times, self.displacement, self.v_est = stream, xyz, times, displacement, v_est
+        self.t_ref = float(times.mean())
+        self.waiting = set(cameras)                      # cameras that have not contributed yet
+        self.hits: dict[str, tuple] = {}                 # camera -> nearest frame received so far
+        self.offsets: dict[str, float | None] = dict.fromkeys(cameras)
+        self.per_camera: dict[str, int] = {}
+        self.mapped = 0
+        self.done = np.zeros(len(xyz), bool)             # returns that already have a temperature
 
 
 class ThermalMapper:
@@ -84,12 +102,19 @@ class ThermalMapper:
             delivered = (streams.get(s) or {}).get('preview_hz')
             scale = float(fps) / float(delivered) if fps and delivered and float(delivered) < float(fps) else 1.0
             self.max_offset_s[s] = float(cfg['max_frame_offset_s']) * scale
+        # Half of each camera's delivered frame period: a frame this close to a scan is its nearest for certain.
+        self._half_period_s = {}
+        for s in self.cameras:
+            rate = ((streams.get(s) or {}).get('preview_hz')
+                    or ((devices.get(s) or {}).get('effective') or {}).get('fps'))
+            self._half_period_s[s] = 0.5 / float(rate) if rate else 0.0
+        self._queue: list[_WaitingScan] = []
         self._cam_index = {s: i for i, s in enumerate(self.cameras)}
         self._lidar_names: list[str] = []
         self._lidar_index: dict[str, int] = {}
         self.voxels = VoxelThermal(int(cfg['accumulation_samples']), int(cfg['min_observations']))
         self.last: dict | None = None
-        self.totals = dict(scans=0, points=0, mapped=0, no_frame=0, per_camera={})
+        self.totals = dict(scans=0, points=0, mapped=0, no_frame=0, scans_mapped=0, per_camera={})
         self._with_frame = {s: 0 for s in self.cameras}      # scans each camera had a usable frame for
 
     def _lidar_bit(self, stream: str) -> int:
@@ -108,49 +133,101 @@ class ThermalMapper:
             return False
         if entry.get('camera') is not None:
             store.set_calibration(entry['camera'])
-        return store.add(entry, png16=png16, raw=raw, temp_c=temp_c)
+        item = store.accept(entry, png16=png16, raw=raw, temp_c=temp_c)
+        if item is None:
+            return False
+        for job in self._queue:                              # late for these scans: held for the next drain
+            dt = abs(item[0] - job.t_ref)
+            if stream in job.waiting and dt <= self.max_offset_s[stream] and (
+                    stream not in job.hits or dt < abs(job.hits[stream][0] - job.t_ref)):
+                job.hits[stream] = item
+        return True
 
     def map_scan(self, stream: str, xyz: np.ndarray, times: np.ndarray, displacement: np.ndarray, v_est: float,
                  model_xyz: np.ndarray) -> dict:
-        """Project one accumulated LiDAR scan into time-aligned thermal frames and accumulate per-voxel deg C."""
+        """Queue one accumulated LiDAR scan, then map every queued scan whose thermal frames have arrived.
+
+        On time, that is this scan and all its cameras. The returned statistics are this scan's own;
+        `waiting` names the cameras it still waits for and `late_mapped` counts points of earlier scans.
+        """
         t0 = time.perf_counter()
         n = len(xyz)
+        self.totals['scans'] += 1
+        self.totals['points'] += n
+        self.totals['no_frame'] += 1                        # taken back when the first frame is found
         if not self.cameras or not n:
-            self.totals['scans'] += 1
-            self.totals['points'] += n
-            self.totals['no_frame'] += 1
-            self.last = dict(available=True, points=n, mapped=0, per_camera={}, frame_offset_s={},
-                             thermal_s=time.perf_counter() - t0)
+            self.last = dict(available=True, points=n, mapped=0, per_camera={}, frame_offset_s={}, waiting=[],
+                             late_mapped=0, thermal_s=time.perf_counter() - t0)
             return self.last
-
-        t_ref = float(times.mean())
-
-        views, values, used, used_cam_idx, used_seq, used_tf, offsets = [], [], [], [], [], [], {}
-        had_frame = False
-        per_cam: dict[str, int] = {}
+        job = _WaitingScan(stream, xyz, times, displacement, v_est, self.cameras)
         for cam in self.cameras:
-            store = self.stores[cam]
-            if store.calibration is None:
-                offsets[cam] = None
-                continue
-            item = store.nearest(t_ref, self.max_offset_s[cam])
-            if item is None:
-                offsets[cam] = None
-                continue
-            img = store.image(item)
+            item = self.stores[cam].nearest(job.t_ref, self.max_offset_s[cam])
+            if item is not None:
+                job.hits[cam] = item
+        self._queue.append(job)
+        total = self.drain(model_xyz)
+        self.last = dict(available=True, points=n, mapped=job.mapped, per_camera=dict(job.per_camera),
+                         frame_offset_s=dict(job.offsets), waiting=[c for c in self.cameras if c in job.waiting],
+                         late_mapped=total - job.mapped, thermal_s=time.perf_counter() - t0)
+        return self.last
+
+    def _settled(self, job: _WaitingScan, cam: str) -> bool:
+        """Whether job.hits[cam] is certainly the camera's nearest frame, so nothing is gained by waiting.
+
+        True once a frame at or after the scan's time is in (later ones are farther), and at once for a
+        frame within half the camera's own period, which no other frame of it can beat.
+        """
+        dt = job.hits[cam][0] - job.t_ref
+        newest = self.stores[cam].newest_t
+        return abs(dt) <= self._half_period_s[cam] + 1e-6 or (newest is not None and newest >= job.t_ref - 1e-6)
+
+    def drain(self, model_xyz: np.ndarray, *, final: bool = False) -> int:
+        """Map every queued scan with the cameras whose frame has arrived; returns the points mapped.
+
+        Cameras wait separately: one that is stuck never holds back the other. Occlusion uses the cart
+        model as accumulated now. final: nothing more will come, so take the nearest frame there is.
+        """
+        mapped = 0
+        for job in self._queue:
+            cams = [c for c in self.cameras if c in job.waiting and c in job.hits and (final or self._settled(job, c))]
+            if cams:
+                mapped += self._map_job(job, cams, model_xyz)
+        self._queue = [j for j in self._queue if j.waiting]
+        return mapped
+
+    def waiting(self, cam: str) -> int:
+        """Queued scans that camera may still contribute to: its frame is in but not mapped, or its newest
+        frame is older than the scan. A scan the camera has passed without a frame is not waited for."""
+        newest = self.stores[cam].newest_t
+        return sum(1 for j in self._queue
+                   if cam in j.waiting and (cam in j.hits or newest is None or newest < j.t_ref - 1e-6))
+
+    def _map_job(self, job: _WaitingScan, cams: list[str], model_xyz: np.ndarray) -> int:
+        """Project one scan into the frames of `cams` and accumulate per-voxel deg C; returns points mapped.
+
+        Cameras ready together compete per point under the selection rule. One that comes later fills only
+        the points no earlier camera measured, so no return is counted twice.
+        """
+        xyz, times, displacement, n = job.xyz, job.times, job.displacement, len(job.xyz)
+        views, values, used, used_cam_idx, used_seq, used_tf = [], [], [], [], [], []
+        for cam in cams:
+            job.waiting.discard(cam)
+            store, item = self.stores[cam], job.hits.pop(cam)
+            img = None if store.calibration is None else store.image(item)
             if img is None:
-                offsets[cam] = None
                 continue
-            had_frame = True
+            if not job.per_camera:
+                self.totals['no_frame'] -= 1
             self._with_frame[cam] += 1
             t_f, seq = item[0], item[1]
-            offsets[cam] = t_f - t_ref
-            per_cam[cam] = 0
+            job.offsets[cam] = t_f - job.t_ref
+            job.per_camera[cam] = 0
             pts = xyz.copy()
-            pts[:, 0] += v_est * (t_f - times)
-            s_f = float(displacement[0] + v_est * (t_f - times[0]))
+            pts[:, 0] += job.v_est * (t_f - times)
+            s_f = float(displacement[0] + job.v_est * (t_f - times[0]))
             view = visible_in_camera(pts, model_xyz, store.calibration, self.proj_cfg,
                                      voxel_m=self.voxel_m, occ_shift_x=s_f)
+            view['visible'] &= ~job.done
             if not view['visible'].any():
                 continue
             intr = store.calibration['intrinsics']
@@ -166,43 +243,37 @@ class ThermalMapper:
             used_tf.append(t_f)
 
         temp_c, valid, chosen = select_scalar(views, values, self.proj_cfg['selection'], n)
-        if not had_frame:
-            self.totals['no_frame'] += 1
-        elif valid.any():
-            v_idx = np.flatnonzero(valid)
-            cart_v = xyz[v_idx].copy()
-            cart_v[:, 0] -= displacement[v_idx]
-            keys_v = voxel_keys(cart_v, self.voxel_m)
-            cam_arr = np.asarray(used_cam_idx, np.int64)
-            seq_arr = np.asarray(used_seq, np.int32)
-            tf_arr = np.asarray(used_tf, np.float64)
-            ch_v = chosen[v_idx]
-            self.voxels.add(keys_v, temp_c[v_idx], np.ones(len(v_idx), bool),
-                            cam_idx=cam_arr[ch_v],
-                            frame_seq=seq_arr[ch_v],
-                            frame_t=tf_arr[ch_v],
-                            lidar_bit=self._lidar_bit(stream))
-
         mapped = int(valid.sum())
+        if not mapped:
+            return 0
+        v_idx = np.flatnonzero(valid)
+        cart_v = xyz[v_idx].copy()
+        cart_v[:, 0] -= displacement[v_idx]
+        ch_v = chosen[v_idx]
+        self.voxels.add(voxel_keys(cart_v, self.voxel_m), temp_c[v_idx], np.ones(len(v_idx), bool),
+                        cam_idx=np.asarray(used_cam_idx, np.int64)[ch_v],
+                        frame_seq=np.asarray(used_seq, np.int32)[ch_v],
+                        frame_t=np.asarray(used_tf, np.float64)[ch_v],
+                        lidar_bit=self._lidar_bit(job.stream))
         for i, cam in enumerate(used):
-            per_cam[cam] = int((chosen == i).sum())
-        for cam, cnt in per_cam.items():
-            self.totals['per_camera'][cam] = self.totals['per_camera'].get(cam, 0) + cnt
-        self.totals['scans'] += 1
-        self.totals['points'] += n
+            job.per_camera[cam] = int((chosen == i).sum())
+            self.totals['per_camera'][cam] = self.totals['per_camera'].get(cam, 0) + job.per_camera[cam]
+        if not job.mapped:
+            self.totals['scans_mapped'] += 1
+        job.done |= valid
+        job.mapped += mapped
         self.totals['mapped'] += mapped
-        self.last = dict(available=True, points=n, mapped=mapped, per_camera=per_cam,
-                         frame_offset_s=offsets, thermal_s=time.perf_counter() - t0)
-        return self.last
+        return mapped
 
     def alignment(self) -> dict[str, dict]:
-        """Per camera: scans offered, how many had a usable frame of it, and the newest frame time received.
+        """Per camera: scans offered, how many had a usable frame of it, how many still wait for it, and the
+        newest frame time received.
 
         What tells "nothing hot" from "no temperature measured": a camera that is silent, late or refused
         shows up here as scans without a frame, whatever the other camera did.
         """
-        return {s: dict(scans=self.totals['scans'], with_frame=self._with_frame[s],
-                        newest_t=self.stores[s].frames[-1][0] if self.stores[s].frames else None)
+        return {s: dict(scans=self.totals['scans'], with_frame=self._with_frame[s], waiting=self.waiting(s),
+                        newest_t=self.stores[s].newest_t)
                 for s in self.cameras}
 
     def _resolve_cart_center_x(self, rows: np.ndarray, cart_center_x: float | None,
@@ -271,6 +342,8 @@ class ThermalMapper:
                 # while mapped_points lags). Without them the two look identical from outside, which is
                 # why the intermittent live miss of 2026-12-18 could not be diagnosed.
                 scans_without_frame=self.totals['no_frame'],
+                scans_mapped=self.totals['scans_mapped'],
+                alignment=self.alignment(),
                 last_frame_offset_s=dict((self.last or {}).get('frame_offset_s') or {}),
                 last_mapped_points=int((self.last or {}).get('mapped') or 0),
             ),

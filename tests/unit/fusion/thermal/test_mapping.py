@@ -221,6 +221,90 @@ class ThermalTimeAlignmentTests(unittest.TestCase):
         self.assertFalse(all(mapped(thirty)))                           # the 30 Hz tolerance loses some (old behaviour)
 
 
+class LateFrames(unittest.TestCase):
+    """A scan waits per camera for its frame; delivery time must not change what is measured."""
+
+    CAMS = ('thermal_left', 'thermal_right')
+
+    def mapper(self, cams=CAMS):
+        cam = down_camera([0.0, 0.0, 2.0])
+        rate = {c: dict(kind='thermal', effective=dict(fps=30.0)) for c in cams}
+        return make_mapper({c: cam for c in cams}, cfg_over=dict(min_observations=1, max_frame_offset_s=0.017),
+                           proj_over=dict(image_margin_px=0, occlusion=False), manifest_extra=dict(devices=rate))
+
+    def frame(self, mapper, cam, t, temp):
+        return mapper.add_frame(cam, thermal_entry(cam, t, round(t * 30), width=64, height=48),
+                                temp_c=np.full((48, 64), temp, np.float32))
+
+    def scan(self, mapper, t):
+        return mapper.map_scan('lidar_left', np.zeros((1, 3)), np.array([t]), np.zeros(1), 0.0, np.zeros((0, 3)))
+
+    def temperature(self, mapper):
+        pt = np.zeros((1, 3))
+        out = mapper.cloud_thermal(np.zeros((1, 4)), voxel_keys(pt, 0.01), cart_center_x=0.0)
+        return float(out['temperature'][0]), int(out['observations'][0])
+
+    def drain(self, mapper, **kw):
+        return mapper.drain(np.zeros((0, 3)), **kw)
+
+    def test_a_late_frame_is_mapped_when_it_arrives(self):
+        m = self.mapper(('thermal_left',))
+        r = self.scan(m, 1.0)
+        self.assertEqual((r['mapped'], r['waiting'], m.waiting('thermal_left')), (0, ['thermal_left'], 1))
+        self.frame(m, 'thermal_left', 1.0, 71.0)
+        self.assertEqual(m.waiting('thermal_left'), 1, 'arrived but not mapped yet is still outstanding')
+        self.assertEqual(self.drain(m), 1)
+        self.assertEqual((m.waiting('thermal_left'), self.temperature(m)), (0, (71.0, 1)))
+        self.assertEqual(m.alignment()['thermal_left']['with_frame'], 1)
+
+    def test_a_burst_after_the_stop_reaches_every_scan_though_the_buffer_is_short(self):
+        m = self.mapper(('thermal_left',))
+        for k in range(60):
+            self.scan(m, 1.0 + 0.1 * k)
+        for k in range(180):                                  # 6 s of frames at once; the buffer keeps far less
+            self.frame(m, 'thermal_left', 1.0 + k / 30, 40.0)
+        self.assertEqual(self.drain(m), 60)
+        self.assertEqual(m.alignment()['thermal_left'], dict(scans=60, with_frame=60, waiting=0,
+                                                             newest_t=1.0 + 179 / 30))
+
+    def test_a_stuck_camera_does_not_hold_back_the_other_and_no_return_counts_twice(self):
+        m = self.mapper()
+        self.frame(m, 'thermal_left', 1.0, 71.0)
+        r = self.scan(m, 1.0)
+        self.assertEqual((r['mapped'], r['waiting']), (1, ['thermal_right']))
+        self.frame(m, 'thermal_right', 1.0, 20.0)
+        self.assertEqual(self.drain(m), 0)
+        self.assertEqual(self.temperature(m), (71.0, 1))
+        self.assertEqual(m.waiting('thermal_right'), 0)
+
+    def test_a_lost_frame_is_not_waited_for_but_still_used_if_it_comes_out_of_order(self):
+        m = self.mapper(('thermal_left',))
+        self.scan(m, 1.0)
+        self.frame(m, 'thermal_left', 1.1, 20.0)              # the camera is past the scan
+        self.assertEqual((self.drain(m), m.waiting('thermal_left')), (0, 0))
+        self.assertTrue(self.frame(m, 'thermal_left', 1.0, 71.0))
+        self.assertEqual((self.drain(m), self.temperature(m)), (1, (71.0, 1)))
+
+    def test_the_nearest_frame_wins_whatever_the_delivery_order(self):
+        for order in ((0.99, 1.002), (1.002, 0.99)):
+            m = make_mapper({'thermal_left': down_camera([0.0, 0.0, 2.0])},
+                            cfg_over=dict(min_observations=1, max_frame_offset_s=0.05),
+                            proj_over=dict(image_margin_px=0, occlusion=False))
+            self.scan(m, 1.0)
+            for t in order:
+                self.frame(m, 'thermal_left', t, 71.0 if t > 1 else 20.0)
+            self.drain(m)
+            self.assertEqual(self.temperature(m)[0], 71.0, order)
+
+    def test_final_takes_the_best_frame_there_is(self):
+        m = make_mapper({'thermal_left': down_camera([0.0, 0.0, 2.0])},
+                        cfg_over=dict(min_observations=1, max_frame_offset_s=0.05),
+                        proj_over=dict(image_margin_px=0, occlusion=False))
+        self.frame(m, 'thermal_left', 0.98, 33.0)             # a nearer one could still come: no rate is known
+        self.assertEqual(self.scan(m, 1.0)['mapped'], 0)
+        self.assertEqual((self.drain(m), self.drain(m, final=True)), (0, 1))
+
+
 class VoxelThermalStatsTests(unittest.TestCase):
     def test_robust_stats_match_numpy_and_reject_outlier(self):
         obs = np.array([25.0, 26.0, 24.5, 25.5, 25.0, 26.0, 25.0, 25.5, 24.5, 95.0], np.float32)

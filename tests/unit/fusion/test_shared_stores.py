@@ -54,7 +54,7 @@ class NearestFrame(unittest.TestCase):
 class TimedBuffering(unittest.TestCase):
     """The two rules both stores share, checked on both of them."""
 
-    def test_a_frame_at_or_before_the_newest_is_refused(self):
+    def test_a_late_frame_is_refused_by_rgb_and_inserted_by_thermal(self):
         rgb = _rgb_store()
         rgb.add(dict(sim_t=1.0), jpeg=b'x')
         rgb.add(dict(sim_t=0.9), jpeg=b'y')                     # older
@@ -65,10 +65,18 @@ class TimedBuffering(unittest.TestCase):
 
         th = _thermal_store()
         self.assertTrue(th.add(dict(sim_t=1.0), temp_c=_grid()))
-        self.assertFalse(th.add(dict(sim_t=0.9), temp_c=_grid()))
-        self.assertFalse(th.add(dict(sim_t=1.0), temp_c=_grid()))
-        self.assertEqual([f[0] for f in th.frames], [1.0])
-        self.assertEqual(th.received, 1)
+        self.assertTrue(th.add(dict(sim_t=0.9), temp_c=_grid()))
+        self.assertFalse(th.add(dict(sim_t=1.0), temp_c=_grid()), 'a repeat is still refused')
+        self.assertEqual([f[0] for f in th.frames], [0.9, 1.0])
+        self.assertEqual(th.received, 2)
+
+    def test_thermal_hands_out_a_frame_too_old_to_buffer_without_keeping_it(self):
+        th = _thermal_store(0.5)
+        th.add(dict(sim_t=2.0), temp_c=_grid())
+        item = th.accept(dict(sim_t=1.0), temp_c=_grid(44.0))
+        self.assertEqual([f[0] for f in th.frames], [2.0])
+        self.assertEqual(float(th.image(item)[0, 0]), 44.0)
+        self.assertEqual(len(th._decoded), 0, 'nothing would ever evict it')
 
     def test_frames_older_than_keep_s_are_evicted_behind_the_newest(self):
         for store, add in ((_rgb_store(0.5), lambda s, t: s.add(dict(sim_t=t), jpeg=b'x')),

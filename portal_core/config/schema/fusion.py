@@ -149,6 +149,7 @@ class ThermalFusion:
     enabled: bool
     max_frame_offset_s: Positive
     frame_buffer_s: Positive
+    pending_poll_s: Positive
     sampling: Literal['nearest', 'bilinear']
     accumulation_samples: PositiveInt
     min_observations: PositiveInt
