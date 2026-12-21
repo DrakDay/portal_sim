@@ -11,6 +11,16 @@ FUSION_STATE "待办".
 
 ## Session log
 
+- 2026-12-21（续五）— **调整 wp_1、wp_2，四个轴承都能复检**（用户要求）。
+  - **起因**：旧机位只有 `axle_1_left` 轴承同时有 RGB 和热像；`axle_2_left` 无热像，两个右轴承基本看不到。wp_2 当初按 RGB 视场（69°）定 zoom，热像视场只有 45°，左前轮不在热像里。
+  - **改动**：只改 `config/platforms/robot.yaml`（及 `config/env/fast_smoke.yaml` 里的 wp_1 副本）。wp_1 → (−0.80, 2.70)、yaw −90、tilt −7.8、zoom 1.1；wp_2 → (−2.50, −0.50)、yaw −60、pan 83、tilt −8.8、zoom 1.25。
+  - **计算（几何，`wip/explore/waypoint_search.py`，`--pose` 复核现配置）**：射线求可见比例，房间 mesh 也算遮挡，偏航 0/−13/±20°、位置 ±0.15 m 取最差。两个左轴承最差 98 %；右前轴承 99 %；右后轴承典型 75 %、最差 60 %。路线 2.34 + 3.70 + 5.97 = 12.01 m，均可达。
+  - **实跑（仿真，`tools/sim_probe.py --mode mission-short --after-pass --updates 5000 --keep-going`，默认配置）**：两点均 captured，实测偏航误差 12.2°/11.9°，位置误差 0.040/0.165 m；逐张看图，四个轴承在 RGB 与热像里都可辨，机身未入画。过热的左前轴承 wp_1 热像最高 70.8 °C，与旧机位相同。15/16 项通过，未过的一项检查的是“只有一个巡检点”，本次有意跑两个。
+  - **代价**：wp_1 站得更远、zoom 更低，左前轴承的热像像素约从 4050 降到 650。
+  - **测试**：portal_core 331、architecture 42、orchestration 17、decision 7、payload/host/commands 55，均通过。
+  - **未验证**：右侧轴承过热没有实跑过；只跑了一次。
+  - **下一步**：把各点 RGB/热像能看到的部件写成 `covers`，供 Agent 选点。
+
 - 2026-12-21（续四）— **晚到的热像能赶上判断；缺热像写成“温度未知”**。用户选定方案：按相机统计缺帧 + 每台热像各自排队。提交 `fd18790`（缺口）、`33454b6`（排队），以及本条所在提交（判断前等待）。
   - **改动**：`fusion/thermal/mapping.py`（`_WaitingScan` 队列、`drain`、`alignment`）、`fusion/thermal/frames.py`（乱序帧按时间插入）、`fusion/online.py`（`drain_thermal`、`late_update`、`evidence_t`）、`backend/fusion_worker.py`（空闲时补算并重发最后结果）、`backend/inspection_host.py`（追上 = 雷达到封存且无圈等热像；按 `evidence_t` 选结果）、`orchestration/view.py` 与 `decision/policy.py`（`thermal_missing`）。新配置 `inspection.max_thermal_missing_share` 0.3、`thermal.pending_poll_s` 0.05，均为自选值。
   - **扰动测试（回放，同一录制，`--variant current`，输出 `wip/data/timing_robustness_waiting/`）**：基线不变（73 体素、覆盖 0.459、43.8 °C）；晚到 20–200 ms、乱序 50/100 ms 均正确，73 体素、覆盖 0.450–0.453；停稳后才到正确，74 体素、覆盖 0.436、拒收 0；realistic 31 → 74 体素。热像时钟偏差 200 ms 仍报错部件，整台热像丢失仍漏报。

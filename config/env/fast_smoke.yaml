@@ -42,9 +42,9 @@ robot:
     return_to_dock: false           # the walk back proves nothing a probe is asking about
   # wp_1 only -- SELECTED from the shipped waypoints, not moved. Its position, yaw and PTZ pan/tilt/zoom
   # are exactly the shipped measured values (robot.yaml wp_1); wp_2 is simply not visited, because it is
-  # the far head-on view at x = -2.675 and walking there is most of a mission's wall clock.
+  # the far view past the end of the track at x = -2.50 and walking there is most of a mission's wall clock.
   waypoints:
     - id: wp_1
-      position_xyz_m: [-0.818, 2.223, -0.317]
+      position_xyz_m: [-0.80, 2.70, -0.317]
       yaw_deg: -90.0
-      ptz: {pan_deg: 0.0, tilt_deg: -6.4, zoom: 2.0}
+      ptz: {pan_deg: 0.0, tilt_deg: -7.8, zoom: 1.1}
