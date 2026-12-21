@@ -154,16 +154,19 @@ def validate_thermal(cfg: Config) -> None:
 
 
 def validate_pass_timing(cfg: Config) -> None:
-    """Render-latency probe inside warm-up, travel direction and step size of the pass."""
+    """Render-latency measure mode inside warm-up, travel direction and step size of the pass."""
     s, c = cfg.sensors, cfg.capture
     rl = c.render_latency
+    measure = rl.mode == 'measure'
     warmup_updates = int(math.floor(c.pass_.warmup_s * c.timeline.updates_hz + 1e-9))
     need = rl.step_update + rl.hold_updates + rl.max_latency_updates
-    require(not rl.enabled or need < warmup_updates, 'capture.render_latency',
+    require(not measure or need < warmup_updates, 'capture.render_latency',
             f'step_update + hold_updates + max_latency_updates = {need} must stay below the {warmup_updates} warm-up updates')
     cams = {i.id for i in s.instances if i.type in ('rgb', 'thermal')}
-    require(not rl.enabled or not cams or bool(set(rl.probe_cameras) & cams), 'capture.render_latency.probe_cameras',
+    require(not measure or not cams or bool(set(rl.probe_cameras) & cams), 'capture.render_latency.probe_cameras',
             'none is a configured camera instrument (the probe copies the optics and pose of the first configured one)')
+    require(not measure or c.pass_.cart_present, 'capture.render_latency.mode',
+            'measure needs a cart pass (capture.pass.cart_present: true): the probe watches the cart move')
     require(c.pass_.x_start != c.pass_.x_end, 'capture.pass.x_end', 'must differ from x_start (travel direction = sign)')
     require(c.pass_.motion.step_m <= abs(c.pass_.x_end - c.pass_.x_start), 'capture.pass.motion.step_m', 'larger than the travel')
     # Longest multi-tick frame period of this run, over every sensor that renders at its own rate.
@@ -173,7 +176,7 @@ def validate_pass_timing(cfg: Config) -> None:
         periods['sensors.thermal.fps'] = round(c.timeline.updates_hz / th.fps)
     if s.rgb.render_mode == 'rtx_multitick' and any(i.type == 'rgb' for i in s.instances):
         periods['sensors.rgb.profiles'] = round(c.timeline.updates_hz / s.rgb.profiles.live.fps)
-    if rl.enabled and periods:
+    if measure and periods:
         period = max(periods.values())
         # Period 2 is pinned by an odd hold_updates: the on and off changes then fall on different
         # phases. Period 3 and above cannot be pinned by two changes at all (two lags differ by at most

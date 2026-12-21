@@ -244,7 +244,7 @@ class MissionCoordinator:
                 with profiling.get().span('pose', cat='sim'):
                     x = s.plan.cart_x(s._sim_t() + s.plan.dt)
                     if s.cap.probe is not None:
-                        # The warm-up probe still owns the cart's pose. A dispatch cannot normally land
+                        # Measure mode: the warm-up probe still owns the cart's pose. A dispatch cannot normally land
                         # this early (fusion needs scans before it can raise an alert), but if one does,
                         # the probe's offset must still be applied or its pose changes never happen and
                         # the pass fails its latency measurement.

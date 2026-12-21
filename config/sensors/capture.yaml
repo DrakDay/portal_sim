@@ -1,5 +1,5 @@
 # Single Pass 采集计划（M1：仅双 LiDAR）。sim/capture.py 读取；每次运行写入 runs/<pass_id>/manifest.json。
-# 时间：float64 仿真秒，原点 = 时间轴开始播放（t = 0）。LiDAR 时钟与时间轴同原点（2026-12-11 实测：第 k 帧覆盖 [0.1k, 0.1k+0.1] s）。
+# 时间：float64 仿真秒，物理时钟（sim/runtime.py sim_now，2026-12-21 起唯一时钟），原点 = 开始播放（t = 0）。LiDAR 时钟同原点（2026-12-11 实测：第 k 帧覆盖 [0.1k, 0.1k+0.1] s）。
 
 # 输出目录、随机种子及实时传输参数见 runtime.yaml。
 
@@ -41,8 +41,20 @@ thermal_io:                  # [CHOICE 2026-12-14, M3] synthesis + PNG16 + truth
   max_pending_frames: 8      # frames waiting per camera; when full the loop waits (back-pressure), a frame is never dropped
   max_consecutive_bad_frames: 3   # wrong-shape segmentation buffers in a row -> the pass fails loudly
 render_latency:              # [USER 2026-12-14, option B] RTX samples are stamped with the time of the scene state they show
-  enabled: true              # measured every run during warm-up (probe camera + known cart step); never a hard-coded constant
-  step_m: 0.05               # [CHOICE] temporary cart offset during warm-up (cart otherwise holds at x_start)
+  # [USER 2026-12-21] One clock: every event time is read on the physics clock RTX stamps on (sim/runtime.py
+  # sim_now), so the latency is a property of the renderer, configured here, not re-measured by every pass.
+  # apply   = every pass applies writer_updates / get_data_updates below; no probe, the cart is never moved for one.
+  # measure = the warm-up probe below runs and the pass FAILS if any path differs from the configured value
+  #           (sim/capture.py --render-latency measure; tools/sim_probe.py --mode short-pass --render-latency measure).
+  #           Needs a cart pass (capture.pass.cart_present: true): the probe watches the cart.
+  mode: apply
+  # [MEASURED 2026-12-21] tools/sim_probe.py --mode short-pass (fast_smoke), Isaac Sim 6.3, physics clock, 60 Hz updates:
+  # writer path 0 updates (multi-tick 20 Hz and 30 Hz also 0), get_data path 2 updates. The 2 writer updates measured
+  # 2026-12-14..20 were the timeline trailing the physics clock by 2 physics steps, not render latency
+  # (wip/explore/FINDINGS_z_phase_origin.md).
+  writer_updates: 0          # Replicator writer path: RGB and thermal frames, RTX LiDAR scans and per-point times
+  get_data_updates: 2        # annotator get_data read after an update: presentation frames (display only)
+  step_m: 0.05               # [CHOICE] measure mode: temporary cart offset during warm-up (cart otherwise holds at x_start)
   step_update: 6             # [CHOICE] warm-up update at which the offset is applied
   hold_updates: 9            # [CHOICE] updates the offset is held; on and off must agree. Odd: the two changes fall on
                              # different update phases, which pins down multi-tick sensors (thermal: a frame every 2 updates)

@@ -21,6 +21,7 @@ from isaacsim.core.simulation_manager import SimulationManager
 
 from portal_core import profiling
 from sim.acquisition.camera_common import set_channels_rendering
+from sim.acquisition.render_latency import configured_latency
 from portal_core.calibration.pinhole import instrument_camera_calibration
 from portal_core.config.video import resolve_video_mapping
 from portal_core.sensors.image_stream import DeliveryGate, FrameSchedule
@@ -115,7 +116,8 @@ class ThermalCapture:
         # Whether on_frame() takes frames at all. Separate from `writer` on purpose: a pass may be running
         # without being saved, and then frames are still synthesised, counted and previewed (2026-12-19).
         self.accepting = False
-        self.render_latency_s = 0.0               # set_render_latency(): measured multi-tick writer-path latency
+        # Writer-path latency applied to every frame, multi-tick included: configured, checked by measure mode.
+        self.render_latency_s = configured_latency(config['capture']['render_latency'], plan.dt)['writer_s']
         self.failure: BaseException | None = None
         self.stopped = True
         self.closed = False
@@ -126,11 +128,6 @@ class ThermalCapture:
     def tick_rates(self) -> list[float]:
         """Render tick rates of the thermal cameras (0 = every update); the latency probe measures each."""
         return sorted({float(ch['tick_rate']) for ch in self.channels.values()})
-
-    def set_render_latency(self, latency_s: float) -> None:
-        """Measured latency of this delivery path (sim/acquisition/render_latency.py): frames are gated and stamped with their
-        render-state time (SENSOR_FUSION "Time base: render-state time")."""
-        self.render_latency_s = float(latency_s)
 
     def metadata(self, devices: dict, calibration: dict) -> None:
         th = self.th

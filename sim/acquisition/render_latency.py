@@ -1,4 +1,5 @@
-"""RTX render-pipeline latency, measured at run time (SENSOR_FUSION "Time base: render-state time").
+"""RTX render-pipeline latency: the configured value every pass applies, and the probe that checks it
+(SENSOR_FUSION "Time base: render-state time").
 
 Recorded samples must describe what was rendered, so every RTX sample is stamped with its render-state time = stamped
 time - latency. Every time here is on the simulation clock (sim/runtime.py sim_now): the stamps RTX writes and the
@@ -6,9 +7,11 @@ state times of the pose changes alike. The 2 updates measured on 2026-12-14 at 6
 changes were timed on the timeline clock, which trails the physics clock the stamps are on by 2 physics steps
 (wip/explore/FINDINGS_z_phase_origin.md).
 
-The latency is measured on every run during warm-up, never assumed: a temporary probe camera (instance segmentation,
-optics copied from a configured instrument and recentred over the cart's start pose) watches the cart while it is
-offset by a known step for a few updates. For each probe frame the cart mask is compared with the previous one; the
+The latency is configured (capture.render_latency writer_updates / get_data_updates) and every pass applies it
+(`configured_latency`). Measure mode (capture.render_latency.mode: measure) checks it: a temporary probe camera
+(instance segmentation, optics copied from a configured instrument and recentred over the cart's start pose) watches
+the cart while it is offset by a known step for a few warm-up updates, and the pass fails when any path differs from
+the configuration (`latency_mismatches`). For each probe frame the cart mask is compared with the previous one; the
 first frame showing the pose change gives the latency between the update that changed the pose and the stamp of the
 frame that shows it. Two paths are measured: the Replicator writer path (stamp = payload reference_time, used by RGB and,
 via the same clock, RTX LiDAR) and the annotator get_data path read after an update (stamp = simulation time after the
@@ -55,6 +58,40 @@ def latency_from_events(stamps, changed, event_times, dt: float, period: int = 1
 
 def render_state_time(stamp_s: float, latency_s: float) -> float:
     return float(stamp_s) - float(latency_s)
+
+
+def configured_latency(rl: dict, dt: float) -> dict:
+    """The latency every pass applies, from the `capture.render_latency` mapping; dt = one timeline update (s).
+
+    One value per delivery path: the writer path (RGB and thermal frames, multi-tick included, RTX LiDAR scans and
+    per-point times) and the annotator get_data path (presentation frames). Measure mode proves the multi-tick
+    writer paths equal the writer path rather than configuring each separately."""
+    writer, get_data = int(rl['writer_updates']), int(rl['get_data_updates'])
+    return dict(mode=rl['mode'], writer_updates=writer, writer_s=writer * dt, get_data_updates=get_data,
+                get_data_s=get_data * dt, timeline_update_s=dt,
+                source='configured: capture.render_latency (checked by --render-latency measure)',
+                applies_to='writer path: RGB and thermal frames, RTX LiDAR scans and per-point times; '
+                           'get_data path: presentation frames')
+
+
+def latency_mismatches(configured: dict, measured: dict) -> list[str]:
+    """Every delivery path whose measured latency differs from the configured one; empty when the configuration holds.
+
+    `measured` is a RenderLatencyProbe result. Its get_data path is None when the probe could not pin it down, which
+    is a difference too: measure mode exists to confirm the configuration, and an unconfirmed value is not confirmed."""
+    out = []
+    writer = configured['writer_updates']
+    if measured['writer_updates'] != writer:
+        out.append(f"writer path measured {measured['writer_updates']} updates, configured {writer}")
+    for rate, path in sorted(measured['multi_tick'].items()):
+        if path['updates'] != writer:
+            out.append(f"multi-tick {rate} Hz writer path measured {path['updates']} updates, configured {writer}")
+    if measured['get_data_updates'] != configured['get_data_updates']:
+        got = measured['get_data_updates']
+        out.append(f"get_data path measured {got if got is not None else 'nothing consistent'}"
+                   f"{' updates' if got is not None else ''}, configured {configured['get_data_updates']}"
+                   + (f" ({measured['get_data_error']})" if measured.get('get_data_error') else ''))
+    return out
 
 
 class RenderLatencyProbe:
@@ -209,7 +246,7 @@ class RenderLatencyProbe:
                                f'multi-tick {[(r, self._summary(self.frames[r])) for r in self.rates[1:]]}') from exc
         # get_data (presentation display only, not an instrument): the annotator returns whichever frame finished
         # last, so its age can vary with load (2026-12-14: 1 update usually, 2 and 3 in one batch pass). An
-        # inconsistent measurement is recorded and leaves presentation frames at their raw time; it never fails a run.
+        # inconsistent measurement is recorded here as get_data_error; latency_mismatches reports it.
         get_data_error = None
         try:
             polled_updates = latency_from_events(*self._changes(self.polled), self.events, self.dt)

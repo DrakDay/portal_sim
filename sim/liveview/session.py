@@ -40,7 +40,7 @@ from portal_core.sensors.thermal import preview_streams
 from sim import runtime as sim_runtime
 from sim.acquisition.lidar.returns import ReturnProcessor
 from sim.acquisition.plan import FLUSH_UPDATES, epoch_origin_ns, epoch_updates, rebase_scan
-from sim.acquisition.session import CaptureSession, _hide, matrix_col
+from sim.acquisition.session import CaptureSession, matrix_col
 from sim.liveview import manifest as live_manifest
 from sim.liveview.commands import CommandDispatcher
 from sim.liveview.frame_encoder import FrameEncoder
@@ -283,16 +283,7 @@ class LiveSession:
                     origin='acquisition epoch start (first LiDAR scan boundary after the start command)',
                     lidar_clock='GMO timestampNs + timeOffsetNs minus lidar_clock_origin_ns', lidar_clock_origin_ns=origin_ns,
                     clock_origin_s=origin_ns * 1e-9, timeline_update_s=self.plan.dt,
-                    timecodes_per_second=self.cap.tcps, render_latency=self._render_latency_meta())
-
-    def _render_latency_meta(self) -> dict | None:
-        """Meta goes out before the warm-up probe ran (a second meta would start a new fusion epoch), so it states where
-        the value is; the pass manifest and the status messages carry the value measured for this pass."""
-        cap = self.cap
-        if cap.render_latency is not None and cap.probe is None:
-            return cap.render_latency                    # measured for this pass (manifest)
-        return dict(status='measured during warm-up of this pass; value in status.render_latency and the pass manifest',
-                    previous=getattr(self, 'last_render_latency', None))
+                    timecodes_per_second=self.cap.tcps, render_latency=self.cap.render_latency)
 
     def _view_name(self) -> str:
         return self.presentation.view_name()
@@ -413,25 +404,13 @@ class LiveSession:
         cap.origin_ns, cap.published = origin, {}
         self._unseal_recording()           # a new pass records again, whatever the last one sealed
         cap.reset_step_time()
-        if cap.render_latency is not None and cap.render_latency.get('enabled'):
-            self.last_render_latency = cap.render_latency
-        cap.render_latency, cap.render_latency_s = None, 0.0      # re-measured in this pass's warm-up
-        if cap.rgb_capture is not None:
-            cap.rgb_capture.set_render_latency(0.0)
-        if cap.thermal_capture is not None:
-            cap.thermal_capture.set_render_latency(0.0)
         # Write each scan as it arrives rather than holding every one to the end of the pass. A pass that
         # carries a robot dispatch runs for minutes and keeps over a thousand scans a side; written in a
         # block at the end that cost over five minutes with the session unresponsive (measured
         # 2026-12-18, pass_20261218_192540: 1270 scans a side). Nothing to stream when the pass is not
         # being saved -- there is no writer and no directory.
         cap.start_streaming(writer, self.devices)
-        cap.start_render_latency_probe(self.stage, cap.paths, self.plan)
-        if cap.probe is not None and not self.plan.cart_present:
-            # empty passes: the warm-up probe needs the cart; hidden again as soon as the latency is measured
-            with Usd.EditContext(self.stage, self.session_layer):
-                UsdGeom.Imageable(self.cart_prim).MakeVisible()
-            cap._hide_cart = lambda: _hide(self.stage, self.session_layer, self.cart_prim)
+        cap.start_render_latency_probe(self.stage, cap.paths, self.plan)     # the configured latency; measure mode: probe
         if cap.rgb_capture is not None:
             cap.rgb_capture.start(writer, origin_s=origin * 1e-9, generation=self.generation, epoch=self.epoch,
                                   publisher=self.publisher, pass_id=self.pass_id)
@@ -612,12 +591,9 @@ class LiveSession:
         if self.timeline.is_playing():
             self.timeline.pause()
         cap.capturing = False
-        if cap.probe is not None:                  # pass ended inside warm-up: latency not measured
+        if cap.probe is not None:                  # measure mode, pass ended inside warm-up: latency not measured
             cap.probe.close()
             cap.probe = None
-        if cap._hide_cart is not None:
-            cap._hide_cart()
-            cap._hide_cart = None
         writer = p['writer']
         rgb_errors = []
         if cap.scan_worker is not None:

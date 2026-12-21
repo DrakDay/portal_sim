@@ -96,20 +96,19 @@ class PresentationController:
 
     # ---- frames -------------------------------------------------------------------------------------------------
     def frame_time(self, playing: bool) -> float | None:
-        """The sim time to stamp a frame with: render-state time while playing, raw time for a still."""
+        """The sim time to stamp a frame with: render-state time while playing (the configured get_data latency
+        earlier), raw time for a still."""
         s = self.session
         t = s._sim_t()
-        rl = s.cap.render_latency
-        if (t is None or not playing or not rl or not rl.get('enabled') or s.cap.probe is not None
-                or rl.get('get_data_s') is None):              # get_data latency not measurable this pass: raw time
+        if t is None or not playing:
             return t
-        return t - rl['get_data_s']
+        return t - s.cap.render_latency['get_data_s']
 
     def grab_frame(self, playing: bool = False) -> None:
         """Read the annotator and hand one frame to the encoder.
 
-        `playing`: the frame follows a timeline update, so it shows the state of render_latency get_data
-        updates earlier (render-state time); a still render shows the current state.
+        `playing`: the frame follows a timeline update, so it shows the state of the configured render_latency
+        get_data_updates earlier (render-state time); a still render shows the current state.
 
         A buffer the renderer has not filled yet is SKIPPED, never substituted: a missing presentation
         frame is honest, an invented one is not.

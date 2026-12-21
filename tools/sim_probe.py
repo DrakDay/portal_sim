@@ -21,6 +21,9 @@ Modes:
                                   and whether the 3DGS survived. --verify-pause measures what
                                   set_rendering(False) actually saves and that resuming is clean.
   --mode short-pass   (~1-2 min)  a very short Single Pass under PORTAL_SIM_ENV=fast_smoke.
+                                  --render-latency measure: the "measure once" lever -- the warm-up
+                                  probe runs and the pass fails unless it matches
+                                  capture.render_latency writer_updates / get_data_updates.
   --mode mission-short(~2-3 min)  one near waypoint, for PhysX, the dock hold and PTZ aiming.
 
 Output goes to wip/data/probes/<timestamp>/ (see the user's rule on intermediate files). It NEVER writes
@@ -72,6 +75,9 @@ def parse_args(argv=None) -> argparse.Namespace:
                     help='mission-short: seal without pausing the cameras (the configured default)')
     ap.add_argument('--no-seal', dest='seal', action='store_false', default=None,
                     help='mission-short: capture.seal.enabled off -- all seven gantry streams keep recording')
+    ap.add_argument('--render-latency', dest='render_latency', choices=('apply', 'measure'), default=None,
+                    help='short-pass / mission-short: capture.render_latency.mode (measure = run the warm-up '
+                         'probe and fail the pass unless it matches the configured latency)')
     ap.add_argument('--json', default=None, help='also write the result JSON here')
     ap.add_argument('--keep-going', action='store_true',
                     help='report failed checks instead of exiting non-zero')
@@ -584,7 +590,8 @@ def _time_updates(app, count: int) -> float:
 # --------------------------------------------------------------------------- pass modes
 
 def probe_short_pass(app, config, out: Path, updates: int, checks: Checks) -> dict:
-    """A very short Single Pass: every instrument delivers, the latency probe measures, nothing fails.
+    """A very short Single Pass: every instrument delivers, the configured render latency is applied (or, with
+    --render-latency measure, measured and matched), nothing fails.
 
     Requires PORTAL_SIM_ENV=fast_smoke, which shortens the travel to 0.25 m each way. Without it this
     would be the ordinary ~20 minute pass and there would be no point running it here.
@@ -636,13 +643,31 @@ def probe_short_pass(app, config, out: Path, updates: int, checks: Checks) -> di
     for stream in sorted(recorded):
         frames = streams[stream].get('frames', streams[stream].get('scans'))
         checks.check(f'{stream} delivered frames', bool(frames), f'{frames} frames')
-    latency = (manifest.get('time_base') or {}).get('render_latency')
-    checks.check('render latency was measured', bool(latency),
-                 json.dumps(latency) if latency else 'absent from the manifest')
+    latency = (manifest.get('time_base') or {}).get('render_latency') or {}
+    _check_render_latency(cfg['capture']['render_latency'], latency, checks)
     print(f'  short pass recorded {recording.name} in {elapsed:.1f} s wall', flush=True)
     return dict(elapsed_s=round(elapsed, 2), recording=str(recording),
                 streams={s: streams[s].get('frames', streams[s].get('scans')) for s in sorted(recorded)},
                 render_latency=latency)
+
+
+def _check_render_latency(configured: dict, recorded: dict, checks: Checks) -> None:
+    """The pass applied the configured render latency; in measure mode the probe also measured and matched it."""
+    paths = ('writer_updates', 'get_data_updates')
+    applied = {k: recorded.get(k) for k in paths}
+    checks.check('the configured render latency was applied', applied == {k: configured[k] for k in paths}
+                 and recorded.get('mode') == configured['mode'],
+                 f"mode {recorded.get('mode')}, {applied}; configured {configured['mode']}, "
+                 f"{ {k: configured[k] for k in paths} }")
+    if configured['mode'] == 'measure':
+        measured = recorded.get('measured') or {}
+        checks.check('measure mode: the probe matched the configured latency', recorded.get('check') == 'passed',
+                     f"check {recorded.get('check')}; measured writer {measured.get('writer_updates')}, multi-tick "
+                     f"{ {r: v['updates'] for r, v in (measured.get('multi_tick') or {}).items()} }, get_data "
+                     f"{measured.get('get_data_updates')}")
+    else:
+        checks.check('apply mode: no probe measured or moved the cart', 'measured' not in recorded,
+                     'a measurement is recorded' if 'measured' in recorded else '')
 
 
 def probe_mission_short(app, config, out: Path, updates: int, checks: Checks) -> dict:
@@ -708,9 +733,9 @@ def probe_mission_short(app, config, out: Path, updates: int, checks: Checks) ->
         pass_scans = dict(session.cap.published)
         print(f'  pass running: {before:.2f} ms/update, '
               f'{sum(pass_scans.values())} scans published so far', flush=True)
-        checks.check('the warm-up latency probe finished', session.cap.probe is None,
-                     'measured' if session.cap.probe is None
-                     else 'still measuring; the pass would fail at the window')
+        _check_render_latency(cfg['capture']['render_latency'], session.cap.render_latency, checks)
+        checks.check('no probe is still moving the cart', session.cap.probe is None,
+                     'still measuring; the pass would fail at the window' if session.cap.probe is not None else '')
         checks.check('the pass is publishing scans', sum(pass_scans.values()) > 0,
                      f'{pass_scans}')
 
@@ -887,7 +912,9 @@ def main(argv=None) -> int:
     seal = {k: v for k, v in (('enabled', args.seal),
                               ('pause_camera_rendering', args.pause_gantry)) if v is not None}
     if seal:
-        overrides['capture'] = {'seal': seal}
+        overrides.setdefault('capture', {})['seal'] = seal
+    if args.render_latency is not None:
+        overrides.setdefault('capture', {})['render_latency'] = {'mode': args.render_latency}
     config = load_config(overrides=overrides)
     # Guard the rule rather than trust it: a probe must never be mistaken for a recording. Checked the
     # other way round from the obvious -- the probe directory must not sit inside the PROJECT's runs

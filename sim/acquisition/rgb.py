@@ -22,6 +22,7 @@ from portal_core.sensors.instruments import rgb_acquisition_parameters
 from portal_core.sensors.rgb import rgb_device_record
 from portal_core import profiling
 from sim.acquisition.camera_common import set_channels_rendering
+from sim.acquisition.render_latency import configured_latency
 from portal_core.sensors import video_stream
 from portal_core.sensors.image_stream import DeliveryGate, FrameSchedule, JpegPublisher, PngSink
 
@@ -150,7 +151,8 @@ class RgbCapture:
         self.loop_timing: dict | None = None
         self.stopped = True
         self.closed = False
-        self.render_latency_s = 0.0               # set_render_latency(): measured RTX writer-path latency
+        # Writer-path latency applied to every frame: render-state time = reference time - latency (configured).
+        self.render_latency_s = configured_latency(config['capture']['render_latency'], plan.dt)['writer_s']
 
     @property
     def tick_rates(self) -> list[float]:
@@ -197,10 +199,6 @@ class RgbCapture:
         # deliver, count and publish. Conflating the two skipped the live view along with the PNGs.
         self.accepting = True
         self.writer = writer                      # last: frames are accepted from here on
-
-    def set_render_latency(self, latency_s: float) -> None:
-        """Measured RTX latency (sim/acquisition/render_latency.py): frames are gated and stamped with their render-state time."""
-        self.render_latency_s = float(latency_s)
 
     def set_publisher(self, publisher) -> None:
         """Live channel opened after start() (sim/capture.py --live): this pass publishes from now on."""

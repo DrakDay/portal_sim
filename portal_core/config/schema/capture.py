@@ -82,10 +82,13 @@ class ThermalIo:
 
 @dataclass(frozen=True)
 class RenderLatency:
-    """Run-time measurement of the RTX render pipeline latency during warm-up (SENSOR_FUSION time base): a temporary probe
-    camera watches a known cart step; RTX samples are stamped with the time of the scene state they rendered."""
+    """RTX render pipeline latency (SENSOR_FUSION time base): RTX samples are stamped with the time of the scene state
+    they rendered. `apply` uses the configured latency on every pass; `measure` runs the warm-up probe (a temporary
+    probe camera watches a known cart step) and fails the pass when the measurement differs from the configuration."""
 
-    enabled: bool
+    mode: Literal['apply', 'measure']
+    writer_updates: Unsigned          # Replicator writer path (RGB, thermal, RTX LiDAR), in timeline updates
+    get_data_updates: Unsigned        # annotator get_data path (presentation frames), in timeline updates
     step_m: Positive                  # temporary cart offset during warm-up
     step_update: PositiveInt          # warm-up update at which the offset is applied
     hold_updates: PositiveInt         # updates the offset is held before it is removed (two measured events)

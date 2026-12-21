@@ -27,16 +27,12 @@ from sim.acquisition.lidar import scan_writing
 from sim.acquisition.lidar.capture import LidarCapture
 from sim.acquisition.lidar.returns import BodyContext, RaycastContext, ReturnProcessor, body_occluder_ids
 from sim.acquisition.lidar.rtx_attributes import rtx_range_attributes
+from sim.acquisition.render_latency import configured_latency, latency_mismatches
 from sim.scene_builder.authoring.prim_paths import ScenePaths
 
 logger = logging.getLogger(__name__)
 
 GENERATOR = 'sim/capture.py'
-
-
-def _hide(stage, layer, prim) -> None:
-    with Usd.EditContext(stage, layer):
-        UsdGeom.Imageable(prim).MakeInvisible()
 
 
 def matrix_col(prim) -> list:
@@ -68,11 +64,11 @@ class CaptureSession:
         self.generation = uuid.uuid4().hex[:12]
         self.rgb_capture = None
         self.thermal_capture = None
-        self.render_latency: dict | None = None         # measured per run (sim/acquisition/render_latency.py)
-        self.render_latency_s = 0.0                     # writer-path latency applied to RTX samples (0 until measured)
-        self.probe = None
+        # The render latency every RTX sample is corrected by, from configuration (sim/acquisition/render_latency.py).
+        self.render_latency = configured_latency(self.cap['render_latency'], self.plan.dt)
+        self.render_latency_s = self.render_latency['writer_s']     # writer path: LiDAR scans read it per scan
+        self.probe = None                               # measure mode only: the warm-up probe checking it
         self._probe_step = None                         # (update index, absolute state time) of the last pose set
-        self._hide_cart = None
         self.origin_ns = 0                              # live: epoch origin of the running pass (sim/liveview/session.py)
         from sim.acquisition.lidar.worker import ScanWorker
         self.scan_worker = ScanWorker(self.cap['lidar']['processing_queue']) if self.cap['lidar']['processing_queue'] else None
@@ -282,12 +278,7 @@ class CaptureSession:
             # after stage load are not picked up by the renderer (2026-12-11: LiDAR saw the cart frozen at x_start).
             tr.Set(Gf.Vec3d(plan.cart_x(0.0), 0, 0))
             if not plan.cart_present:
-                if cap['render_latency']['enabled']:
-                    # empty pass: the warm-up latency probe needs the cart; hidden as soon as it is measured (before
-                    # the acquisition window, render latency included)
-                    self._hide_cart = lambda: _hide(stage, session_layer, cart)
-                else:
-                    UsdGeom.Imageable(cart).MakeInvisible()
+                UsdGeom.Imageable(cart).MakeInvisible()
         self.lidar.bind_stage(stage)
         self.lidar.hide_sensor_bodies(session_layer)
         sensors = self.lidar.create(self, session_layer)
@@ -391,11 +382,14 @@ class CaptureSession:
         return thermal_acquisition_enabled(self.cap, self.cfg['sensors'])
 
     def start_render_latency_probe(self, stage, paths, plan) -> None:
-        """Warm-up measurement of the RTX render latency (capture.render_latency); applied when measured."""
+        """Measure mode (capture.render_latency.mode) only: the warm-up probe that checks the configured latency.
+
+        Called at the start of every pass; it also resets the pass's latency record to the configured value, so a
+        measurement never outlives the pass that took it."""
         from sim.acquisition.render_latency import RenderLatencyProbe, latency_window_check
         rl = self.cap['render_latency']
-        if not rl['enabled']:
-            self.render_latency = dict(enabled=False, note='not measured; RTX samples stamped with their raw times')
+        self.render_latency = configured_latency(rl, plan.dt)
+        if rl['mode'] != 'measure':
             return
         # Every multi-tick delivery path of this run: thermal and (render_mode rtx_multitick) RGB. The
         # probe measures one per rate, and the longest frame period decides how many pose changes it
@@ -407,46 +401,31 @@ class CaptureSession:
         latency_window_check(rl, int(plan.warmup_s * plan.updates_hz + 1e-9), period)
         self.probe = RenderLatencyProbe(stage, self.cfg, paths, plan, matrix_col, tick_rates=rates)
 
-    @staticmethod
-    def _path_latency_s(result: dict, tick_rates) -> float:
-        """Latency of one delivery path: its multi-tick measurement at its tick rate, else the writer path."""
-        rates = [r for r in tick_rates if r > 0]
-        if not rates:
-            return result['writer_s']
-        return result['multi_tick'][f'{rates[0]:g}']['s']
-
-    def thermal_latency_s(self, result: dict) -> float:
-        """Latency of the thermal delivery path."""
-        return self._path_latency_s(result, self.thermal_capture.tick_rates)
-
-    def rgb_latency_s(self, result: dict) -> float:
-        """Latency of the RGB delivery path: multi-tick when render_mode is rtx_multitick."""
-        return self._path_latency_s(result, self.rgb_capture.tick_rates)
-
     def probe_after_update(self, t_after: float, window_start: float) -> None:
+        """Measure mode: feed the probe; once it has measured, the pass fails unless every path matches the
+        configured latency (which is what every sample of the pass is corrected by either way)."""
         if self.probe is None or self._probe_step is None:
             return
         k, t_state = self._probe_step
         self._probe_step = None
         self.probe.after_update(k, t_state, t_after)
         if self.probe.ready():
-            self.render_latency = dict(enabled=True, **self.probe.result)
-            self.render_latency_s = self.probe.result['writer_s']
-            if self.rgb_capture is not None:
-                self.rgb_capture.set_render_latency(self.rgb_latency_s(self.probe.result))
-            if self.thermal_capture is not None:
-                self.thermal_capture.set_render_latency(self.thermal_latency_s(self.probe.result))
-            print(f"[capture] RTX render latency {self.probe.result['writer_updates']} updates "
-                  f"({1e3 * self.render_latency_s:.1f} ms) writer path, {self.probe.result['get_data_updates'] if self.probe.result['get_data_updates'] is not None else 'inconsistent'}"
-                  f" {'updates ' if self.probe.result['get_data_updates'] is not None else ''}get_data path"
-                  + ''.join(f", {v['updates']} updates multi-tick {k} Hz" for k, v in self.probe.result['multi_tick'].items()),
-                  flush=True)
-            self.probe = None
-            if self._hide_cart is not None:
-                self._hide_cart()
-                self._hide_cart = None
+            measured, self.probe = self.probe.result, None
+            mismatches = latency_mismatches(self.render_latency, measured)
+            self.render_latency = dict(self.render_latency, measured=measured,
+                                       check='failed: ' + '; '.join(mismatches) if mismatches else 'passed')
+            got = measured['get_data_updates']
+            print(f"[capture] render latency measured: writer path {measured['writer_updates']} updates"
+                  + ''.join(f", multi-tick {r} Hz {v['updates']}" for r, v in measured['multi_tick'].items())
+                  + f", get_data path {got if got is not None else 'inconsistent'}; configured writer "
+                  f"{self.render_latency['writer_updates']}, get_data {self.render_latency['get_data_updates']}: "
+                  f"{self.render_latency['check']}", flush=True)
+            if mismatches:
+                raise RuntimeError('render latency measure mode: ' + '; '.join(mismatches)
+                                   + ' (capture.render_latency writer_updates / get_data_updates)')
         elif t_after >= window_start - 1e-9:
-            raise RuntimeError('render latency not measured before the acquisition window (capture.render_latency)')
+            raise RuntimeError('render latency not measured before the acquisition window '
+                               '(capture.render_latency measure mode)')
 
     def rgb_wanted(self) -> bool:
         """RGB acquisition runs only when enabled and at least one rgb instrument is configured."""

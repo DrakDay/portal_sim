@@ -38,8 +38,9 @@ def parse_args(argv=None) -> argparse.Namespace:
     ap.add_argument('--lidar-bodies', choices=['only_self', 'all_lidar_bodies'],
                     help='override capture.lidar.lidar_bodies (A9; all_lidar_bodies = pre-A9 behaviour)')
     ap.add_argument('--rgb', choices=['on', 'off'], help='override capture.rgb_enabled (off = LiDAR-only pass)')
-    ap.add_argument('--render-latency', choices=['on', 'off'],
-                    help='override capture.render_latency.enabled (off = raw RTX stamps, A/B comparison only)')
+    ap.add_argument('--render-latency', choices=['apply', 'measure'],
+                    help='override capture.render_latency.mode (measure = warm-up probe; the pass fails if the '
+                         'measured latency differs from the configured one)')
     ap.add_argument('--defect', action='append', metavar='TYPE:AXLE:SIDE:DELTA_C',
                     help='inject a thermal fault (capture.pass.defects), e.g. hot_bearing:1:left:40; repeatable')
     ap.add_argument('--speed', type=float, metavar='MPS', help='override capture.pass.speed_mps (cart speed, m/s)')

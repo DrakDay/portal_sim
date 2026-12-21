@@ -43,32 +43,28 @@ class _Self:
 
 
 class FrameTime(unittest.TestCase):
-    """A frame that follows a timeline update shows the state of get_data latency earlier."""
+    """A frame that follows a timeline update shows the state of the configured get_data latency earlier."""
 
     def setUp(self):
         self.frame_time = _frame_time()
 
     def test_a_playing_frame_is_stamped_with_render_state_time(self):
-        s = _Self(2.0, _Cap(dict(enabled=True, get_data_s=0.05)))
+        s = _Self(2.0, _Cap(dict(mode='apply', get_data_s=0.05)))
         self.assertAlmostEqual(self.frame_time(s, True), 1.95)
 
     def test_a_still_frame_keeps_the_raw_time(self):
         """Time is not advancing, so nothing stands between the clock and what is on screen."""
-        s = _Self(2.0, _Cap(dict(enabled=True, get_data_s=0.05)))
+        s = _Self(2.0, _Cap(dict(mode='apply', get_data_s=0.05)))
         self.assertAlmostEqual(self.frame_time(s, False), 2.0)
 
-    def test_an_unmeasured_pass_keeps_the_raw_time(self):
-        """Never invented: without a measurement the raw time is the honest answer."""
-        for rl in (None, {}, dict(enabled=False, get_data_s=0.05), dict(enabled=True, get_data_s=None)):
-            with self.subTest(render_latency=rl):
-                self.assertAlmostEqual(self.frame_time(_Self(2.0, _Cap(rl)), True), 2.0)
-
-    def test_a_pass_still_in_its_warm_up_probe_keeps_the_raw_time(self):
-        s = _Self(2.0, _Cap(dict(enabled=True, get_data_s=0.05), probe=object()))
-        self.assertAlmostEqual(self.frame_time(s, True), 2.0)
+    def test_the_configured_latency_applies_from_the_first_update(self):
+        """Nothing waits for a measurement any more (2026-12-21): the latency is configured, so a warm-up
+        frame is corrected as well -- also while a measure-mode probe is still running."""
+        s = _Self(0.1, _Cap(dict(mode='measure', get_data_s=2 / 60), probe=object()))
+        self.assertAlmostEqual(self.frame_time(s, True), 0.1 - 2 / 60)
 
     def test_no_pass_has_no_time_at_all(self):
-        self.assertIsNone(self.frame_time(_Self(None, _Cap(dict(enabled=True, get_data_s=0.05))), True))
+        self.assertIsNone(self.frame_time(_Self(None, _Cap(dict(mode='apply', get_data_s=0.05))), True))
 
 
 class StillRenderRefusesDuringAMission(unittest.TestCase):

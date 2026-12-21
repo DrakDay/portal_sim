@@ -4,7 +4,8 @@ from __future__ import annotations
 import unittest
 
 from portal_core.config import load_config
-from sim.acquisition.render_latency import latency_from_events, latency_window_check, render_state_time
+from sim.acquisition.render_latency import (configured_latency, latency_from_events, latency_mismatches,
+                                            latency_window_check, render_state_time)
 from tests.fixtures.usd import load_pxr
 
 
@@ -94,6 +95,44 @@ class LatencyFromEvents(unittest.TestCase):
         latency_window_check(cfg, 60)
         with self.assertRaises(ValueError):
             latency_window_check(cfg, cfg['step_update'] + cfg['hold_updates'])
+
+
+class ConfiguredLatency(unittest.TestCase):
+    """2026-12-21: every pass applies the configured latency; measure mode checks it and nothing else does."""
+
+    def setUp(self):
+        self.rl = load_config(environ={}).as_dict()['capture']['render_latency']
+
+    def measured(self, writer, get_data, multi=(('20', 0), ('30', 0))):
+        return dict(writer_updates=writer, get_data_updates=get_data, get_data_error=None,
+                    multi_tick={r: dict(updates=u) for r, u in multi})
+
+    def test_applied_values_are_the_configured_updates_in_seconds(self):
+        rl = dict(self.rl, writer_updates=1, get_data_updates=2)
+        applied = configured_latency(rl, DT)
+        self.assertEqual((applied['writer_updates'], applied['get_data_updates']), (1, 2))
+        self.assertAlmostEqual(applied['writer_s'], DT)
+        self.assertAlmostEqual(applied['get_data_s'], 2 * DT)
+        self.assertEqual(applied['mode'], self.rl['mode'])
+
+    def test_a_matching_measurement_has_no_mismatch(self):
+        self.assertEqual(latency_mismatches(configured_latency(self.rl, DT), self.measured(0, 2)), [])
+
+    def test_every_differing_path_is_reported(self):
+        """The writer path, each multi-tick writer path (configured as the writer path) and get_data."""
+        applied = configured_latency(self.rl, DT)
+        out = latency_mismatches(applied, self.measured(2, 2, multi=(('20', 2), ('30', 0))))
+        self.assertEqual(len(out), 2)
+        self.assertIn('writer path measured 2 updates, configured 0', out[0])
+        self.assertIn('multi-tick 20 Hz', out[1])
+        self.assertEqual(len(latency_mismatches(applied, self.measured(0, 1))), 1)
+
+    def test_an_unpinned_get_data_measurement_is_a_mismatch(self):
+        """Measure mode confirms the configuration; a path it could not measure is not confirmed."""
+        applied = configured_latency(self.rl, DT)
+        out = latency_mismatches(applied, dict(self.measured(0, None), get_data_error='lags not on the grid'))
+        self.assertEqual(len(out), 1)
+        self.assertIn('nothing consistent', out[0])
 
 
 class ProbeCamerasAcrossPasses(unittest.TestCase):

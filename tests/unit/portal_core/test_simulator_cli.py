@@ -69,9 +69,10 @@ class CaptureOverrides(unittest.TestCase):
         import argparse
         from portal_core.simulator_cli import config_overrides
         from sim.capture import parse_args
-        o = config_overrides(parse_args(['--motion', 'steps', '--render-latency', 'off', '--rgb', 'off']))
-        self.assertEqual(o['capture'], {'rgb_enabled': False, 'render_latency': {'enabled': False},
+        o = config_overrides(parse_args(['--motion', 'steps', '--render-latency', 'measure', '--rgb', 'off']))
+        self.assertEqual(o['capture'], {'rgb_enabled': False, 'render_latency': {'mode': 'measure'},
                                         'pass': {'motion': {'profile': 'steps'}}})
+        self.assertEqual(load_config(environ={}, overrides=o).capture.render_latency.mode, 'measure')
         d = config_overrides(parse_args(['--defect', 'hot_bearing:1:left:40']))
         self.assertEqual(d['capture']['pass']['defects'], [dict(type='hot_bearing', axle=1, side='left', delta_c=40.0)])
         live = argparse.Namespace(empty=True, gpu_device=None, output_root=None, lidar_bodies=None)   # sim/live.py
