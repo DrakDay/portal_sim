@@ -75,7 +75,7 @@ portal_sim/
 │  │                                 bake), splat_baker.py (3DGS sampling), uv_atlas.py (pure numpy, no pxr);
 │  │                                 refinement.py re-exports them; frozen_asset.py (drift signature)
 │  ├─ acquisition/                   one Single Pass
-│  │  ├─ plan.py  session.py  render_latency.py  rgb.py  thermal.py
+│  │  ├─ plan.py  session.py  rgb.py  thermal.py
 │  │  └─ lidar/                      returns.py (pure), raycast.py (warp), rtx_attributes.py
 │  └─ liveview/                      browser-controlled live simulation: session.py, frame_encoder.py
 │

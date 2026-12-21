@@ -10,14 +10,13 @@
 >
 > - **核心指标（仿真，RTX 5080）**：整遍过车 **RTF 0.110**、步长 p50 **164 ms** / p95 **216 ms**（2026-12-19 实测，`wip/data/profiles/20261219_154525`；性能优化前为 0.080 / 187 / 283 ms）；物理步率 **8.0 步/更新**（480 Hz）；九路仪器连续覆盖全程（开启保存时 LiDAR 每侧 **1270 圈**，五路相机 NVENC 视频各 **1327–1396 帧**共 39 MB）；机器狗云台热像独立确认同一热轴承（**70.78 °C**，有图为证）。
 > - **近期已解决的关键缺陷**：
->   - **仿真只用一个时钟：物理钟（12-21，`41c2d26` `5992d47` `c954e28`，Isaac 6.3）**：所有事件时刻（小车位姿、过车/任务原点、机器狗位姿时刻）改读 `SimulationManager.get_simulation_time()`；`play()` 与每次 `initialize_physics()` 都会让物理比 timeline 多走 2 步（6.2/6.3 各频率实测一致），此前测到的"渲染延迟 2 个 update"正是这个时钟差。物理场景在会话开始、`play()` 前建一次（480 Hz），派狗只加碰撞体、放开机器狗并重新解析同一场景，不再 `setup_simulation`，消除了派狗后物理钟 30 步/s 的 16× 错位。停坞保持加上 `kinematicEnabled`（否则场景常驻时机器狗下坠 25 m）。渲染延迟改为配置值（writer 0、get_data 2 个 update），每遍过车不再跑探针，`--render-latency measure` 单独复核。**实测（仿真）**：同进程连续 3 遍（每遍派狗并回坞）：始终 1 个场景、480.0 步/s；停坞与回坞后 17 个连杆位移 0.0 m；回坞偏差 0.10 m；RGB 19.98 Hz、热像 29.9–30.1 Hz，每遍落盘 22/33 帧，闸门异常 0；派狗期间 93–95 ms/update（改前 822）。完整过车 + 融合回放告警与改前一致（`bearing_overheat @ axle_1_left`，conf 1.0，热点 70.69 °C）。
+>   - **仿真只用一个时钟：物理钟（12-21，`41c2d26` `5992d47` `c954e28`，Isaac 6.3）**：所有事件时刻（小车位姿、过车/任务原点、机器狗位姿时刻）改读 `SimulationManager.get_simulation_time()`；`play()` 与每次 `initialize_physics()` 都会让物理比 timeline 多走 2 步（6.2/6.3 各频率实测一致），此前测到的"渲染延迟 2 个 update"正是这个时钟差。物理场景在会话开始、`play()` 前建一次（480 Hz），派狗只加碰撞体、放开机器狗并重新解析同一场景，不再 `setup_simulation`，消除了派狗后物理钟 30 步/s 的 16× 错位。停坞保持加上 `kinematicEnabled`（否则场景常驻时机器狗下坠 25 m）。仪器渲染延迟在物理钟上实测为 0，整套延迟探针与补偿已删除（`cb00203`，−996 行）；演示相机显示偏移留作 `presentation.live.frame_lag_updates: 2`；Isaac 升级后用 `tools/check_render_latency.py` 离线复核。机器狗 PTZ 热像航点 PNG 在 Pillow 13 下存不下来，已改用共用编码器（`69a8f0c`，实测 `wp_1_thermal.png` I;16 640×512 落盘）。**实测（仿真）**：同进程连续 3 遍（每遍派狗并回坞）：始终 1 个场景、480.0 步/s；停坞与回坞后 17 个连杆位移 0.0 m；回坞偏差 0.10 m；RGB 19.98 Hz、热像 29.9–30.1 Hz，每遍落盘 22/33 帧，闸门异常 0；派狗期间 93–95 ms/update（改前 822）。完整过车 + 融合回放告警与改前一致（`bearing_overheat @ axle_1_left`，conf 1.0，热点 70.69 °C）。
 >   - **Headless 默认 Viewport 已关闭（12-20，`disable_viewport_updates`）**：Headless 下 Kit 仍会建一个 1280×720 active viewport 并每次 update 渲一遍，而项目**无任何代码读它**（九路仪器与演示相机各持 Replicator render product）。空载实测渲染次数/更新 **2.000 → 0.975**（正好等于配置的 3 × 20/60），−8.3 ms/步。**但整遍过车换不到 RTF 且 p95 变差**：`render_and_engine` 106.26 → 100.86 ms/更新、步长 p50 162.35 → 154.76 ms 均如预期，而 **RTF 维持 0.111、步长 p95 由 213.82 升至 257.94 ms** —— 该遍瓶颈在 LiDAR 回波处理（`lidar.returns` ~122 ms p50 vs `app_update` ~145 ms）而非渲染，腾出的 GPU 时间用不上，反而让回波处理扎堆。两组各跑两遍、每行均不重叠，非噪声。无副作用（探针三路一致、九路仪器帧数齐、0 空输出、0 黑帧）；**机器狗 mission 亦已 live 实测补齐**（`pass_20261219_182725`，1095 s，wp_1/wp_2 均 `captured`、零报错，`get_data` 即演示相机路径仍稳定 1 次更新）。**[USER 2026-12-20] 明确接受 p95 代价后合入**：不该渲的东西不该渲，GUI 结构上不受影响，且 live 会话（由查看器定节拍）才是真正受益的渲染瓶颈场景。
 >   - **渲染器多 tick gate 从未打开（12-19 已修，`32e68a5`）**：两个 gate 只写在 `apps/isaacsim.exp.base.kit`，而 `SimulationApp` 跑的 `apps/isaacsim.exp.base.python.kit` 不继承，因此热像配置的 30 Hz `rtx_multitick` 此前**每一遍都被忽略**（实测 120/120 帧 vs 开 gate 后的 60/120），多出的帧渲染回读后被 `DeliveryGate` 丢弃，−6.11 ms/步且不改变任何样本。
 >   - **RGB 采集 23 → 20 Hz 多 tick（12-19 落地，`a43e62c`）**：[USER 2026-12-19] 选 20 Hz（≤ 23 fps 传感器上限，整除 60 Hz 时间线与 10 Hz LiDAR）。整遍实测 **RTF +37 %**、步长 p50 −12 % / p95 −24 %，`rgb.callback` 1395 → 465 次；画面与融合告警无变化，帧间隔由 0.0333–0.0500 s 抖动变为恒 0.0500 s。性能优化至此收尾（[USER 2026-12-19]：演示相机约 7 ms 与画质取舍项均不做）。
 >   - **实时热点偶发漏检（12-18 已修）**：原 15 Hz 预览节拍截断了 fusion 输入；现拆分为 30 Hz 辐射网格（给 fusion）+ 15 Hz 调色板 JPEG（给浏览器），实测复验 `range_c` 上限 70.63 °C、1 个热点、告警 `bearing_overheat @ axle_1_left`（conf 1.0）、`scans_without_frame: 0`、自动派狗成功。
 >   - **静态预览机器狗不可见 & PhysX articulation 报错（12-19 已修）**：`preview.py` 改为 `delta_time=0.0` 冻结时间；`DockedRobotHold` 改为通过 `PhysxSchema.PhysxArticulationAPI` 关闭整条 articulation，实跑 mission 日志 `rigidBodyEnabled` 报错 **16 → 0**，wp_1/wp_2 均 `captured` 并自行回坞。
 > - **当前遗留小项（非阻塞）**：
->   0. **`--render-latency measure` 在 480 Hz 场景下多 tick 路径失败**（"4 probe changes for 3 pose changes"）：多 tick 帧显示的是两次 update 之间插值的小车位置，阶跃探针把它算成多一次变化。writer（每 update）路径仍测得 0。修法候选：按秒、接受插值帧的判定（`wip/explore/fractional_latency.py`）。另：机器狗 PTZ 热像 PNG 存图 `Image.fromarray(mode='I;16')` 报错（改前已有）。
 >   1. 「雷达回波打在**走动中**的机器狗身上」已确认几何进场（`49999 triangles over 13 prims`），具体命中条数待统计。
 >   2. 坞站回坞偏航差约 18.5°（已知步态限制，位置准到 9 cm）。
 
@@ -119,7 +118,7 @@
 |---|---|---|
 | **Isaac 侧模块无行为测试** | `tests/architecture/test_module_imports.py` 已通过桩验证 23 个模块的导入与 `--help`，但无法验证 Isaac / PhysX API 语义（12-19 articulation 报错即为一例） | 抽离纯逻辑单测；涉及 PhysX 语义的改动须补真实资产或实跑验证 |
 | ~~**`tools/validate_cart.py` 导入即执行**~~ | **已解决 2026-12-20**：参数解析与 Isaac 启动都收进 `main()`，架构与冒烟测试里的例外列表（`RUNS_AT_IMPORT`、`SCRIPT_ENTRYPOINTS`）现已为空 | — |
-| **模块级单例状态** | `profiling/recorder.py`、`render_latency.py`、`rgb.py`/`thermal.py` 的全局注册表 | 已核查属合理的每进程单例，保留备忘 |
+| **模块级单例状态** | `profiling/recorder.py`、`rgb.py`/`thermal.py` 的全局注册表 | 已核查属合理的每进程单例，保留备忘 |
 
 ## 常用命令（PowerShell，仓库根目录）
 

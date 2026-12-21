@@ -11,6 +11,18 @@ FUSION_STATE "待办".
 
 ## Session log
 
+### 2026-12-21（续）删除渲染延迟机制；修机器狗 PTZ 热像存图
+
+**改动**（本地 `main`）：`cb00203` 删除 `sim/acquisition/render_latency.py`、`capture.render_latency`、`--render-latency`、`probe_event_updates` 及所有过车循环中的探针钩子与延迟扣减（41 文件，+95/−996）；新录制不再写 `render_latency_s` / `delivered_sim_t` / `time_base.render_latency`；演示相机偏移移至 `presentation.live.frame_lag_updates: 2`；保留离线检查 `tools/check_render_latency.py`（`_stamp_shift` 对无 `delivered_sim_t` 的录制返回 0）。`69a8f0c` PTZ 热像航点 PNG 改用 `portal_core.sensors.thermal.encode_png16`：Pillow 13.0.0（Isaac 6.3 自带）对 uint16 + `mode='I;16'` 报 "Invalid mode for data type"，此前每个航点的辐射 PNG 都未落盘而任务仍报 captured。
+
+**依据**：物理钟上仪器 writer 路径实测 0 个 update（12-21 上一条）；用户决定删除整套机制。
+
+**实测（仿真）**：L0 1281 OK / 12 skipped；short-pass 11/11、mission-short 13/13（`wip/data/clock_migration/probe_*.log`）；热像修复后 mission-short 16/16，`wp_1_thermal.png` I;16 640×512、原始值 29286–29342。完整过车 `pass_20261221_042817` 与删除前 `pass_20261221_040451` 的 rgb_top 134 帧 `sim_t` 逐帧相同；融合：告警同为 `bearing_overheat @ axle_1_left` conf 1.0，热点 70.68 °C / 73 体素，RGB 覆盖 0.8770（前 0.8790），热像 0.4586（前 0.4628），累积点 19036（前 18824；时间戳相同，差异来自两次运行的 LiDAR 每圈点数 116811–117297 vs 116807–117286，推断为 RTX 回波的运行间差异）。旧录制 `pass_20261221_031259` 回放结果与原 fusion.log 逐项相同；`check_render_latency` 两遍 LiDAR 偏移均为 [0, 0] ms。
+
+**未验证**：演示相机帧时间戳未读回核对。
+
+**下一步**：无阻塞项；下次 Isaac 升级时用 `sim/capture.py --motion steps` + `tools/check_render_latency.py` 复核时间戳。
+
 ### 2026-12-21 仿真改为单一时钟（物理钟）+ 会话级唯一物理场景 + 配置化渲染延迟
 
 **改动**（本地 `main`，未推送）：`41c2d26` 事件时刻改读物理钟（`sim/runtime.py` `sim_now()`；`drive_pass` 注入时钟；`delivered_timeline_s` → `delivered_sim_s`；manifest `time_base.clock = physics`）；`5992d47` `capture.render_latency.mode: apply|measure` + `writer_updates: 0` / `get_data_updates: 2`，每遍过车不再跑探针；`c954e28` 两条会话在首次 `play()` 前建唯一 `/World/PhysicsScene`（480 Hz），派狗/回坞只增删碰撞体、放开/停住机器狗并 `invalidate_physics` + `initialize_physics`，删除 `remove_physics_scene` / `physics_scene_removed`；`DockedRobotHold` 增加 `kinematicEnabled`。38 个文件，+707/−515。

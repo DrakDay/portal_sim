@@ -90,9 +90,9 @@ flowchart BT
   the estimated displacement of the cart.
 - **One time base.** Seconds as `float64`, relative to the start of the pass, for every stream and for every LiDAR
   point (`LIDAR_DTYPE` field `t`). Never `float32`. Raw device clocks are kept next to it. Samples rendered by RTX
-  are stamped with the time of the scene state they show, not the time they were delivered: the delay of the
-  render pipeline is measured in every run (`sim/acquisition/render_latency.py`; SENSOR_FUSION "Time base:
-  render-state time").
+  are stamped with the time of the scene state they show. Every simulator time is the physics clock
+  (`sim/runtime.py` `sim_now()`), on which RTX stamps carry no render delay, so nothing is subtracted
+  (SENSOR_FUSION "Time base: render-state time").
 - **Single Pass.** One pass is one Isaac Sim process, one USD stage, one continuous timeline. Streams are never
   recorded in separate runs and combined.
 - **Instrument ids** come from `config/sensors/sensors.yaml` `instances` (`lidar_left`, `rgb_top`, `thermal_right`, ...).
