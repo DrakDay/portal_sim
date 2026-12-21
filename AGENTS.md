@@ -6,6 +6,10 @@ Paths are relative to the repository root.
 
 ## Start a task
 
+0. [AMIP_System_Design_v1.md](docs/AMIP_System_Design_v1.md) — the frozen system-level design the code evolves
+   toward: seven modules, the inspection flow, lifecycle, failure handling. The platform mainly serves a
+   re-inspection Agent workflow. For system boundaries and module duties it wins over the documents below; for
+   measured values PROJECT_SPEC wins.
 1. [PROJECT_SPEC.md](docs/PROJECT_SPEC.md) — scope, measured geometry, hardware decisions, environment.
 2. [FUSION_STATE.md](docs/FUSION_STATE.md) — what is verified, what is blocked, what comes next. Open
    [FUSION_LOG.md](docs/FUSION_LOG.md) only for the history of one specific item.
@@ -36,6 +40,7 @@ of 3–5 when the task is to understand the system rather than to change a known
 
 | Change | Edit |
 |---|---|
+| System-level design (frozen; revise only with the user, as a dated revision note) | docs/AMIP_System_Design_v1.md |
 | Scope, lasting constraints, confirmed hardware decisions | docs/PROJECT_SPEC.md |
 | Architecture, interfaces, algorithms as implemented, acceptance criteria | docs/SENSOR_FUSION.md |
 | Repository layout, module boundaries, stage order, version control | docs/PROJECT_STRUCTURE.md |
