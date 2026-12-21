@@ -182,6 +182,7 @@ class LiveSession:
         # articulation gets its physics tensor views from play(), and spawning against a timeline that
         # never ran raises "Instance's physics tensor entity is not valid" (measured 2026-12-18).
         self.timeline_has_played = False
+        self.physics_dt: float | None = None  # the step of the session's one PhysicsScene, authored by setup()
         self._robot_ctx = None
         self.generation = uuid.uuid4().hex[:12]              # this simulator session (acquisition identity)
         self.preset = self.pc['default_preset']
@@ -217,8 +218,13 @@ class LiveSession:
                                                     timeout_s=scene_cfg['stage_load']['timeout_s'])
         self.session_layer = sl = stage.GetSessionLayer()
         from sim.scene_builder.robot.hold import DockedRobotHold
+        from sim.scene_builder.robot.physics_stage import build_physics_scene
         self.docked_robot = DockedRobotHold(stage, cap.paths.robot)
         self.docked_robot.hold()
+        # The session's one PhysicsScene, before the first play() and never touched again -- not by a robot
+        # dispatch either (sim/liveview/physics_lifecycle.py). It sets the rate of the physics clock every
+        # event time is read on (sim/runtime.py sim_now).
+        self.physics_dt = build_physics_scene(stage, self.cfg, cap.paths)
         cap.tcps = stage.GetTimeCodesPerSecond()
         with Usd.EditContext(stage, sl):
             cart = stage.GetPrimAtPath(cap.paths.cart)
@@ -279,7 +285,7 @@ class LiveSession:
         return int(self.pc['jpeg_quality'])
 
     def _time_base(self, origin_ns: int) -> dict:
-        return dict(unit='s', dtype='float64', clock='physics',
+        return dict(unit='s', dtype='float64', clock='physics', physics_dt_s=self.physics_dt,
                     origin='acquisition epoch start (first LiDAR scan boundary after the start command)',
                     lidar_clock='GMO timestampNs + timeOffsetNs minus lidar_clock_origin_ns', lidar_clock_origin_ns=origin_ns,
                     clock_origin_s=origin_ns * 1e-9, timeline_update_s=self.plan.dt,

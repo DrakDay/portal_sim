@@ -826,9 +826,9 @@ def probe_mission_short(app, config, out: Path, updates: int, checks: Checks) ->
         #
         # Measured here and NOT compared with a render cost. Two attempts to do that on 2026-12-20 both
         # measured something else: the mission's teardown has already removed the payload's two render
-        # products and the PhysicsScene (so the stacks differ), and it PAUSES the timeline, without which
-        # a multi-tick product renders nothing at all -- which gave 23.48 ms/update "paused" against
-        # 12.01 "resumed", and then 84.99 against 503.52 with the timeline played. What the pause saves
+        # products (and, until 2026-12-21, the PhysicsScene), so the stacks differ, and it PAUSES the
+        # timeline, without which a multi-tick product renders nothing at all -- which gave 23.48 ms/update
+        # "paused" against 12.01 "resumed", and then 84.99 against 503.52 with the timeline played. What the pause saves
         # is measured properly by `--mode render-load --verify-pause`, which changes one thing at a time.
         session.timeline.play()
         sim_runtime.update(app, 10)

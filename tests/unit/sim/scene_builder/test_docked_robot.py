@@ -31,6 +31,8 @@ class DockedRobotTests(unittest.TestCase):
         self.assertFalse(art.Get(), 'the articulation itself must be disabled')
         self.assertTrue(rigid.GetRigidBodyEnabledAttr().Get(),
                         'a link of an articulation must keep rigidBodyEnabled: PhysX rejects false')
+        self.assertTrue(rigid.GetKinematicEnabledAttr().Get(),
+                        'every link kinematic: the articulation switch alone let the robot fall 25 m (2026-12-21)')
         self.assertFalse(joint.GetJointEnabledAttr().Get())
         self.assertEqual(UsdGeom.Imageable(link).ComputeVisibility(), 'inherited')
 
@@ -43,6 +45,7 @@ class DockedRobotTests(unittest.TestCase):
         self.assertFalse(body.GetPrim().GetAttribute('physxArticulation:articulationEnabled').HasAuthoredValue(),
                          'release must leave no authored opinion on the articulation')
         self.assertTrue(rigid.GetRigidBodyEnabledAttr().Get())
+        self.assertFalse(rigid.GetKinematicEnabledAttr().Get(), 'release must drop the kinematic opinion')
         self.assertIsNot(joint.GetJointEnabledAttr().Get(), False)
 
     def test_robot_without_articulation_still_suspends_its_bodies(self):
@@ -57,8 +60,10 @@ class DockedRobotTests(unittest.TestCase):
         hold = DockedRobotHold(stage, '/Robot')
         hold.hold()
         self.assertFalse(rigid.GetRigidBodyEnabledAttr().Get())
+        self.assertTrue(rigid.GetKinematicEnabledAttr().Get())
         hold.release()
         self.assertTrue(rigid.GetRigidBodyEnabledAttr().Get())
+        self.assertFalse(rigid.GetKinematicEnabledAttr().Get())
 
     def test_hold_release_preserves_asset_and_existing_session_opinions(self):
         from pxr import Sdf, Usd, UsdGeom, UsdPhysics

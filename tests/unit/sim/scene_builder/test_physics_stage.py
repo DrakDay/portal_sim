@@ -174,14 +174,7 @@ class PhysicsSceneTests(unittest.TestCase):
         UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
         UsdGeom.Xform.Define(stage, paths.world)
 
-        class Ctx:
-            root, cfg, portal = ROOT, resolved, resolved['portal']
-            robot = resolved['robot']
-
-            def __init__(self, paths):
-                self.paths = paths
-
-        dt = build_physics_scene(stage, Ctx(paths))
+        dt = build_physics_scene(stage, resolved, paths)
         updates_hz = resolved['capture']['timeline']['updates_hz']
         substeps = resolved['robot']['physics']['substeps_per_update']
         self.assertAlmostEqual(dt * substeps, 1.0 / updates_hz, places=12)
@@ -194,40 +187,26 @@ class PhysicsSceneTests(unittest.TestCase):
         physx = PhysxSchema.PhysxSceneAPI(scene.GetPrim())
         self.assertAlmostEqual(physx.GetTimeStepsPerSecondAttr().Get(), updates_hz * substeps, places=6)
 
-    def test_the_scene_comes_back_off_the_stage(self):
-        """A dispatch that fails after the physics exists must leave none behind.
-
-        Measured 2026-12-18: the one process whose dispatch got as far as building the physics then
-        failed four render-latency probes in a row and kept zero scans, because PhysX kept stepping
-        substeps inside every app.update(). Removal is what the rollback depends on.
-        """
+    def test_one_scene_on_the_session_layer_and_never_a_second(self):
+        """Every PhysicsScene on a stage advances the one physics clock: with two, the clock ran 16x fast
+        (measured 2026-12-20/21, wip/explore/FINDINGS_refclock_16x.md). The session's scene is a session-layer
+        edit, so nothing is saved back to the scene file, and a stage that already has one is refused."""
         self.assertIsNotNone(load_physx_schema())
-        from pxr import Usd, UsdGeom
-        from sim.scene_builder.robot.physics_stage import build_physics_scene, remove_physics_scene
-        cfg = _config()
-        resolved = cfg.as_dict()
+        from pxr import Usd, UsdGeom, UsdPhysics
+        from sim.scene_builder.robot.physics_stage import build_physics_scene
+        resolved = _config().as_dict()
         paths = ScenePaths.from_config(resolved['scene']['paths'])
         stage = Usd.Stage.CreateInMemory()
-        UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
         UsdGeom.Xform.Define(stage, paths.world)
-
-        class Ctx:
-            root, cfg, portal = ROOT, resolved, resolved['portal']
-            robot = resolved['robot']
-
-            def __init__(self, paths):
-                self.paths = paths
-
-        ctx = Ctx(paths)
-        # Nothing to remove before anything is built, and saying so is not an error.
-        self.assertFalse(remove_physics_scene(stage, ctx))
-        build_physics_scene(stage, ctx)
-        self.assertTrue(stage.GetPrimAtPath(paths.physics_scene))
-        self.assertTrue(remove_physics_scene(stage, ctx))
-        self.assertFalse(stage.GetPrimAtPath(paths.physics_scene))
-        # Building again after a rollback must work: a second dispatch is the normal case.
-        build_physics_scene(stage, ctx)
-        self.assertTrue(stage.GetPrimAtPath(paths.physics_scene))
+        build_physics_scene(stage, resolved, paths)
+        self.assertTrue(stage.GetSessionLayer().GetPrimAtPath(paths.physics_scene))
+        self.assertFalse(stage.GetRootLayer().GetPrimAtPath(paths.physics_scene))
+        with self.assertRaisesRegex(RuntimeError, 'already has a PhysicsScene'):
+            build_physics_scene(stage, resolved, paths)
+        other = Usd.Stage.CreateInMemory()
+        UsdPhysics.Scene.Define(other, '/PhysicsScene')
+        with self.assertRaisesRegex(RuntimeError, '/PhysicsScene'):
+            build_physics_scene(other, resolved, paths)
 
 
 if __name__ == '__main__':

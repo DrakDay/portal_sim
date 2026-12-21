@@ -62,20 +62,17 @@ def build(ctx):
     # appeared only once dispatched would be invisible to the instruments during a pass, which a real one
     # would not be -- it sits at its dock 3.16 m from the left LiDAR, well inside an OS0's range.
     #
-    # The physics must NOT be here. PhysX steps 8 substeps inside every app.update() as soon as a
-    # PhysicsScene exists, even with the robot standing still and needing none of it, and that shifted the
-    # render-latency probe off the integer-update grid it depends on: measured 2026-12-18,
-    # `probe lags [0.25, 0.25] not on the update grid`, 12 times in the first live run with the robot
-    # enabled and never in an earlier one. Pausing it by deactivating the scene prim is not the answer
-    # either -- that invalidates the physics tensor views the articulation holds (measured the same day;
-    # the failure R5 recorded for a replayed timeline). So the physics scene is built when a mission is
-    # dispatched (sim/liveview/mission_phase.py), which is what wip/explore/run_mission.py always did.
+    # The PhysicsScene must NOT be here. Each session authors exactly one on its session layer before its
+    # first play() and never touches it again (physics_stage.build_physics_scene, 2026-12-21), and it
+    # refuses a stage that already has one: every scene on a stage advances the one physics clock, and a
+    # second one made it run 16x fast (wip/explore/FINDINGS_refclock_16x.md).
     robot_info = None
     if ctx.robot["enabled"]:
-        robot_info = dict(physics_stage.add_robot(stage, ctx), physics='built when a mission is dispatched')
+        robot_info = dict(physics_stage.add_robot(stage, ctx),
+                          physics='PhysicsScene authored by each session before its first play')
         print(f"[robot] model at the dock: {robot_info['colliders']} colliders "
               f"{robot_info['collider_types']}, {robot_info['joints']} joints; "
-              f"physics is built on dispatch, not here")
+              f"the PhysicsScene is authored by the session, not here")
     hidden = hide_for_camera(stage, ctx.scene["camera_hidden_paths"])
     shadow_lights = exclude_from_light_shadows(stage, ctx.paths.lights, ctx.scene["shadow_excluded_paths"])
     print(f"[scene] camera-hidden (LiDAR/collision only) Gprims: {hidden}; shadow-link excluded on {shadow_lights} lights")

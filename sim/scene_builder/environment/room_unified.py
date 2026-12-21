@@ -141,9 +141,9 @@ def add_collision_apis(stage, ctx) -> dict:
 def remove_collision_apis(stage, ctx) -> int:
     """Strip the room's collision APIs again. Returns how many meshes were stripped.
 
-    The counterpart of `add_collision_apis`, for a dispatch that has to roll back what it authored. The
-    APIs are inert without a PhysicsScene, but leaving them on would make a later `add_collision_apis`
-    report a count that is not what it did.
+    The counterpart of `add_collision_apis`, for a robot coming home or a dispatch that has to roll back what
+    it authored: the room collides only while the robot walks, and leaving the APIs on would make a later
+    `add_collision_apis` report a count that is not what it did.
     """
     root = stage.GetPrimAtPath(ctx.paths.room_unified_room())
     if not root:

@@ -63,8 +63,8 @@ class MissionPhase:
         self.pose_track = PoseTrack()
         self.started_wall = time.time()
         self.updates = 0
-        # What start() authored on the stage, so a failed dispatch can take it back off. A PhysicsScene
-        # left behind fails every later pass of this process (measured 2026-12-18); see close().
+        # What start() changed in the session's physics (colliders, the robot's release), so close() --
+        # also on a failed dispatch -- can take exactly that back.
         self.physics = MissionPhysicsScope(session)
         self.callback_id = None
         self.configured_substeps = 0
@@ -74,10 +74,9 @@ class MissionPhase:
     def start(self) -> dict:
         """Spawn the robot, plan the route and begin. Returns what the ack reports.
 
-        Rolls back on failure. Everything this authors -- the PhysicsScene above all -- has to come back
-        off the stage if the dispatch does not complete, because the session goes on serving passes after
-        it (measured 2026-12-18: one dispatch that failed after the physics existed cost that process
-        every pass it ran afterwards).
+        Rolls back on failure. Everything this authors -- the room colliders, the robot's release, the
+        payload cameras -- has to come back off the stage if the dispatch does not complete, because the
+        session goes on serving passes after it.
         """
         try:
             return self._start()
@@ -101,13 +100,13 @@ class MissionPhase:
         from sim.scene_builder.robot import payload
         from sim.scene_builder.robot.mission_driver import MissionDriver
 
-        # The PhysicsScene, the room colliders and the simulation views PhysX needs, as one scope that
-        # knows how to undo itself (sim/liveview/physics_lifecycle.py explains why none of it was built
-        # with the scene, and why removing it matters as much as adding it).
+        # The room colliders and the robot's release, on the session's one PhysicsScene, as one scope
+        # that knows how to undo itself (sim/liveview/physics_lifecycle.py). The scene itself, and with it
+        # the physics rate, was authored before the first play() and is not touched here.
         ctx = s.ctx_for_robot()
-        rp = robot['physics']
-        substeps = rp['substeps_per_update']
-        physics_dt = self.physics.enter(substeps=substeps)
+        substeps = robot['physics']['substeps_per_update']
+        self.physics.enter()
+        physics_dt = s.physics_dt
         self.configured_substeps = substeps
 
         # The route, from the same occupancy map the physics collides with. Without it the robot walks
@@ -461,12 +460,9 @@ class MissionPhase:
     def close(self) -> dict:
         """Stop the robot and release what the dispatch created. Returns a summary for the ack.
 
-        Takes the PhysicsScene and the room colliders back off the stage as well. Leaving the scene on
-        makes PhysX step substeps inside every app.update(), which shifts the render-latency probe off
-        the integer-update grid and fails every pass the process runs afterwards (measured 2026-12-18:
-        four probe failures and zero scans kept, in the one process whose dispatch got as far as
-        building the physics). Safe to call on a half-built dispatch: each step is guarded by the flag
-        start() set when it authored that piece.
+        Strips the room colliders and holds the robot at the dock again as well (MissionPhysicsScope.exit),
+        which leaves the session's physics exactly as a pass needs it. Safe to call on a half-built
+        dispatch: each step is guarded by the flag start() set when it did that piece.
         """
         summary = self.status()
         if getattr(self, 'callback_id', None) is not None:
@@ -515,7 +511,6 @@ class MissionPhase:
             summary['mission_record'] = str(written)
         self.driver = None
         self._remove_payload()
-        # Last, and after the runner is gone: the articulation's views reference the scene.
-        self.physics.exit(summary)
-        self.session.docked_robot.hold()
+        # Last, and after the runner is gone: the re-parse takes the articulation's views with it.
+        self.physics.exit()
         return summary

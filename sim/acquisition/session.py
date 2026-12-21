@@ -67,6 +67,7 @@ class CaptureSession:
         # The render latency every RTX sample is corrected by, from configuration (sim/acquisition/render_latency.py).
         self.render_latency = configured_latency(self.cap['render_latency'], self.plan.dt)
         self.render_latency_s = self.render_latency['writer_s']     # writer path: LiDAR scans read it per scan
+        self.physics_dt: float | None = None            # the session's PhysicsScene step, once it is authored
         self.probe = None                               # measure mode only: the warm-up probe checking it
         self._probe_step = None                         # (update index, absolute state time) of the last pose set
         self.origin_ns = 0                              # live: epoch origin of the running pass (sim/liveview/session.py)
@@ -269,8 +270,12 @@ class CaptureSession:
         tcps = stage.GetTimeCodesPerSecond()
         session_layer = stage.GetSessionLayer()
         from sim.scene_builder.robot.hold import DockedRobotHold
+        from sim.scene_builder.robot.physics_stage import build_physics_scene
         docked_robot = DockedRobotHold(stage, paths.robot)
         docked_robot.hold()
+        # The session's one PhysicsScene, before drive_pass plays: it sets the rate of the physics clock
+        # every RTX sample is stamped on, and SimulationManager would otherwise create one of its own.
+        self.physics_dt = build_physics_scene(stage, self.cfg, paths)
         with Usd.EditContext(stage, session_layer):
             cart = stage.GetPrimAtPath(paths.cart)
             tr = cart.GetAttribute('xformOp:translate')
@@ -299,7 +304,8 @@ class CaptureSession:
                 self.thermal_capture.metadata(devices, calibration)
                 self.thermal_capture.start(writer, origin_s=0.0, generation=self.generation, epoch=1,
                                            defects=cap['pass']['defects'])
-            time_base = dict(unit='s', dtype='float64', clock='physics', origin='physics clock start (t = 0)',
+            time_base = dict(unit='s', dtype='float64', clock='physics', physics_dt_s=self.physics_dt,
+                             origin='physics clock start (t = 0)',
                              lidar_clock='GMO timestampNs + timeOffsetNs, same origin',
                              timeline_update_s=dt, timecodes_per_second=tcps)
             self.period_ns = next(iter(devices.values()))['scan_period_ns']
