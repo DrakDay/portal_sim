@@ -19,6 +19,7 @@ from portal_core.config.schema.cart_validation import CartValidationConfig
 from portal_core.config.schema.evaluation import EvaluationConfig
 from portal_core.config.schema.fusion import FusionConfig
 from portal_core.config.schema.hit_classes import HitClassesConfig
+from portal_core.config.schema.inspection import InspectionConfig
 from portal_core.config.schema.lab_room import LabRoomConfig
 from portal_core.config.schema.portal import PortalConfig
 from portal_core.config.schema.presentation import PresentationConfig
@@ -46,6 +47,7 @@ class Config:
     viewer: ViewerConfig
     temperatures: TemperaturesConfig
     robot: RobotConfig
+    inspection: InspectionConfig
     runtime: RuntimeConfig
     resources: ResourceRoots
     files: Mapping[str, Path]

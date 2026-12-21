@@ -21,6 +21,8 @@ from backend.api.server import make_server
 from backend.app import Gateway
 from backend.client_config import build_client_config
 from backend.fusion_worker import FusionWorker
+from backend.inspection_host import InspectionHost
+from backend.inspection_host import capabilities as inspection_capabilities
 from backend.profile_history import ProfileHistory
 from backend.sim_launcher import SimLauncher
 from backend.sources.discovery import discover_runs
@@ -29,7 +31,7 @@ from backend.sources.replay import ReplaySource
 from backend.state import LIVE, REPLAY
 from fusion.lidar.background import Background
 from portal_core import Run, profiling
-from portal_core.config import load_config
+from portal_core.config import display_path, load_config
 from portal_core.config.views import fusion_portal_config
 from portal_core.live.control import ControlClient, free_camera_limits
 from portal_core.profiling import live_stats
@@ -200,16 +202,19 @@ def main(argv=None) -> int:
     gateway = Gateway(source_kind, viewer_cfg=viewer, presets=presets, instruments=instruments, fusion_factory=factory,
                       free_camera=free_camera_limits(app_cfg.presentation.free_camera),
                       robot_streams=robot_streams)
-    # Automatic dispatch of the inspection robot, configured unconditionally. Live only remains the
-    # rule, but backend/robot_dispatch.py enforces it per alert rather than here per process: a browser
-    # can switch the source at any time, and arming only at startup meant a gateway started in replay
-    # never dispatched even after switching to live, while one started live stayed armed through a
-    # switch to replay (2026-12-20). `off` and `manual` leave every dispatch to the operator.
-    trigger = app_cfg.robot.mission.trigger if app_cfg.robot.enabled else None
-    gateway.arm_robot_dispatch(trigger)
-    if gateway.robot.trigger == 'on_alert':
-        armed = 'armed' if gateway.robot.armed() else f'configured (idle while the source is {source_kind})'
-        print(f'[robot] automatic dispatch {armed}: trigger {trigger}')
+    # Every live pass is an inspection (orchestration/, hosted by backend/inspection_host.py). The decision
+    # seat is chosen by robot.mission.trigger; the orchestrator refuses any dispatch on a replay itself, so
+    # the host is attached whatever the source is.
+    gateway.attach_inspections(InspectionHost(
+        limits=app_cfg.inspection, trigger=app_cfg.robot.mission.trigger,
+        capabilities=inspection_capabilities(app_cfg.robot),
+        output_root=app_cfg.resources.writable(app_cfg.resources.runs / app_cfg.inspection.output_dir),
+        control=lambda *a: gateway.source.control(*a), publish=gateway.publish_event,
+        lidar_streams=lambda: [s for s, d in gateway.state.devices.items() if d.kind == 'lidar'],
+        source=source_kind))
+    print(f'[inspection] decision seat: {gateway.inspections.policy.name} '
+          f'(robot.mission.trigger {app_cfg.robot.mission.trigger}); budget {app_cfg.inspection.max_missions} '
+          f'mission(s); reports under {display_path(gateway.inspections.root, ROOT)}')
     make_source = source_factory(app_cfg, rate=a.rate, background_pass=bg_pass if background else None)
     gateway.set_source_factory(make_source)
     if viewer.sim_launch.enabled:

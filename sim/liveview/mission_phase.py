@@ -47,9 +47,10 @@ class MissionPhase:
     machine rather than inheriting the last one's outcomes.
     """
 
-    def __init__(self, session, *, save: bool):
+    def __init__(self, session, *, save: bool, waypoints: list[str] | None = None):
         self.session = session
         self.save = save
+        self.waypoints = waypoints          # the decision seat's selection, in order; None = every waypoint
         self.driver = None
         self.runner = None
         self.payload_info: dict = {}
@@ -92,6 +93,9 @@ class MissionPhase:
         robot = d['robot']
         if not robot['enabled']:
             raise RuntimeError('robot.enabled is false: nothing to dispatch (config/env/robot.yaml turns it on)')
+        from portal_core.robot.mission import select_waypoints
+        # Checked before anything is authored: an unknown waypoint is refused, not walked as a shorter route.
+        robot_cfg = select_waypoints(cfg.robot, self.waypoints)
 
         from isaacsim.core.simulation_manager import SimulationManager
         from isaacsim.core.simulation_manager.impl.isaac_events import IsaacEvents
@@ -118,7 +122,7 @@ class MissionPhase:
             from sim.scene_builder.robot import occupancy
             room = Usd.Stage.Open(str(cfg.resources.repo / d['lab_room']['room_unified']['source']))
             grid = occupancy.planning_grid(room, ctx)
-        plan = plan_mission(cfg.robot, grid=grid)
+        plan = plan_mission(robot_cfg, grid=grid)
 
         # The policy runner authors the robot itself. Which runner, and the spawn-pose rule it has to
         # obey, live in sim/liveview/robot_runners.py -- this phase does not name a vendor.

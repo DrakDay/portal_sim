@@ -13,7 +13,7 @@ from tests.fixtures.repository import ROOT
 from tests.fixtures.source_tree import ISAAC_PREFIXES, PURE_SIM_MODULES, module_name, package_files, parse
 
 # Every module of these packages is imported by the check below. The GPU kernels need NVIDIA Warp and are left out.
-PURE_PACKAGES = ('portal_core', 'fusion', 'evaluation', 'backend', 'synth')
+PURE_PACKAGES = ('portal_core', 'fusion', 'decision', 'orchestration', 'evaluation', 'backend', 'synth')
 NEEDS_WARP = {'fusion.compute.warp_kernels'}
 # Entry points that start Isaac Sim only when run, never when imported.
 GUARDED_ENTRYPOINTS = ('sim/scene.py', 'sim/capture.py', 'sim/live.py', 'tools/audit_scene.py', 'tools/open_scene.py')

@@ -1,0 +1,23 @@
+# Inspection orchestration -- the limits the orchestrator enforces whoever sits in the decision seat.
+# Schema: portal_core/config/schema/inspection.py. Read by orchestration/ through the backend.
+# AMIP system design §8 (budget, authorisation), §14 (a failed re-inspection goes back to Decision).
+# The seat itself is chosen by robot.mission.trigger: on_alert = the rule policy, manual = the operator, off = never.
+
+# [AMIP §3, USER 2026-12-21] One dispatch per inspection to start with. A second request is refused and recorded.
+max_missions: 1
+
+# [CHOICE] Decision rounds per inspection: the first judgement, one after each mission, and the re-asks after a
+# refused request. Reaching it concludes the inspection with whatever is unresolved, so it always ends.
+max_policy_calls: 4
+
+# [CHOICE] Wall seconds. Fusion runs behind the simulator; the first judgement waits until every LiDAR's fused
+# result has reached the seal time, or this long, after which it is made on what arrived and the gap is recorded.
+perception_catchup_timeout_s: 60.0
+
+# [CHOICE] Wall seconds the orchestrator waits for an answer from a seat that does not answer at once (the
+# operator in manual mode, later an agent). Then it concludes with the request recorded as unanswered.
+decision_timeout_s: 300.0
+
+# One directory per inspection under runtime.runs_root: report.json and decisions.jsonl. Small (JSON only), and
+# written whether or not the pass itself is saved: the report is the inspection's conclusion, not its recording.
+output_dir: inspections

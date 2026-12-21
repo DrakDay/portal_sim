@@ -177,6 +177,11 @@ class LiveSession:
         # See _mission (sim/liveview/commands.py) for why it waits, and _dispatch_pending_mission for
         # where it is honoured [USER 2026-12-20, plan A].
         self.pending_mission: dict | None = None
+        # What the orchestrator needs to know about the current pass, published in every status as a level
+        # (not an edge), so a status lost on the way changes nothing: the pass, when the cart parked, when
+        # the window closed and what it covered, and how many missions have come home (with the last one's
+        # summary). The orchestrator lives in the backend (orchestration/); the simulator only reports.
+        self.lifecycle: dict | None = None
         self._preset_before_mission = None    # the operator's view, restored when the robot comes home
         # Has timeline.play() ever been called in this process. A dispatch needs it: the robot's
         # articulation gets its physics tensor views from play(), and spawning against a timeline that
@@ -350,7 +355,7 @@ class LiveSession:
     def _status(self) -> dict:
         p = self.pass_
         mission = self.mission.status() if self.mission is not None else dict(active=False)
-        return dict(mission=mission,
+        return dict(mission=mission, lifecycle=self.lifecycle,
                     state=self.state, epoch=self.epoch, generation=self.generation, pass_id=self.pass_id, sim_t=self._sim_t(),
                     rtf_measured=self.rtf.value(), rtf_window_s=self.rtf.span_s(), requested_rate=self.pacer.rate,
                     preset=self._view_name(), camera=self._presentation_camera(),
@@ -403,6 +408,8 @@ class LiveSession:
         self.pass_id = writer.pass_id if writer is not None else pass_id
         self.saving = save
         self.pending_mission = None        # a queue belongs to the pass it was asked for, never the next
+        self.lifecycle = dict(pass_id=self.pass_id, epoch=self.epoch, cart_stopped_t=None, window_closed_t=None,
+                              coverage=None, missions_finished=0, last_mission=None)
         self.pass_ = dict(origin_ns=origin, writer=writer, traj=[], updates=0, flush=0, wall_active=0.0, wall_step=0.0,
                           n_updates=epoch_updates(self.plan, now_s, origin),
                           started_wall=time.time(), frames0=self.frames_rendered, encode_dropped0=self.encoder.dropped,
@@ -447,7 +454,7 @@ class LiveSession:
     def mission_running(self) -> bool:
         return self.mission is not None
 
-    def queue_mission(self, *, save: bool) -> dict:
+    def queue_mission(self, *, save: bool, waypoints: list[str] | None = None) -> dict:
         """Hold a dispatch until the cart's window closes. Asking twice changes nothing but `save`.
 
         Idempotent rather than rejected: the gateway dispatches on an alert, fusion raises one per scan,
@@ -455,7 +462,7 @@ class LiveSession:
         answer to a second request that will produce exactly one robot.
         """
         already = self.pending_mission is not None
-        self.pending_mission = dict(save=save)
+        self.pending_mission = dict(save=save, waypoints=waypoints)
         p = self.pass_
         remaining = max(0, p['n_updates'] - p['updates']) if p is not None else 0
         print(f'[live] mission queued: the cart has {remaining} updates left in its window; '
@@ -471,9 +478,9 @@ class LiveSession:
         and a dispatch that raises must not leave the session recording a parked cart.
         """
         pending, self.pending_mission = self.pending_mission, None
-        self._seal_recording('the cart finished its window')
+        self._close_window()
         try:
-            self._start_mission(save=bool(pending.get('save')))
+            self._start_mission(save=bool(pending.get('save')), waypoints=pending.get('waypoints'))
         except Exception as exc:  # noqa: BLE001 - the pass is intact; finish it the ordinary way
             logger.exception('[live] the queued dispatch failed')
             print(f'[live] {self.pass_id}: queued dispatch failed ({exc}); the pass finishes without it',
@@ -482,9 +489,9 @@ class LiveSession:
         self.state = next_state(self.state, 'mission')
         print(f'[live] {self.pass_id}: cart window closed; the queued robot is on its way', flush=True)
 
-    def _start_mission(self, *, save: bool) -> dict:
+    def _start_mission(self, *, save: bool, waypoints: list[str] | None = None) -> dict:
         """Dispatch the inspection robot (sim/liveview/mission_coordinator.py holds the whole sequence)."""
-        return self.missions.start(save=save)
+        return self.missions.start(save=save, waypoints=waypoints)
 
     def _switch_to_robot_view(self) -> None:
         self.missions.switch_to_robot_view()
@@ -520,17 +527,44 @@ class LiveSession:
         p['wall_active'] += time.perf_counter() - t0
         sim_t = self._sim_t()
         span.set(sim_t=sim_t)
+        self._note_cart(sim_t)
         if p['updates'] < p['n_updates']:
             p['traj'].append((sim_t, self.cart_x))
             p['updates'] += 1
         else:
             p['flush'] += 1
-            self._seal_recording('the cart finished its window')
+            self._close_window()
         self.rtf.add(sim_t, time.perf_counter())
         if (p['updates'] + p['flush']) % self.frame_every == 0:
             t1 = time.perf_counter()
             self._grab_frame(playing=True)
             self.cap.step_time['presentation_s'] += time.perf_counter() - t1
+
+    def _note_cart(self, sim_t: float | None) -> None:
+        """Record when the cart reached its parking position (the plan's end, x_end) on the pass clock."""
+        lc = self.lifecycle
+        if lc is not None and lc['cart_stopped_t'] is None and sim_t is not None and sim_t >= self.plan.t_move1:
+            lc['cart_stopped_t'] = float(sim_t)
+
+    def _close_window(self) -> None:
+        """The cart's window is over: seal the gantry and record the moment and what the window covered.
+
+        Recorded whether or not sealing is configured (capture.seal.enabled): the orchestrator waits on the
+        window, not on the seal. Idempotent, like the seal it wraps.
+        """
+        lc = self.lifecycle
+        if lc is not None and lc['window_closed_t'] is None:
+            lc['window_closed_t'] = self._sim_t()
+            lc['coverage'] = dict(scans_published=dict(self.cap.published))
+        self._seal_recording('the cart finished its window')
+
+    def _note_mission(self, summary: dict) -> None:
+        """A mission came home (or ended by error). The count is the level the orchestrator compares."""
+        lc = self.lifecycle
+        if lc is None:
+            return
+        lc['missions_finished'] += 1
+        lc['last_mission'] = {k: summary.get(k) for k in ('finished', 'failure', 'outcomes', 'captures', 'saved')}
 
     def _seal_recording(self, why: str) -> None:
         """Stop the gantry's recording (sim/liveview/recording.py); the LiDAR keeps streaming."""
@@ -671,6 +705,7 @@ class LiveSession:
                         if self.mission is not None:
                             self.mission.close()
                             self.mission = None
+                        self._note_mission(dict(finished=False, failure=f'mission ended by error: {exc}'))
                         self.continuous_mission = False
                         self._restore_view_after_mission()
                         self.state = next_state(self.state, MISSION_COMPLETE)

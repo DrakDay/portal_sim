@@ -67,7 +67,7 @@ class _Session:
     def _start_pass(self, *, save=False):
         self.calls.append(('start_pass', save))
 
-    def _start_mission(self, *, save):
+    def _start_mission(self, *, save, waypoints=None):
         self.calls.append(('start_mission', save))
         return dict(mission=dict(waypoints=1))
 
@@ -76,10 +76,10 @@ class _Session:
         return (self.state == RUNNING and p is not None
                 and self.mission is None and p['updates'] < p['n_updates'])
 
-    def queue_mission(self, *, save):
+    def queue_mission(self, *, save, waypoints=None):
         self.calls.append(('queue_mission', save))
         already = self.pending_mission is not None
-        self.pending_mission = dict(save=save)
+        self.pending_mission = dict(save=save, waypoints=waypoints)
         p = self.pass_
         return dict(queued=True, already_queued=already, pass_id=self.pass_id,
                     updates_remaining=max(0, p['n_updates'] - p['updates']) if p else 0)
@@ -286,7 +286,7 @@ class QueuingAMidWindowDispatch(unittest.TestCase):
         session, d = self.running()
         applied = d.apply(_cmd('mission', save=True))
         self.assertTrue(applied['queued'])
-        self.assertEqual(session.pending_mission, dict(save=True))
+        self.assertEqual(session.pending_mission, dict(save=True, waypoints=None))
         self.assertNotIn(('start_mission', True), session.calls,
                          'the robot must not go out while the cart is still passing')
 
@@ -307,7 +307,7 @@ class QueuingAMidWindowDispatch(unittest.TestCase):
     def test_save_is_carried_through_the_queue(self):
         session, d = self.running()
         d.apply(_cmd('mission', save=False))
-        self.assertEqual(session.pending_mission, dict(save=False))
+        self.assertEqual(session.pending_mission, dict(save=False, waypoints=None))
 
     def test_queuing_twice_is_idempotent_and_says_so(self):
         """Fusion raises an alert per scan, so the gateway may ask more than once."""
@@ -316,7 +316,7 @@ class QueuingAMidWindowDispatch(unittest.TestCase):
         second = d.apply(_cmd('mission', save=True))
         self.assertFalse(first['already_queued'])
         self.assertTrue(second['already_queued'])
-        self.assertEqual(session.pending_mission, dict(save=True))
+        self.assertEqual(session.pending_mission, dict(save=True, waypoints=None))
         self.assertEqual(session.state, RUNNING)
         self.assertEqual([c for c in session.calls if c == 'start_mission'], [])
 

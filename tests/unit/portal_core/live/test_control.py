@@ -29,6 +29,18 @@ class ControlStateMachineTests(unittest.TestCase):
             with self.assertRaises(CommandRejected):
                 next_state(state, cmd)
 
+    def test_mission_takes_the_decision_seats_waypoints(self):
+        p = dict(presets=PRESETS, speed_choices=SPEED.choices, allow_unthrottled=True)
+        self.assertEqual(parse_command(dict(id='a', cmd='mission', args={}), **p).args, dict(save=False))
+        self.assertEqual(parse_command(dict(id='a', cmd='mission', args=dict(waypoints=['wp_2'], save=True)), **p).args,
+                         dict(save=True, waypoints=['wp_2']))
+        for bad in (dict(waypoints=[]), dict(waypoints='wp_1'), dict(waypoints=['']), dict(waypoints=[1]),
+                    dict(other=1)):
+            with self.assertRaises(CommandRejected, msg=bad):
+                parse_command(dict(id='a', cmd='mission', args=bad), **p)
+        with self.assertRaises(CommandRejected):
+            parse_command(dict(id='a', cmd='start', args=dict(waypoints=['wp_1'])), **p)
+
     def test_parse_command_validates_against_config(self):
         p = dict(presets=PRESETS, speed_choices=SPEED.choices, allow_unthrottled=True)
         preset = next(iter(PRESETS))

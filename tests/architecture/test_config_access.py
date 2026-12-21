@@ -11,7 +11,7 @@ from sim.acquisition.lidar.rtx_attributes import rtx_range_attributes
 from tests.fixtures.repository import ROOT
 
 
-SCANNED = ('portal_core', 'sim', 'synth', 'fusion', 'evaluation', 'backend', 'tools', 'tests')
+SCANNED = ('portal_core', 'sim', 'synth', 'fusion', 'decision', 'orchestration', 'evaluation', 'backend', 'tools', 'tests')
 # Tests that are ABOUT specific configuration files, and so must name them. The loader's own tests write
 # YAML into a temporary copy of config/ to exercise it; the fast_smoke test reads that one overlay's text
 # to check which sections it touches. They may name the files -- they still may not PARSE them, which the

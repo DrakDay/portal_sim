@@ -16,7 +16,7 @@ TRUTH_MODULE = 'portal_core.runs.truth'
 TRUTH_IMPORTERS = ('portal_core/runs/writer.py', 'sim/', 'evaluation/', 'tools/pointcloud_view.py')
 # Observation side (PROJECT_STRUCTURE §1): every module of these packages, and the fusion
 # entry script. Importing them must not load the truth module.
-OBSERVATION_PACKAGES = ('portal_core', 'fusion', 'backend')
+OBSERVATION_PACKAGES = ('portal_core', 'fusion', 'decision', 'orchestration', 'backend')
 OBSERVATION_SCRIPTS = ('tools.run_fusion',)
 # Not imported by that check: the truth module itself, and the GPU kernels, which need NVIDIA Warp.
 NOT_IMPORTED = {TRUTH_MODULE, 'fusion.compute.warp_kernels'}

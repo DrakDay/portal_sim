@@ -18,7 +18,6 @@ from portal_core.live import acquisition
 from portal_core.live.control import BROWSER_COMMANDS, CommandRejected, ack, parse_command
 
 from backend.api.hub import BrowserHub
-from backend.robot_dispatch import RobotDispatcher
 from backend.state import LIVE, REPLAY, GatewayState
 from backend.subscriptions import SUBSCRIPTION_KEYS, newly_enabled, validate_subscription_request
 
@@ -68,12 +67,10 @@ class Gateway:
         self.source = None
         self.removed_bg_requested = False
         self.fusion = fusion_factory(self._on_fusion) if fusion_factory is not None and viewer_cfg.fusion.enabled else None
-        # Automatic dispatch of the inspection robot (backend/robot_dispatch.py). The composer sets the
-        # configured trigger with arm_robot_dispatch(); until then nothing dispatches. `control` is
-        # late-bound through a lambda so a source switch is picked up without rebuilding the dispatcher.
-        self.robot = RobotDispatcher(trigger=None, source=source_kind,
-                                     control=lambda *a: self.source.control(*a),
-                                     publish_ack=self._publish_dispatch_ack)
+        # The inspection orchestrator's host (backend/inspection_host.py), attached by the composer with
+        # attach_inspections(); None runs the gateway without inspections (tests, a viewer-only gateway).
+        # It is only ever called OUTSIDE self.lock: it publishes through the lock from its own threads.
+        self.inspections = None
         self.counts = dict(scans=0, frames=0, status=0, meta=0, control=0)
         self.profile_panel = viewer_cfg.profile_panel
         self.sim_profile: tuple[dict, float] | None = None    # latest simulator profile snapshot, monotonic receive time
@@ -150,6 +147,8 @@ class Gateway:
             else:
                 return
             self._publish(events, origin)
+        if kind == 'status' and self.inspections is not None:
+            self.inspections.on_status(msg['status'])
 
     def on_connection(self, connected: bool, reason: str | None) -> None:
         if connected and self.launcher is not None and self.state.source == LIVE:
@@ -165,25 +164,21 @@ class Gateway:
         origin = None if wall is None else dict(tag='fusion.scan_publish', start=wall, published=wall, received=received,
                                                 paths={'fusion': 'fusion', 'fusion_cloud': 'fusion_cloud'})
         with self.lock:                                       # obsolete results are rejected under the state lock
+            current = self.state.is_current(acq)
             self._publish(self.state.on_fusion(result, cloud, acq), origin)
-        # The alert goes out to whoever acts on it, and here that is the dispatch decision. Outside the
-        # lock and on a thread of its own: source.control blocks until the simulator acks, and the
-        # simulator spends a second or two building the physics and planning the route.
-        self.robot.on_result(result)
+        # Perception's output goes to the orchestrator, which decides when the sealed window has been
+        # judged (backend/inspection_host.py). Outside the lock: the host publishes through it.
+        if current and self.inspections is not None:
+            self.inspections.on_fusion(result)
 
-    def _publish_dispatch_ack(self, result: dict) -> None:
-        """Broadcast an automatic dispatch's acknowledgement, under the state lock like any other ack."""
+    def publish_event(self, kind: str, payload) -> None:
+        """Broadcast one event under the state lock (the inspection host's acks and summaries)."""
         with self.lock:
-            self._publish([('ack', result)])
+            self._publish([(kind, payload)])
 
-    def arm_robot_dispatch(self, trigger: str | None) -> None:
-        """Configure automatic dispatch (robot.mission.trigger), whatever source this gateway started on.
-
-        Unconditionally: the dispatcher itself refuses to dispatch unless the source is live, and a
-        browser can switch the source at any moment. Arming only at startup meant a gateway started in
-        replay never armed even after switching to live (2026-12-20).
-        """
-        self.robot.trigger = trigger
+    def attach_inspections(self, host) -> None:
+        """Attach the orchestrator's host; from now on every pass of a live source is an inspection."""
+        self.inspections = host
 
     # ---- browser ---------------------------------------------------------------------------------------------------
     def subscribe(self):
@@ -293,6 +288,13 @@ class Gateway:
         except CommandRejected as exc:
             return 400, ack(None, ok=False, state=(self.state.status or {}).get('state'), epoch=self.state.epoch,
                             pass_id=self.state.pass_id, error=str(exc), request_id=request_id)
+        if cmd.cmd == 'mission' and self.inspections is not None:
+            # The dispatch button is the operator answering the decision seat, checked like any answer
+            # (budget, parked cart, live source). It never reaches the simulator around the orchestrator.
+            result = dict(self.inspections.operator_request(cmd.args), id=request_id)
+            with self.lock:
+                self._publish([('ack', result)])
+            return (200 if result.get('ok') else 409), result
         try:
             result = self.source.control(cmd.cmd, cmd.args, request_id)
         except TimeoutError as exc:
@@ -316,7 +318,7 @@ class Gateway:
         # to dispatch (refused_not_live) and the sealed gantry's intercepted previews (previews_dropped)
         # could only be shown from unit tests. Diagnostics, not an API contract.
         return dict(counts=dict(self.counts), browsers=self.hub.stats(), rejected_obsolete=dict(self.state.rejected),
-                    robot=self.robot.stats(),
+                    inspection=None if self.inspections is None else self.inspections.stats(),
                     fusion=None if f is None else dict(processed=f.processed, backlog=f.backlog(), errors=f.errors,
                                                        # getattr: `fusion` is duck-typed, and a stand-in
                                                        # that only relays need not count previews.
@@ -337,6 +339,8 @@ class Gateway:
                 prof.counter('gateway.queues', dict(browsers=st['browsers']['browsers'],
                                                     fusion_backlog=(st['fusion'] or {}).get('backlog', 0)), cat='gateway')
             self.maybe_publish_profile()
+            if self.inspections is not None:
+                self.inspections.tick()
 
     # ---- 性能 page (viewer.profile_panel) -------------------------------------------------------------------------
     def profile_payload(self, now: float | None = None) -> dict | None:
@@ -433,11 +437,11 @@ class Gateway:
                                           robot_streams=self.robot_streams)
                 self.client_config, self.replay_pass = client_config, (pass_name if kind == REPLAY else None)
                 self.removed_bg_requested = False
-                # The dispatcher gates on the source, so it has to be told: switching to replay must
-                # disarm it, switching to live must arm it, and either way the new source is a new pass.
-                self.robot.switch_source(kind)
                 self._publish([('source', dict(source=kind, replay_pass=self.replay_pass))])
             self.source = source
+            if self.inspections is not None:
+                # An open inspection belongs to the old source; the host aborts it with the reason.
+                self.inspections.switch_source(kind)
             source.start()
             if kind == REPLAY:
                 self.on_connection(True, None)

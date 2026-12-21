@@ -58,10 +58,11 @@ def _mission(session, cmd, applied: dict) -> None:
     window closes, inside the same pass_id, the same timeline and the same manifest.
     """
     save = bool(cmd.args.get('save', False))
+    waypoints = cmd.args.get('waypoints')
     if session.cart_window_open():
-        applied.update(session.queue_mission(save=save))
+        applied.update(session.queue_mission(save=save, waypoints=waypoints))
         return
-    applied.update(session._start_mission(save=save))
+    applied.update(session._start_mission(save=save, waypoints=waypoints))
 
 
 def _reset_or_shutdown(session, cmd, applied: dict) -> None:
@@ -86,6 +87,7 @@ def _reset_or_shutdown(session, cmd, applied: dict) -> None:
     if cmd.cmd == 'reset':
         session.epoch += 1                             # new epoch: clean queues, no pass until start
         session.pass_id, session.pass_ = None, None
+        session.lifecycle = None                       # the orchestrator reads this as the inspection's end
         session.rtf.reset()
         session._set_pose(session.plan.cart_x(0.0))
         session._publish_meta()

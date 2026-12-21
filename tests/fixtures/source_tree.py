@@ -10,7 +10,7 @@ from tests.fixtures.repository import ROOT
 NON_SOURCE_DIRS = {'.git', '.claude', 'assets', 'runs', 'preview', 'reports', 'wip', '__pycache__'}
 ISAAC_PREFIXES = ('isaacsim', 'omni', 'pxr', 'carb')
 # The importable packages of the product. tools/ holds entry scripts.
-PACKAGES = ('portal_core', 'fusion', 'evaluation', 'backend', 'sim', 'synth', 'tools')
+PACKAGES = ('portal_core', 'fusion', 'decision', 'orchestration', 'evaluation', 'backend', 'sim', 'synth', 'tools')
 
 # The parts of sim/ that run without Isaac Sim, Kit or USD; the unit tests of tests/unit/sim/ rely on it, and the
 # Isaac-only set (everything else in sim/ and tools/) is its complement.

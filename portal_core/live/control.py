@@ -165,9 +165,20 @@ def parse_command(msg: dict, *, presets, speed_choices, allow_unthrottled: bool,
         # settled before it starts, not after. Omitted means do not save: the pass is still fused and
         # shown live, it just leaves nothing on disk.
         save = args.get('save', False)
-        if set(args) - {'save'} or not isinstance(save, bool):
-            raise CommandRejected(f'{cmd} takes an optional boolean save')
-        args = dict(save=save)
+        if cmd == 'mission':
+            # Which waypoints to visit, in order: the decision seat's request (orchestration/). Omitted means
+            # every configured waypoint, which is what a dispatch meant before the seat could choose.
+            waypoints = args.get('waypoints')
+            if set(args) - {'save', 'waypoints'} or not isinstance(save, bool) or not (
+                    waypoints is None or (isinstance(waypoints, list) and waypoints
+                                          and all(isinstance(w, str) and w for w in waypoints))):
+                raise CommandRejected('mission takes an optional boolean save and an optional non-empty list of '
+                                      'waypoint ids')
+            args = dict(save=save) if waypoints is None else dict(save=save, waypoints=list(waypoints))
+        else:
+            if set(args) - {'save'} or not isinstance(save, bool):
+                raise CommandRejected(f'{cmd} takes an optional boolean save')
+            args = dict(save=save)
     elif cmd == 'seek':
         t = args.get('t')
         if set(args) != {'t'} or isinstance(t, bool) or not isinstance(t, (int, float)) or not math.isfinite(t) or t < 0:

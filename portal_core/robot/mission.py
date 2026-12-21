@@ -127,6 +127,22 @@ class MissionPlan:
         }
 
 
+def select_waypoints(robot_cfg, ids: Sequence[str] | None):
+    """`robot_cfg` with only the waypoints `ids` names, in the order it names them; all of them when None.
+
+    The decision seat asks for particular waypoints (orchestration/); a name the configuration does not have
+    is an error here rather than a silently shorter mission.
+    """
+    if ids is None:
+        return robot_cfg
+    by_id = {w.id: w for w in robot_cfg.waypoints}
+    unknown = [i for i in ids if i not in by_id]
+    if unknown or not ids:
+        raise ValueError(f'mission waypoints: unknown {unknown}; configured {sorted(by_id)}' if unknown else
+                         'mission waypoints: an empty selection')
+    return replace(robot_cfg, waypoints=tuple(by_id[i] for i in ids))
+
+
 def plan_mission(robot_cfg, *, speed_scale: float | None = None, grid=None) -> MissionPlan:
     """Build the phase sequence from `config/platforms/robot.yaml`.
 

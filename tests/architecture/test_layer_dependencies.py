@@ -17,7 +17,9 @@ ALLOWED = {
     'synth': {'portal_core'},
     'fusion': {'portal_core'},
     'evaluation': {'portal_core', 'fusion'},
-    'backend': {'portal_core', 'fusion'},
+    'decision': {'portal_core'},
+    'orchestration': {'portal_core'},
+    'backend': {'portal_core', 'fusion', 'decision', 'orchestration'},
     'sim': {'portal_core', 'synth'},
 }
 # The simulator's command-line contract: for the entry points and for the backend, which starts the simulator.

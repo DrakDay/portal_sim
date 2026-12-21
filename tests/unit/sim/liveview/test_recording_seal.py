@@ -335,7 +335,14 @@ class SealWiring(unittest.TestCase):
         src = _source(COORD, 'MissionCoordinator', 'start_capture')
         self.assertNotIn("'the robot was dispatched'", src,
                          'a dispatch must no longer be a reason to seal: the window close is')
+        self.assertIn('_close_window()', src)
+
+    def test_closing_the_window_is_what_seals(self):
+        """Every window close goes through _close_window, which records the moment for the orchestrator
+        (status `lifecycle.window_closed_t`, 2026-12-21) and seals with the one reason."""
+        src = _source(LIVE, 'LiveSession', '_close_window')
         self.assertIn("_seal_recording('the cart finished its window')", src)
+        self.assertIn("lc['window_closed_t'] = self._sim_t()", src)
 
     def test_a_mid_window_dispatch_is_queued_rather_than_started(self):
         """The queue is what keeps the physics out of the cart's window; see sim/liveview/commands.py."""
@@ -346,7 +353,7 @@ class SealWiring(unittest.TestCase):
     def test_the_queued_dispatch_seals_before_it_starts_the_robot(self):
         """Order matters: the gantry must be sealed whether or not the dispatch then succeeds."""
         src = _source(LIVE, 'LiveSession', '_dispatch_pending_mission')
-        seal = src.index("_seal_recording('the cart finished its window')")
+        seal = src.index('_close_window()')
         start = src.index('_start_mission')
         self.assertLess(seal, start, 'seal first, then dispatch')
 
@@ -358,7 +365,7 @@ class SealWiring(unittest.TestCase):
                                   (COORD, 'MissionCoordinator', 'step')):
             with self.subTest(method=f'{cls}.{method}'):
                 src = _source(path, cls, method)
-                self.assertIn("_seal_recording('the cart finished its window')", src)
+                self.assertIn('_close_window()', src)
 
     def test_both_recording_starts_unseal(self):
         """A pass start and a post-pass mission each open a recording that has written nothing yet; a seal

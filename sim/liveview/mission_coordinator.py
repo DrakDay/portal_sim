@@ -54,7 +54,7 @@ class MissionCoordinator:
         self.session = session
 
     # ---- starting -----------------------------------------------------------------------------------------------
-    def start(self, *, save: bool) -> dict:
+    def start(self, *, save: bool, waypoints: list[str] | None = None) -> dict:
         """Dispatch the robot on this session's timeline. Returns what the ack reports."""
         from sim.liveview.mission_phase import MissionPhase
 
@@ -76,7 +76,7 @@ class MissionCoordinator:
         # so nothing is ever written without one.
         if s.pass_id is None:
             s.pass_id = new_pass_id()
-        phase = MissionPhase(s, save=save)
+        phase = MissionPhase(s, save=save, waypoints=waypoints)
         started = phase.start()                 # rolls its own stage edits back if it raises
         s.mission = phase
         self.switch_to_robot_view()
@@ -118,7 +118,7 @@ class MissionCoordinator:
             # sealed; a dispatch asked for after the window closed finds it sealed already. Sealing here
             # as well used to cut the recording short at the alert -- the defect plan A fixes -- and
             # _seal_recording is in any case idempotent, so this is one caller, not none.
-            s._seal_recording('the cart finished its window')
+            s._close_window()
             print(f'[live] mission acquisition continues inside {s.pass_id} '
                   f'(one pass, one manifest; saving={s.saving})', flush=True)
             return
@@ -245,12 +245,13 @@ class MissionCoordinator:
                     s._set_pose(s.plan.cart_x(s._sim_t() + s.plan.dt))
             s.cap.timed_update(s.app.update)
             if p is not None:
+                s._note_cart(s._sim_t())
                 if p['updates'] < p['n_updates']:
                     p['traj'].append((s._sim_t(), s.cart_x))
                     p['updates'] += 1
                 else:
                     p['flush'] += 1
-                    s._seal_recording('the cart finished its window')
+                    s._close_window()
             if s.mission is not None and not s.mission.step():
                 self._finish(p)
 
@@ -261,6 +262,7 @@ class MissionCoordinator:
         summary = s.mission.close()
         s.mission = None
         summary['acquisition'] = self.finish_capture()
+        s._note_mission(summary)
         # Kept for the manifest: this pass is written further down (or back in the RUNNING branch), by
         # which time the mission object is gone. [USER 2026-12-20] Without it the manifest of a pass
         # that carried a whole dispatch said nothing about the robot at all.

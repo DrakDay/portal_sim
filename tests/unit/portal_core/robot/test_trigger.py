@@ -1,4 +1,4 @@
-"""portal_core/robot/trigger.py: alert -> dispatch decision, and the mission record on disk."""
+"""portal_core/robot/trigger.py: the mission record on disk. (Dispatch is decided by decision/ since 2026-12-21.)"""
 from __future__ import annotations
 
 import json
@@ -8,8 +8,7 @@ from pathlib import Path
 
 from portal_core.config import load_config
 from portal_core.robot.mission import MissionState, plan_mission
-from portal_core.robot.trigger import (MISSION_FILE, SCHEMA, dispatch_once, dispatch_reason, mission_record,
-                                       should_dispatch, validate_mission_record, write_mission)
+from portal_core.robot.trigger import MISSION_FILE, SCHEMA, mission_record, validate_mission_record, write_mission
 
 
 def alert(defects=1):
@@ -31,68 +30,6 @@ def finished_mission():
         state.update(t, pose, p.target_yaw_deg if p else 0.0)
         t += 1 / 60
     return state.as_dict()
-
-
-class DispatchTests(unittest.TestCase):
-    def test_on_alert_dispatches_for_an_alert_with_defects(self):
-        self.assertTrue(should_dispatch(alert(), 'on_alert'))
-
-    def test_an_alert_with_no_defects_flags_nothing(self):
-        self.assertFalse(should_dispatch(alert(defects=0), 'on_alert'))
-
-    def test_no_alert_never_dispatches(self):
-        self.assertFalse(should_dispatch(None, 'on_alert'))
-
-    def test_manual_and_off_do_not_dispatch_on_their_own(self):
-        for trigger in ('manual', 'off'):
-            with self.subTest(trigger=trigger):
-                self.assertFalse(should_dispatch(alert(), trigger))
-
-    def test_the_reason_names_what_was_flagged(self):
-        reason = dispatch_reason(alert(defects=2), 'on_alert')
-        self.assertIn('2 defect', reason)
-        self.assertIn('bearing_overheat', reason)
-
-
-class DispatchOnceTests(unittest.TestCase):
-    """One cart dispatches the robot once, however many alerts its pass produces.
-
-    Alerts arrive once per LiDAR scan while the cart is still passing (fusion/online.py emits one per
-    scan result), so an alerting pass produces tens of them. Without this the robot would be dispatched
-    again on every scan.
-    """
-
-    def test_the_first_alert_of_a_pass_dispatches(self):
-        go, reason = dispatch_once(alert(), 'on_alert', already_dispatched_pass=None)
-        self.assertTrue(go)
-        self.assertIn('bearing_overheat', reason)
-
-    def test_a_later_alert_of_the_same_pass_does_not(self):
-        go, reason = dispatch_once(alert(), 'on_alert', already_dispatched_pass='pass_0042')
-        self.assertFalse(go)
-        self.assertIn('already dispatched', reason)
-        self.assertIn('pass_0042', reason)
-
-    def test_the_next_cart_dispatches_again(self):
-        go, _ = dispatch_once(alert(), 'on_alert', already_dispatched_pass='pass_0041')
-        self.assertTrue(go)
-
-    def test_an_alert_without_defects_never_dispatches_whatever_was_before(self):
-        for seen in (None, 'pass_0041', 'pass_0042'):
-            with self.subTest(already=seen):
-                go, _ = dispatch_once(alert(defects=0), 'on_alert', already_dispatched_pass=seen)
-                self.assertFalse(go)
-
-    def test_manual_does_not_auto_dispatch_even_for_the_first_alert(self):
-        go, reason = dispatch_once(alert(), 'manual', already_dispatched_pass=None)
-        self.assertFalse(go)
-        self.assertIn('manual', reason)
-
-    def test_the_reason_explains_a_non_dispatch(self):
-        self.assertIn('off', dispatch_reason(alert(), 'off'))
-        self.assertIn('interface', dispatch_reason(alert(), 'manual'))
-        self.assertIn('no alert', dispatch_reason(None, 'on_alert'))
-        self.assertIn('no defects', dispatch_reason(alert(defects=0), 'on_alert'))
 
 
 class RecordTests(unittest.TestCase):

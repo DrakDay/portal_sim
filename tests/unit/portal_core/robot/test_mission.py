@@ -10,7 +10,7 @@ import math
 import unittest
 from dataclasses import dataclass, field, replace
 
-from portal_core.robot.mission import MissionState, PhaseKind, plan_mission
+from portal_core.robot.mission import MissionState, PhaseKind, plan_mission, select_waypoints
 
 
 # Minimal stand-ins for the typed config, so the tests do not depend on config/platforms/robot.yaml's current values.
@@ -83,6 +83,22 @@ def exact(target_fn):
         p = state.phase
         return (p.target_xyz_m, p.target_yaw_deg) if p else ((0, 0, 0), 0.0)
     return poses
+
+
+class SelectWaypointsTests(unittest.TestCase):
+    """The decision seat names the waypoints; the mission visits exactly those, in that order."""
+
+    def test_selection_keeps_the_requested_order(self):
+        plan = plan_mission(select_waypoints(FakeRobot(), ['wp_2', 'wp_1']))
+        self.assertEqual(plan.capture_waypoint_ids, ('wp_2', 'wp_1'))
+        self.assertEqual(plan_mission(select_waypoints(FakeRobot(), ['wp_2'])).capture_waypoint_ids, ('wp_2',))
+
+    def test_none_is_every_waypoint_and_unknown_is_an_error(self):
+        robot = FakeRobot()
+        self.assertIs(select_waypoints(robot, None), robot)
+        for bad in (['wp_9'], []):
+            with self.assertRaises(ValueError, msg=bad):
+                select_waypoints(robot, bad)
 
 
 class PlanTests(unittest.TestCase):

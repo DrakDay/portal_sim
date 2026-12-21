@@ -62,10 +62,10 @@ class _Session:
         self.started = []
         self.raise_on_start = None
 
-    def _seal_recording(self, why):
-        self.sealed_with.append(why)
+    def _close_window(self):
+        self.sealed_with.append('the cart finished its window')
 
-    def _start_mission(self, *, save):
+    def _start_mission(self, *, save, waypoints=None):
         if self.raise_on_start is not None:
             raise self.raise_on_start
         self.started.append(save)
@@ -115,7 +115,7 @@ class Queueing(Bound, unittest.TestCase):
     def test_queueing_records_save_and_what_is_left(self):
         s = self.bind(_Session(updates=30, n_updates=100))
         out = s.queue_mission(save=True)
-        self.assertEqual(s.pending_mission, dict(save=True))
+        self.assertEqual(s.pending_mission, dict(save=True, waypoints=None))
         self.assertTrue(out['queued'])
         self.assertFalse(out['already_queued'])
         self.assertEqual(out['updates_remaining'], 70)
@@ -132,13 +132,13 @@ class Queueing(Bound, unittest.TestCase):
         s.queue_mission(save=True)
         out = s.queue_mission(save=True)
         self.assertTrue(out['already_queued'])
-        self.assertEqual(s.pending_mission, dict(save=True))
+        self.assertEqual(s.pending_mission, dict(save=True, waypoints=None))
 
     def test_the_last_request_decides_save(self):
         s = self.bind(_Session())
         s.queue_mission(save=False)
         s.queue_mission(save=True)
-        self.assertEqual(s.pending_mission, dict(save=True))
+        self.assertEqual(s.pending_mission, dict(save=True, waypoints=None))
 
     def test_updates_remaining_never_goes_negative(self):
         s = self.bind(_Session(updates=120, n_updates=100))
