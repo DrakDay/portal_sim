@@ -29,6 +29,7 @@ import numpy as np
 from portal_core.config.video import resolve_video_mapping
 from portal_core.inspection import inspection_id_for
 from sim import runtime as sim_runtime
+from sim.liveview.payload_view import PayloadLiveView
 from sim.liveview.physics_lifecycle import MissionPhysicsScope
 from sim.liveview.pose_track import PoseTrack, world_from_body
 from sim.liveview.robot_runners import spawn_runner
@@ -71,6 +72,7 @@ class MissionPhase:
         self.physics = MissionPhysicsScope(session)
         self.callback_id = None
         self.configured_substeps = 0
+        self.live_view = None           # what the payload sees on the way, for the viewer
         self.video_every = 1            # updates between payload video frames; set by _start_payload_video
 
     # ---------------------------------------------------------------- setup
@@ -143,18 +145,21 @@ class MissionPhase:
             rate = max(rates) if rates else 0.0
             self.capture = robot_capture.PayloadCapture(ctx, updates_hz=s.plan.updates_hz,
                                                         video_rate_hz=rate if self.save else 0.0)
+            view_synthesizer = None
             if ptz['thermal']:
                 from synth.thermal import ThermalSynthesizer
                 # The payload's OWN thermal block: its NETD, its PSF, its kelvin_per_lsb and its 640x512
                 # frame. It used to be given the portal FLIR heads' block (2026-12-19).
                 # fps explicitly: the payload has no acquisition rate of its own -- it is sampled on the
                 # mission's video grid, and that rate is what the bolometer time constant integrates over.
-                self.synthesizer = ThermalSynthesizer(
+                model = dict(
                     temperatures=d['temperatures'], scene_paths=d['scene']['paths'],
                     thermal=ptz['thermal'], seed=d['runtime']['seed'], stream='ptz_thermal',
                     defects=d['capture']['pass']['defects'],
                     fps=rate or self.session.plan.updates_hz)
+                self.synthesizer, view_synthesizer = ThermalSynthesizer(**model), ThermalSynthesizer(**model)
             self._start_payload_video(d)
+            self.live_view = PayloadLiveView(s, self.capture, view_synthesizer, ptz['preview'])
 
         self.driver = MissionDriver(runner=self.runner, plan=plan, physics_dt=physics_dt, substeps=substeps)
         # The policy must advance once per physics tick, from the physics callback: driving it from the
@@ -262,6 +267,8 @@ class MissionPhase:
             if self.capture is not None and self.updates % self.video_every == 0:
                 self.capture.record_video_frame(dict(seq=self.capture.video_frames, sim_t=self._acq_t(),
                                                      rendered_wall=time.time()))
+            if self.live_view is not None:
+                self.live_view.step()
 
         taken = self.driver.take_capture()
         if taken is not None and self.capture is not None:
@@ -511,6 +518,9 @@ class MissionPhase:
             except Exception:  # noqa: BLE001 - teardown must not end the session
                 logger.exception('[live] mission: deregistering the physics callback failed')
             self.callback_id = None
+        if self.live_view is not None:
+            self.live_view.close()
+            self.live_view = None
         if self.capture is not None:
             try:
                 # Finish the videos first and keep what they recorded: close() destroys the render

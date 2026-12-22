@@ -11,6 +11,17 @@ FUSION_STATE "待办".
 
 ## Session log
 
+- 2026-12-22（续二）— **机器狗出动时的仿真画面、跟拍机位、云台实时画面**（用户要求；Isaac 仿真，左 1 轴承 +40 °C、右 2 异响 80 dB，每次一趟）。
+  - **仿真画面中断**：`mission_coordinator.step` 从来没有取过演示相机的帧。改为按原节拍取帧，不暂停时间轴。
+  - **跟拍穿墙、不跟狗**：小车停稳后相机位姿不再更新。改为每次更新重放机位；`robot_follow` 增加 `stand_toward_m`，相机站在狗朝房间内的一侧。提交 `4395fc2`。
+  - **云台实时画面**：新增 `sim/liveview/payload_view.py`，流名 `ptz_rgb_live`、`ptz_thermal_live`，与航点照片分开。改动另涉及 `payload_streams.py`、`capture.py`（取图与热像上色合并为一处）、`frame_encoder.py`、`mission_phase.py`、网关注册与 `/api/config`、机器狗页。
+  - **速度**（任务段每仿真秒墙钟，`wip/explore/robot_view/`）：改前 6.37 s；仿真画面修好后 6.41 s；云台画面初版 6.84 s；热像合成移到工作线程、缩图改用 cv2（1080p 单帧 50 ms 降到 0.7 ms）后 6.57 s。保存时 5.86 s，没有改前的保存数据可比。各一趟，未测波动。
+  - **帧数**：任务 21.45 仿真秒内，仿真画面 320 帧，云台两路各 213 帧，wp_1、wp_2 四张照片均在。看过抽样帧和 1920×1080 的机器狗页。
+  - **测试**：backend 178、frontend 47、portal_core 338、architecture 42 通过；sim 383 项中 2 项报错（`test_docked_robot`、`test_physics_stage`，`physxSchema` 插件加载失败），撤掉本次改动后同样报错。
+  - **发现**：保存的录制没有视频，见 FUSION_STATE「阻塞」第 4 条，因此「云台录像与实时画面同时开」没有验证。机器狗页在 1440 宽及以下横向溢出，改动前就有，未修。
+  - **留下的数据**：`runs/pass_20261222_153807`（1.4 GB），`runs/inspections/` 下当天 14:43 起 7 个目录。
+  - **下一步**：用户决定是否装回 `imageio_ffmpeg`，然后保存一趟，核对云台 MP4 与实时画面并存时的帧数和速度。
+
 - 2026-12-22（续）— **重写实施计划，离线验证复检热像读数**（只读存盘照片和旧回放，没有跑 Isaac，没有改产品代码）。
   - **计划**：待办从 FUSION_STATE 移到 `docs/IMPLEMENTATION_PLAN.md`，分 P1 到 P8，目标是 AMIP 第 17 节的 MVP 验收。
   - **原型**（`wip/explore/recheck_thermal_probe.py`，两张热像，`insp_20261222_010425`）：按部件表和 `x_end` 投影，左前热轴承 p90 70.61 °C，左后 33.63 °C。轴承半径 4 cm 的取值窗在停车位差 5 cm 时降到 57.8 或 33.9 °C，相机偏 2° 时降到 26.9 °C。放大到 12.6 cm 后，这些单项误差下都是 70.71 °C，叠加误差（最大 10 cm 加 3°）下最低 26.99 °C。

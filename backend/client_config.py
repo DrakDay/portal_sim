@@ -15,7 +15,8 @@ from portal_core.calibration.scene_baseline import load_scene_calibration
 from portal_core.live.control import free_camera_limits
 from portal_core.profiling.live_stats import SEGMENT_KEYS, STACK_KEYS
 from portal_core.sensors.instruments import rgb_acquisition_parameters, sensor_parameters
-from portal_core.sensors.payload_streams import CHANNEL_KINDS, payload_channels, stream_name
+from portal_core.sensors.payload_streams import (CHANNEL_KINDS, live_payload_streams, live_stream_name,
+                                                 payload_channels, stream_name)
 from portal_core.sensors.acoustic import delivered_rate_hz
 from portal_core.sensors.thermal import thermal_intrinsics
 
@@ -200,11 +201,14 @@ def _ptz_streams(ptz) -> list[dict]:
     and `thermal` blocks above are untouched: /api/config is a published interface and the viewer reads
     `robot.ptz.rgb.resolution` today. Each entry carries only what a tile needs -- the live-channel
     stream name, the channel it belongs to, its kind and the frame size to size the element by.
+    `live_stream` is where the head's pictures between inspection points arrive, None when they are off.
     """
+    live = live_payload_streams(ptz)
     out = []
     for channel in payload_channels(ptz):
         head = getattr(ptz, channel)
         out.append(dict(stream=stream_name(channel), channel=channel,
+                        live_stream=live_stream_name(channel) if live_stream_name(channel) in live else None,
                         kind=CHANNEL_KINDS.get(channel, 'robot'),
                         resolution=[int(v) for v in head.resolution]))
     return out

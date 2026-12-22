@@ -14,7 +14,7 @@ from backend.api.server import ViewerHandler
 from backend.client_config import build_client_config
 from backend.state import LIVE, REPLAY, GatewayState
 from portal_core.config import load_config
-from portal_core.sensors.payload_streams import payload_streams
+from portal_core.sensors.payload_streams import live_payload_streams, payload_streams
 from tests.fixtures.live_session import instruments
 from tests.fixtures.repository import CFG
 
@@ -83,8 +83,22 @@ class ClientConfigPayloadStreams(unittest.TestCase):
         streams = cc['robot']['ptz']['streams']
         self.assertEqual([s['stream'] for s in streams], payload_streams(cfg.sensors.ptz))
         for entry in streams:
-            self.assertEqual(sorted(entry), ['channel', 'kind', 'resolution', 'stream'])
+            self.assertEqual(sorted(entry), ['channel', 'kind', 'live_stream', 'resolution', 'stream'])
             self.assertEqual(len(entry['resolution']), 2)
+
+    def test_each_heads_live_stream_is_one_the_gateway_has_a_device_for(self):
+        """A frame on a stream without a device is dropped silently (backend/state.py on_frame)."""
+        cfg, cc = self.config()
+        streams = cc['robot']['ptz']['streams']
+        self.assertEqual([s['live_stream'] for s in streams], live_payload_streams(cfg.sensors.ptz))
+        self.assertFalse({s['live_stream'] for s in streams} & {s['stream'] for s in streams},
+                         'on one stream the walk would replace the photographs')
+
+    def test_the_live_pictures_can_be_turned_off(self):
+        cfg = load_config(environ={}, overrides={'sensors': {'ptz': {'preview': {'live_rate_hz': 0}}}})
+        cc = build_client_config(cfg, source_kind=LIVE, bg_pass=None, replay_pass=None)
+        self.assertEqual({s['live_stream'] for s in cc['robot']['ptz']['streams']}, {None})
+        self.assertEqual(live_payload_streams(cfg.sensors.ptz), [])
 
     def test_the_resolutions_are_the_configured_ones(self):
         cfg, cc = self.config()

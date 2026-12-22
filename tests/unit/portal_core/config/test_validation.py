@@ -384,6 +384,8 @@ class PayloadVideoValidation(unittest.TestCase):
                 load_config(environ={}, overrides={'sensors': {'ptz': {channel: {'video': {'rate_hz': 61.0}}}}})
 
     def test_recording_every_update_is_allowed(self):
+        with self.subTest('live view'), self.assertRaisesRegex(ConfigError, 'sensors.ptz.preview.live_rate_hz'):
+            load_config(environ={}, overrides={'sensors': {'ptz': {'preview': {'live_rate_hz': 61.0}}}})
         cfg = load_config(environ={}, overrides={'sensors': {'ptz': {'rgb': {'video': {'rate_hz': 60.0}}}}})
         self.assertEqual(cfg.sensors.ptz.rgb.video.rate_hz, 60.0)
 

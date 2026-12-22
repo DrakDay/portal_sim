@@ -62,6 +62,8 @@ def validate_ptz(cfg: Config) -> None:
                     'whole timeline updates')
     require(ptz.thermal.preview.rate_hz <= updates_hz, 'sensors.ptz.thermal.preview.rate_hz',
             f'cannot exceed capture.timeline.updates_hz ({updates_hz:g} Hz)')
+    require(ptz.preview.live_rate_hz <= updates_hz, 'sensors.ptz.preview.live_rate_hz',
+            f'cannot exceed capture.timeline.updates_hz ({updates_hz:g} Hz)')
     require(ptz.thermal.preview.palette in ptz.thermal.palettes, 'sensors.ptz.thermal.preview.palette',
             'must be a key of sensors.ptz.thermal.palettes')
     for name, stops in ptz.thermal.palettes.items():

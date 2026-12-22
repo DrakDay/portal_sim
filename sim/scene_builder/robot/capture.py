@@ -57,6 +57,20 @@ def settle_updates(updates_hz: float, tick_hz: float) -> int:
     return RENDER_LATENCY_UPDATES + 2 * interval
 
 
+def _image_and_paths(data) -> tuple[np.ndarray, dict]:
+    """(image, instance id -> prim path) of one annotator answer.
+
+    The segmentation annotator answers {'data': ids, 'info': {...}}, the RGB one a bare array. np.asarray on the dict
+    itself makes a 0-d object array whose `.size` is 1, which passed the emptiness checks and lost every thermal frame
+    of a video (measured 2026-12-20, pass_20261219_203305: 607/607 rejected). The ids are per frame and mean nothing
+    without the same answer's mapping.
+    """
+    if not isinstance(data, dict):
+        return np.asarray(data), {}
+    labels = (data.get('info') or {}).get('idToLabels') or {}
+    return np.asarray(data.get('data')), {int(k): v for k, v in labels.items() if str(v).startswith('/')}
+
+
 class PayloadCapture:
     """The payload's render products, attached for the life of the run.
 
@@ -155,7 +169,7 @@ class PayloadCapture:
         """
         from PIL import Image
 
-        from portal_core.sensors.thermal import colourise, encode_png16
+        from portal_core.sensors.thermal import encode_png16
         from sim.scene_builder.robot import payload
 
         if not self.enabled:
@@ -182,11 +196,7 @@ class PayloadCapture:
             written['rgb'] = dict(error='the RGB annotator returned no data')
 
         th_ch = self.channels[payload.THERMAL]
-        data = th_ch['annotator'].get_data()
-        ids = np.asarray(data.get('data') if isinstance(data, dict) else data)
-        info = (data.get('info') or {}) if isinstance(data, dict) else {}
-        id_to_path = {int(k): v for k, v in (info.get('idToLabels') or {}).items()
-                      if str(v).startswith('/')}
+        ids, id_to_path = _image_and_paths(th_ch['annotator'].get_data())
         entry = dict(resolution=list(th_ch['resolution']),
                      hfov_deg=pose['cameras'][payload.THERMAL]['hfov_deg'],
                      instances=int(len(id_to_path)))
@@ -207,15 +217,27 @@ class PayloadCapture:
                          apparent_c=dict(min=float(frame.apparent_c.min()),
                                          max=float(frame.apparent_c.max()),
                                          mean=float(frame.apparent_c.mean())))
-            # A viewer preview, since raw kelvin steps would render as near-black. Display only; the stored PNG
-            # is the data. On the payload's configured range, never the frame's own: stretched to its own
-            # maximum, a 33.6 C bearing was as white as a 70.6 C one (insp_20261222_010425).
-            thermal = self.ctx.sensors['ptz']['thermal']
-            preview = thermal['preview']
-            entry['_image'] = colourise(frame.observed_c, preview['range_c'], thermal['palettes'][preview['palette']])
+            entry['_image'] = self.thermal_picture(frame)
         written['thermal'] = entry
         written['pose'] = pose
         return written
+
+    def grab(self, which: str) -> tuple[np.ndarray, dict] | None:
+        """A copy of what one camera delivered last, (image, instance id -> prim path); None when the renderer has
+        nothing ready. For the live view; `read()` takes the photographs."""
+        image, id_to_path = _image_and_paths(self.channels[which]['annotator'].get_data())
+        return (image.copy(), id_to_path) if image.size else None
+
+    def thermal_picture(self, frame) -> np.ndarray:
+        """A thermal frame in the payload's palette, since raw kelvin steps would render as near-black.
+
+        On the configured range, never the frame's own: stretched to its own maximum, a 33.6 C bearing was as white as
+        a 70.6 C one (insp_20261222_010425).
+        """
+        from portal_core.sensors.thermal import colourise
+        thermal = self.ctx.sensors['ptz']['thermal']
+        preview = thermal['preview']
+        return colourise(frame.observed_c, preview['range_c'], thermal['palettes'][preview['palette']])
 
     # ---------------------------------------------------------------- continuous video
     def start_video(self, out_dir: Path, channel_cfg: dict, thermal_cfg: dict | None) -> dict:
@@ -280,23 +302,9 @@ class PayloadCapture:
         from sim.scene_builder.robot import payload
         for which, video in self.videos.items():
             try:
-                # The segmentation annotator answers {'data': ids, 'info': {...}}, the RGB one a bare
-                # array. Unwrapped the same way `read()` does: np.asarray on the dict itself makes a
-                # 0-d object array, whose `.size` is 1, so it passed the emptiness guard below and then
-                # failed in the synthesiser -- which lost ptz_thermal every frame of its video
-                # (measured 2026-12-20, pass_20261219_203305: 607/607 rejected, "instance image must be
-                # (H, W), got ()"). The stills were unaffected; only this path was wrong.
-                data = self.channels[which]['annotator'].get_data()
-                raw = np.asarray(data.get('data') if isinstance(data, dict) else data)
-                if isinstance(data, dict):
-                    # The instance ids are per frame and mean nothing without this frame's mapping: the
-                    # synthesiser matches prim paths to decide what is hot. Taken from the same payload
-                    # the ids came in, as read() does -- it was initialised empty here and never filled,
-                    # so even once the ids had the right shape the bearing would not have been warm.
-                    paths = {int(k): v for k, v in ((data.get('info') or {}).get('idToLabels') or {}).items()
-                             if str(v).startswith('/')}
-                    if paths:
-                        self.video_id_to_path = paths
+                raw, paths = _image_and_paths(self.channels[which]['annotator'].get_data())
+                if paths:
+                    self.video_id_to_path = paths
                 if not raw.size:
                     # Counted, never silent: this is the drop that cost the 2026-12-19 mission 83 % of
                     # its video. A frame cannot be invented here (the renderer has not produced one), so

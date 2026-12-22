@@ -13,6 +13,7 @@ it needs `pxr` and the gateway may not import it -- but both now agree with `str
 from __future__ import annotations
 
 PREFIX = 'ptz_'
+LIVE_SUFFIX = '_live'
 # A head's kind, for the viewer. The channel key is the modality, except that nothing in the schema
 # forces it to be: a channel the gateway does not recognise still gets a device, kind 'robot'.
 CHANNEL_KINDS = dict(rgb='rgb', thermal='thermal')
@@ -31,6 +32,15 @@ def default_streams() -> list[str]:
 def stream_name(channel: str) -> str:
     """The live-channel stream name of one payload head ('rgb' -> 'ptz_rgb')."""
     return f'{PREFIX}{channel}'
+
+
+def live_stream_name(channel: str) -> str:
+    """The stream of what a head sees between inspection points ('rgb' -> 'ptz_rgb_live').
+
+    Apart from `stream_name`, which carries the photographs: the gateway and the viewer keep the latest frame of each
+    stream, and on one stream the walk would replace the photograph a moment after it was taken.
+    """
+    return f'{stream_name(channel)}{LIVE_SUFFIX}'
 
 
 def channel_of(stream: str) -> str | None:
@@ -56,8 +66,16 @@ def payload_channels(ptz_cfg) -> list[str]:
 
 
 def payload_streams(ptz_cfg) -> list[str]:
-    """Live-channel stream names of every configured payload head."""
+    """Live-channel stream names of every configured payload head: its photographs."""
     return [stream_name(c) for c in payload_channels(ptz_cfg)]
+
+
+def live_payload_streams(ptz_cfg) -> list[str]:
+    """The streams of what the heads see on the way; empty when `preview.live_rate_hz` is 0."""
+    channels = payload_channels(ptz_cfg)
+    if not channels or not _get(_get(ptz_cfg, 'preview'), 'live_rate_hz'):
+        return []
+    return [live_stream_name(c) for c in channels]
 
 
 def _get(obj, key):

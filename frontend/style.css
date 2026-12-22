@@ -445,6 +445,9 @@ table.overview tr.row:hover td { background: var(--bg-3); }
 .robot-side { width: 360px; }
 .robot-views { display: flex; flex-direction: column; gap: 8px; }
 .robot-view { margin: 0; }
+/* While the robot is out the live pictures take the full width and the photographs share a row below them. */
+.robot-views.live { display: grid; grid-template-columns: 1fr 1fr; }
+.robot-view.live { grid-column: 1 / -1; }
 .robot-view figcaption { font-size: 11.5px; color: var(--text-2); margin-bottom: 4px; display: flex; gap: 6px; align-items: baseline; }
 .robot-view img { width: 100%; display: block; border: 1px solid var(--line); border-radius: 4px; background: #000; }
 /* Not an error state: the mission is not an acquisition epoch yet, and the panel says which. */

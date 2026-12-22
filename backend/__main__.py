@@ -37,7 +37,7 @@ from portal_core.config import display_path, load_config
 from portal_core.config.views import fusion_portal_config
 from portal_core.live.control import ControlClient, free_camera_limits
 from portal_core.profiling import live_stats
-from portal_core.sensors.payload_streams import payload_streams
+from portal_core.sensors.payload_streams import live_payload_streams, payload_streams
 from portal_core.simulator_cli import launch_schema
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -208,7 +208,8 @@ def main(argv=None) -> int:
     source_kind = LIVE if a.live else REPLAY
     # Which payload heads report health, from config rather than a literal pair: a disabled payload
     # registers no device at all, and a head added to sensors.ptz appears without touching the gateway.
-    robot_streams = payload_streams(app_cfg.sensors.ptz) if app_cfg.robot.enabled else []
+    ptz = app_cfg.sensors.ptz
+    robot_streams = payload_streams(ptz) + live_payload_streams(ptz) if app_cfg.robot.enabled else []
     gateway = Gateway(source_kind, viewer_cfg=viewer, presets=presets, instruments=instruments, fusion_factory=factory,
                       free_camera=free_camera_limits(app_cfg.presentation.free_camera),
                       robot_streams=robot_streams)

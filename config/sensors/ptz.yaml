@@ -86,8 +86,11 @@ thermal:
 # zoom 的含义：hfov_eff = rgb.hfov_deg / zoom。robot.yaml waypoints 里每个点各自配 zoom。
 zoom_range: [1.0, 8.0]       # [PLACEHOLDER] 允许的变焦范围，校验用
 
-# 查看器里云台静态预览图的宽度与 JPEG 质量。2026-12-19 从 presentation.live.robot_preview_width
+# 查看器里云台预览图的宽度与 JPEG 质量：航点照片的缩略图，以及机器狗出动期间的实时画面。2026-12-19 从 presentation.live.robot_preview_width
 # 与 presentation.jpeg_quality 迁来：那是**演示相机**的配置，这是云台的，两者没有关系。
 preview:
   width: 640
   jpeg_quality: 80
+  # [USER 2026-12-22] 行走时也要看到云台画面。每仿真秒张数，0 = 只发航点照片。只供显示，不落盘
+  # （落盘的是上面的 video 与航点照片），走独立的流 ptz_<通道>_live，不覆盖航点照片。
+  live_rate_hz: 10

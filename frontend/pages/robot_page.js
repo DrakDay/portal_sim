@@ -39,8 +39,8 @@ function robotLive() {
   return m && m.active ? m : null;
 }
 
-// Payload frames arrive as ordinary frame events on streams ptz_rgb / ptz_thermal, kept by the gateway
-// like any other camera's latest frame.
+// Payload frames arrive as ordinary frame events, kept by the gateway like any other camera's latest frame:
+// photographs on ptz_rgb / ptz_thermal, pictures of the walk on ptz_rgb_live / ptz_thermal_live.
 function robotShot(stream) {
   return (S.robotFrames && S.robotFrames[stream]) || null;
 }
@@ -196,9 +196,18 @@ function drawRobotStance(ctx, toPx, s, pos, yawDeg, r, colour, name) {
 // the image element is not, so only its src changes, and only when the frame changes.
 const robotTiles = new Map();                     // stream -> { figure, caption, img, empty, key }
 
-function buildRobotTile(title) {
+// What to draw a tile for: every head's photographs, and above them, while the robot is out, what each head sees now.
+// Two streams, so the walk never replaces the photograph of the point it has just left.
+function robotTileSpecs() {
+  const heads = ptzStreams().map(s => ({ ...s, title: PTZ_CHANNEL_LABEL[s.channel] || s.channel || s.stream }));
+  const live = robotLive()
+    ? heads.filter(s => s.live_stream).map(s => ({ ...s, stream: s.live_stream, title: `${s.title} 实时`, live: true })) : [];
+  return [...live, ...heads.map(s => ({ ...s, title: live.length ? `${s.title} 照片` : s.title }))];
+}
+
+function buildRobotTile(title, live) {
   const figure = document.createElement('figure');
-  figure.className = 'robot-view';
+  figure.className = live ? 'robot-view live' : 'robot-view';
   const caption = document.createElement('figcaption');
   const img = document.createElement('img');
   img.alt = title;
@@ -206,7 +215,7 @@ function buildRobotTile(title) {
   const empty = document.createElement('div');
   empty.className = 'robot-view-empty';
   empty.innerHTML = '<div>尚无图像</div>'
-    + '<div class="hint">机器狗派出并走到巡检点后，这里显示它拍的那一帧</div>';
+    + `<div class="hint">${live ? '正在等第一帧' : '机器狗派出并走到巡检点后，这里显示它拍的那一帧'}</div>`;
   figure.append(caption, img, empty);
   return { figure, caption, img, empty, key: null };
 }
@@ -214,7 +223,8 @@ function buildRobotTile(title) {
 function renderRobotViews() {
   const host = $('robot-views');
   if (!host) return;
-  const streams = ptzStreams();
+  const streams = robotTileSpecs();
+  host.classList.toggle('live', streams.some(s => s.live));
   if (!streams.length) {
     robotTiles.clear();
     host.innerHTML = '<div class="hint pad">云台未启用</div>';
@@ -226,22 +236,23 @@ function renderRobotViews() {
     if (!wanted.includes(stream)) { robotTiles.get(stream).figure.remove(); robotTiles.delete(stream); }
   }
   if (host.firstElementChild && !host.firstElementChild.classList.contains('robot-view')) host.innerHTML = '';
-  for (const s of streams) {
-    const title = PTZ_CHANNEL_LABEL[s.channel] || s.channel || s.stream;
+  for (const [i, s] of streams.entries()) {
     let tile = robotTiles.get(s.stream);
-    if (!tile) { tile = buildRobotTile(title); robotTiles.set(s.stream, tile); }
-    if (tile.figure.parentNode !== host) host.appendChild(tile.figure);
+    if (!tile) { tile = buildRobotTile(s.title, s.live); robotTiles.set(s.stream, tile); }
+    // In the order of `streams`: the live tiles come and go above the photographs. Moved only when out of place.
+    if (host.children[i] !== tile.figure) host.insertBefore(tile.figure, host.children[i] || null);
     const got = robotShot(s.stream);
     // `waypoint_id` and `saved` are top-level fields of the frame payload: the gateway spreads the live
     // channel's entry into it (backend/state.py _build_frame_payload). This read got.entry.waypoint_id
     // until 2026-12-20 -- an object the payload never has -- so the caption never named the inspection
     // point and never warned that a dispatch was not being written to disk.
     const where = got && got.waypoint_id ? ` · ${esc(got.waypoint_id)}${got.saved ? '' : ' · 未保存'}` : '';
-    // The frame's own resolution when it carries one, else what the head is configured for.
-    const res = (got && got.resolution) || s.resolution || [];
+    // The frame's own resolution when it carries one, else what the head is configured for. A live picture is a
+    // reduced copy of no record, so it claims no size.
+    const res = s.live ? [] : (got && got.resolution) || s.resolution || [];
     const size = res.length === 2 ? `${res[0]}×${res[1]}` : '';
-    tile.caption.innerHTML = `${esc(title)} <span class="hint">${size}${where}</span>`;
-    const key = got && got.jpeg_b64 ? `${got.waypoint_id || ''}:${got.jpeg_b64.length}:${got.jpeg_b64.slice(0, 24)}` : null;
+    tile.caption.innerHTML = `${esc(s.title)} <span class="hint">${size}${where}</span>`;
+    const key = got && got.jpeg_b64 ? `${got.waypoint_id || got.seq}:${got.jpeg_b64.length}:${got.jpeg_b64.slice(0, 24)}` : null;
     if (key !== tile.key) {
       tile.key = key;
       if (key) tile.img.src = 'data:image/jpeg;base64,' + got.jpeg_b64;
