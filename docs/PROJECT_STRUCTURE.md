@@ -117,7 +117,7 @@ portal_sim/
 │
 ├─ decision/                         the decision seat (AMIP §8): policy.py -- Policy, and today's occupants
 │                                    RulePolicy (on_alert), OperatorPolicy (manual), OffPolicy (off); agent.py --
-│                                    AgentPolicy, a language model in the same seat with the rule as fallback
+│                                    AgentPolicy (agent), a language model in the seat with the rule as fallback
 │                                    (asked through backend/claude_cli.py). Reads the inspection view only.
 │
 ├─ orchestration/                    one inspection from the gantry window to the report (AMIP §7-§10):

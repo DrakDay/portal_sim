@@ -144,6 +144,15 @@ class Checks(unittest.TestCase):
             self.assertIn(reason, insp.rejections[0]['reason'])
             self.assertEqual(insp.missions, [])
 
+    def test_the_seat_is_told_when_the_images_were_not_kept(self):
+        for saved in (False, True):
+            insp = make()
+            to_decision(insp)
+            insp.answer(dispatch('x', waypoints=['wp_1'], targets=[], question='q', completion='c'), by='agent')
+            view = insp.mission_finished(dict(finished=True, outcomes={'wp_1': 'captured'}, saved=saved,
+                                              captures={'wp_1': {'rgb': {}}}))[0][1]
+            self.assertEqual('not kept' in view['history'][0]['outcome']['perception'], not saved)
+
     def test_a_capture_without_an_image_is_not_called_captured(self):
         insp = make()
         to_decision(insp)

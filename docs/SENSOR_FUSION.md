@@ -762,8 +762,8 @@ decision is a replaceable seat and the orchestrator around it is deterministic.
 |---|---|---|
 | Simulation | `sim/liveview/session.py` `lifecycle` | Reports, as a level in every status: `pass_id`, `cart_stopped_t` (first update at or after the plan's `t_move1`, i.e. parked at `x_end`), `window_closed_t` and `coverage` (scans published per LiDAR), `missions_finished` and `last_mission`. Never decides. |
 | Orchestration | `orchestration/inspection.py` (pure) | The inspection's state, the view put to the seat, every check on a request, the report. |
-| Decision | `decision/policy.py` | Reads the view, answers `dispatch` with a request or `conclude`. `robot.mission.trigger` picks the occupant: `on_alert` = `RulePolicy` (same behaviour as the old per-alert dispatch), `manual` = the operator (the interface's button), `off` = never dispatches. |
-| Agent's seat | `decision/agent.py` | `AgentPolicy(ask, timeout_s)`: one model call per view, a small JSON answer, the decision assembled here with every finding and gap listed as unresolved. A failed, slow or unusable answer, or two refused requests, hands the round to the rule and the rationale says so. `backend/claude_cli.py` is the one model client: `claude -p` on the machine's own login, without tools, settings or repository access; the view's text leaves the machine. Used by the comparison only: no configuration value selects the agent. |
+| Decision | `decision/policy.py` | Reads the view, answers `dispatch` with a request or `conclude`. `robot.mission.trigger` picks the occupant: `on_alert` = `RulePolicy` (the default; same behaviour as the old per-alert dispatch), `agent` = the row below, `manual` = the operator (the interface's button), `off` = never dispatches. |
+| Agent's seat | `decision/agent.py` | `AgentPolicy(ask, timeout_s)`: one model call per view, a small JSON answer, the decision assembled here with every finding and gap listed as unresolved. A failed, slow or unusable answer, or two refused requests, hands the round to the rule and the rationale says so. `backend/claude_cli.py` is the one model client: `claude -p` on the machine's own login, without tools, settings or repository access; the view's text leaves the machine. Selected by `robot.mission.trigger: agent`; `inspection.agent_model` names the model (null = the command's default) and `inspection.agent_timeout_s` bounds one call, checked to be below `decision_timeout_s`. Every live pass then asks at least once, a healthy one too. |
 | Host | `backend/inspection_host.py` | Turns status levels and fusion results into events, decides when perception has caught up, calls the seat on its own thread, sends `mission` with the requested waypoints, writes the record. |
 | Contracts | `portal_core/inspection/contracts.py` | `inspection_view/1`, `policy_decision/1`, `inspection_report/1`, checked at the seat's boundary. |
 
@@ -780,7 +780,7 @@ the source is live; the robot is enabled; the mission budget is not used up; the
 every requested waypoint is configured and named once; every target is a finding of the view. A malformed decision is refused with the contract error. Rounds are
 bounded by `max_policy_calls`, and `decision_timeout_s` ends a seat that never answers, so every inspection
 reaches exactly one end. The interface's dispatch button is an operator answer and goes through the same checks;
-it never reaches the simulator around the orchestrator, and it answers only the operator seat (`manual`): under `on_alert` or `off` it is refused rather than overriding the configured seat. The dispatch thread rechecks that its inspection is still current before sending, and a lost simulator connection aborts the open inspection.
+it never reaches the simulator around the orchestrator, and it answers only the operator seat (`manual`): under `on_alert`, `agent` or `off` it is refused rather than overriding the configured seat. The dispatch thread rechecks that its inspection is still current before sending, and a lost simulator connection aborts the open inspection.
 
 **Comparing seats.** `tools/compare_seats.py` plays made-up inspections through the real orchestrator per seat and counts waypoints missed, needless visits, uncovered parts the report does not name, missing images the summary does not admit, refusals and fallbacks. No simulator; network only with `--claude-cli`. A mission's waypoint that was reached but brought no image is `capture_failed` in the view, not `captured`.
 
@@ -807,7 +807,7 @@ records into its own writer (`runs/<pass>/robot/`, when saved) rather than insid
 the pause `_finish_pass` requested lands on the next update, so the dispatch must not test `is_playing()`. The
 `mission` command takes an optional ordered `waypoints` list (`portal_core.robot.mission.select_waypoints`).
 
-**Limits today.** Re-inspection images are recorded but not processed by perception, so initial and final
+**Limits today.** Re-inspection images are not processed by perception (and exist after the pass only when the pass is saved; the view says so), so initial and final
 findings are the same and the report says so. The robot saves images only when the pass is saved (no forced
 saving, user decision 2026-12-21). Waypoint coverage (`robot.waypoints[].covers`) is computed from
 geometry for the parked cart and written by hand; nothing recomputes it when a pose or `x_end` changes. The rule seat
