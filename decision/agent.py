@@ -47,7 +47,8 @@ lists what each camera sees there, as <component>@<location>. Heat needs `therma
 conclude.
 - `budget.missions_left` is how often the robot may still go. `rejections` lists your refused requests and why; do not \
 repeat them. If `source` is not "live" there is no robot to send.
-- Photographs are recorded but nobody has examined them. They neither confirm nor clear a finding; do not claim either.
+- `history[].outcome.captures` lists the images obtained per waypoint; an empty list means none, and then say so. \
+Images that were obtained have not been examined by anybody. They neither confirm nor clear a finding; do not claim either.
 - A gap means unknown, never healthy. Use only facts in the view. defect_confidence is not a probability.
 """
 
@@ -99,6 +100,12 @@ class AgentPolicy:
         return dict(decision, rationale=f"{FALLBACK} ({why}): {decision['rationale']}")
 
 
+def _without_image(view: dict) -> list[str]:
+    """The requested waypoints that brought back no image, over all missions."""
+    return [f"mission {m['n']}, {wp}: no image was obtained" for m in view['history'] if m['outcome']
+            for wp in m['request'].get('waypoints', []) if not m['outcome'].get('captures', {}).get(wp)]
+
+
 def decision_from(text: str, view: dict) -> dict:
     """The decision document for a model's answer to this view; AnswerError when it cannot be used."""
     try:
@@ -117,7 +124,7 @@ def decision_from(text: str, view: dict) -> dict:
         if not isinstance(answer['open_points'], list):
             raise AnswerError('open_points must be a list')
         decision = conclude(answer['rationale'], answer['summary'],
-                            unresolved_lines(view, 'not confirmed') + answer['open_points'])
+                            unresolved_lines(view, 'not confirmed') + _without_image(view) + answer['open_points'])
     try:
         validate_decision(decision)
     except ContractError as exc:

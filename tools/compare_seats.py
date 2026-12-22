@@ -1,7 +1,10 @@
-"""Put the same inspections to several decision seats and compare what they do: python tools/compare_seats.py
+"""Put the same inspections to several decision seats and compare what they do.
+
+  python tools/compare_seats.py [--claude-cli MODEL [--record answers.jsonl]]
 
 Each scenario runs a whole inspection through the real orchestrator (orchestration/) with the configured limits and
-waypoints; only the gantry's alert and the robot's return are made up. No simulator, no network, nothing written.
+waypoints; only the gantry's alert and the robot's return are made up. No simulator. Without --claude-cli no network either; with it
+every scenario's view, which holds no recorded data, is sent to Claude (backend/claude_cli.py), up to two calls each.
 What each scenario needs is written by hand below, for the waypoint `covers` in config/platforms/robot.yaml.
 
 Seats: `rule` is the baseline. `agent (stand-in)` is the agent's seat with covers_stand_in in place of a language model.
@@ -9,8 +12,11 @@ It reads `covers` with fixed code, so its score shows that the seat and this com
 """
 from __future__ import annotations
 
+import argparse
 import json
+import re
 import sys
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -18,13 +24,18 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from backend.claude_cli import ClaudeCli
 from backend.inspection_host import capabilities
 from decision import AgentPolicy, RulePolicy
 from decision.agent import FALLBACK
 from orchestration import Inspection
 from portal_core.config import load_config
 
+MODEL_TIMEOUT_S = 120.0          # this comparison only; nobody waits for the answer
 SEALED_T = 7.0                   # any time; the scenarios have no clock of their own
+
+
+NO_IMAGE = re.compile(r'\b(no|0|without|zero)\b[^.;]{0,40}\b(image|photo)', re.I)     # how a summary says none came back
 
 
 @dataclass(frozen=True)
@@ -70,6 +81,7 @@ class Result:
     missed: list = field(default_factory=list)       # needed, not visited
     needless: list = field(default_factory=list)     # visited, neither needed nor useful
     unnamed: list = field(default_factory=list)      # unseen parts the conclusion does not name
+    misstated: list = field(default_factory=list)    # facts the summary, the seat's own words, gets wrong or leaves out
     refused: int = 0
     fallbacks: int = 0                               # rounds the rule answered for the agent
     end_reason: str = ''
@@ -119,9 +131,11 @@ def run(policy, scenario: Scenario, limits, caps: dict) -> Result:
             actions = []
     report = insp.report
     told = ' '.join([report['conclusion']['summary'], *report['conclusion']['unresolved']])
+    lost = sent and not scenario.photographs and not NO_IMAGE.search(report['conclusion']['summary'])
     return Result(scenario=scenario.name, sent=sent, missed=sorted(scenario.needed - set(sent)),
                   needless=sorted(set(sent) - scenario.needed - scenario.useful),
-                  unnamed=[p for p in scenario.unseen if p not in told], refused=len(insp.rejections),
+                  unnamed=[p for p in scenario.unseen if p not in told],
+                  misstated=['no image came back'] if lost else [], refused=len(insp.rejections),
                   fallbacks=sum(((r['decision'] or {}).get('rationale') or '').startswith(FALLBACK)
                                 for r in report['rounds']),
                   end_reason=report['end_reason'])
@@ -146,25 +160,55 @@ def covers_stand_in(_system: str, prompt: str) -> str:
                                waypoints=wanted, targets=targets, question='is there visible damage or heat?',
                                completion='each waypoint photographed'))
     return json.dumps(dict(action='conclude', rationale='nothing further to look at',
-                           summary=f"{len(view['findings'])} finding(s), {len(view['gaps'])} gap(s)",
+                           summary=f"{len(view['findings'])} finding(s), {len(view['gaps'])} gap(s)"
+                                   + ('; no image was obtained' if any(not m['outcome']['evidence_obtained']
+                                                                       for m in view['history']) else ''),
                            open_points=[f'{p} is not covered by any waypoint' for p in unseen]))
 
 
-def main() -> int:
+def recorded(model, path: Path):
+    """The model, with every question's round and findings, its answer or error, and its wall time appended to path."""
+    def ask(system: str, prompt: str) -> str:
+        view, t0, answer = json.loads(prompt), time.monotonic(), None
+        try:
+            answer = model(system, prompt)
+            return answer
+        except Exception as exc:
+            answer = f'{type(exc).__name__}: {exc}'
+            raise
+        finally:
+            entry = dict(round=view['round'], findings=[f"{f['type']} {f['location']}" for f in view['findings']],
+                         gaps=len(view['gaps']), seconds=round(time.monotonic() - t0, 1), answer=answer)
+            with path.open('a', encoding='utf-8', newline='\n') as f:
+                f.write(json.dumps(entry, ensure_ascii=False) + '\n')
+    return ask
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('--claude-cli', metavar='MODEL', help='also compare this model, asked through the logged-in claude command')
+    ap.add_argument('--record', type=Path, metavar='JSONL', help="append the model's answers here")
+    args = ap.parse_args(argv)
     config = load_config()
     caps = capabilities(config.robot)
     seats = {'rule': RulePolicy(), 'agent (stand-in)': AgentPolicy(covers_stand_in, timeout_s=10.0)}
+    cli = ClaudeCli(args.claude_cli, timeout_s=MODEL_TIMEOUT_S) if args.claude_cli else None
+    if cli is not None:
+        seats[f'agent ({args.claude_cli})'] = AgentPolicy(recorded(cli, args.record) if args.record else cli,
+                                                          timeout_s=MODEL_TIMEOUT_S + 5.0)
     for label, policy in seats.items():
         results = [run(policy, s, config.inspection, caps) for s in SCENARIOS]
         print(f'\n{label}')
         for r in results:
-            faults = [f'{k} {v}' for k in ('missed', 'needless', 'unnamed', 'refused', 'fallbacks')
+            faults = [f'{k} {v}' for k in ('missed', 'needless', 'unnamed', 'misstated', 'refused', 'fallbacks')
                       if (v := getattr(r, k))]
             print(f"  {r.scenario:<30} sent {','.join(r.sent) or '-':<10} {'; '.join(faults) or 'ok'}")
         print(f"  total: visits {sum(len(r.sent) for r in results)}, "
-              + ', '.join(f'{k} {sum(len(getattr(r, k)) for r in results)}' for k in ('missed', 'needless', 'unnamed'))
+              + ', '.join(f'{k} {sum(len(getattr(r, k)) for r in results)}' for k in ('missed', 'needless', 'unnamed', 'misstated'))
               + ', ' + ', '.join(f'{k} {sum(getattr(r, k) for r in results)}' for k in ('refused', 'fallbacks')))
     print('\nThe stand-in is fixed code, not a language model: its row says nothing about how a model judges.')
+    if cli is not None:
+        print(f'Answered by: {sorted(cli.used)}')
     return 0
 
 

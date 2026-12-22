@@ -41,6 +41,12 @@ class Answers(unittest.TestCase):
         self.assertTrue(lines[0].startswith('f1 bearing_overheat at axle_1_left'))
         self.assertEqual(lines[1:], ['gap: lidar_left silent', 'wheel@axle_2_right not covered'])
 
+    def test_a_conclusion_says_which_waypoints_brought_no_image(self):
+        history = [dict(n=1, round=0, request=dict(waypoints=['wp_1', 'wp_2']), outcome=dict(captures={'wp_1': [], 'wp_2': ['rgb']}))]
+        d = seat(END).decide(view(history=history, missions_left=0, round_no=1))
+        self.assertIn('mission 1, wp_1: no image was obtained', d['conclusion']['unresolved'])
+        self.assertNotIn('wp_2', ' '.join(d['conclusion']['unresolved']))
+
 
 class Fallback(unittest.TestCase):
     def setUp(self):

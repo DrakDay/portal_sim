@@ -44,8 +44,18 @@ class Counts(unittest.TestCase):
         for s in SCENARIOS:
             with self.subTest(s.name):
                 r = run(agent(), s, CFG.inspection, CAPS)
-                self.assertEqual((r.missed, r.needless, r.unnamed, r.refused, r.fallbacks), ([], [], [], 0, 0))
+                self.assertEqual((r.missed, r.needless, r.unnamed, r.misstated, r.refused, r.fallbacks), ([], [], [], [], 0, 0))
                 self.assertEqual(r.end_reason, 'the decision seat concluded')
+
+    def test_a_summary_that_claims_images_nobody_took_is_counted(self):
+        def claims(_system, prompt):
+            if not json.loads(prompt)['history']:
+                return covers_stand_in(_system, prompt)
+            return json.dumps(dict(action='conclude', rationale='x', open_points=[],
+                                   summary='The wp_1 re-inspection recorded thermal and rgb images.'))
+        self.assertEqual(play(agent(claims), 'robot returns without images').misstated, ['no image came back'])
+        self.assertEqual(play(agent(claims), 'hot bearing, left').misstated, [])
+        self.assertEqual(play(RulePolicy(), 'robot returns without images').misstated, [])
 
     def test_an_agent_that_never_goes_is_counted_as_missing_the_fault(self):
         def lazy(*_):

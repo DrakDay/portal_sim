@@ -36,6 +36,7 @@ OPEN = (RECORDING, AWAITING_PERCEPTION, AWAITING_DECISION, MISSION)
 LIVE = 'live'
 NOT_PERCEIVED = ('re-inspection images are recorded but not processed by perception; '
                  'they do not change any finding')
+NO_IMAGE = 'no image was obtained'
 LIMITATIONS = (view_parts.CONFIDENCE_DEFINITION,
                'measurement and association confidence are not computed; severity is unknown',
                NOT_PERCEIVED)
@@ -150,11 +151,15 @@ class Inspection:
                     for wp, shots in (summary.get('captures') or {}).items()}
         # Coming home and bringing evidence are different things (AMIP §9 "到达观察点与取得有效证据分别记录"):
         # a mission whose every waypoint timed out still "finished".
+        # The robot reports `captured` for having stood there and tried; without an image that is a failed capture, and a
+        # seat told both would have to guess which is true.
+        waypoints = {wp: 'capture_failed' if outcome == 'captured' and not captures.get(wp) else outcome
+                     for wp, outcome in (summary.get('outcomes') or {}).items()}
         self.missions[-1]['outcome'] = dict(
             state='finished' if summary.get('finished') and not summary.get('failure') else 'failed',
-            failure=summary.get('failure'), waypoints=dict(summary.get('outcomes') or {}), captures=captures,
+            failure=summary.get('failure'), waypoints=waypoints, captures=captures,
             evidence_obtained=any(captures.values()), recording_errors=list(summary.get('acquisition_errors') or []),
-            saved=bool(summary.get('saved')), perception=NOT_PERCEIVED)
+            saved=bool(summary.get('saved')), perception=NOT_PERCEIVED if any(captures.values()) else NO_IMAGE)
         self.state = AWAITING_DECISION
         return self._ask()
 
