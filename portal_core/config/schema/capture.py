@@ -18,6 +18,18 @@ class Defect:
 
 
 @dataclass(frozen=True)
+class SoundDefect:
+    """Injected sound of one pass (generation side; manifest plan.sound_defects; config/sensors/sounds.yaml faults).
+
+    Separate from Defect: a hot bearing is not necessarily loud nor a loud one hot, and the units differ."""
+
+    type: Literal['noisy_bearing', 'noisy_wheel']
+    axle: Annotated[int, Bounds(1)]
+    side: Side
+    level_db: Positive               # dB SPL at 1 m while the wheel turns
+
+
+@dataclass(frozen=True)
 class PassMotion:
     """constant: constant speed from x_start to x_end (either direction; speed_mps is the magnitude).
     steps (render-latency regression pass): the cart holds, then jumps
@@ -37,6 +49,7 @@ class PassPlan:
     tail_s: Nonnegative
     motion: PassMotion
     defects: tuple[Defect, ...] = ()
+    sound_defects: tuple[SoundDefect, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -81,6 +94,13 @@ class ThermalIo:
 
 
 @dataclass(frozen=True)
+class AcousticIo:
+    """Acoustic synthesis off the loop: one worker for both arrays; bounded, the loop waits, never drops."""
+
+    max_pending_blocks: PositiveInt
+
+
+@dataclass(frozen=True)
 class Seal:
     """Sealing the gantry's live recording: the cart left its window, or the robot was dispatched.
 
@@ -115,6 +135,8 @@ class CaptureConfig:
     lidar: LidarCapture
     rgb_io: RgbIo
     thermal_io: ThermalIo
+    acoustic_io: AcousticIo
     seal: Seal = field(default_factory=Seal)
     rgb_enabled: bool = True
     thermal_enabled: bool = True
+    acoustic_enabled: bool = True

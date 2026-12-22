@@ -27,6 +27,7 @@ from portal_core.config.schema.robot import RobotConfig
 from portal_core.config.schema.runtime import RuntimeConfig
 from portal_core.config.schema.scene import SceneConfig
 from portal_core.config.schema.sensors import SensorsConfig
+from portal_core.config.schema.sounds import SoundsConfig
 from portal_core.config.schema.temperatures import TemperaturesConfig
 from portal_core.config.schema.viewer import ViewerConfig
 
@@ -46,6 +47,7 @@ class Config:
     cart_validation: CartValidationConfig
     viewer: ViewerConfig
     temperatures: TemperaturesConfig
+    sounds: SoundsConfig
     robot: RobotConfig
     inspection: InspectionConfig
     runtime: RuntimeConfig

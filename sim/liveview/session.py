@@ -252,6 +252,9 @@ class LiveSession:
             from sim.acquisition.thermal import ThermalCapture
             cap.thermal_capture = ThermalCapture(stage, self.cfg, cap.paths, self.plan, matrix_col)
             cap.thermal_capture.metadata(self.devices, self.calibration)
+        if cap.acoustic_wanted():
+            cap.acoustic_capture = cap.make_acoustic(stage)
+            cap.acoustic_capture.metadata(self.devices, self.calibration)
         self.raycast = cap._raycast_context(stage, self.calibration)
         self.bodies = cap._body_context(stage, self.calibration)
         # Presentation camera: separate render product, never part of the nine instruments.
@@ -430,6 +433,9 @@ class LiveSession:
             cap.thermal_capture.start(writer, origin_s=origin * 1e-9, generation=self.generation, epoch=self.epoch,
                                       publisher=self.publisher, defects=cap.cap['pass']['defects'],
                                       pass_id=self.pass_id)
+        if cap.acoustic_capture is not None:
+            cap.acoustic_capture.start(writer, generation=self.generation, epoch=self.epoch, publisher=self.publisher,
+                                       sound_defects=cap.cap['pass']['sound_defects'], pass_id=self.pass_id)
         self._set_pose(self.plan.cart_x(self._sim_t() + self.plan.dt))
         self._publish_meta()
         cap.capturing = True
@@ -592,7 +598,7 @@ class LiveSession:
         if not self.saving:
             # The operator did not ask for this pass to be kept. Stop the captures so their threads drain
             # and their counters close, but write nothing: there is no directory and no manifest.
-            for capture in (self.cap.rgb_capture, self.cap.thermal_capture):
+            for capture in (self.cap.rgb_capture, self.cap.thermal_capture, self.cap.acoustic_capture):
                 if capture is not None:
                     try:
                         capture.stop()
@@ -610,7 +616,8 @@ class LiveSession:
         except Exception as exc:  # noqa: BLE001 - the simulator loop and the control channel must survive
             error = f'{type(exc).__name__}: {exc}'
             logger.exception('[live] %s: writing the pass failed', self.pass_id)
-            for name, capture in (('RGB', self.cap.rgb_capture), ('thermal', self.cap.thermal_capture)):
+            for name, capture in (('RGB', self.cap.rgb_capture), ('thermal', self.cap.thermal_capture),
+                                  ('acoustic', self.cap.acoustic_capture)):
                 if capture is not None:
                     try:
                         capture.stop()
@@ -636,11 +643,15 @@ class LiveSession:
             cap.rgb_capture.stop()                 # drain PNG and flush live JPEG before the index is written
         if cap.thermal_capture is not None:
             cap.thermal_capture.stop()
+        if cap.acoustic_capture is not None:
+            cap.acoustic_capture.stop()
         streams, diagnostics = cap._write_scans(writer, self.sensors, self.devices)
         if cap.rgb_capture is not None:
             rgb_errors = cap.rgb_capture.finish(streams, diagnostics)
         if cap.thermal_capture is not None:
             rgb_errors += cap.thermal_capture.finish(streams, diagnostics)
+        if cap.acoustic_capture is not None:
+            rgb_errors += cap.acoustic_capture.finish(streams, diagnostics)
         traj = np.asarray(p['traj']) if p['traj'] else np.zeros((1, 2))
         writer.write_cart_trajectory(live_manifest.trajectory_csv(traj))
         wall = max(p['wall_active'], 1e-9)
@@ -670,7 +681,7 @@ class LiveSession:
         print(f'[live] epoch {self.epoch}: {self.pass_id} {end_reason}; wrote {display_path(path, self.root)}; scans kept {kept}; '
               f'sim {traj[-1, 0]:.2f} s in {wall:.1f} s active wall', flush=True)
         if rgb_errors:
-            return path, f'{len(rgb_errors)} image error(s), pass written with completed=false; first: {rgb_errors[0]}'
+            return path, f'{len(rgb_errors)} instrument error(s), pass written with completed=false; first: {rgb_errors[0]}'
         return path, None
 
     # ---- commands ------------------------------------------------------------------------------------------------
@@ -785,7 +796,7 @@ class LiveSession:
         # 1. Stop accepting: no more scans processed, written or published, and no more frames gated.
         cap.capturing = False
         cap.mission_mode = False
-        for capture in (cap.rgb_capture, cap.thermal_capture):
+        for capture in (cap.rgb_capture, cap.thermal_capture, cap.acoustic_capture):
             if capture is not None:
                 capture.accepting = False
         _try('stopping the stream writer', lambda: cap.start_streaming(None))
@@ -793,7 +804,8 @@ class LiveSession:
         _try('pausing the timeline', lambda: self.timeline.pause() if self.timeline.is_playing() else None)
         # 3. Drain the captures BEFORE the scan worker: stop() flushes their sinks, and a frame still in
         #    flight needs the rest of the machinery alive to land.
-        for name, capture in (('RGB', cap.rgb_capture), ('thermal', cap.thermal_capture)):
+        for name, capture in (('RGB', cap.rgb_capture), ('thermal', cap.thermal_capture),
+                              ('acoustic', cap.acoustic_capture)):
             if capture is not None:
                 _try(f'closing the {name} capture', capture.close)
         # 4. Now the worker, which has nothing left to be handed.

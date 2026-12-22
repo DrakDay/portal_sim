@@ -11,7 +11,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 
 from backend.sources.discovery import discover_runs  # noqa: F401 - re-exported for existing importers
-from backend.sources.protocol import frame_message, meta_message, scan_message, status_message
+from backend.sources.protocol import audio_message, frame_message, meta_message, scan_message, status_message
 from portal_core import Run, profiling
 from portal_core.live.control import CommandRejected, IDLE, PASS_COMPLETE, Pacer, RUNNING, ack, next_state
 from portal_core.live.metrics import RtfMeter
@@ -60,6 +60,7 @@ class ReplaySource:
                 raise ValueError(f"{s}: palette {pv['palette']!r} not in the recorded profile or sensors.thermal.palettes")
             self.thermal_preview[s] = (pv, stops)
             self.items += [(e['sim_t'], s, e) for e in run.frames(s) if int(e['seq']) % every == 0]
+        self.items += [(e['t_end'], s, e) for s in run.acoustic_streams for e in run.audio_blocks(s)]
         self.items.sort(key=lambda item: (item[0], item[1]))
         self.cursor = 0
         self.sim_t: float | None = None
@@ -123,10 +124,10 @@ class ReplaySource:
     # ---- per modality ----------------------------------------------------------------------------------------------
     # One recorded modality is read, then delivered, by the pair of methods named here. Until Commit 4.1
     # (2026-12-20) both halves were an `if is_thermal / elif is_rgb / else` chain, one in `_prepare` and
-    # one in `_run`'s delivery block, and the two had to be kept in step by hand. Adding acoustic replay
-    # is an entry in this table plus its two methods; nothing in the pacing or seek logic changes.
+    # one in `_run`'s delivery block, and the two had to be kept in step by hand.
     MODALITIES = dict(thermal=('_prepare_thermal', '_deliver_thermal'),
                       rgb=('_prepare_rgb', '_deliver_rgb'),
+                      acoustic=('_prepare_audio', '_deliver_audio'),
                       lidar=('_prepare_scan', '_deliver_scan'))
 
     def modality_of(self, stream: str) -> str:
@@ -136,6 +137,8 @@ class ReplaySource:
             return 'thermal'
         if stream in self.run.rgb_streams:
             return 'rgb'
+        if stream in self.run.acoustic_streams:
+            return 'acoustic'
         return 'lidar'
 
     def _prepare_thermal(self, stream: str, entry: dict):
@@ -148,6 +151,12 @@ class ReplaySource:
 
     def _prepare_scan(self, stream: str, entry: dict):
         return self.run.load_scan(stream, entry)
+
+    def _prepare_audio(self, stream: str, entry: dict):
+        return self.run.load_audio(stream, entry)
+
+    def _deliver_audio(self, stream: str, entry: dict, data, epoch: int, now: float) -> None:
+        self.on_message(audio_message(stream, entry, data, self.generation, epoch, wall=now))
 
     def _deliver_thermal(self, stream: str, entry: dict, data, epoch: int, now: float) -> None:
         th_entry, jpeg = data

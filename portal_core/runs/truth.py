@@ -20,6 +20,8 @@ MANIFEST_FILE = 'manifest.json'
 HIT_PRIMS_FILE = 'lidar_hit_prims.json'                 # {index: hit label}
 CART_TRAJECTORY_FILE = 'cart_trajectory.csv'
 THERMAL_EVENTS_FILE = 'thermal_events.json'           # applied defects and per-prim true / apparent temperatures
+SOUND_SOURCES_FILE = 'sound_sources.npz'                # t, and per source its position (portal frame) and level
+SOUND_EVENTS_FILE = 'sound_events.json'                # synthesis method, sources and injected sound faults
 THERMAL_INSTANCES_FILE = 'instances.json'              # truth/<thermal stream>/: mask index -> prim path
 
 

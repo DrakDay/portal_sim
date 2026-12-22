@@ -180,6 +180,23 @@ thermal:
     - {name: wheel_1_right, xyz_m: [-0.266, -0.4035, 0.114], radius_m: 0.126}
     - {name: wheel_2_left, xyz_m: [0.266, 0.4035, 0.114], radius_m: 0.126}
     - {name: wheel_2_right, xyz_m: [0.266, -0.4035, 0.114], radius_m: 0.126}
+# 声学（2026-12-21，fusion/acoustic/）：两侧阵列近场波束成形 -> 每个轴端的声源级 -> 异响候选。只读录制 / 实时的波形与
+# 标定，不读 config/sensors/sounds.yaml。轴端位置取自上面 thermal.nominal_parts（同一轴同一侧的轴承与车轮合为一个轴端）。
+acoustic:
+  enabled: true
+  band_hz: [4000, 8000]        # [CHOICE] 下限：再低则主瓣盖住两根轴；上限：阵元间距 0.02 m 的空间混叠约 8.6 kHz
+  fft_size: 512                # [CHOICE] 50 kHz 下 10.2 ms、98 Hz 一格，50 % 重叠
+  speed_of_sound_mps: 343.0    # 20 °C 空气
+  grid: {half_width_m: 0.3, step_m: 0.02, z_m: [0.0, 0.3]}   # [CHOICE] 阵列前方沿轨 ± half_width、轨面以上
+  gate_m: 0.15                 # [CHOICE] 只用轴端离阵列中心沿轨不超过此值的块；两根轴相距 0.532 m，不会同时进入
+  min_blocks: 5                # [CHOICE] 0.25 m/s 时每个轴端约 12 块；少于此数记为未测到，而不是安静
+  # [PLACEHOLDER] 阈值由合成信号扫描选定（wip/explore/acoustic_levels.py：正常轴端约 52 dB），真机必须重标。
+  # 阈值 = min(abs_threshold_db, 参考 + rise_db)，参考 = 四个轴端中第二安静的一个。单位：1 m 处 dB SPL，仅上述频段
+  abs_threshold_db: 70.0
+  rise_db: 10.0
+  dynamic_range_db: 15.0       # [CHOICE] 比最响的轴端低这么多以上就不报：那可能只是强声源的残留（小车位置错 5 cm 时残留低 14 dB）
+  floor_db: 45.0               # 低于此值按此值计：强声源旁边的安静轴端会解出 0，不能拿来当参考
+  spectrum_max_hz: 20000.0     # 查看器频谱的显示上限
 # 决策层（M4 最小闭环，2026-12-15，fusion/decision.py）：热点 -> Alert JSON（PROJECT_SPEC 告警输出）。
 # 只用融合自己的输出（热点、部件关联、证据流），不读真值。无部件、部件名无法解析或部件无规则的热点不报告（弃权，写入诊断）。
 decision:
@@ -190,6 +207,10 @@ decision:
     # [CHOICE 2026-12-15] 分数 = clip((簇温度统计中位 - 该簇须超过的阈值) / full_excess_c, 0, 1)，不是概率。
     # 阈值 = min(abs_threshold_c, 参考温度 + apparent_rise_c)。10 °C：表观超出阈值 10 °C 即满分（温度表为占位值，待 D2）
     full_excess_c: 10.0
+    full_excess_db: 10.0         # [CHOICE] 异响：超出阈值 10 dB 即满分，同样不是概率
   rules:                         # [USER 2026-12-14 D9 故障类型] 过热须有热像证据（SENSOR_FUSION §5 step 4）
     - {component: bearing, type: bearing_overheat, requires: thermal}
     - {component: wheel, type: wheel_overheat, requires: thermal}
+    # 阵列分不开同一轴端的轴承与车轮（纵深只差 0.06 m），所以报到轴端：component axle + location axle_<n>_<side>，
+    # 两个可能的部件列在诊断 part_candidates 里
+    - {component: axle, type: abnormal_sound, requires: acoustic}

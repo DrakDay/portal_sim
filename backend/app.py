@@ -71,7 +71,7 @@ class Gateway:
         # attach_inspections(); None runs the gateway without inspections (tests, a viewer-only gateway).
         # It is only ever called OUTSIDE self.lock: it publishes through the lock from its own threads.
         self.inspections = None
-        self.counts = dict(scans=0, frames=0, status=0, meta=0, control=0)
+        self.counts = dict(scans=0, frames=0, audio=0, status=0, meta=0, control=0)
         self.profile_panel = viewer_cfg.profile_panel
         self.sim_profile: tuple[dict, float] | None = None    # latest simulator profile snapshot, monotonic receive time
         self._last_profile_pub = None
@@ -138,6 +138,12 @@ class Gateway:
                 has_payload = msg.get('jpeg') is not None or entry.get('radiometric') is not None
                 if is_cur and self.fusion is not None and inst_flag and has_payload:
                     self.fusion.submit_frame(msg, msg.get('acq'))
+            elif kind == 'audio':
+                self.counts['audio'] += 1
+                events = self.state.on_audio(msg)            # health only: the browser gets fusion's sound image
+                if (self.fusion is not None and self.state.is_current(msg.get('acq'))
+                        and msg.get('stream') in self.state.devices):
+                    self.fusion.submit_audio(msg, msg['acq'])
             elif kind == 'status':
                 self.counts['status'] += 1
                 block = msg['status'].pop('profile', None)       # 性能 page data travels in 'profile' events only

@@ -49,6 +49,9 @@ def iter_live_scans_and_frames(source: LiveSource, *, feed_rgb: bool = True):
             scan = dict(msg)
             del scan['type'], scan['acq']
             yield scan
+        elif kind == 'audio':
+            if msg.get('acq') == acq:
+                yield dict(kind='audio', stream=msg['stream'], entry=msg['entry'], samples=msg['samples'])
         elif kind == 'frame':
             if msg.get('acq') != acq:
                 continue
@@ -66,7 +69,8 @@ def iter_scans_and_frames(run: Run, rate: float | None, *, lossless: bool, feed_
     The merging, pacing and per-modality shaping live in portal_core/runs/replay.py since the 2026-12-20
     split, so this entry point and Run.iter_scans cannot drift apart.
     """
-    yield from iter_replay(run, rate, feed_rgb=feed_rgb, feed_thermal=True, lossless=lossless)
+    yield from iter_replay(run, rate, feed_rgb=feed_rgb, feed_thermal=True, feed_audio=True,
+                           lossless=lossless)
 
 
 def resolve_rgb_source(*, live: bool, configured: str, override: str | None) -> str:
@@ -135,8 +139,7 @@ def main():
         run = Run(resources.run_input(a.replay))
         manifest, mode = run.manifest, f'replay_x{a.rate:g}'
         feed_rgb = not a.no_rgb and bool(run.rgb_streams)
-        scans = (iter_scans_and_frames(run, a.rate or None, lossless=rgb_source == 'png', feed_rgb=feed_rgb)
-                 if feed_rgb or run.thermal_streams else run.iter_scans(rate=a.rate or None))
+        scans = iter_scans_and_frames(run, a.rate or None, lossless=rgb_source == 'png', feed_rgb=feed_rgb)
     log = logging.LoggerAdapter(logger, {'run_id': manifest['pass_id']})
     if a.live:
         log.info('Connected to %s:%s', live.host, live.port)

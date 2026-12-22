@@ -36,10 +36,18 @@ def thermal(left=126, right=126, scans=126):
             for s, n in (('thermal_left', left), ('thermal_right', right))}
 
 
-def to_decision(insp, alert=ALERT, sidecar=SIDECAR, thermal=thermal()):
+def acoustic(**left):
+    out = {f'acoustic_{s}': dict(blocks=67, missing=0, newest_t=7.7, waiting=False, unmeasured=[],
+                                 measured=[f'axle_1_{s}', f'axle_2_{s}']) for s in ('left', 'right')}
+    out['acoustic_left'].update(left)
+    return out
+
+
+def to_decision(insp, alert=ALERT, sidecar=SIDECAR, thermal=thermal(), acoustic=acoustic()):
     insp.cart_stopped(6.4)
     insp.window_closed(7.4, {'scans_published': {'lidar_left': 70, 'lidar_right': 70}})
-    return insp.perception(alert=alert, sidecar=sidecar, through_t=7.4, caught_up=True, thermal=thermal)
+    return insp.perception(alert=alert, sidecar=sidecar, through_t=7.4, caught_up=True, thermal=thermal,
+                           acoustic=acoustic)
 
 
 def kinds(actions):
@@ -76,8 +84,8 @@ class AcceptancePaths(unittest.TestCase):
         first = to_decision(insp)
         self.assertEqual(kinds(first), ['ask'])
         view = first[0][1]
-        self.assertEqual(view['findings'][0]['value_c'], 70.7)
-        self.assertEqual(view['findings'][0]['threshold_c'], 38.7)
+        self.assertEqual(view['findings'][0]['value'], 70.7)
+        self.assertEqual(view['findings'][0]['threshold'], 38.7)
         self.assertEqual(view['budget']['missions_left'], 1)
         decision = RulePolicy().decide(view)
         actions = insp.answer(decision, by='rule')
@@ -187,6 +195,26 @@ class Checks(unittest.TestCase):
         self.assertEqual(kinds_, {'perception_incomplete', 'no_perception_output', 'stream_silent'})
         drive(insp, RulePolicy(), [('ask', view)])
         self.assertIn('health cannot be stated', insp.report['conclusion']['summary'])
+
+
+class Sound(unittest.TestCase):
+    CLEAN = dict(alert=dict(ALERT, defects=[]), sidecar={'defects': [], 'abstained': []})
+
+    def test_a_sound_finding_is_stated_in_db(self):
+        where = dict(type='abnormal_sound', location='axle_1_left')
+        alert = dict(ALERT, defects=[dict(where, component='axle', confidence=1.0, evidence=['acoustic_left'])])
+        sidecar = dict(defects=[dict(where, level_db=80.21, excess_db=15.0)], abstained=[])
+        (finding,) = to_decision(make(), alert=alert, sidecar=sidecar)[0][1]['findings']
+        self.assertEqual((finding['value'], finding['threshold'], finding['unit']), (80.21, 65.21, 'dB'))
+
+    def test_an_axle_end_nobody_listened_to_is_unknown_not_healthy(self):
+        for lost in (acoustic(unmeasured=['axle_1_left'], missing=20), acoustic(waiting=True), None):
+            insp = make()
+            drive(insp, RulePolicy(), to_decision(insp, **self.CLEAN, acoustic=lost))
+            self.assertIn('sound is unknown', insp.report['conclusion']['summary'])
+        insp = make()
+        drive(insp, RulePolicy(), to_decision(insp, **self.CLEAN))
+        self.assertEqual(insp.report['conclusion']['unresolved'], [])
 
 
 class MissingThermal(unittest.TestCase):

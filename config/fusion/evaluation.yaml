@@ -35,6 +35,8 @@ alert_accuracy:               # [CHOICE 2026-12-15, M4] Alert JSON scoring (eval
   alert_types:               # injected fault type -> defect type the decision rules emit (config/fusion/fusion.yaml decision.rules)
     hot_bearing: bearing_overheat
     hot_wheel: wheel_overheat
+    noisy_bearing: abnormal_sound
+    noisy_wheel: abnormal_sound
 render_latency_check:
   tolerance_s: 0.008         # [CHOICE] half a 60 Hz timeline update
   lag_search_s: [-0.05, 0.15]  # [CHOICE] lags tried

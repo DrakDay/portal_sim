@@ -39,9 +39,14 @@ def thermal(with_frame=126, waiting=0):
     return {s: dict(scans=126, with_frame=with_frame, waiting=waiting, newest_t=7.0) for s in ('thermal_left', 'thermal_right')}
 
 
-def result(stream, t_end, alert=ALERT, thermal=thermal(), **extra):
+def acoustic(waiting=False):
+    return {f'acoustic_{s}': dict(blocks=67, missing=0, newest_t=7.0, waiting=waiting, unmeasured=[],
+                                  measured=[f'axle_1_{s}', f'axle_2_{s}']) for s in ('left', 'right')}
+
+
+def result(stream, t_end, alert=ALERT, thermal=thermal(), acoustic=acoustic(), **extra):
     return dict(stream=stream, t_end=t_end, alert=alert, alert_diagnostics=SIDECAR if alert else None,
-                thermal_alignment=thermal, **extra)
+                thermal_alignment=thermal, acoustic_coverage=acoustic, **extra)
 
 
 class Harness:
@@ -86,9 +91,20 @@ class Flow(unittest.TestCase):
         h.host.on_status(lifecycle(cart_stopped_t=6.4, window_closed_t=7.0, missions_finished=1, last_mission=HOME))
         report = h.report()
         self.assertEqual(report['state'], 'archived')
-        self.assertEqual(report['findings']['initial'][0]['value_c'], 70.7)
+        self.assertEqual(report['findings']['initial'][0]['value'], 70.7)
         self.assertEqual(report['missions'][0]['outcome']['state'], 'finished')
         self.assertEqual([e['kind'] for e in h.log()], ['opened', 'view', 'round', 'view', 'round'])
+        self.assertEqual(len(h.sent), 1)
+
+    def test_the_judgement_waits_for_sound_that_is_still_on_its_way(self):
+        h = Harness()
+        h.host.on_status(lifecycle(cart_stopped_t=6.4))
+        h.host.on_status(lifecycle(cart_stopped_t=6.4, window_closed_t=7.0))
+        for side in ('left', 'right'):
+            h.host.on_fusion(result(f'lidar_{side}', 7.0, alert=None, acoustic=acoustic(waiting=True)))
+        self.assertEqual(h.host.current.state, 'awaiting_perception')
+        h.host.on_fusion(result('lidar_right', 7.0))                    # the same scan again, its sound complete
+        wait_until(lambda: h.sent, timeout=5.0)
         self.assertEqual(len(h.sent), 1)
 
     def test_the_judgement_rests_on_results_up_to_the_seal_only(self):

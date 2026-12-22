@@ -23,4 +23,6 @@ class Acoustic(SideSensor):
     channels: PositiveInt
     sample_rate_hz: PositiveInt
     bit_depth: PositiveInt
+    decimation: PositiveInt          # delivered rate = sample_rate_hz / decimation
+    block_s: Positive                # length of one delivered block
     array_geometry: ArrayGeometry

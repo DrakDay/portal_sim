@@ -35,11 +35,20 @@ class LaunchOptions(unittest.TestCase):
         self.assertEqual(ov['capture']['pass'], dict(cart_present=False, speed_mps=0.2,
                                                      defects=[dict(type='hot_wheel', axle=2, side='right', delta_c=20.0)]))
 
+    def test_a_sound_fault_reaches_the_simulator_as_it_was_chosen(self):
+        fault = dict(type='noisy_bearing', axle=2, side='right', level_db=80.0)
+        flags, norm = validate_launch_options(dict(sound_defects=[fault]), cfg_loader)
+        self.assertEqual((flags, norm['sound_defects']), (['--sound-defect', 'noisy_bearing:2:right:80'], [fault]))
+        self.assertEqual(config_overrides(parse_args(flags))['capture']['pass'], dict(sound_defects=[fault]))
+        self.assertEqual(set(launch_schema(CFG)['sound_defects']['types']), set(CFG.as_dict()['sounds']['faults']))
+
     def test_invalid_options_are_rejected_before_launch(self):
         bad = [dict(x=1), dict(speed_mps=-1), dict(speed_mps='0.3'), dict(rgb='yes'), dict(empty=1),
                dict(defects=[dict(type='hot_bearing', axle=1, side='up', delta_c=40)]),
                dict(defects=[dict(type='rm -rf', axle=1, side='left', delta_c=40)]),
                dict(defects=[dict(type='hot_bearing', axle=1, side='left', delta_c=999)]),     # outside faults range
+               dict(sound_defects=[dict(type='noisy_bearing', axle=1, side='left', level_db=300)]),
+               dict(sound_defects=[dict(type='noisy_bearing', axle=3, side='left', level_db=80)]),
                dict(defects=[dict(type='squeak', axle=1, side='left', delta_c=30)])]
         for opt in bad:
             with self.assertRaises(ValueError, msg=opt):

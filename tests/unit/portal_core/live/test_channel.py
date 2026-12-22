@@ -14,6 +14,7 @@ from portal_core.config import load_config
 from portal_core.config.schema.runtime import ISAAC_PYTHON_SERVER_PORT
 from portal_core.live import SubscriberQueue, check_loopback
 from portal_core.live.control import ControlClient, ControlServer
+from portal_core.sensors.acoustic import block_entry
 from tests.fixtures.lidar_recording import lidar_points
 from tests.fixtures.live_session import META, live_settings, points
 
@@ -63,6 +64,24 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(msgs[2]['jpeg'], b'\xff\xd8jpeg')
         self.assertEqual((msgs[3]['meta']['pass_id'], msgs[3]['epoch']), ('pass_0002', 2))
         self.assertEqual(msgs[4]['points'].dtype, LIDAR_DTYPE)
+
+    def test_an_audio_block_arrives_bit_exact_with_its_acquisition(self):
+        settings = live_settings()
+        pub = LivePublisher('127.0.0.1', 0, 8, settings=settings)
+        self.addCleanup(pub.close)
+        pub.set_meta(META, epoch=1)
+        src = LiveSource('127.0.0.1', pub.server.getsockname()[1], settings=settings)
+        self.addCleanup(src.sock.close)
+        self.assertTrue(pub.wait_for_subscriber(2))
+        samples = np.random.default_rng(0).normal(size=(4, 50)).astype(np.float32)
+        entry = dict(block_entry(3, 1.5, samples, 1000), generation='g', epoch=1)
+        pub.publish_audio('acoustic_left', entry, samples)
+        with self.assertRaises(ValueError):
+            pub.publish_audio('acoustic_left', entry, samples[:3])
+        threading.Thread(target=pub.close).start()
+        (m,) = src.iter_messages()
+        self.assertEqual((m['type'], m['stream'], m['entry'], m['acq']['epoch']), ('audio', 'acoustic_left', entry, 1))
+        np.testing.assert_array_equal(m['samples'], samples)
 
     def test_meta_is_allowlisted(self):
         pub = LivePublisher('127.0.0.1', 0, 8, settings=live_settings())

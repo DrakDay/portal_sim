@@ -29,6 +29,9 @@ def drive_fusion(fusion, scans, *, on_scan=None) -> list[float]:
     """
     frame_s: list[float] = []
     for scan in scans:
+        if scan.get('kind') == 'audio':
+            fusion.add_audio(scan['stream'], scan['entry'], scan['samples'])
+            continue
         if scan.get('kind') == 'frame':
             f0 = time.perf_counter()
             fusion.add_frame(scan['stream'], scan['entry'], jpeg=scan.get('jpeg'), rgb=scan.get('rgb'),
@@ -39,6 +42,7 @@ def drive_fusion(fusion, scans, *, on_scan=None) -> list[float]:
         if on_scan is not None:
             on_scan(result)
     fusion.drain_thermal(final=True)          # the recording is over: no thermal frame will follow
+    fusion.refresh_sounds()                   # and the last blocks are in
     return frame_s
 
 
@@ -68,6 +72,8 @@ def fusion_summary(fusion, *, mode: str, pass_id: str, background, budget_s: flo
                    lidar_devices=lidar_provenance(fusion.devices),
                    lidar_config_override=lidar_config_override,
                    compute=fusion.compute.describe())
+    if fusion.acoustic_streams:
+        summary['acoustic'] = dict(levels=fusion.acoustic_levels(), coverage=fusion.acoustic_coverage())
     return summary
 
 
@@ -108,7 +114,7 @@ def replay_pass(run, *, app_cfg, background=None, rate: float | None = None, los
     resolved_config = dict(fusion=cfg['fusion'], portal=fusion_portal_config(cfg['portal']))
     feed_rgb = feed_rgb and bool(run.rgb_streams)
     scans = iter_replay(run, rate, feed_rgb=feed_rgb, feed_thermal=bool(run.thermal_streams),
-                        lossless=lossless)
+                        feed_audio=True, lossless=lossless)
     fusion = OnlineLidarFusion(run.manifest, lidar_cfg, resolved_config['fusion'], resolved_config['portal'],
                                background, override_lidar=override_lidar,
                                compute_device=app_cfg.runtime.gpu_device)

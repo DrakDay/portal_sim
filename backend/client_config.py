@@ -16,6 +16,7 @@ from portal_core.live.control import free_camera_limits
 from portal_core.profiling.live_stats import SEGMENT_KEYS, STACK_KEYS
 from portal_core.sensors.instruments import rgb_acquisition_parameters, sensor_parameters
 from portal_core.sensors.payload_streams import CHANNEL_KINDS, payload_channels, stream_name
+from portal_core.sensors.acoustic import delivered_rate_hz
 from portal_core.sensors.thermal import thermal_intrinsics
 
 
@@ -45,8 +46,15 @@ def _replay_thermal(mcal: dict | None, mdev: dict) -> dict:
                 synthesis=mdev.get('synthesis'))
 
 
+def _replay_acoustic(mcal: dict | None, mdev: dict) -> dict:
+    """A recorded array has no optics; its rate is blocks per second."""
+    block_s = (mdev.get('effective') or {}).get('block_s')
+    return dict(fov_deg=None, vfov_bounds_deg=None, nominal_hz=1.0 / block_s if block_s else None, resolution=None,
+                synthesis=mdev.get('synthesis'))
+
+
 def _replay_other(mcal: dict | None, mdev: dict) -> dict:
-    """A modality with no recorded optics of its own (acoustic): rate only, nothing invented."""
+    """A modality with no recorded optics of its own: rate only, nothing invented."""
     return dict(fov_deg=None, vfov_bounds_deg=None, nominal_hz=(mdev.get('hardware') or {}).get('rotation_hz'),
                 resolution=None, synthesis=None)
 
@@ -54,7 +62,8 @@ def _replay_other(mcal: dict | None, mdev: dict) -> dict:
 # Where each modality's recorded optics come from. A table rather than the if/elif chain this replaces
 # (Commit 4.1, 2026-12-20): an instrument of a new kind gets an entry here instead of another branch,
 # and until it has one `_replay_other` reports no optics rather than borrowing another modality's.
-_INSTRUMENT_PROJECTORS = dict(lidar=_replay_lidar, rgb=_replay_rgb, thermal=_replay_thermal)
+_INSTRUMENT_PROJECTORS = dict(lidar=_replay_lidar, rgb=_replay_rgb, thermal=_replay_thermal,
+                              acoustic=_replay_acoustic)
 
 
 def _replay_instrument(inst, tcfg: dict, manifest: dict) -> dict:
@@ -77,7 +86,8 @@ def _replay_instrument(inst, tcfg: dict, manifest: dict) -> dict:
         fov_deg=optics['fov_deg'], vfov_bounds_deg=optics['vfov_bounds_deg'],
         resolution=optics['resolution'],
         nominal_hz=nominal_hz, min_range_m=hw.get('min_range_m'),
-        channels=hw.get('channels'), sample_rate_hz=None,
+        channels=hw.get('channels') or (mdev.get('effective') or {}).get('channels'),
+        sample_rate_hz=(mdev.get('effective') or {}).get('delivered_rate_hz'),
         bracket_offset_xyz=None,
         synthesis=optics['synthesis'],
     )
@@ -108,6 +118,8 @@ def _live_instrument(inst, tcfg: dict, calibration: dict, sensors_cfg: dict) -> 
         fov_deg = [360.0, vfov]
         vfov_bounds_deg = [round(-0.5 * vfov, 2), round(0.5 * vfov, 2)]
     nominal_hz = tcfg.get('fps') or tcfg.get('rotation_hz')
+    if inst.type == 'acoustic':
+        nominal_hz = 1.0 / tcfg['block_s']
     return dict(
         id=inst.id, type=inst.type, frame=inst.frame, mount=inst.mount, side=inst.side,
         model=tcfg.get('model'), purpose=tcfg.get('purpose'),
@@ -116,7 +128,8 @@ def _live_instrument(inst, tcfg: dict, calibration: dict, sensors_cfg: dict) -> 
         calibration_source='config_baseline',
         fov_deg=fov_deg, vfov_bounds_deg=vfov_bounds_deg, resolution=tcfg.get('resolution'),
         nominal_hz=nominal_hz, min_range_m=tcfg.get('min_range_m'),
-        channels=tcfg.get('channels'), sample_rate_hz=tcfg.get('sample_rate_hz'),
+        channels=tcfg.get('channels'), 
+        sample_rate_hz=delivered_rate_hz(tcfg) if inst.type == 'acoustic' else None,
         bracket_offset_xyz=tcfg.get('bracket_offset_xyz'),
     )
 

@@ -31,6 +31,7 @@ class Run:
         full = json.loads((self.dir / 'manifest.json').read_text(encoding='utf-8'))
         self.manifest = {k: full[k] for k in OBSERVATION_MANIFEST_KEYS if k in full}
         self.pass_id = self.manifest['pass_id']
+        self._audio_files: dict[str, tuple] = {}
 
     @property
     def lidar_streams(self) -> list[str]:
@@ -49,6 +50,29 @@ class Run:
     @property
     def thermal_streams(self) -> list[str]:
         return sorted(k for k, v in self.manifest.get('streams', {}).items() if v.get('kind') == 'thermal')
+
+    @property
+    def acoustic_streams(self) -> list[str]:
+        return sorted(k for k, v in self.manifest.get('streams', {}).items() if v.get('kind') == 'acoustic')
+
+    def _audio(self, stream: str) -> tuple[dict, np.ndarray]:
+        """meta.json and the memory-mapped waveform of one array."""
+        from portal_core.sensors.acoustic import META_FILE, WAVEFORM_FILE
+        if stream not in self.acoustic_streams:
+            raise ValueError(f'{stream}: not a recorded acoustic observation stream')
+        if stream not in self._audio_files:
+            meta = json.loads((self.dir / stream / META_FILE).read_text(encoding='utf-8'))
+            self._audio_files[stream] = meta, np.load(self.dir / stream / WAVEFORM_FILE, mmap_mode='r')
+        return self._audio_files[stream]
+
+    def audio_blocks(self, stream: str) -> list[dict]:
+        """Block entries (portal_core/sensors/acoustic.py) of one array's recorded waveform."""
+        return self._audio(stream)[0]['blocks']
+
+    def load_audio(self, stream: str, entry: dict) -> np.ndarray:
+        """(channels, samples) float32 pressure in Pa of one block."""
+        i = int(entry['offset'])
+        return np.array(self._audio(stream)[1][:, i:i + int(entry['samples'])], np.float32)
 
     def _rgb_path(self, stream: str, name: str) -> Path:
         if stream not in self.rgb_streams and stream not in self.thermal_streams:

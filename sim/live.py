@@ -32,6 +32,8 @@ def parse_args(argv=None) -> argparse.Namespace:
     add_output_root(ap)
     ap.add_argument('--defect', action='append', metavar='TYPE:AXLE:SIDE:DELTA_C',
                     help='inject a thermal fault in every pass (capture.pass.defects), e.g. hot_bearing:1:left:40')
+    ap.add_argument('--sound-defect', action='append', metavar='TYPE:AXLE:SIDE:LEVEL_DB',
+                    help='inject an abnormal sound in every pass (capture.pass.sound_defects), e.g. noisy_bearing:1:left:80; repeatable')
     ap.add_argument('--speed', type=float, metavar='MPS', help='override capture.pass.speed_mps (cart speed, m/s)')
     ap.add_argument('--rgb', choices=['on', 'off'], help='override capture.rgb_enabled (off = no RGB instruments)')
     # runtime.profiling.enabled defaults to true (user 2026-12-19), so recording is the default and this

@@ -65,9 +65,9 @@ class InspectionHost:
         self.missions_seen = 0                   # lifecycle.missions_finished already handed over
         self.saving = False                      # the pass's own choice, followed by its missions
         self.reached: dict[str, float] = {}      # LiDAR stream -> latest fused t_end
-        # Every fused result of the current pass (t_end, evidence_t, alert, sidecar, thermal). The judgement takes
+        # Every fused result of the current pass (t_end, evidence_t, alert, sidecar, thermal, acoustic). The judgement takes
         # the newest one whose evidence ends at or before the seal when it is made, so a result that arrives
-        # before the seal is reported cannot leak in, and thermal mapped late for a scan before it still counts.
+        # before the seal is reported cannot leak in, and heat or sound that arrives late for a scan before it still counts.
         self.results: list[dict] = []
         self.catchup_deadline: float | None = None
         self.decision_deadline: float | None = None
@@ -116,7 +116,8 @@ class InspectionHost:
             evidence_t = result.get('evidence_t')
             self.results.append(dict(t_end=t_end, evidence_t=t_end if evidence_t is None else float(evidence_t),
                                      alert=alert, sidecar=result.get('alert_diagnostics'),
-                                     thermal=result.get('thermal_alignment')))
+                                     thermal=result.get('thermal_alignment'),
+                                     acoustic=result.get('acoustic_coverage')))
             self._try_perception()
 
     def operator_request(self, args: dict) -> dict:
@@ -158,7 +159,7 @@ class InspectionHost:
             if cur is None:
                 return
             if cur.state == AWAITING_PERCEPTION and self.catchup_deadline is not None and now >= self.catchup_deadline:
-                self._perceive(caught_up=self._lidars_reached())      # only thermal missing: said by its own gap
+                self._perceive(caught_up=self._lidars_reached())      # only heat or sound missing: said by its own gap
             elif cur.state == AWAITING_DECISION and self.decision_deadline is not None and now >= self.decision_deadline:
                 self._run(cur.decision_timed_out())
 
@@ -184,8 +185,11 @@ class InspectionHost:
         # The boundary is computed, not approximated as seal - period: a seal exactly on a boundary needs that
         # boundary's scan too (Codex review 2026-12-21).
         # And no scan may still wait for a thermal frame: one held back until after the stop belongs to this
-        # window (AMIP §17). A dead camera is waited for until the timeout, then named in the gaps.
-        if self._lidars_reached() and not any(c.get('waiting') for c in (self._judged().get('thermal') or {}).values()):
+        # window (AMIP §17), and so does a sound block. A dead camera or array is waited for until the timeout,
+        # then named in the gaps.
+        judged = self._judged()
+        if self._lidars_reached() and not any(c.get('waiting') for kind in ('thermal', 'acoustic')
+                                              for c in (judged.get(kind) or {}).values()):
             self._perceive(caught_up=True)
 
     def _lidars_reached(self) -> bool:
@@ -204,7 +208,7 @@ class InspectionHost:
         cur, r = self.current, self._judged()
         through_t = min(r['t_end'], cur.times['sealed_t']) if r else None
         self._run(cur.perception(alert=r.get('alert'), sidecar=r.get('sidecar'), through_t=through_t,
-                                 caught_up=caught_up, thermal=r.get('thermal')))
+                                 caught_up=caught_up, thermal=r.get('thermal'), acoustic=r.get('acoustic')))
 
     def _run(self, actions: list) -> None:
         """Carry out the orchestrator's actions in order. Caller holds the lock."""

@@ -145,15 +145,16 @@ class ProfileRouteTable(unittest.TestCase):
 class ReplayModalityTable(unittest.TestCase):
     """ReplaySource dispatches by modality through one table instead of two parallel if/elif chains."""
 
-    def source(self, thermal=(), rgb=()):
+    def source(self, thermal=(), rgb=(), acoustic=()):
         from backend.sources.replay import ReplaySource
         src = ReplaySource.__new__(ReplaySource)
         src.thermal_preview = {s: ({}, []) for s in thermal}
-        src.run = type('R', (), dict(rgb_streams=list(rgb)))()
+        src.run = type('R', (), dict(rgb_streams=list(rgb), acoustic_streams=list(acoustic)))()
         return src
 
     def test_each_modality_resolves_to_its_own_pair_of_methods(self):
-        src = self.source(thermal=['thermal_left'], rgb=['rgb_top'])
+        src = self.source(thermal=['thermal_left'], rgb=['rgb_top'], acoustic=['acoustic_left'])
+        self.assertEqual(src.modality_of('acoustic_left'), 'acoustic')
         self.assertEqual(src.modality_of('thermal_left'), 'thermal')
         self.assertEqual(src.modality_of('rgb_top'), 'rgb')
         self.assertEqual(src.modality_of('lidar_left'), 'lidar')
@@ -171,8 +172,8 @@ class ReplayModalityTable(unittest.TestCase):
 
     def test_every_modality_a_stream_can_resolve_to_has_an_entry(self):
         from backend.sources.replay import ReplaySource
-        src = self.source(thermal=['t'], rgb=['r'])
-        for stream in ('t', 'r', 'lidar_left'):
+        src = self.source(thermal=['t'], rgb=['r'], acoustic=['a'])
+        for stream in ('t', 'r', 'a', 'lidar_left'):
             self.assertIn(src.modality_of(stream), ReplaySource.MODALITIES, stream)
 
 

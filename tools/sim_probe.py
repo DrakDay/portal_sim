@@ -626,22 +626,21 @@ def probe_short_pass(app, config, out: Path, updates: int, checks: Checks) -> di
     recording = passes[-1]
     manifest = json.loads((recording / 'manifest.json').read_text(encoding='utf-8'))
     streams = manifest.get('streams') or {}
-    # The acoustic arrays are configured GEOMETRY for hardware that is still TBD: there is no
-    # synthesiser for them (synth/ holds thermal only) and sim/acquisition/session.py lists acoustic
-    # among the kinds a pass is expected not to record. Demanding a stream from them made this probe
-    # report a project defect that does not exist (measured 2026-12-20, first run of this mode).
-    recording_types = {'rgb', 'thermal', 'lidar'}
+    recording_types = {'rgb', 'thermal', 'lidar', 'acoustic'}
+
+    def delivered(stream):
+        return next((streams[stream][k] for k in ('frames', 'scans', 'blocks') if k in streams[stream]), None)
     configured = {i['id'] for i in cfg['sensors']['instances'] if i['type'] in recording_types}
     recorded = {s for s in streams if s in configured}
     checks.check('every recording instrument produced a stream', recorded == configured,
                  f'missing {sorted(configured - recorded)}' if recorded != configured
                  else f'{len(recorded)} of {len(configured)} streams')
     for stream in sorted(recorded):
-        frames = streams[stream].get('frames', streams[stream].get('scans'))
+        frames = delivered(stream)
         checks.check(f'{stream} delivered frames', bool(frames), f'{frames} frames')
     print(f'  short pass recorded {recording.name} in {elapsed:.1f} s wall', flush=True)
     return dict(elapsed_s=round(elapsed, 2), recording=str(recording),
-                streams={s: streams[s].get('frames', streams[s].get('scans')) for s in sorted(recorded)})
+                streams={s: delivered(s) for s in sorted(recorded)})
 
 
 def probe_mission_short(app, config, out: Path, updates: int, checks: Checks, *, after_pass: bool = False) -> dict:

@@ -60,4 +60,4 @@ class AlertAccuracyTests(unittest.TestCase):
                 evaluate_pass(run, fus, self.TYPES)
 
     def test_every_decision_rule_type_is_scorable(self):
-        self.assertEqual(sorted(self.TYPES.values()), sorted(r['type'] for r in DECISION['rules']))
+        self.assertEqual(set(self.TYPES.values()), {r['type'] for r in DECISION['rules']})

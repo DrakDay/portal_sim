@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from evaluation.alert_accuracy import expected_defects, match_pass  # noqa: E402
+from evaluation.alert_accuracy import expected_defects, injected_defects, match_pass  # noqa: E402
 from fusion.online import OnlineLidarFusion  # noqa: E402
 from fusion.replay import drive_fusion  # noqa: E402
 from portal_core.config.views import fusion_portal_config  # noqa: E402
@@ -247,9 +247,8 @@ def main(argv=None) -> int:
         raise ValueError(f'{plan_path}: the first case must be the unperturbed "baseline"')
     # Run hides the generation-only plan from observers; evaluation reads it from the file, as alert_accuracy does.
     plan_truth = json.loads((run_dir / 'manifest.json').read_text(encoding='utf-8')).get('plan') or {}
-    expected = expected_defects(plan_truth.get('defects') or [],
-                                dict(app.evaluation.alert_accuracy.alert_types))
-    items = replay_items(run, feed_rgb=False)
+    expected = expected_defects(injected_defects(plan_truth), dict(app.evaluation.alert_accuracy.alert_types))
+    items = replay_items(run, feed_rgb=False)          # LiDAR and thermal only: sound is not perturbed here
     cache, trajectory = SampleCache(run), load_cart_trajectory(run_dir)
     fusion_base = app.as_dict()['fusion']
 

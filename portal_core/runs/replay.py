@@ -16,12 +16,13 @@ from typing import Iterator
 
 MODALITY_SCAN = 1
 MODALITY_FRAME = 0
+MODALITY_AUDIO = -1                 # a block is complete at its end, like a scan, and goes before a scan ending with it
 
 
-def replay_items(run, *, feed_rgb: bool = True, feed_thermal: bool = True) -> list[tuple]:
-    """Every scan and frame of a pass as (t, is_scan, stream, entry), sorted the way the gateway replays them.
+def replay_items(run, *, feed_rgb: bool = True, feed_thermal: bool = True, feed_audio: bool = False) -> list[tuple]:
+    """Every scan, frame and audio block of a pass as (t, modality, stream, entry), in the gateway's replay order.
 
-    LiDAR scans are ordered by t_end (a scan is complete only at its end), frames by sim_t. The third and
+    LiDAR scans and audio blocks are ordered by t_end (complete only at their end), frames by sim_t. The third and
     fourth tuple elements break ties deterministically, so two streams stamped identically always replay in
     the same order.
     """
@@ -32,6 +33,8 @@ def replay_items(run, *, feed_rgb: bool = True, feed_thermal: bool = True) -> li
         streams += list(run.thermal_streams)
     items = [(e['t_end'], MODALITY_SCAN, s, e) for s in run.lidar_streams for e in run.scans(s)]
     items += [(e['sim_t'], MODALITY_FRAME, s, e) for s in streams for e in run.frames(s)]
+    if feed_audio:
+        items += [(e['t_end'], MODALITY_AUDIO, s, e) for s in run.acoustic_streams for e in run.audio_blocks(s)]
     return sorted(items, key=lambda i: i[:3])
 
 
@@ -55,16 +58,19 @@ def pace(items: Iterator[tuple], rate: float | None):
 
 
 def iter_replay(run, rate: float | None = None, *, feed_rgb: bool = False, feed_thermal: bool = False,
-                lossless: bool = False):
+                feed_audio: bool = False, lossless: bool = False):
     """Scans and frames of a recorded pass in acquisition order, shaped as fusion and the gateway expect them.
 
     A scan carries points, received_wall and published_wall, exactly like portal_core.live.LiveSource. A frame
     carries kind='frame' and either temp_c (thermal, full rate and resolution as degrees C), rgb (lossless
     recorded PNG) or jpeg (the display JPEG the gateway sends), which is what `lossless` selects.
+    An audio block carries kind='audio' and samples (channels x samples, float32 Pa).
     """
-    for (t, is_scan, stream, entry), published in pace(iter(replay_items(
-            run, feed_rgb=feed_rgb, feed_thermal=feed_thermal)), rate):
-        if is_scan == MODALITY_SCAN:
+    for (t, modality, stream, entry), published in pace(iter(replay_items(
+            run, feed_rgb=feed_rgb, feed_thermal=feed_thermal, feed_audio=feed_audio)), rate):
+        if modality == MODALITY_AUDIO:
+            yield dict(kind='audio', stream=stream, entry=entry, samples=run.load_audio(stream, entry))
+        elif modality == MODALITY_SCAN:
             yield dict(stream=stream, entry=entry, points=run.load_scan(stream, entry),
                        received_wall=time.time(), published_wall=published)
         elif stream in run.thermal_streams:

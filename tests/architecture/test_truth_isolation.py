@@ -69,7 +69,8 @@ class TruthIsolationTests(unittest.TestCase):
 
 
 class GenerationTemperatures(unittest.TestCase):
-    """config/sensors/temperatures.yaml describes what the synthesis generates; inference must measure it, not read it."""
+    """config/sensors/temperatures.yaml and sounds.yaml describe what the synthesis generates; inference must measure
+    it, not read it."""
 
     def test_fusion_and_gateway_never_read_generation_temperatures(self):
         offenders = []
@@ -77,9 +78,9 @@ class GenerationTemperatures(unittest.TestCase):
             for rel in package_files(package):
                 tree = parse(rel)
                 for line, value in string_constants(tree):
-                    if value in ('temperatures', 'temperatures.yaml'):
+                    if value in ('temperatures', 'temperatures.yaml', 'sounds', 'sounds.yaml'):
                         offenders.append(f'{rel}:{line} {value!r}')
-                offenders += [f'{rel} reads .temperatures' for node in _attributes(tree) if node == 'temperatures']
+                offenders += [f'{rel} reads .{node}' for node in _attributes(tree) if node in ('temperatures', 'sounds')]
                 offenders += [f'{rel} imports {name}' for name in sorted(imports_of(rel)) if name.split('.')[0] == 'synth']
         self.assertEqual(offenders, [])
 

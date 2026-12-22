@@ -1,6 +1,6 @@
 """M4: Alert JSON (fusion/decision.py) against the injected faults. This module reads generation truth (manifest plan).
 
-A pass contributes its expected defects (manifest `plan.defects`, generation-only, mapped by
+A pass contributes its expected defects (manifest `plan.defects` and `plan.sound_defects`, generation-only, mapped by
 evaluation.alert_accuracy.alert_types to the alert type, location axle_<axle>_<side>) and the defects of its final
 alert (tools/run_fusion.py replay output alert.json). A predicted defect matching an expected (type, location) is a
 true positive, other predictions are false positives (every defect of a healthy pass), unmatched expectations are false
@@ -63,12 +63,18 @@ def summarise(passes: list[dict]) -> dict:
                 healthy_passes_with_alerts=sum(1 for p in passes if not p['expected'] and p['fp']))
 
 
+def injected_defects(plan: dict | None) -> list[dict]:
+    """Every fault the pass was recorded with, thermal and sound."""
+    plan = plan or {}
+    return [*(plan.get('defects') or []), *(plan.get('sound_defects') or [])]
+
+
 def evaluate_pass(run_dir: Path, fusion_dir: Path, alert_types: dict[str, str]) -> dict:
     manifest = json.loads((run_dir / 'manifest.json').read_text(encoding='utf-8'))
     alert = json.loads((fusion_dir / 'alert.json').read_text(encoding='utf-8'))
     if alert['pass_id'] != manifest['pass_id']:
         raise ValueError(f'{fusion_dir}: alert pass_id {alert["pass_id"]} != recording {manifest["pass_id"]}')
-    expected = expected_defects((manifest.get('plan') or {}).get('defects') or [], alert_types)
+    expected = expected_defects(injected_defects(manifest.get('plan')), alert_types)
     return dict(pass_id=manifest['pass_id'], expected=expected, alert=alert, **match_pass(expected, alert))
 
 

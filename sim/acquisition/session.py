@@ -22,7 +22,9 @@ from portal_core.provenance import SHORT, file_sha256
 from portal_core.config import Config, display_path
 from sim import runtime as sim_runtime
 from portal_core.sensors.thermal import preview_streams
-from sim.acquisition.plan import PassPlan, drive_pass, rgb_acquisition_enabled, thermal_acquisition_enabled
+from sim.acquisition.acoustic import AcousticCapture
+from sim.acquisition.plan import (PassPlan, acoustic_acquisition_enabled, drive_pass, rgb_acquisition_enabled,
+                                  thermal_acquisition_enabled)
 from sim.acquisition.lidar import scan_writing
 from sim.acquisition.lidar.capture import LidarCapture
 from sim.acquisition.lidar.returns import BodyContext, RaycastContext, ReturnProcessor, body_occluder_ids
@@ -63,6 +65,7 @@ class CaptureSession:
         self.generation = uuid.uuid4().hex[:12]
         self.rgb_capture = None
         self.thermal_capture = None
+        self.acoustic_capture: AcousticCapture | None = None
         self.physics_dt: float | None = None            # the session's PhysicsScene step, once it is authored
         self.origin_ns = 0                              # live: epoch origin of the running pass (sim/liveview/session.py)
         from sim.acquisition.lidar.worker import ScanWorker
@@ -253,6 +256,8 @@ class CaptureSession:
             self.rgb_capture.set_publisher(publisher)
         if self.thermal_capture is not None:
             self.thermal_capture.publisher = publisher
+        if self.acoustic_capture is not None:
+            self.acoustic_capture.publisher = publisher
 
     # ---- the pass --------------------------------------------------------------------------------------------------
     def run(self) -> Path:
@@ -298,6 +303,11 @@ class CaptureSession:
                 self.thermal_capture.metadata(devices, calibration)
                 self.thermal_capture.start(writer, origin_s=0.0, generation=self.generation, epoch=1,
                                            defects=cap['pass']['defects'])
+            if self.acoustic_wanted():
+                self.acoustic_capture = self.make_acoustic(stage)
+                self.acoustic_capture.metadata(devices, calibration)
+                self.acoustic_capture.start(writer, generation=self.generation, epoch=1,
+                                            sound_defects=cap['pass']['sound_defects'])
             time_base = dict(unit='s', dtype='float64', clock='physics', physics_dt_s=self.physics_dt,
                              origin='physics clock start (t = 0)',
                              lidar_clock='GMO timestampNs + timeOffsetNs, same origin',
@@ -320,7 +330,7 @@ class CaptureSession:
             def update():
                 self.timed_update(app.update)
 
-            rgb, thermal = self.rgb_capture, self.thermal_capture
+            rgb, thermal, acoustic = self.rgb_capture, self.thermal_capture, self.acoustic_capture
             # Images stop (files drained, live frames flushed) after the timeline stops and before the live channel closes.
             def before_close():               # scans, RGB and thermal flushed while the live channel is still open
                 try:
@@ -331,8 +341,12 @@ class CaptureSession:
                         if rgb is not None:
                             rgb.stop()
                     finally:
-                        if thermal is not None:
-                            thermal.stop()
+                        try:
+                            if thermal is not None:
+                                thermal.stop()
+                        finally:
+                            if acoustic is not None:
+                                acoustic.stop()
             profiling.get().mark('pass_start', cat='sim', pass_id=writer.pass_id, mode='dataset')
             result = drive_pass(plan, omni.timeline.get_timeline_interface(), update, set_cart_x,
                                 sim_now=sim_runtime.sim_now, before_close=before_close, **live)
@@ -341,6 +355,7 @@ class CaptureSession:
             streams, diagnostics = self._write_scans(writer, sensors, devices)
             rgb_errors = rgb.finish(streams, diagnostics) if rgb is not None else []
             rgb_errors += thermal.finish(streams, diagnostics) if thermal is not None else []
+            rgb_errors += acoustic.finish(streams, diagnostics) if acoustic is not None else []
             traj = np.asarray(result.traj)
             writer.write_cart_trajectory('t,cart_x\n' + '\n'.join(f'{t:.6f},{x:.6f}' for t, x in traj) + '\n')
             manifest = self._manifest(writer, time_base, streams, calibration, devices, diagnostics, hidden, traj, wall,
@@ -362,11 +377,21 @@ class CaptureSession:
                 self.rgb_capture.close()         # after finish(); on a failed pass it drains and logs pending errors
             if self.thermal_capture is not None:
                 self.thermal_capture.close()
+            if self.acoustic_capture is not None:
+                self.acoustic_capture.close()
         self._print_summary(writer, path, diagnostics, devices, traj, wall)
         if rgb_errors:
-            raise RuntimeError(f'{writer.pass_id}: written incomplete (completed=false): {len(rgb_errors)} image error(s); '
+            raise RuntimeError(f'{writer.pass_id}: written incomplete (completed=false): {len(rgb_errors)} instrument error(s); '
                                f'first: {rgb_errors[0]}')
         return path
+
+    def acoustic_wanted(self) -> bool:
+        return acoustic_acquisition_enabled(self.cap, self.cfg['sensors'])
+
+    def make_acoustic(self, stage) -> AcousticCapture:
+        """The arrays at the poses they are mounted at in this stage."""
+        return AcousticCapture(self.cfg, self.plan,
+                               lambda stream: matrix_col(stage.GetPrimAtPath(self.paths.sensor(stream))))
 
     def thermal_wanted(self) -> bool:
         return thermal_acquisition_enabled(self.cap, self.cfg['sensors'])
@@ -387,6 +412,9 @@ class CaptureSession:
                 self.rgb_capture.check()         # frames were handled by the writer callbacks inside app.update()
             if self.thermal_capture is not None:
                 self.thermal_capture.check()
+            if self.acoustic_capture is not None:
+                self.acoustic_capture.advance(sim_runtime.sim_now() - self.origin_ns * 1e-9)
+                self.acoustic_capture.check()
         st['updates'] += 1
         st['app_update_s'] += t1 - t0
         st['max_update_s'] = max(st['max_update_s'], t1 - t0)
@@ -417,7 +445,8 @@ class CaptureSession:
                    note='app_update = render (all RTX products) + writer callbacks (LiDAR decode/return processing incl. '
                         'Warp re-cast, RGB copy/queue); render_and_engine = app_update minus callbacks; '
                         'rgb_capture = RGB check after update', rgb=rgb,
-                   thermal=self.thermal_capture.loop_timing if self.thermal_capture is not None else None)
+                   thermal=self.thermal_capture.loop_timing if self.thermal_capture is not None else None,
+                   acoustic=self.acoustic_capture.loop_timing if self.acoustic_capture is not None else None)
         if wall_s:
             from sim.liveview.manifest import unmeasured_split
             measured_s = st['app_update_s'] + st['rgb_capture_s'] + st['pose_s'] + st['presentation_s']
@@ -503,7 +532,7 @@ class CaptureSession:
                        session_overrides=dict(hidden_prims=hidden + ([] if plan.cart_present else [paths.cart]),
                                               cart_translate=f'{paths.cart} xformOp:translate set before each update to the planned x at simulation time now + one update step')),
             software=dict(isaac_sim=version, generator=GENERATOR,
-                          config_sha16=self.config.hashes('capture', 'sensors', 'portal', 'scene', 'runtime', length=16)),
+                          config_sha16=self.config.hashes('capture', 'sensors', 'sounds', 'portal', 'scene', 'runtime', length=16)),
             capture_diagnostics=dict(diagnostics, live_published=self.live, live_dropped=live_dropped,
                                      gs_returns=self.returns.step('gs_returns').diagnostics(),
                                      lidar_bodies=self.returns.step('lidar_bodies').diagnostics(),
@@ -513,7 +542,8 @@ class CaptureSession:
             # Generation-only (outside OBSERVATION_MANIFEST_KEYS): never read by fusion.
             plan=dict(seed=self.config.runtime.seed, cart_present=plan.cart_present, speed_mps=plan.speed_mps,
                       x_start=plan.x_start, x_end=plan.x_end, warmup_s=plan.warmup_s, tail_s=plan.tail_s,
-                      motion_window_s=[plan.t_move0, plan.t_move1], defects=[dict(d) for d in cap['pass']['defects']]),
+                      motion_window_s=[plan.t_move0, plan.t_move1], defects=[dict(d) for d in cap['pass']['defects']],
+                      sound_defects=[dict(d) for d in cap['pass']['sound_defects']]),
             resolved_config=cfg,
             truth_files=writer.truth_files()[:5] + ['...'],
         )
@@ -521,7 +551,7 @@ class CaptureSession:
     def _print_summary(self, writer, path, diagnostics, devices, traj, wall) -> None:
         print(f'[capture] {writer.pass_id}: wrote {display_path(path, self.root)}', flush=True)
         for stream, dgn in diagnostics.items():
-            if devices.get(stream, {}).get('kind') in ('rgb', 'thermal'):
+            if devices.get(stream, {}).get('kind') in ('rgb', 'thermal', 'acoustic'):
                 print(f'[capture] {stream}: {dgn}', flush=True)
                 continue
             scans = writer.index.get(stream, [])

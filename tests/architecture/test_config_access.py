@@ -135,8 +135,8 @@ class SourceContractTests(unittest.TestCase):
             'sensors.lidar': {'model', 'purpose', 'usd_asset', 'vertical_fov_deg', 'range_precision_m', 'range_accuracy_m'},
             'sensors.thermal': {'model', 'purpose', 'spectral_band_um', 'fps', 'netd_mk', 'ifov_mrad',
                                 'bit_depth', 'min_focus_m', 'distortion'},
-            'sensors.acoustic': {'model', 'purpose', 'sample_rate_hz', 'bit_depth'},
-            'sensors.acoustic.array_geometry': {'type', 'pitch_m'},
+            'sensors.acoustic': {'model', 'purpose', 'bit_depth'},
+            'sensors.acoustic.array_geometry': {'type'},
             # Measured rail numbers the extruded rails used to be built from (2026-12-18, see metadata_groups).
             'portal.rail': {'head_width', 'superelevation'},
             'lab_room.source': {'scene', 'scale_check'},

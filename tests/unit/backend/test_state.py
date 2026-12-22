@@ -81,7 +81,7 @@ class GatewayStateTests(unittest.TestCase):
         self.assertEqual(ev, [])
         self.assertEqual(self.st.on_scan(scan_msg('lidar_left', 7.0, 1001.0, acq=A1)), [])     # late scan of epoch 1
         self.assertEqual(self.st.on_fusion(dict(v_est=1.0), None, A1), [])                        # late fusion result
-        self.assertEqual(self.st.rejected, dict(scan=1, frame=1, fusion=1))
+        self.assertEqual(self.st.rejected, dict(scan=1, frame=1, audio=0, fusion=1))
         # A restarted simulator reuses epoch numbers: same epoch, different generation is not current either.
         self.assertEqual(self.st.on_scan(scan_msg('lidar_left', 0.0, 1001.0, acq=dict(generation='g0', epoch=2))), [])
         self.assertIsNone(self.st.last_frame)

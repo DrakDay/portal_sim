@@ -7,11 +7,12 @@ process() runs the stages in order:
   6-7  fusion/lidar/accumulation.py   motion-compensated accumulation in the cart frame, robust dimensions, bounding box
   8-9  fusion/stages.py               every enabled voxel modality (RGB colour, thermal), from the registry
   10   fusion/decision.py             hotspots -> Alert JSON
+Sound is not a voxel modality: fusion/acoustic/ beamforms the arrays' blocks as they arrive and reads them at the axle
+ends once this pipeline knows where the cart was. Its candidates join the hotspots at stage 10.
 A failing modality stage is logged and reported in the result; geometry and tracking are always emitted.
 
 Stages 8 and 9 are not named here. They come from `MODALITY_STAGE_FACTORIES`, so a modality is in the
-pipeline exactly when its configuration section is enabled -- which is what makes the acoustic arrays
-(configured, no synthesizer yet) a matter of adding a factory rather than editing this file.
+pipeline exactly when its configuration section is enabled.
 """
 from __future__ import annotations
 
@@ -20,6 +21,7 @@ import time
 
 import numpy as np
 
+from fusion.acoustic.evidence import AcousticMapper
 from fusion.compute.dispatch import ComputeBackend
 from fusion.decision import decide
 from fusion.lidar.accumulation import CartAccumulator, cart_bbox_portal, cloud_dimensions
@@ -33,6 +35,7 @@ logger = logging.getLogger(__name__)
 
 # Which modality a legacy accessor refers to, and the key its per-scan result carries.
 RGB, THERMAL = 'rgb_colour', 'thermal'
+ACOUSTIC = 'acoustic'                  # not a voxel stage; counted with them in stage_errors
 
 
 class OnlineLidarFusion:
@@ -68,6 +71,10 @@ class OnlineLidarFusion:
         # stream id -> instrument kind, for the decision rules' required evidence (recorded streams, then devices)
         self._modalities = {s: v['kind'] for section in ('devices', 'streams')
                            for s, v in (manifest.get(section) or {}).items() if isinstance(v, dict) and 'kind' in v}
+        ac = fusion_cfg.get(ACOUSTIC) or {}
+        self._acoustic = AcousticMapper(manifest, ac, (fusion_cfg.get(THERMAL) or {}).get('nominal_parts') or []) \
+            if ac.get('enabled') else None
+        self._last_sounds: list[dict] = []
         self._last_dims: dict | None = None
         self._evidence_t: float | None = None         # end of the last scan accumulated into the cart
         self.results: list[dict] = []
@@ -169,6 +176,49 @@ class OnlineLidarFusion:
             return self.add_thermal_frame(stream, entry, png16=png16, raw=raw, temp_c=temp_c)
         return self._add_to_stage(RGB, stream, entry, jpeg=jpeg, rgb=rgb)
 
+    # Sound ------------------------------------------------------------------------------------------
+
+    @property
+    def acoustic_streams(self) -> list[str]:
+        """The arrays fusion listens to."""
+        return [] if self._acoustic is None else list(self._acoustic.arrays)
+
+    def add_audio(self, stream: str, entry: dict, samples: np.ndarray) -> bool:
+        """Beamform one block of an array. False if not used. Never raises: sound must not cost the pass its geometry."""
+        if self._acoustic is None:
+            return False
+        try:
+            return self._acoustic.add_block(stream, entry, samples)
+        except Exception:  # noqa: BLE001
+            self._runner.count_error(ACOUSTIC)
+            logger.warning('acoustic block of %s failed; ignoring it', stream, exc_info=True)
+            return False
+
+    def refresh_sounds(self) -> None:
+        """Read the axle ends again with the cart position known by now, and re-detect abnormal sounds."""
+        if self._acoustic is None or not len(self.acc_keys):
+            return
+        try:
+            dims = cloud_dimensions(self.cart_cloud(), self._extent_percentiles)
+            if dims is not None:
+                self._acoustic.update(0.5 * (dims['min'][0] + dims['max'][0]))
+                self._last_sounds = self._acoustic.candidates(self.source_names)
+        except Exception:  # noqa: BLE001 - as add_audio; the previous candidates stand
+            self._runner.count_error(ACOUSTIC)
+            logger.warning('acoustic evidence failed; keeping the previous candidates', exc_info=True)
+
+    def acoustic_coverage(self) -> dict | None:
+        """Per array: blocks received and lost, axle ends measured or not; None when sound is off or not recorded."""
+        return self._acoustic.coverage() if self.acoustic_streams else None
+
+    def acoustic_levels(self) -> list[dict]:
+        """Source level per measured axle end (dB SPL at 1 m), abnormal or not."""
+        return [] if self._acoustic is None else [dict(v) for v in self._acoustic.levels]
+
+    def acoustic_images(self, seen: dict | None = None) -> dict:
+        """Latest beamformed map and spectrum per array, for display; without those `seen` ({stream: t_end})."""
+        return {} if self._acoustic is None else self._acoustic.images(seen)
+
     # Colour queue (decode_policy on_demand) ----------------------------------------------------------
 
     @property
@@ -237,18 +287,21 @@ class OnlineLidarFusion:
         return mapped
 
     def late_update(self, timestamp: float) -> dict:
-        """The result fields that change when late thermal frames are mapped after a scan's result was made."""
+        """The result fields that change when late thermal frames or sound arrive after a scan's result was made."""
+        self.refresh_sounds()
         alert, diagnostics = self.alert(list(self._last_hotspots), float(timestamp))
         return dict(alert=alert, alert_diagnostics=diagnostics, thermal_hotspots=list(self._last_hotspots),
-                    thermal_alignment=self.thermal_alignment())
+                    thermal_alignment=self.thermal_alignment(), acoustic_levels=self.acoustic_levels(),
+                    acoustic_coverage=self.acoustic_coverage())
 
     # Decision ---------------------------------------------------------------------------------------
 
     def alert(self, hotspots: list[dict], timestamp: float) -> tuple[dict, dict] | tuple[None, None]:
-        """Alert JSON and diagnostics sidecar from candidate hotspots (fusion/decision.py); (None, None) if disabled."""
+        """Alert JSON and diagnostics sidecar from candidate hotspots and the current abnormal sounds
+        (fusion/decision.py); (None, None) if disabled."""
         if not self._decision['enabled']:
             return None, None
-        return decide(hotspots, pass_id=self._pass_id, timestamp=timestamp, decision_cfg=self._decision,
+        return decide([*hotspots, *self._last_sounds], pass_id=self._pass_id, timestamp=timestamp, decision_cfg=self._decision,
                       hotspot_cfg=self._hotspot_cfg, modalities=self._modalities)
 
     # Per scan ---------------------------------------------------------------------------------------
@@ -298,8 +351,13 @@ class OnlineLidarFusion:
                 self.drain_colour()
             if self.drain_thermal():
                 hotspots = list(self._last_hotspots)
-        proc = time.perf_counter() - t0
         track = self._motion.track
+        if self._acoustic is not None:
+            if track is not None:
+                self._acoustic.note_cart(*track, self._evidence_t)
+            if displacement is not None:
+                self.refresh_sounds()
+        proc = time.perf_counter() - t0
         win_disp = self._window.update(stream, t_end, track, self.v_est,
                                        v_scan=v_scan, registered=self._motion.last_registered)
         if self._last_dims is None and len(self.acc_keys) > 0:
@@ -319,6 +377,7 @@ class OnlineLidarFusion:
                       # whatever the registry produced rather than two hand-written branches.
                       colour=stage_results.get(RGB), thermal=stage_results.get(THERMAL),
                       thermal_hotspots=hotspots, thermal_alignment=self.thermal_alignment(),
+                      acoustic_levels=self.acoustic_levels(), acoustic_coverage=self.acoustic_coverage(),
                       alert=alert, alert_diagnostics=alert_diagnostics,
                       # What the alert rests on ends here, however late the result was made: a parked cart adds
                       # nothing, and thermal mapped late belongs to scans already accumulated.

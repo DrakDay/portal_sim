@@ -10,6 +10,7 @@ Message types, all carrying `received_wall` and the acquisition identity they we
   meta    a new acquisition: the manifest, generation and epoch
   scan    one LiDAR revolution: stream, entry, points
   frame   one picture: entry (which names its stream and kind), JPEG bytes
+  audio   one acoustic block: stream, entry, samples (channels x samples, float32 Pa)
   status  the source's own state, rate and progress
 """
 from __future__ import annotations
@@ -50,6 +51,11 @@ def frame_message(entry: dict, jpeg: bytes, generation: str, epoch: int, *, wall
     """One picture. `entry` names the stream and carries whatever that modality records about it."""
     return dict(type='frame', acq=acquisition(generation, epoch), entry=entry, jpeg=jpeg,
                 received_wall=wall, published_wall=wall)
+
+
+def audio_message(stream: str, entry: dict, samples, generation: str, epoch: int, *, wall: float) -> dict:
+    return dict(type='audio', acq=acquisition(generation, epoch), stream=stream, entry=entry,
+                samples=samples, received_wall=wall, published_wall=wall)
 
 
 def status_message(status: dict, *, wall: float | None = None) -> dict:

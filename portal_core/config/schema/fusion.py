@@ -159,8 +159,35 @@ class ThermalFusion:
 
 
 @dataclass(frozen=True)
+class AcousticGrid:
+    """Portal points one array listens to: along the track around the array, and up from the rail top."""
+
+    half_width_m: Positive
+    step_m: Positive
+    z_m: Annotated[tuple[float, float], 'increasing']
+
+
+@dataclass(frozen=True)
+class AcousticFusion:
+    """Beamforming and the abnormal-sound threshold (fusion/acoustic/)."""
+
+    enabled: bool
+    band_hz: Annotated[tuple[Positive, Positive], 'increasing']
+    fft_size: Annotated[int, Bounds(64, 65536)]
+    speed_of_sound_mps: Positive
+    grid: AcousticGrid
+    gate_m: Positive
+    min_blocks: PositiveInt
+    abs_threshold_db: Positive
+    rise_db: Positive
+    dynamic_range_db: Positive
+    floor_db: Nonnegative
+    spectrum_max_hz: Positive
+
+
+@dataclass(frozen=True)
 class DecisionRule:
-    """One per-defect rule of fusion/decision.py: a hotspot on <component>_<axle>_<side> becomes defect `type`."""
+    """One per-defect rule of fusion/decision.py: a candidate on <component>_<axle>_<side> becomes defect `type`."""
 
     component: Annotated[str, 'identifier']
     type: Annotated[str, 'identifier']
@@ -170,6 +197,7 @@ class DecisionRule:
 @dataclass(frozen=True)
 class DecisionScore:
     full_excess_c: Positive         # apparent excess over the hotspot threshold at which the score reaches 1
+    full_excess_db: Positive        # the same for a sound candidate, in dB over its threshold
 
 
 @dataclass(frozen=True)
@@ -190,4 +218,5 @@ class FusionConfig:
     projection: Projection          # the shared geometry; each modality overrides in its own block
     rgb_colour: RgbColour
     thermal: ThermalFusion
+    acoustic: AcousticFusion
     decision: DecisionConfig

@@ -70,6 +70,7 @@ class RunWriter:
                 raise FileExistsError(f'{self.dir} and 98 suffixed names are taken')
         self.index: dict[str, list] = {}
         self.frame_index: dict[str, list] = {}
+        self._audio: dict[str, dict] = {}          # acoustic stream -> its open waveform
 
     def write_rgb_frame(self, stream: str, rgb: np.ndarray, entry: dict, *, compress_level: int = 6, executor=None):
         """Append a lossless instrument observation (RGB; an RGBA buffer is stored without alpha); never replace an
@@ -183,6 +184,52 @@ class RunWriter:
     def write_thermal_events(self, events: dict) -> Path:
         from portal_core.runs.truth import THERMAL_EVENTS_FILE
         return self.write_truth(THERMAL_EVENTS_FILE, events)
+
+    def write_audio_block(self, stream: str, samples: np.ndarray, entry: dict, *, total_samples: int) -> None:
+        """Append one block to runs/<id>/<stream>/waveform.npy (channels x samples, float32 Pa).
+
+        The file is created at its full size on the first block (total_samples: what the pass window holds) and each
+        block goes to its place, so nothing is held in memory; finish_audio cuts it to what arrived."""
+        from portal_core.sensors.acoustic import WAVEFORM_FILE, validate_block
+        validate_block(entry, samples)
+        if Path(stream).name != stream or stream in ('.', '..'):
+            raise ValueError('acoustic stream must be a single path component')
+        rec = self._audio.get(stream)
+        if rec is None:
+            (self.dir / stream).mkdir(exist_ok=True)
+            path = self.dir / stream / WAVEFORM_FILE
+            rec = self._audio[stream] = dict(path=path, blocks=[], n=0, data=np.lib.format.open_memmap(
+                path, mode='w+', dtype=np.float32, shape=(samples.shape[0], int(total_samples))))
+        end = rec['n'] + samples.shape[1]
+        if end > rec['data'].shape[1]:
+            raise ValueError(f'{stream}: more samples than the {total_samples} the recording was opened for')
+        if rec['blocks'] and entry['seq'] <= rec['blocks'][-1]['seq']:
+            raise ValueError(f'{stream}: block sequence must increase strictly')
+        rec['data'][:, rec['n']:end] = samples
+        rec['blocks'].append(dict(entry, offset=rec['n']))
+        rec['n'] = end
+
+    def finish_audio(self, stream: str, meta: dict) -> dict:
+        """Close one waveform and write its meta.json; returns {blocks, samples, bytes}."""
+        from portal_core.sensors.acoustic import META_FILE
+        rec = self._audio.pop(stream)
+        data, path, n = rec.pop('data'), rec['path'], rec['n']
+        short = n < data.shape[1]
+        if short:                                   # an aborted pass: keep only what arrived
+            np.save(path.with_suffix('.part.npy'), data[:, :n])
+        data.flush()
+        data._mmap.close()                          # Windows: a mapped file cannot be replaced
+        if short:
+            path.with_suffix('.part.npy').replace(path)
+        (self.dir / stream / META_FILE).write_text(json.dumps(dict(meta, samples=n, blocks=rec['blocks']), indent=1),
+                                                   encoding='utf-8')
+        return dict(blocks=len(rec['blocks']), samples=n, bytes=path.stat().st_size)
+
+    def write_sound_truth(self, events: dict, arrays: dict) -> None:
+        """truth/sound_events.json and truth/sound_sources.npz."""
+        from portal_core.runs import truth
+        self.write_truth(truth.SOUND_EVENTS_FILE, events)
+        np.savez(self.dir / truth.TRUTH_DIR / truth.SOUND_SOURCES_FILE, **arrays)
 
     def write_lidar_hits(self, stream: str, t_start: float, hit_index: np.ndarray) -> Path:
         """Per-point index into the hit prim table, same order as write_lidar_scan(stream, ..., t_start)."""

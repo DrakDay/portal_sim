@@ -202,7 +202,7 @@ class Registry(unittest.TestCase):
         self.assertEqual(self._build(cfg), [])
 
     def test_a_missing_section_is_simply_not_a_stage(self):
-        """The acoustic arrays are configured with no synthesizer; a modality with no section is absent, not an error."""
+        """A modality with no section is absent, not an error."""
         cfg = {k: v for k, v in self.cfg.items() if k != 'thermal'}
         names = [s.name for s in self._build(cfg)]
         self.assertNotIn('thermal', names)

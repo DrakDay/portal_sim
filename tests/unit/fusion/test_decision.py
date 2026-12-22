@@ -29,6 +29,40 @@ def run_decide(hotspots, **kw):
                   hotspot_cfg=HOTSPOT, modalities=MODALITIES)
 
 
+def sound(part='axle_1_left', level=80.0, threshold=70.0, streams=('acoustic_left', 'lidar_left'), **kw):
+    return dict(id=f'sound_{part}', part=part, level_db=level, reference_db=52.0, threshold_db=threshold, blocks=12,
+                part_candidates=[dict(name='bearing_1_left'), dict(name='wheel_1_left')],
+                evidence=dict(streams=list(streams), t_first=3.2, t_last=4.4), **kw)
+
+
+class SoundTests(unittest.TestCase):
+    MODALITIES = dict(MODALITIES, acoustic_left='acoustic', acoustic_right='acoustic')
+
+    def decide(self, candidates):
+        return decide(candidates, pass_id='pass_0001', timestamp=3.25, decision_cfg=DECISION, hotspot_cfg=HOTSPOT,
+                      modalities=self.MODALITIES)
+
+    def test_an_abnormal_sound_is_an_axle_defect_scored_in_db(self):
+        full = DECISION['score']['full_excess_db']
+        alert, side = self.decide([sound(level=70.0 + full / 2)])
+        validate_alert(alert)
+        (d,), (s,) = alert['defects'], side['defects']
+        self.assertEqual((d['type'], d['component'], d['location']), ('abnormal_sound', 'axle', 'axle_1_left'))
+        self.assertAlmostEqual(d['confidence'], 0.5)
+        self.assertEqual((s['level_db'] - s['threshold_db'], s['part_candidates']),
+                         (full / 2, ['bearing_1_left', 'wheel_1_left']))
+        self.assertNotIn('t_stat_c', s)
+
+    def test_heat_and_sound_at_one_axle_end_are_two_defects(self):
+        alert, _ = self.decide([hotspot(), sound()])
+        self.assertEqual(sorted(d['type'] for d in alert['defects']), ['abnormal_sound', 'bearing_overheat'])
+
+    def test_a_sound_without_an_array_in_its_evidence_is_not_reported(self):
+        alert, side = self.decide([sound(streams=('lidar_left',))])
+        self.assertEqual(alert['defects'], [])
+        self.assertEqual(side['defects'], [])
+
+
 class DecisionTests(unittest.TestCase):
     def test_clean_pass_emits_empty_defects_with_contract_keys(self):
         alert, side = run_decide([])

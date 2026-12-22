@@ -19,6 +19,9 @@ pass:
   # 要录无缺陷基准（虚警统计）时把它清空：defects: []
   defects:
     - {type: hot_bearing, axle: 1, side: left, delta_c: 40.0}
+  # [2026-12-21] 异响注入，与过热分开配置（sounds.yaml faults；单位是 1 m 处 dB SPL，不是 °C）。默认不注入。
+  # 例：[{type: noisy_bearing, axle: 1, side: left, level_db: 80.0}]；命令行 --sound-defect noisy_bearing:1:left:80
+  sound_defects: []
   motion:                    # [CHOICE 2026-12-14] constant = constant speed; steps = render-latency regression pass
     profile: constant
     step_m: 0.1              # steps: jump size; hold = step_m / speed_mps (same mean speed and window)
@@ -42,6 +45,9 @@ thermal_enabled: true        # [M3] thermal_left / thermal_right synthesised in 
 thermal_io:                  # [CHOICE 2026-12-14, M3] synthesis + PNG16 + truth mask per camera on one worker thread (frame order)
   max_pending_frames: 8      # frames waiting per camera; when full the loop waits (back-pressure), a frame is never dropped
   max_consecutive_bad_frames: 3   # wrong-shape segmentation buffers in a row -> the pass fails loudly
+acoustic_enabled: true       # [2026-12-21] acoustic_left / acoustic_right synthesised in the same pass (synth/acoustic.py)
+acoustic_io:
+  max_pending_blocks: 8      # blocks waiting for the synthesis worker, both arrays together; when full the loop waits
 rgb_io:                      # [CHOICE 2026-12-14, M2 RTF] RGB encoding off the simulation loop; frame content and timing unchanged
   png_threads: 4             # PNG encode + write workers (Pillow releases the GIL while compressing); 0 = on the loop (A/B baseline)
   max_pending_png: 24        # frames queued for PNG; when full the loop waits (back-pressure), a frame is never dropped

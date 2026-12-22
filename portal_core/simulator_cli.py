@@ -1,12 +1,12 @@
 """Command-line contract of the simulator entry points (sim/capture.py, sim/live.py). No Isaac Sim imports.
 
 One place for what crosses the process boundary into the simulator:
-  * the --defect argument format (format_defect / parse_defect),
+  * the --defect and --sound-defect argument formats (format_* / parse_*),
   * the configuration overrides a set of simulator options stands for (capture_overrides, config_overrides),
   * the options the viewer may choose when it launches sim/live.py (launch_schema, validate_launch_options).
 
 Used by the entry scripts themselves, by the backend launcher (which must not import the simulator package) and by
-tools/thermal_batch.py. It reads generation-side configuration (capture.pass, temperatures faults / batch): it describes
+tools/thermal_batch.py. It reads generation-side configuration (capture.pass, temperatures and sounds faults): it describes
 how to *drive* the simulator and is never an input of fusion.
 """
 from __future__ import annotations
@@ -16,7 +16,8 @@ import math
 from portal_core.config import ConfigError
 
 DEFECT_ARG_FORMAT = 'TYPE:AXLE:SIDE:DELTA_C'
-LAUNCH_OPTION_KEYS = frozenset({'empty', 'speed_mps', 'rgb', 'defects', 'profile'})
+SOUND_DEFECT_ARG_FORMAT = 'TYPE:AXLE:SIDE:LEVEL_DB'
+LAUNCH_OPTION_KEYS = frozenset({'empty', 'speed_mps', 'rgb', 'defects', 'sound_defects', 'profile'})
 
 
 def format_defect(defect: dict) -> str:
@@ -32,15 +33,30 @@ def parse_defect(text: str) -> dict:
     return dict(type=parts[0], axle=int(parts[1]), side=parts[2], delta_c=float(parts[3]))
 
 
+def format_sound_defect(defect: dict) -> str:
+    """capture.pass.sound_defects item -> the value of --sound-defect."""
+    return f"{defect['type']}:{defect['axle']}:{defect['side']}:{defect['level_db']:g}"
+
+
+def parse_sound_defect(text: str) -> dict:
+    """The value of --sound-defect -> capture.pass.sound_defects item (validated by the config loader)."""
+    parts = text.split(':')
+    if len(parts) != 4:
+        raise SystemExit(f'--sound-defect {text!r}: expected {SOUND_DEFECT_ARG_FORMAT}')
+    return dict(type=parts[0], axle=int(parts[1]), side=parts[2], level_db=float(parts[3]))
+
+
 def capture_overrides(*, empty: bool = False, speed_mps: float | None = None, rgb: bool | None = None,
                       defects: list[dict] | None = None, motion: str | None = None,
-                      lidar_bodies: str | None = None) -> dict:
+                      lidar_bodies: str | None = None, sound_defects: list[dict] | None = None) -> dict:
     """The `capture` configuration override of one simulator invocation; only what was given is set."""
     capture, pass_ = {}, {}
     if empty:
         pass_['cart_present'] = False
     if defects:
         pass_['defects'] = list(defects)
+    if sound_defects:
+        pass_['sound_defects'] = list(sound_defects)
     if speed_mps is not None:
         pass_['speed_mps'] = float(speed_mps)
     if motion is not None:
@@ -69,6 +85,7 @@ def config_overrides(args) -> dict:
     capture = capture_overrides(
         empty=bool(getattr(args, 'empty', False)), speed_mps=getattr(args, 'speed', None), rgb=switch('rgb'),
         defects=[parse_defect(d) for d in getattr(args, 'defect', None) or []],
+        sound_defects=[parse_sound_defect(d) for d in getattr(args, 'sound_defect', None) or []],
         motion=getattr(args, 'motion', None), lidar_bodies=getattr(args, 'lidar_bodies', None))
     overrides = {}
     if runtime:
@@ -90,7 +107,32 @@ def launch_schema(cfg) -> dict:
         defects=dict(types={k: dict(delta_c=list(v['delta_c'])) for k, v in temps['faults'].items()},
                      axles=list(temps['batch']['axles']), sides=list(temps['batch']['sides']),
                      default=list(d['capture']['pass']['defects'])),
+        sound_defects=dict(types={k: dict(level_db=list(v['level_db'])) for k, v in d['sounds']['faults'].items()},
+                           axles=list(range(1, len(d['cart_model']['axle']['x']) + 1)), sides=['left', 'right'],
+                           default=list(d['capture']['pass']['sound_defects'])),
     )
+
+
+def _defect_options(options: dict, key: str, amount: str) -> list[dict]:
+    """options[key] as a list of {type, axle, side, <amount>}, checked for type and shape."""
+    items = options.get(key) or []
+    if not isinstance(items, list):
+        raise ValueError(f'{key}: expected a list')
+    out = []
+    for i, dfx in enumerate(items):
+        if not isinstance(dfx, dict) or set(dfx) != {'type', 'axle', 'side', amount}:
+            raise ValueError(f'{key}[{i}]: expected type, axle, side, {amount}')
+        if not isinstance(dfx['type'], str) or not dfx['type'].isidentifier():
+            raise ValueError(f'{key}[{i}].type: invalid')
+        if isinstance(dfx['axle'], bool) or not isinstance(dfx['axle'], int):
+            raise ValueError(f'{key}[{i}].axle: expected an integer')
+        if dfx['side'] not in ('left', 'right'):
+            raise ValueError(f'{key}[{i}].side: expected left or right')
+        v = dfx[amount]
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+            raise ValueError(f'{key}[{i}].{amount}: expected a number')
+        out.append({'type': dfx['type'], 'axle': int(dfx['axle']), 'side': dfx['side'], amount: float(v)})
+    return out
 
 
 def validate_launch_options(options, load_config) -> tuple[list[str], dict]:
@@ -124,27 +166,13 @@ def validate_launch_options(options, load_config) -> tuple[list[str], dict]:
         norm['profile'] = options['profile']
         if options['profile']:
             flags.append('--profile')
-    defects = options.get('defects') or []
-    if not isinstance(defects, list):
-        raise ValueError('defects: expected a list')
-    norm['defects'] = []
-    for i, dfx in enumerate(defects):
-        if not isinstance(dfx, dict) or set(dfx) != {'type', 'axle', 'side', 'delta_c'}:
-            raise ValueError(f'defects[{i}]: expected type, axle, side, delta_c')
-        if not isinstance(dfx['type'], str) or not dfx['type'].isidentifier():
-            raise ValueError(f'defects[{i}].type: invalid')
-        if isinstance(dfx['axle'], bool) or not isinstance(dfx['axle'], int):
-            raise ValueError(f'defects[{i}].axle: expected an integer')
-        if dfx['side'] not in ('left', 'right'):
-            raise ValueError(f'defects[{i}].side: expected left or right')
-        dc = dfx['delta_c']
-        if isinstance(dc, bool) or not isinstance(dc, (int, float)) or not math.isfinite(dc):
-            raise ValueError(f'defects[{i}].delta_c: expected a number')
-        item = dict(type=dfx['type'], axle=int(dfx['axle']), side=dfx['side'], delta_c=float(dc))
-        norm['defects'].append(item)
-        flags += ['--defect', format_defect(item)]
+    for key, amount, flag, fmt in (('defects', 'delta_c', '--defect', format_defect),
+                                   ('sound_defects', 'level_db', '--sound-defect', format_sound_defect)):
+        norm[key] = _defect_options(options, key, amount)
+        for item in norm[key]:
+            flags += [flag, fmt(item)]
     capture = capture_overrides(empty=norm.get('empty', False), speed_mps=norm.get('speed_mps'), rgb=norm.get('rgb'),
-                                defects=norm['defects'])
+                                defects=norm['defects'], sound_defects=norm['sound_defects'])
     try:
         load_config(overrides={'capture': capture} if capture else None)
     except ConfigError as exc:

@@ -80,7 +80,7 @@ class DeviceHealth:
 
     def sample(self, *, sim_t: float | None, wall: float, latency_s: float | None, seq: int | None = None) -> None:
         k = self.seq_stride
-        if self.kind in ('rgb', 'thermal') and seq is not None and self.last_seq is None:
+        if self.kind in ('rgb', 'thermal', 'acoustic') and seq is not None and self.last_seq is None:
             self.missing += max(0, -(-seq // k) - 1)          # frames before the first delivered one
         if self.kind == 'lidar' and sim_t is not None:
             self.missing += missing_periods(self.last_t, sim_t, self.nominal_period_s or 0.0)
@@ -121,7 +121,7 @@ class GatewayState:
         self.source, self.instruments, self.cfg, self.now = source, instruments, viewer_cfg, now
         self.robot_streams = list(default_streams() if robot_streams is None else robot_streams)
         self.epoch, self.generation, self.pass_id, self.meta = None, None, None, None
-        self.rejected = dict(scan=0, frame=0, fusion=0)      # samples of an obsolete acquisition
+        self.rejected = dict(scan=0, frame=0, audio=0, fusion=0)      # samples of an obsolete acquisition
         self.status: dict | None = None
         self.devices: dict[str, DeviceHealth] = {}
         self.fusion_last: dict | None = None
@@ -132,6 +132,7 @@ class GatewayState:
         self.last_scans: dict[str, dict] = {}
         self._last_raw_scans: dict[str, dict] = {}
         self.last_removed_bg: dict[str, dict] = {}
+        self.last_acoustic: dict[str, dict] = {}            # stream -> fusion's latest sound image
         self.max_points_per_scan: int = int(viewer_cfg.browser.max_points_per_scan)
         self.sim_connected = False
 
@@ -148,12 +149,14 @@ class GatewayState:
         self.generation, self.epoch = acq.get('generation'), acq.get('epoch')
         self.devices, self.last_scans, self._last_raw_scans, self.last_removed_bg = {}, {}, {}, {}
         self.fusion_last = self.fusion_cloud = self.last_frame = None
-        self.last_frames, self._last_raw_frames = {}, {}
+        self.last_frames, self._last_raw_frames, self.last_acoustic = {}, {}, {}
         w = self.cfg.rate_window_s
         for stream, dev in sorted((meta.get('devices') or {}).items()):
             period = dev.get('scan_period_ns')
             if dev.get('kind') == 'rgb':
                 period = 1e9 / dev['profile']['fps']
+            if dev.get('kind') == 'acoustic':
+                period = 1e9 * dev['effective']['block_s']
             stride = 1
             if dev.get('kind') == 'thermal':
                 eff = dev.get('effective') or {}
@@ -302,6 +305,17 @@ class GatewayState:
             self.last_frame = payload
         return [('frame', payload)]
 
+    def on_audio(self, block: dict) -> list:
+        """One acoustic block: device health. The waveform is for fusion; browsers never receive it."""
+        if not self.is_current(block.get('acq')):
+            self.rejected['audio'] += 1
+            return []
+        dev, entry = self.devices.get(block['stream']), block['entry']
+        if dev is not None:
+            latency = block['received_wall'] - block['published_wall'] if block.get('published_wall') else None
+            dev.sample(sim_t=entry['t_end'], wall=block['received_wall'], latency_s=latency, seq=entry['seq'])
+        return []
+
     def on_status(self, status: dict) -> list:
         self.status = dict(status)
         return [('status', dict(self.envelope(), **status, sim_connected=self.sim_connected))]
@@ -312,6 +326,9 @@ class GatewayState:
             return []
         events = []
         if result is not None:                           # None: cloud-only update (e.g. colour completed after the pass)
+            for stream, image in (result.pop('acoustic_images', None) or {}).items():
+                self.last_acoustic[stream] = dict(self.envelope(), stream=stream, **image)
+                events.append(('acoustic', self.last_acoustic[stream]))
             self.fusion_last = dict(self.envelope(), **result)
             rbg = result.get('removed_bg')
             if rbg is not None and rbg.get('stream'):
@@ -337,7 +354,7 @@ class GatewayState:
                 out[inst['id']] = dict(stream=inst['id'], kind=inst['type'], instrument=True, state='not captured',
                                        received=0, missing=None, rate_hz=None, last_sim_t=None, age_s=None,
                                        latency_s=None, nominal_hz=None,
-                                       reason='not on the live channel (no capture code for this modality yet)')
+                                       reason='not on the live channel (switched off, or not recorded)')
         if 'presentation' not in out:
             out['presentation'] = dict(stream='presentation', kind='presentation', instrument=False, state='not captured',
                                        received=0, missing=None, rate_hz=None, last_sim_t=None, age_s=None, latency_s=None,
@@ -356,5 +373,5 @@ class GatewayState:
                                                              time_base=self.meta.get('time_base')),
                     health=self.health(), fusion=self.fusion_last, fusion_cloud=self.fusion_cloud,
                     frame=frames.get('presentation', self.last_frame), frames=frames, scans=scans,
-                    removed_bg=self.last_removed_bg,
+                    removed_bg=self.last_removed_bg, acoustic=self.last_acoustic,
                     display_options=dict(max_points_per_scan=self.max_points_per_scan))

@@ -15,6 +15,10 @@ size_xyz: [0.04, 0.20, 0.20] # [PLACEHOLDER] 阵列面板
 channels: 64              # [DOC]
 sample_rate_hz: 200000    # [DOC]
 bit_depth: 32             # [DOC]
+decimation: 4             # [CHOICE 2026-12-21] 设备端抽取：转换器 200 kHz，交付与录制 200 / 4 = 50 kHz。
+                          #   阵元间距 0.02 m 的空间混叠上限约 8.6 kHz，50 kHz 已覆盖全部可用频段；一趟两侧约 170 MB，
+                          #   不抽取约 690 MB。型号确定后改回实际交付采样率
+block_s: 0.1              # [CHOICE] 每块 0.1 s，与 LiDAR 一圈同长
 array_geometry:           # [PLACEHOLDER] 8 × 8 规则网格
   type: grid
   rows: 8

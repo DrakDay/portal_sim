@@ -13,9 +13,9 @@ Times in a view are on the pass's physics clock (s since the pass origin) unless
 """
 from __future__ import annotations
 
-VIEW_SCHEMA = 'portal_sim.inspection_view/1'
+VIEW_SCHEMA = 'portal_sim.inspection_view/2'
 DECISION_SCHEMA = 'portal_sim.policy_decision/1'
-REPORT_SCHEMA = 'portal_sim.inspection_report/1'
+REPORT_SCHEMA = 'portal_sim.inspection_report/2'
 
 DISPATCH = 'dispatch'
 CONCLUDE = 'conclude'
@@ -23,10 +23,13 @@ ACTIONS = (DISPATCH, CONCLUDE)
 
 # Gap kind: a side's temperature was not measured, so no finding there means unknown, not healthy.
 THERMAL_MISSING = 'thermal_missing'
+# Gap kind: the sound of an axle end was not measured; the same reading.
+ACOUSTIC_MISSING = 'acoustic_missing'
 
 VIEW_KEYS = ('schema', 'inspection_id', 'pass_id', 'source', 'round', 'cart', 'perception', 'findings', 'gaps',
              'capabilities', 'budget', 'history', 'rejections')
-FINDING_KEYS = ('id', 'type', 'component', 'location', 'value_c', 'threshold_c', 'defect_confidence',
+# value and threshold are in `unit`: 'C' for heat, 'dB' (SPL at 1 m) for sound.
+FINDING_KEYS = ('id', 'type', 'component', 'location', 'value', 'threshold', 'unit', 'defect_confidence',
                 'measurement_confidence', 'association_confidence', 'severity', 'evidence')
 DECISION_KEYS = {DISPATCH: ('schema', 'action', 'rationale', 'request'),
                  CONCLUDE: ('schema', 'action', 'rationale', 'conclusion')}

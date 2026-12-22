@@ -40,6 +40,8 @@ def parse_args(argv=None) -> argparse.Namespace:
     ap.add_argument('--rgb', choices=['on', 'off'], help='override capture.rgb_enabled (off = LiDAR-only pass)')
     ap.add_argument('--defect', action='append', metavar='TYPE:AXLE:SIDE:DELTA_C',
                     help='inject a thermal fault (capture.pass.defects), e.g. hot_bearing:1:left:40; repeatable')
+    ap.add_argument('--sound-defect', action='append', metavar='TYPE:AXLE:SIDE:LEVEL_DB',
+                    help='inject an abnormal sound (capture.pass.sound_defects), e.g. noisy_bearing:1:left:80; repeatable')
     ap.add_argument('--speed', type=float, metavar='MPS', help='override capture.pass.speed_mps (cart speed, m/s)')
     ap.add_argument('--motion', choices=['constant', 'steps'],
                     help='override capture.pass.motion.profile (steps: render-state time check, tools/check_render_latency.py)')

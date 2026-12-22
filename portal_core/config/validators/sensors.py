@@ -151,6 +151,32 @@ def validate_thermal(cfg: Config) -> None:
     require(len(set(parts)) == len(parts), 'fusion.thermal.nominal_parts', 'names must be unique')
 
 
+def validate_acoustic(cfg: Config) -> None:
+    """Array size, delivered rate and blocks, the beamforming band, and the injected sounds."""
+    ac, fa, sounds = cfg.sensors.acoustic, cfg.fusion.acoustic, cfg.sounds
+    array = ac.array_geometry
+    require(ac.channels == array.rows * array.cols, 'sensors.acoustic.channels', 'must equal rows × cols')
+    require(ac.sample_rate_hz % ac.decimation == 0, 'sensors.acoustic.decimation', 'must divide sample_rate_hz')
+    rate = ac.sample_rate_hz // ac.decimation
+    n = ac.block_s * rate
+    require(abs(n - round(n)) < 1e-6, 'sensors.acoustic.block_s', f'must be a whole number of samples at {rate} Hz')
+    require(fa.fft_size <= round(n), 'fusion.acoustic.fft_size', f'longer than one block ({round(n)} samples)')
+    require(fa.band_hz[1] < rate / 2, 'fusion.acoustic.band_hz.1', f'must be below half the delivered rate {rate} Hz')
+    alias = fa.speed_of_sound_mps / (2 * array.pitch_m)
+    require(fa.band_hz[1] <= alias, 'fusion.acoustic.band_hz.1',
+            f'above the spatial aliasing limit {alias:.0f} Hz of a {array.pitch_m} m pitch')
+    require(fa.gate_m <= fa.grid.half_width_m, 'fusion.acoustic.gate_m', 'must lie inside grid.half_width_m')
+    top = max([sounds.rolling.band_hz[1], sounds.background.band_hz[1], *(f.band_hz[1] for f in sounds.faults.values())])
+    require(top < rate / 2, 'sounds', f'a source band reaches {top:g} Hz: above half the delivered rate {rate} Hz')
+    n_axles = len(cfg.cart_model.axle.x)
+    for k, dfx in enumerate(cfg.capture.pass_.sound_defects):
+        key = f'capture.pass.sound_defects.{k}'
+        require(dfx.type in sounds.faults, f'{key}.type', 'no sounds.faults entry')
+        lo, hi = sounds.faults[dfx.type].level_db
+        require(lo <= dfx.level_db <= hi, f'{key}.level_db', f'outside sounds.faults.{dfx.type}.level_db [{lo}, {hi}]')
+        require(dfx.axle <= n_axles, f'{key}.axle', f'the cart has {n_axles} axles')
+
+
 def validate_pass_timing(cfg: Config) -> None:
     """Travel direction and step size of the pass."""
     c = cfg.capture

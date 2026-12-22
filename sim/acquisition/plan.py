@@ -114,6 +114,11 @@ def thermal_acquisition_enabled(capture_cfg: dict, sensors_cfg: dict) -> bool:
     return bool(capture_cfg['thermal_enabled']) and any(i['type'] == 'thermal' for i in sensors_cfg['instances'])
 
 
+def acoustic_acquisition_enabled(capture_cfg: dict, sensors_cfg: dict) -> bool:
+    """Acoustic synthesis runs only when capture.acoustic_enabled and at least one acoustic array is configured."""
+    return bool(capture_cfg['acoustic_enabled']) and any(i['type'] == 'acoustic' for i in sensors_cfg['instances'])
+
+
 def drive_pass(plan: PassPlan, timeline, update: Callable[[], None], set_cart_x: Callable[[float], None], *,
                sim_now: Callable[[], float],
                open_live: Callable[[], object] | None = None, prepare_live: Callable[[object], None] | None = None,

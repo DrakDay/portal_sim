@@ -5,6 +5,7 @@ operator or an agent; it sees only these shapes, never fusion internals, the sim
 (`orchestration/`) builds the view, checks every answer and writes the report. AMIP system design §8-§9.
 """
 from portal_core.inspection.contracts import (
+    ACOUSTIC_MISSING,
     CONCLUDE,
     ContractError,
     DECISION_SCHEMA,
@@ -17,5 +18,5 @@ from portal_core.inspection.contracts import (
     validate_view,
 )
 
-__all__ = ['CONCLUDE', 'ContractError', 'DECISION_SCHEMA', 'DISPATCH', 'REPORT_SCHEMA', 'THERMAL_MISSING',
-           'VIEW_SCHEMA', 'validate_decision', 'validate_report', 'validate_view']
+__all__ = ['ACOUSTIC_MISSING', 'CONCLUDE', 'ContractError', 'DECISION_SCHEMA', 'DISPATCH', 'REPORT_SCHEMA',
+           'THERMAL_MISSING', 'VIEW_SCHEMA', 'validate_decision', 'validate_report', 'validate_view']

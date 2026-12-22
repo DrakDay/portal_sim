@@ -55,7 +55,8 @@ class FusionWorker:
         self.previews_dropped = 0                     # viewer-only frames (recorded: False) kept out of fusion
         self.late_clouds = 0                          # cloud-only updates published after deferred colour completed
         self._last_r: dict | None = None
-        self._last_out: dict | None = None            # the last result published, re-sent when late thermal changes it
+        self._last_out: dict | None = None            # the last result published, re-sent when late evidence changes it
+        self._images_seen: dict[str, float] = {}      # acoustic stream -> end time of the last sound image relayed
         self.thread = threading.Thread(target=self._run, daemon=True, name='fusion')
         self.thread.start()
 
@@ -82,6 +83,10 @@ class FusionWorker:
             return
         self.q.put(('frame', frame, acq, profiling.get().now_ns()))
 
+    def submit_audio(self, block: dict, acq: dict) -> None:
+        """One block of an acoustic array of the current acquisition (stream, entry, samples)."""
+        self.q.put(('audio', block, acq, profiling.get().now_ns()))
+
     def backlog(self) -> int:
         return self.q.qsize()
 
@@ -91,17 +96,22 @@ class FusionWorker:
     def _poll_s(self) -> float | None:
         """How long to wait for a message before completing deferred work; None = nothing is pending."""
         waits = [self.pending_poll_s if self._pending_colour() else None,
-                 self.thermal_poll_s if getattr(self.fusion, 'pending_thermal', 0) or self._thermal_changed() else None]
+                 self.thermal_poll_s if getattr(self.fusion, 'pending_thermal', 0) or self._evidence_changed() else None]
         return min((w for w in waits if w), default=None)
 
-    def _thermal_changed(self) -> bool:
-        """Whether the thermal counts differ from those last published. A frame can end a wait without mapping
-        anything (the camera has passed the scan), and the inspection must hear of that too."""
-        if self._last_out is None or not hasattr(self.fusion, 'thermal_alignment'):
+    def _evidence_changed(self) -> bool:
+        """Whether the thermal or acoustic counts differ from those last published. A frame can end a wait without
+        mapping anything (the camera has passed the scan), and the inspection must hear of that too."""
+        if self._last_out is None:
             return False
-        def counts(alignment):
-            return {s: (c['with_frame'], c['waiting']) for s, c in (alignment or {}).items()}
-        return counts(self.fusion.thermal_alignment()) != counts(self._last_out.get('thermal_alignment'))
+        for method, key, fields in (('thermal_alignment', 'thermal_alignment', ('with_frame', 'waiting')),
+                                    ('acoustic_coverage', 'acoustic_coverage', ('waiting',))):
+            if hasattr(self.fusion, method):
+                now, sent = ({s: [c[f] for f in fields] for s, c in (counts or {}).items()}
+                             for counts in (getattr(self.fusion, method)(), self._last_out.get(key)))
+                if now != sent:
+                    return True
+        return False
 
     def _run(self):
         while True:
@@ -122,7 +132,7 @@ class FusionWorker:
                     with prof.span('fusion.new_epoch', cat='fusion'):
                         self._close_fusion()                  # pending colour of the old acquisition is dropped, counted
                         self.acq, self.processed, self._last_r, self._last_cloud_wall = acq, 0, None, None
-                        self._last_out = None
+                        self._last_out, self._images_seen = None, {}
                         if data.get('pass_id') and data.get('devices'):
                             self.fusion = OnlineLidarFusion(data, self.lidar_cfg, self.fusion_cfg, self.portal_cfg,
                                                             self.background, compute_device=self.compute_device)
@@ -133,6 +143,10 @@ class FusionWorker:
                                 self.fusion.add_frame(data['entry']['stream'], data['entry'], jpeg=data.get('jpeg'))
                         except Exception:  # noqa: BLE001 - bad RGB frame must not disrupt scan processing
                             logger.warning('fusion add_frame failed; ignoring frame', exc_info=True)
+                elif kind == 'audio':
+                    if self.fusion is not None and acq == self.acq and hasattr(self.fusion, 'add_audio'):
+                        with prof.span('fusion.add_audio', cat='fusion', stream=data['stream']):
+                            self.fusion.add_audio(data['stream'], data['entry'], data['samples'])
                 elif self.fusion is not None and acq == self.acq:
                     self._process(data, acq)
             except Exception:  # noqa: BLE001 - keep serving; the error is visible in the gateway log and health
@@ -142,7 +156,7 @@ class FusionWorker:
     def _idle(self) -> None:
         """No message while work is pending: complete it and publish what changed for this acquisition.
 
-        Late thermal can change the alert, so the last result is sent again with its new conclusion: the
+        Late heat or sound can change the alert, so the last result is sent again with its new conclusion: the
         inspection waits for it (backend/inspection_host.py). Late colour changes the cloud alone.
         """
         try:
@@ -150,7 +164,7 @@ class FusionWorker:
                 return
             mapped = self.fusion.drain_thermal() if getattr(self.fusion, 'pending_thermal', 0) else 0
             result = None
-            if mapped or self._thermal_changed():
+            if mapped or self._evidence_changed():
                 result = self._last_out = dict(self._last_out, **self.fusion.late_update(self._last_r['t_end']))
             coloured = self.fusion.drain_colour() if self._pending_colour() else 0
             if not (mapped or coloured):
@@ -279,6 +293,8 @@ class FusionWorker:
                       alert_diagnostics=r.get('alert_diagnostics'),
                       # Per thermal camera, scans with and without a frame: the inspection states what is missing.
                       thermal_alignment=r.get('thermal_alignment'), evidence_t=r.get('evidence_t'),
+                      # Sound per axle end, and per array what was and was not measured.
+                      acoustic_levels=r.get('acoustic_levels'), acoustic_coverage=r.get('acoustic_coverage'),
                       removed_bg=removed_bg,
                       accumulated=r['accumulated'], colour=r.get('colour'),
                       proc_ms=(r['proc_s'] + extra_s) * 1e3, latency_ms=latency_ms, budget_ms=self.budget_s * 1e3,
@@ -292,6 +308,13 @@ class FusionWorker:
         if r.get('tracks'):
             result['tracks'] = [dict(t) for t in r['tracks']]
         self._last_out = dict(result, removed_bg=None)
+        if hasattr(self.fusion, 'acoustic_images'):
+            try:
+                images = self.fusion.acoustic_images(self._images_seen)
+                self._images_seen.update({s: im['t_end'] for s, im in images.items()})
+                result['acoustic_images'] = images       # popped by GatewayState.on_fusion: an event of its own
+            except Exception:  # noqa: BLE001 - a picture must never drop a fusion result
+                logger.warning('sound image failed; emitting the fusion result without it', exc_info=True)
         if prof.enabled and pub_wall is not None:
             prof.latency_since_wall('scan.publish_to_fusion_result', pub_wall)
             result['_origin_wall'] = pub_wall            # popped by Gateway._on_fusion (end-to-end delay to the browser)

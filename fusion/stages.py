@@ -4,8 +4,8 @@ Stages 8 (RGB colour) and 9 (thermal) do the same thing to a scan from fusion/on
 take the foreground returns, their times and displacement, project them into whatever instrument frames
 are time-aligned, and accumulate something per cart-frame voxel. They differ in what that something is.
 Until 2026-12-20 OnlineLidarFusion held each one as its own attribute, its own try/except, its own
-counter and its own pair of methods; adding a third modality (the acoustic arrays are configured and
-have no synthesizer yet) meant adding all of that again.
+counter and its own pair of methods; adding a third modality meant adding all of that again. Sound is not
+one of these: it is measured per axle end, not per voxel (fusion/acoustic/evidence.py).
 
 What a stage owes the pipeline is `VoxelModalityStage` below. `MODALITY_STAGE_FACTORIES` maps a
 configuration section name to the function that builds one, so the pipeline iterates over whatever is

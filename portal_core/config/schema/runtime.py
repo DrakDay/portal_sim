@@ -31,6 +31,7 @@ class LiveConfig:
     drain_timeout_s: Positive = 5.0
     queue_frames: PositiveInt = 2
     queue_status: PositiveInt = 4
+    queue_audio: PositiveInt = 24            # acoustic blocks, both arrays together (about 1.3 MB each)
     control_port: Annotated[int, Bounds(1, 65535)] = 8766
 
 

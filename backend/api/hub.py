@@ -68,10 +68,10 @@ class BrowserClient:
         """origin: Gateway.message_origin() stamps this event descends from (profiling only): the SSE writer records
         the cumulative delay '<tag>_to_sse[.<event>]', the time the event waited in this queue and, for the events in
         origin['paths'], the segments 'seg.<path>.*' (portal_core/profiling/live_stats.py segment_samples)."""
-        kind = 'fusion' if event == 'fusion_cloud' else event
+        kind = {'fusion_cloud': 'fusion', 'acoustic': 'frame'}.get(event, event)     # the bounded queue it shares
         # Scans are latest-wins per stream so one busy stream never evicts another stream's only pending sample;
         # fusion results are latest-wins overall ('fusion') so a slow browser never receives an older stream's pose out of order.
-        if event in ('scan', 'frame'):
+        if event in ('scan', 'frame', 'acoustic'):
             key = (event, payload.get('stream')) if isinstance(payload, dict) else event
         else:
             key = event

@@ -87,7 +87,7 @@ class Inspection:
 
     # ---- perception ---------------------------------------------------------------------------------------------
     def perception(self, *, alert: dict | None, sidecar: dict | None, through_t: float | None,
-                   caught_up: bool, thermal: dict | None = None) -> list:
+                   caught_up: bool, thermal: dict | None = None, acoustic: dict | None = None) -> list:
         """Fusion has reached the seal time (or the wait ran out): form the first judgement's view."""
         if self.state != AWAITING_PERCEPTION:
             return []
@@ -96,7 +96,7 @@ class Inspection:
         self.findings = view_parts.findings(alert, sidecar)
         self.gaps = view_parts.gaps(alert=alert, sidecar=sidecar, caught_up=caught_up, through_t=through_t,
                                     sealed_t=self.times['sealed_t'], coverage=self.coverage, thermal=thermal,
-                                    max_thermal_missing_share=self.max_thermal_missing_share)
+                                    max_thermal_missing_share=self.max_thermal_missing_share, acoustic=acoustic)
         return self._ask()
 
     # ---- the decision seat --------------------------------------------------------------------------------------

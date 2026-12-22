@@ -1,0 +1,22 @@
+# Rail cart inspection portal — sound sources for the acoustic synthesis (synth/acoustic.py)
+# Schema: portal_core/config/schema/sounds.py. Loaded as the section `sounds`.
+# 生成侧真值：fusion/ 与 backend/ 不读本文件（tests/architecture/test_truth_isolation.py）。
+#
+# 全部数值都是占位值 [PLACEHOLDER]：没有实测小车或轴承的声音数据。声级是 1 m 处自由场 dB SPL（全频段有效值），车轮转动时。
+# 方法与局限：自由场、只有直达声、点声源；不模拟房间与钢轨反射、车轮与侧架遮挡、声源指向性、传声器差异。
+
+speed_of_sound_mps: 343.0      # 生成侧的声速；融合用自己的 fusion.acoustic.speed_of_sound_mps，可以不同
+
+rolling:                       # 每个车轮的滚动噪声；车不动时无声
+  level_db: 62.0
+  band_hz: [200, 4000]
+
+background:                    # 每个通道各自独立的环境噪声与电噪声（传声器处声压级，通道间不相关）
+  level_db: 60.0
+  band_hz: [100, 8000]
+
+# 故障类型。part：声源所在部件；modulation：按车轮转一圈起伏一次的幅度（0 = 平稳，1 = 完全调制）
+# level_db：允许注入的范围 [min, max]；下限须能被 fusion.acoustic 检出（tests/unit/synth/test_acoustic.py 检查）
+faults:
+  noisy_bearing: {part: bearing, band_hz: [3000, 8000], modulation: 0.5, level_db: [70.0, 90.0]}
+  noisy_wheel: {part: wheel, band_hz: [1000, 6000], modulation: 0.5, level_db: [75.0, 95.0]}

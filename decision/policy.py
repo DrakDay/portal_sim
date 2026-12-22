@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from portal_core.inspection import CONCLUDE, DECISION_SCHEMA, DISPATCH, THERMAL_MISSING
+from portal_core.inspection import ACOUSTIC_MISSING, CONCLUDE, DECISION_SCHEMA, DISPATCH, THERMAL_MISSING
 
 
 class Policy(Protocol):
@@ -28,8 +28,15 @@ def dispatch(rationale: str, *, waypoints: list[str], targets: list[str], questi
 
 
 def _label(finding: dict) -> str:
-    value = '' if finding.get('value_c') is None else f" ({finding['value_c']} C)"
+    value = '' if finding.get('value') is None else f" ({finding['value']} {finding['unit']})"
     return f"{finding['id']} {finding['type']} at {finding['location']}{value}"
+
+
+def _question(finding: dict) -> str:
+    asked = f"is {finding['type']} at {finding['location']}"
+    if finding.get('unit') == 'dB':          # the robot carries cameras, no microphone
+        return f'{asked} explained by visible damage or heat at the wheel or the bearing?'
+    return f'{asked} confirmed by a closer look and a second thermal reading?'
 
 
 def _gap_lines(view: dict) -> list[str]:
@@ -56,9 +63,12 @@ class RulePolicy:
             gaps = _gap_lines(view)
             summary = ('the gantry reported no defect' if not gaps else
                        'the gantry reported no defect, but the evidence is incomplete: health cannot be stated')
-            if any(g['kind'] == THERMAL_MISSING for g in view['gaps']):
-                summary = ('no defect was reported, but temperature is unknown for at least part of the cart: '
-                           'health cannot be stated')
+            kinds = {g['kind'] for g in view['gaps']}
+            unknown = [what for kind, what in ((THERMAL_MISSING, 'temperature'), (ACOUSTIC_MISSING, 'sound'))
+                       if kind in kinds]
+            if unknown:
+                summary = (f"no defect was reported, but {' and '.join(unknown)} is unknown for at least part of the "
+                           'cart: health cannot be stated')
             return conclude('no finding to re-inspect', summary, gaps)
         if view['history']:
             last = view['history'][-1]['outcome'] or {}
@@ -77,8 +87,7 @@ class RulePolicy:
                             f'{len(findings)} finding(s); not re-inspected ({why})',
                             [f'{_label(f)}: not re-inspected ({why})' for f in findings] + _gap_lines(view))
         targets = [f['id'] for f in findings]
-        question = '; '.join(f"is {f['type']} at {f['location']} confirmed by a closer look and a second "
-                             'thermal reading?' for f in findings)
+        question = '; '.join(_question(f) for f in findings)
         return dispatch(f"{len(findings)} defect(s) reported by the gantry: {', '.join(_label(f) for f in findings)}",
                         waypoints=waypoints, targets=targets, question=question,
                         completion='every waypoint photographed (RGB and thermal) or given up with a reason')

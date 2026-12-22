@@ -8,11 +8,13 @@ payload. Header types (V1 live viewer, SENSOR_FUSION §7, §9):
           acquisition identity: 'epoch' and 'generation' (one per simulator session, so epochs of a restarted
           simulator never collide with earlier ones).
   scan    one LiDAR scan: stream, entry; payload = raw bytes of a LIDAR_DTYPE array.
+  audio   one block of one acoustic array: stream, entry (portal_core/sensors/acoustic.py, plus the acquisition
+          identity); payload = raw float32 samples, channels x samples.
   frame   one presentation-camera frame (not an instrument): entry; payload = JPEG bytes.
   status  simulator state (state, epoch, pass_id, sim time, measured real-time factor, ...).
   end     publisher closed.
 
-Every subscriber has one ordered queue with a bound per droppable kind (scan, frame, status). When a subscriber
+Every subscriber has one ordered queue with a bound per droppable kind (DROPPABLE_KINDS). When a subscriber
 falls behind, the oldest message of the same kind is dropped and counted: previews never evict scans, and recording
 is never affected. Truth never travels on this channel.
 """
@@ -30,8 +32,9 @@ import numpy as np
 
 from portal_core.config.schema.runtime import ISAAC_PYTHON_SERVER_PORT, LiveConfig
 from portal_core.runs.reader import LIDAR_DTYPE, OBSERVATION_MANIFEST_KEYS
+from portal_core.sensors.acoustic import validate_block
 
-DROPPABLE_KINDS = ('scan', 'frame', 'status')
+DROPPABLE_KINDS = ('scan', 'frame', 'status', 'audio')
 
 
 def _send(sock: socket.socket, header: dict, payload: bytes = b'') -> None:
@@ -115,7 +118,8 @@ class LivePublisher:
         self.server = socket.create_server((host, port), family=family)
         self.server.settimeout(settings.subscriber_poll_s)
         self.queue_scans, self.meta, self.meta_header, self.last_status = queue_scans, None, None, None
-        self.limits = dict(scan=queue_scans, frame=settings.queue_frames, status=settings.queue_status)
+        self.limits = dict(scan=queue_scans, frame=settings.queue_frames, status=settings.queue_status,
+                           audio=settings.queue_audio)
         self.clients: list[dict] = []
         self.lock = threading.Lock()
         self.dropped = 0                                  # scans only (reported in the pass manifest); every kind below
@@ -214,6 +218,10 @@ class LivePublisher:
         """Presentation frame (JPEG). entry: epoch, pass_id, seq, sim_t, preset, width, height, ..."""
         self._push(dict(type='frame', entry=entry, published_wall=time.time()), bytes(jpeg))
 
+    def publish_audio(self, stream: str, entry: dict, samples: np.ndarray) -> None:
+        validate_block(entry, samples)
+        self._push(dict(type='audio', stream=stream, entry=entry, published_wall=time.time()), samples.tobytes())
+
     def publish_status(self, status: dict) -> None:
         self._push(dict(type='status', status=status, published_wall=time.time()))
 
@@ -249,9 +257,9 @@ def acquisition(generation, epoch) -> dict:
 
 class LiveSource:
     """Subscriber. iter_scans() yields dicts like Run.iter_scans: stream, entry, points, received_wall, published_wall.
-    iter_messages() yields every message type (meta, scan, frame, status) with 'acq', the acquisition identity: for
+    iter_messages() yields every message type (meta, scan, frame, audio, status) with 'acq', the acquisition identity: for
     scans that of the meta preceding them on this ordered channel (published synchronously by the simulation loop), for
-    frames the identity recorded in the frame entry at capture time (encoding is asynchronous)."""
+    frames and audio the identity recorded in the entry at capture time (both are produced asynchronously)."""
 
     def __init__(self, host: str, port: int, connect_timeout_s: float | None = None, *, settings: LiveConfig = LiveConfig()):
         check_loopback(host, port, 'live channel')
@@ -302,6 +310,13 @@ class LiveSource:
                     yield dict(type='frame', acq=acquisition(entry.get('generation', self.generation),
                                                              entry.get('epoch', self.epoch)),
                                entry=entry, jpeg=payload, received_wall=now, published_wall=header['published_wall'])
+                elif kind == 'audio':
+                    entry = header['entry']
+                    yield dict(type='audio', acq=acquisition(entry.get('generation', self.generation),
+                                                             entry.get('epoch', self.epoch)),
+                               stream=header['stream'], entry=entry, received_wall=now,
+                               published_wall=header['published_wall'],
+                               samples=np.frombuffer(payload, np.float32).reshape(entry['channels'], entry['samples']))
                 elif kind == 'meta':
                     self.manifest, self.epoch, self.generation = header['meta'], header.get('epoch'), header.get('generation')
                     yield dict(type='meta', meta=header['meta'], epoch=self.epoch, generation=self.generation,
