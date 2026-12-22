@@ -109,7 +109,7 @@ class MissionConfig:
     # because the simulated budget was being applied to wall time).
     mission_wall_timeout_s: Positive = 1800.0
     return_to_dock: bool = True
-    trigger: Literal['on_alert', 'manual', 'off'] = 'on_alert'
+    trigger: Literal['on_alert', 'agent', 'manual', 'off'] = 'on_alert'
     # Route planning around the room's obstacles (portal_core/robot/navigation.py, 2026-12-18). Off, the
     # mission walks straight at each commanded position, which is what it did before and what the
     # synthetic tests drive.

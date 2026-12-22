@@ -9,6 +9,8 @@ import unittest
 from dataclasses import asdict
 from pathlib import Path
 
+from backend.__main__ import decision_seat
+from decision import AgentPolicy, RulePolicy
 from portal_core.config import ConfigError, load_config
 from portal_core.config.schema.runtime import ISAAC_PYTHON_SERVER_PORT
 from portal_core.config.video import resolve_video_config
@@ -429,6 +431,18 @@ class PayloadVideoValidation(unittest.TestCase):
         self.assertTrue(cfg.sensors.thermal.video.enabled)
         self.assertTrue(cfg.sensors.ptz.rgb.video.enabled)
         self.assertTrue(cfg.sensors.ptz.thermal.video.enabled)
+
+
+class AgentSeat(unittest.TestCase):
+    def test_the_rule_decides_unless_the_configuration_says_agent(self):
+        self.assertEqual(CFG.robot.mission.trigger, 'on_alert')
+        self.assertIsInstance(decision_seat(CFG), RulePolicy)
+        cfg = load_config(environ={}, overrides={'robot': {'mission': {'trigger': 'agent'}}})
+        self.assertIsInstance(decision_seat(cfg), AgentPolicy)
+
+    def test_the_rule_must_have_time_to_answer_for_the_agent(self):
+        with self.assertRaisesRegex(ConfigError, r'inspection\.agent_timeout_s'):
+            load_config(environ={}, overrides={'inspection': {'agent_timeout_s': 300.0}})
 
 
 class WaypointCoverage(unittest.TestCase):

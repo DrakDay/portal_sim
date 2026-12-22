@@ -20,6 +20,9 @@ assets/environments/*/scan/*.blend
 __pycache__/
 *.pyc
 
+# One machine's own configuration overlays (PORTAL_SIM_ENV=local_<name>)
+/config/env/local_*.yaml
+
 # Local Claude Code state (skills are linked in, not project files)
 .claude/settings.local.json
 .claude/skills/

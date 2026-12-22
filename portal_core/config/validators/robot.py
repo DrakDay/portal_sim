@@ -161,6 +161,8 @@ def validate_robot(cfg: Config) -> None:
             'must exceed arrive_tolerance_m, otherwise refining never starts')
     require(r.mission.mission_timeout_s > r.mission.arrive_timeout_s * len(r.waypoints),
             'robot.mission.mission_timeout_s', 'must exceed arrive_timeout_s times the number of waypoints')
+    require(cfg.inspection.agent_timeout_s < cfg.inspection.decision_timeout_s, 'inspection.agent_timeout_s',
+            'must be below decision_timeout_s, or the inspection ends before the rule can answer for the agent')
     # The wall ceiling only exists to stop a stuck robot holding the session, so it must be no tighter
     # than the simulated budget: a live pass renders nine instruments and runs well below real time, so
     # a wall budget under the simulated one ends healthy missions mid-route (measured 2026-12-18).

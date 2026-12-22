@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 from backend.app import Gateway
 from backend.inspection_host import InspectionHost, capabilities
-from decision import AgentPolicy
+from decision import AgentPolicy, policy_for
 from tests.fixtures.live_session import FakeSource, PRESETS, instruments, wait_until
 from tests.fixtures.repository import CFG
 
@@ -57,7 +57,7 @@ class Harness:
         self.dir = Path(tempfile.mkdtemp(prefix='insp_test_'))
         reply = dict(ok=control_ok, cmd='mission', **({} if control_ok else dict(error='a mission is already running')))
         self.host = InspectionHost(
-            limits=LIMITS, trigger=trigger, capabilities=capabilities(CFG.robot), output_root=self.dir,
+            limits=LIMITS, policy=policy_for(trigger), capabilities=capabilities(CFG.robot), output_root=self.dir,
             control=lambda cmd, args, rid: self.sent.append((cmd, args)) or reply,
             publish=lambda kind, payload: self.events.append((kind, payload)),
             lidar_streams=lambda: {'lidar_left': 0.1, 'lidar_right': 0.1}, source=source, clock=lambda: self.now)

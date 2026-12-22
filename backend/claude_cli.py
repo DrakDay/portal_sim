@@ -22,13 +22,13 @@ ANSWER_SCHEMA = {'type': 'object', 'additionalProperties': False, 'required': ['
 
 
 class ClaudeCli:
-    def __init__(self, model: str, *, timeout_s: float, run=subprocess.run):
-        """model: a name `claude --model` takes. used: the models that really answered, as the command reports them."""
+    def __init__(self, model: str | None, *, timeout_s: float, run=subprocess.run):
+        """model: a name `claude --model` takes, None for the command's default. used: the models that really answered, as the command reports them."""
         self.model, self.timeout_s, self._run, self.used = model, timeout_s, run, set()
 
     def __call__(self, system: str, prompt: str) -> str:
         with tempfile.TemporaryDirectory(prefix='agent_seat_') as empty:
-            done = self._run(['claude', '-p', '--model', self.model, '--system-prompt', system, '--tools', '',
+            done = self._run(['claude', '-p', *(['--model', self.model] if self.model else []), '--system-prompt', system, '--tools', '',
                               '--strict-mcp-config', '--setting-sources', '', '--no-session-persistence',
                               '--output-format', 'json', '--json-schema', json.dumps(ANSWER_SCHEMA)],
                              input=prompt, capture_output=True, text=True, encoding='utf-8', cwd=empty,

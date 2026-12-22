@@ -98,7 +98,7 @@ mission:
   # 结果任务拍完 wp_1、正走向 wp_2 时被 300 s 墙钟掐断。存在的意义只是"机器狗卡住时别占住会话"。
   mission_wall_timeout_s: 1800.0
   return_to_dock: true
-  trigger: on_alert         # on_alert = 过车告警后自动派出；manual = 只从界面触发；off = 不派出
+  trigger: on_alert         # on_alert = 过车告警后自动派出；agent = 语言模型决定，失败时由规则回答（见 inspection.agent_*，文字会外发）；manual = 只从界面触发；off = 不派出
 
   # 寻路（2026-12-18 新增，portal_core/robot/navigation.py）。
   # 此前任务直奔目标——`command_for` 朝目标转然后往前走，当时 dock 与两个巡检点在同一片开阔地上，

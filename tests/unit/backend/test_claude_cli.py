@@ -29,6 +29,13 @@ class Cli(unittest.TestCase):
         self.assertEqual((kw['input'], kw['timeout'], files), ('{"view": 1}', 9.0, []))
         self.assertEqual(cli.used, {'m-1'})
 
+    def test_without_a_model_name_the_command_picks_its_own(self):
+        calls = []
+        cli = client(json.dumps(dict(result='{}')), calls=calls)
+        cli.model = None
+        cli('rules', '{}')
+        self.assertNotIn('--model', calls[0][0])
+
     def test_a_failed_call_raises_with_its_reason(self):
         with self.assertRaisesRegex(RuntimeError, 'usage limit'):
             client(json.dumps(dict(is_error=True, result='usage limit')))('s', 'p')

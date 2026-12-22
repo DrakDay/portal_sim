@@ -26,7 +26,7 @@ import threading
 import time
 from pathlib import Path
 
-from decision import operator_dispatch, policy_for
+from decision import Policy, operator_dispatch
 from orchestration import AWAITING_DECISION, AWAITING_PERCEPTION, MISSION, OPEN, RECORDING, Inspection
 
 from backend.state import LIVE
@@ -50,13 +50,13 @@ def last_boundary(t: float, period: float | None) -> float:
 
 
 class InspectionHost:
-    def __init__(self, *, limits, trigger: str, capabilities: dict, output_root: Path, control, publish,
+    def __init__(self, *, limits, policy: Policy, capabilities: dict, output_root: Path, control, publish,
                  lidar_streams, source: str = LIVE, clock=time.monotonic, wall=time.time):
-        """limits: InspectionConfig. trigger: robot.mission.trigger (picks the seat). control(cmd, args, id) reaches
+        """limits: InspectionConfig. policy: the decision seat's occupant. control(cmd, args, id) reaches
         the simulator; publish(kind, payload) broadcasts to the browsers; lidar_streams() gives {stream: scan period s}
         for the LiDARs whose fused results must reach the seal."""
         self.limits, self.caps, self.root = limits, capabilities, Path(output_root)
-        self.policy = policy_for(trigger)
+        self.policy = policy
         self._control, self._publish, self._lidar_streams = control, publish, lidar_streams
         self.source, self._clock, self._wall = source, clock, wall
         self.lock = threading.RLock()

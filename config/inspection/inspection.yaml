@@ -1,7 +1,8 @@
 # Inspection orchestration -- the limits the orchestrator enforces whoever sits in the decision seat.
 # Schema: portal_core/config/schema/inspection.py. Read by orchestration/ through the backend.
 # AMIP system design §8 (budget, authorisation), §14 (a failed re-inspection goes back to Decision).
-# The seat itself is chosen by robot.mission.trigger: on_alert = the rule policy, manual = the operator, off = never.
+# The seat itself is chosen by robot.mission.trigger: on_alert = the rule policy, agent = a language model
+# with the rule as fallback, manual = the operator, off = never.
 
 # [AMIP §3, USER 2026-12-21] One dispatch per inspection to start with. A second request is refused and recorded.
 max_missions: 1
@@ -18,6 +19,14 @@ perception_catchup_timeout_s: 60.0
 # [CHOICE] Wall seconds the orchestrator waits for an answer from a seat that does not answer at once (the
 # operator in manual mode, later an agent). Then it concludes with the request recorded as unanswered.
 decision_timeout_s: 300.0
+
+# [CHOICE] Only for robot.mission.trigger: agent. Wall seconds one model call may take; after that the rule answers this
+# round. Must be below decision_timeout_s. Measured 2026-12-21: 102 calls took 5 s in the middle and 10.2 s at most.
+agent_timeout_s: 60.0
+
+# Which model the `claude` command is asked for (its --model); null = the command's own default. The text of every
+# inspection view leaves the machine, on the login of whoever runs the gateway, up to max_policy_calls times per pass.
+agent_model: null
 
 # [CHOICE] Per thermal camera: when more than this share of the pass's scans had no thermal frame, the view says the
 # temperature is unknown there. Random loss of 30 % still gave the correct alert, on one replayed pass with one strong

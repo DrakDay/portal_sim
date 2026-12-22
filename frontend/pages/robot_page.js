@@ -259,7 +259,7 @@ function renderRobotMission() {
   if (!r) { t.innerHTML = '<tr><td class="hint">机器狗未启用</td></tr>'; return; }
   const m = robotLive();
   const rows = [
-    ['派出条件', { on_alert: '告警后自动派出', manual: '仅从界面派出', off: '不派出' }[r.mission.trigger] || r.mission.trigger],
+    ['派出条件', { on_alert: '告警后自动派出', agent: '由 Agent 决定（失败时由规则）', manual: '仅从界面派出', off: '不派出' }[r.mission.trigger] || r.mission.trigger],
     ['到达容差', `${r.mission.arrive_tolerance_m.toFixed(2)} m · ${r.mission.arrive_yaw_tolerance_deg.toFixed(0)}°`],
     ['拍照前静止', `${r.mission.settle_s.toFixed(1)} s`],
     ['寻路', r.mission.route_planning ? '开（按占据栅格 A*，绕开轨道）' : '关（直线奔向目标）'],

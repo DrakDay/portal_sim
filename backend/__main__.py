@@ -19,6 +19,7 @@ from pathlib import Path
 
 from backend.api.server import make_server
 from backend.app import Gateway
+from backend.claude_cli import ClaudeCli
 from backend.client_config import build_client_config
 from backend.fusion_worker import FusionWorker
 from backend.inspection_host import InspectionHost
@@ -29,6 +30,7 @@ from backend.sources.discovery import discover_runs
 from backend.sources.live import LiveLink
 from backend.sources.replay import ReplaySource
 from backend.state import LIVE, REPLAY
+from decision import AgentPolicy, policy_for
 from fusion.lidar.background import Background
 from portal_core import Run, profiling
 from portal_core.config import display_path, load_config
@@ -172,6 +174,14 @@ def enable_sim_launch(gateway: Gateway, app_cfg) -> None:
     gateway.launch_schema = launch_schema(app_cfg)
 
 
+def decision_seat(app_cfg):
+    """Who decides on re-inspection: robot.mission.trigger. `agent` asks the machine's own `claude` command."""
+    if app_cfg.robot.mission.trigger != 'agent':
+        return policy_for(app_cfg.robot.mission.trigger)
+    limits = app_cfg.inspection
+    return AgentPolicy(ClaudeCli(limits.agent_model, timeout_s=limits.agent_timeout_s), timeout_s=limits.agent_timeout_s)
+
+
 def recording_session() -> str | None:
     """Name of the profiler session this process is recording, if any."""
     session = profiling.current_session()
@@ -206,7 +216,7 @@ def main(argv=None) -> int:
     # seat is chosen by robot.mission.trigger; the orchestrator refuses any dispatch on a replay itself, so
     # the host is attached whatever the source is.
     gateway.attach_inspections(InspectionHost(
-        limits=app_cfg.inspection, trigger=app_cfg.robot.mission.trigger,
+        limits=app_cfg.inspection, policy=decision_seat(app_cfg),
         capabilities=inspection_capabilities(app_cfg.robot),
         output_root=app_cfg.resources.writable(app_cfg.resources.runs / app_cfg.inspection.output_dir),
         control=lambda *a: gateway.source.control(*a), publish=gateway.publish_event,
