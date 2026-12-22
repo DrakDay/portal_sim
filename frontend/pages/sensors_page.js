@@ -8,9 +8,8 @@
 'use strict';
 // ---------------------------------------------------------------- sensors page (grid + overview, or one sensor in focus)
 const REASON_LABEL = [
-  [/not on the live channel/i, '实时通道里没有这一路（这一模态还没有采集代码）'],
+  [/not on the live channel/i, '实时通道里没有这一路（已关闭，或没有录制）'],
   [/not recorded/i, '本录制不包含这一路'],
-  [/no capture code/i, '这一模态还没有采集代码'],
 ];
 function reasonLabel(r) {
   if (!r) return '';
@@ -22,6 +21,10 @@ function sampleLine(id) {
   if (inst.type === 'lidar') {
     const s = S.scans[id];
     return s ? `${s.t_start.toFixed(2)}–${s.t_end.toFixed(2)} s · ${fmtInt(s.points)} 点（显示 ${fmtInt(s.shown)}）` : '无扫描';
+  }
+  if (inst.type === 'acoustic') {
+    const a = currentSound(id);
+    return a ? `${a.t_start.toFixed(1)}–${a.t_end.toFixed(1)} s · 最响 ${fmt(Layers.soundPeak(a).db, 1)} dB` : '无声源图';
   }
   const f = currentFrame(id);
   return f ? `#${f.seq} · ${fmt(f.sim_t, 3)} s · ${f.width}×${f.height}` : '无画面';
@@ -55,11 +58,14 @@ function renderSensors() {
     if (pc) drawLidarInto(pcView(`tile:${i.id}`, pc), i.id);
     const img = grid.querySelector(`[data-img="${i.id}"]`);
     const msg = grid.querySelector(`[data-msg="${i.id}"]`);
-    const ok = img ? setImage(img, i.id) : false;
-    if (msg) { msg.hidden = ok; msg.textContent = cls === 'off' ? stLabel : '等待画面…'; }
+    const snd = grid.querySelector(`[data-snd="${i.id}"]`);
+    const ok = snd ? drawSound(snd, i.id) : img ? setImage(img, i.id) : false;
+    if (msg) { msg.hidden = ok; msg.textContent = cls === 'off' ? stLabel : snd ? '等待声源图…' : '等待画面…'; }
   }
   renderOverviewPanel();
 }
+// The recording says how its sound was made (manifest devices.<array>.synthesis).
+const syntheticSound = () => Object.values((S.meta && S.meta.devices) || {}).some(d => d.kind === 'acoustic' && d.synthesis);
 function renderOverviewPanel() {
   const insts = instruments();
   const rows = insts.map(i => {
@@ -76,7 +82,7 @@ function renderOverviewPanel() {
     `<tr><th>传感器</th><th>状态</th><th>Hz</th><th>收到 / 缺失</th></tr>${rows}</table></div></details>` +
     `<details class="prop" open><summary>说明</summary><div class="prop-body hint" style="line-height:1.7">` +
     `Hz 为墙钟实测速率（仿真慢于实时时低于标称值）。缺失为序号间断，缺失数据不插值、不填充。` +
-    `${FusionLogic.isThermalPlaceholder(S.cfg, S.meta) ? '<br>热像为合成数据，部件温度为占位值。' : ''}</div></details>`;
+    `${FusionLogic.isThermalPlaceholder(S.cfg, S.meta) ? '<br>热像为合成数据，部件温度为占位值。' : ''}${syntheticSound() ? '<br>声音为合成数据，声级为占位值。' : ''}</div></details>`;
   $('prop-panel').querySelectorAll('[data-row]').forEach(r => r.addEventListener('click', () => focusSensor(r.dataset.row)));
 }
 
@@ -101,13 +107,14 @@ function renderFocus() {
     c.classList.toggle('active', c.dataset.chip === id);
     c.querySelector('.dot').className = `dot ${sensorStateText(c.dataset.chip)[0]}`;
   });
-  const view = $('focus-view'), pc = $('focus-pc'), img = $('focus-img'), msg = $('focus-msg');
+  const view = $('focus-view'), pc = $('focus-pc'), img = $('focus-img'), msg = $('focus-msg'), snd = $('focus-snd');
   const [cls, stLabel] = sensorStateText(id);
   const h = health(id);
   view.classList.toggle('thermal', inst.type === 'thermal');
   const isLidar = inst.type === 'lidar';
   pc.hidden = !isLidar || cls === 'off';
   img.hidden = true;
+  snd.hidden = true;
   msg.hidden = true;
   if (cls === 'off') {
     msg.hidden = false; msg.textContent = `${stLabel}${h && h.reason ? `：${reasonLabel(h.reason)}` : ''}`;
@@ -115,6 +122,8 @@ function renderFocus() {
     const v = pcView('focus', pc, { yaw: -2.3, pitch: 0.45, dist: 3.0, target: [0, 0, 0.15], gridExtent: 2.0, gridStep: 0.25 });
     drawLidarInto(v, id, S.focusScanMode || 'device');
     if (!S.scans[id]) { msg.hidden = false; msg.textContent = '本次采集还没有扫描'; }
+  } else if (inst.type === 'acoustic') {
+    if (!drawSound(snd, id)) { msg.hidden = false; msg.textContent = '本次采集还没有声源图'; }
   } else if (!setImage(img, id)) {
     msg.hidden = false; msg.textContent = '还没有画面';
   }
@@ -128,6 +137,8 @@ function renderFocus() {
     tools.querySelectorAll('[data-fmode]').forEach(b => b.addEventListener('click', () => { S.focusScanMode = b.dataset.fmode; schedule('sensors'); }));
   } else if (inst.type === 'thermal' && cls !== 'off') {
     tools.innerHTML = '<span class="hint">移动鼠标读取表观温度（°C，辐射测温网格）</span>';
+  } else if (inst.type === 'acoustic' && cls !== 'off') {
+    tools.innerHTML = '<span class="hint">声源图：横轴沿轨，纵轴高度，按阵列朝向小车的视角</span>';
   } else {
     tools.innerHTML = '';
   }
@@ -143,6 +154,13 @@ function renderFocusLegend(inst) {
     el.hidden = false;
     el.innerHTML = `预览色标（${esc(f.palette || S.disp.thermal.palette)}，固定范围）<div class="bar" style="background:${Projection.ironPaletteGradientCss(f.palette || S.disp.thermal.palette)}"></div>` +
       `<div class="ticks"><span>${(+rng[0]).toFixed(0)} °C</span><span>${(+rng[1]).toFixed(0)} °C</span></div>`;
+  } else if (inst.type === 'acoustic' && currentSound(inst.id) && S.disp) {
+    const a = currentSound(inst.id), r = S.disp.acoustic_range_db;
+    const x = soundMirrored(inst.id) ? [a.x_m[1], a.x_m[0]] : a.x_m;
+    el.hidden = false;
+    el.innerHTML = `1 m 处声级（${a.band_hz[0] / 1000}–${a.band_hz[1] / 1000} kHz）<div class="bar" style="background:${Projection.ironPaletteGradientCss(S.disp.thermal.palette)}"></div>` +
+      `<div class="ticks"><span>${r[0]} dB</span><span>${r[1]} dB</span></div>` +
+      `<div>左 x=${fmt(x[0], 2)} m · 右 x=${fmt(x[1], 2)} m · 高 ${fmt(a.z_m[0], 2)}–${fmt(a.z_m[1], 2)} m</div>`;
   } else if (inst.type === 'lidar' && S.disp && (S.focusScanMode === 'range' || S.focusScanMode === 'intensity')) {
     const r = S.focusScanMode === 'range' ? S.disp.range_color_m : S.disp.intensity_color_range;
     el.hidden = false;
@@ -211,6 +229,18 @@ function renderPropertyPanel(id) {
       ['强度范围', s.intensity ? `${s.intensity[0].toFixed(3)} – ${s.intensity[1].toFixed(3)}` : '—'],
       ['有回波的线数', String(s.rings ?? '—')], ['坐标系', s.frame || '—']);
     extra = budgetControlHtml();
+  } else if (inst.type === 'acoustic') {
+    const a = currentSound(id);
+    if (a) {
+      const p = Layers.soundPeak(a);
+      sample.push(['时间窗', `${a.t_start.toFixed(2)} – ${a.t_end.toFixed(2)} s`],
+        ['最响处', `${fmt(p.db, 1)} dB · x=${fmt(p.x, 2)} m, z=${fmt(p.z, 2)} m`]);
+    }
+    for (const v of (S.fusion && S.fusion.acoustic_levels) || []) {
+      if (v.stream === id) sample.push([locationLabel(v.name), `${fmt(v.level_db, 1)} dB（${v.blocks} 块）`]);
+    }
+    const c = ((S.fusion && S.fusion.acoustic_coverage) || {})[id];
+    if (c && c.unmeasured.length) sample.push(['未测到', c.unmeasured.map(locationLabel).join('，')]);
   } else {
     const f = currentFrame(id);
     if (f) {
@@ -236,6 +266,7 @@ function renderPropertyPanel(id) {
   if (inst.fov_deg) spec.push(['视场', `${(+inst.fov_deg[0]).toFixed(1)}° × ${(+inst.fov_deg[1]).toFixed(1)}°`]);
   if (inst.resolution) spec.push(['分辨率', `${inst.resolution[0]} × ${inst.resolution[1]}`]);
   if (inst.type === 'lidar') spec.push(['线数 / 最近距离', `${meta.channels || inst.channels || '—'} 线 · ${fmt(meta.min_range_m ?? inst.min_range_m, 2, ' m')}`]);
+  if (inst.type === 'acoustic') spec.push(['通道 / 采样率', `${inst.channels || '—'} · ${fmt(inst.sample_rate_hz / 1000, 0, ' kHz')}`]);
   if (inst.purpose) spec.push(['用途', inst.purpose]);
   const intr = meta.intrinsics || inst.intrinsics;
   if (intr && intr.fx) spec.push(['内参 fx / fy', `${(+intr.fx).toFixed(1)} / ${(+intr.fy).toFixed(1)} px`]);
@@ -243,6 +274,7 @@ function renderPropertyPanel(id) {
   panel.innerHTML = `<div class="prop-title"><span class="dot ${cls}"></span><h2>${esc(id)}</h2><span class="state-pill ${cls === 'ok' ? 'ok' : cls === 'warn' ? 'warn' : cls === 'err' ? 'err' : ''}">${esc(stLabel)}</span></div>` +
     `<div class="prop-sub">${esc(inst.model || KIND_LABEL[inst.type] || '')}</div>` +
     (isPh ? '<div class="banner">合成热像：部件温度来自 config/sensors/temperatures.yaml 的占位值，待确认。</div>' : '') +
+    (inst.type === 'acoustic' && meta.synthesis ? '<div class="banner">合成声音：自由场直达声，声级来自 config/sensors/sounds.yaml 的占位值，待确认。</div>' : '') +
     propSection('状态与时序', status) + propSection('当前样本', sample.length ? sample : [['样本', sampleLine(id)]], true, extra) +
     propSection('标定与安装', calib) + propSection('型号规格', spec, false);
   panel.querySelectorAll('details.prop').forEach(d => { if (d.dataset.sec in keepOpen) d.open = keepOpen[d.dataset.sec]; });

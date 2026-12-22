@@ -75,6 +75,7 @@ display:
   max_background_points: 4000  # [CHOICE] 发给浏览器的“已去除背景点”图层抽稀上限（全分辨率用于融合）
   range_color_m: [0.2, 3.5]  # [CHOICE] 按距离着色色带范围（米，覆盖门架工作视野）
   intensity_color_range: [0.0, 0.5]  # [CHOICE] 按强度着色色带范围（仿真占位强度范围）
+  acoustic_range_db: [45.0, 85.0]    # [CHOICE] 声源图色带范围（1 m 处 dB SPL，下限即 fusion.acoustic.floor_db；色带同热像预览）
   fusion_bbox_fill_alpha: 0.07       # [CHOICE] 融合追踪框顶面半透明填充不透明度
   sensor_fov:                # [CHOICE] 传感器视场图层绘制深度与广角截断上限（仅显示）
     rgb_depth_m: 0.67

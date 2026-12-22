@@ -19,7 +19,7 @@ const DisplayConfig = (() => {
     for (const k of ['alignment_warn_s', 'max_background_points', 'fusion_bbox_fill_alpha']) {
       if (typeof disp[k] !== 'number' || !Number.isFinite(disp[k])) missing.push(`display.${k}`);
     }
-    for (const k of ['range_color_m', 'intensity_color_range']) {
+    for (const k of ['range_color_m', 'intensity_color_range', 'acoustic_range_db']) {
       const p = disp[k];
       if (!Array.isArray(p) || p.length !== 2 || typeof p[0] !== 'number' || typeof p[1] !== 'number' ||
           !Number.isFinite(p[0]) || !Number.isFinite(p[1]) || p[1] <= p[0]) {

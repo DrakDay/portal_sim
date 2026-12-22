@@ -163,6 +163,7 @@ class ViewerDisplay:
     max_background_points: PositiveInt
     range_color_m: Annotated[tuple[Nonnegative, Positive], 'increasing']
     intensity_color_range: Annotated[tuple[Nonnegative, Positive], 'increasing']
+    acoustic_range_db: Annotated[tuple[Nonnegative, Positive], 'increasing']
     fusion_bbox_fill_alpha: Fraction
     sensor_fov: ViewerSensorFov
     coverage: ViewerCoverage

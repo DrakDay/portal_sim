@@ -1,14 +1,20 @@
 // Simulator launch panel: options, start and stop of sim/live.py through the backend (/api/sim).
 'use strict';
 // ---------------------------------------------------------------- live simulator process: options, start, stop
-const FAULT_LABEL = { hot_bearing: '轴承过热', hot_wheel: '车轮过热' };
+const FAULT_LABEL = { hot_bearing: '轴承过热', hot_wheel: '车轮过热', noisy_bearing: '轴承异响', noisy_wheel: '车轮异响' };
+// Launch option key -> its form row container, add button, amount field and simulator flag.
+const FAULT_FORMS = {
+  defects: { box: 'opt-defects', add: 'opt-add-defect', amount: 'delta_c', label: '温升', unit: '°C', flag: '--defect', none: '无故障（健康过车）。' },
+  sound_defects: { box: 'opt-sound-defects', add: 'opt-add-sound-defect', amount: 'level_db', label: '声级', unit: 'dB', flag: '--sound-defect', none: '无异响。' },
+};
 const PROC_LABEL = { stopped: '未运行', starting: '启动中（加载场景）…', running: '运行中', stopping: '正在停止…', exited: '已退出' };
 async function loadSim() {
   try { S.sim = await (await fetch('/api/sim')).json(); } catch (_) { return; }
   if (S.sim.enabled && !S.simDraft) {
     const sc = S.sim.schema;
     S.simDraft = { empty: sc.empty.default, speed_mps: sc.speed_mps.default, rgb: sc.rgb.default,
-                   profile: Boolean(sc.profile && sc.profile.default), defects: sc.defects.default.map(d => ({ ...d })) };
+                   profile: Boolean(sc.profile && sc.profile.default), 
+                   ...Object.fromEntries(Object.keys(FAULT_FORMS).map(k => [k, sc[k].default.map(d => ({ ...d }))])) };
     renderSimForm();
   }
   if (procState() !== S.simFormState) { S.simFormState = procState(); renderSimForm(); }   // rebuild only on change
@@ -18,19 +24,20 @@ function procState() { return (S.sim && S.sim.process && S.sim.process.state) ||
 const procActive = () => ['starting', 'running', 'stopping'].includes(procState());
 function simOptions() {
   const d = S.simDraft;
-  return { empty: d.empty, speed_mps: d.speed_mps, rgb: d.rgb, profile: d.profile, defects: d.empty ? [] : d.defects };
+  return { empty: d.empty, speed_mps: d.speed_mps, rgb: d.rgb, profile: d.profile,
+           ...Object.fromEntries(Object.keys(FAULT_FORMS).map(k => [k, d.empty ? [] : d[k]])) };
 }
 function simCommandPreview() {
   const o = simOptions(), f = [];
   if (o.empty) f.push('--empty');
   f.push('--speed', String(o.speed_mps), '--rgb', o.rgb ? 'on' : 'off');
   if (o.profile) f.push('--profile');
-  for (const d of o.defects) f.push('--defect', `${d.type}:${d.axle}:${d.side}:${d.delta_c}`);
+  for (const [k, form] of Object.entries(FAULT_FORMS)) for (const d of o[k]) f.push(form.flag, `${d.type}:${d.axle}:${d.side}:${d[form.amount]}`);
   return `& "$env:ISAAC_SIM_DIR\\python.bat" sim\\live.py ${f.join(' ')}`;
 }
 function renderSimForm() {
   if (!S.simDraft || !S.sim || !S.sim.schema) return;
-  const d = S.simDraft, sc = S.sim.schema.defects, dis = procActive();
+  const d = S.simDraft, dis = procActive();
   document.querySelectorAll('#opt-cart button').forEach(b => { b.classList.toggle('active', (b.dataset.v === 'empty') === d.empty); b.disabled = dis; });
   document.querySelectorAll('#opt-rgb button').forEach(b => { b.classList.toggle('active', (b.dataset.v === 'on') === d.rgb); b.disabled = dis; });
   document.querySelectorAll('#opt-profile button').forEach(b => { b.classList.toggle('active', (b.dataset.v === 'on') === d.profile); b.disabled = dis; });
@@ -40,19 +47,22 @@ function renderSimForm() {
   if (document.activeElement !== sp) sp.value = d.speed_mps;
   sp.disabled = dis;
   $('opt-speed-hint').textContent = `配置默认 ${S.sim.schema.speed_mps.default} m/s`;
-  const types = Object.keys(sc.types);
-  $('opt-defects').innerHTML = d.empty ? '<div class="hint">空轨时不注入故障。</div>' : (d.defects.length ? d.defects.map((x, i) => {
-    const rng = (sc.types[x.type] || {}).delta_c || [0, 0];
+  for (const k of Object.keys(FAULT_FORMS)) renderFaults(k, dis);
+  $('opt-cmd').textContent = simCommandPreview();
+}
+function renderFaults(key, dis) {
+  const form = FAULT_FORMS[key], d = S.simDraft, sc = S.sim.schema[key], types = Object.keys(sc.types);
+  $(form.box).innerHTML = d.empty ? '<div class="hint">空轨时不注入。</div>' : (d[key].length ? d[key].map((x, i) => {
+    const rng = (sc.types[x.type] || {})[form.amount] || [0, 0];
     return `<div class="defect-row" data-i="${i}">` +
       `<select data-f="type" ${dis ? 'disabled' : ''}>${types.map(t => `<option value="${t}" ${t === x.type ? 'selected' : ''}>${FAULT_LABEL[t] || t}</option>`).join('')}</select>` +
       `第<select data-f="axle" ${dis ? 'disabled' : ''}>${sc.axles.map(a => `<option value="${a}" ${a === x.axle ? 'selected' : ''}>${a}</option>`).join('')}</select>轴` +
       `<select data-f="side" ${dis ? 'disabled' : ''}>${sc.sides.map(v => `<option value="${v}" ${v === x.side ? 'selected' : ''}>${sideLabel(v)}</option>`).join('')}</select>` +
-      `温升 <input type="number" data-f="delta_c" value="${x.delta_c}" min="${rng[0]}" max="${rng[1]}" step="1" ${dis ? 'disabled' : ''}> °C` +
+      `${form.label} <input type="number" data-f="${form.amount}" value="${x[form.amount]}" min="${rng[0]}" max="${rng[1]}" step="1" ${dis ? 'disabled' : ''}> ${form.unit}` +
       `<span class="hint">${rng[0]}–${rng[1]}</span>` +
       `<button class="del" data-del="${i}" title="删除" ${dis ? 'disabled' : ''}>×</button></div>`;
-  }).join('') : '<div class="hint">无故障（健康过车）。</div>');
-  $('opt-add-defect').disabled = dis || d.empty;
-  $('opt-cmd').textContent = simCommandPreview();
+  }).join('') : `<div class="hint">${form.none}</div>`);
+  $(form.add).disabled = dis || d.empty;
 }
 function renderSimPanel() {
   const live = Boolean(S.cfg) && !isReplay();
@@ -102,26 +112,28 @@ $('opt-cart').addEventListener('click', e => { const b = e.target.closest('[data
 $('opt-rgb').addEventListener('click', e => { const b = e.target.closest('[data-v]'); if (!b || b.disabled) return; S.simDraft.rgb = b.dataset.v === 'on'; renderSimForm(); });
 $('opt-profile').addEventListener('click', e => { const b = e.target.closest('[data-v]'); if (!b || b.disabled) return; S.simDraft.profile = b.dataset.v === 'on'; renderSimForm(); });
 $('opt-speed').addEventListener('change', e => { const v = +e.target.value; if (v > 0) S.simDraft.speed_mps = v; renderSimForm(); });
-$('opt-add-defect').addEventListener('click', () => {
-  const sc = S.sim.schema.defects, used = new Set(S.simDraft.defects.map(d => `${d.type}:${d.axle}:${d.side}`));
+for (const [key, form] of Object.entries(FAULT_FORMS)) {
+$(form.add).addEventListener('click', () => {
+  const sc = S.sim.schema[key], used = new Set(S.simDraft[key].map(d => `${d.type}:${d.axle}:${d.side}`));
   let pick = null;                                        // first (type, axle, side) not injected yet
   for (const t of Object.keys(sc.types)) for (const a of sc.axles) for (const v of sc.sides) if (!pick && !used.has(`${t}:${a}:${v}`)) pick = [t, a, v];
   if (!pick) return;
-  const r = sc.types[pick[0]].delta_c;
-  S.simDraft.defects.push({ type: pick[0], axle: pick[1], side: pick[2], delta_c: Math.round((r[0] + r[1]) / 2) });
+  const r = sc.types[pick[0]][form.amount];
+  S.simDraft[key].push({ type: pick[0], axle: pick[1], side: pick[2], [form.amount]: Math.round((r[0] + r[1]) / 2) });
   renderSimForm();
 });
-$('opt-defects').addEventListener('change', e => {
+$(form.box).addEventListener('change', e => {
   const row = e.target.closest('[data-i]'); if (!row) return;
-  const x = S.simDraft.defects[+row.dataset.i], f = e.target.dataset.f;
-  x[f] = f === 'axle' ? +e.target.value : f === 'delta_c' ? +e.target.value : e.target.value;
-  if (f === 'type') { const r = S.sim.schema.defects.types[x.type].delta_c; x.delta_c = Math.min(r[1], Math.max(r[0], x.delta_c)); }
+  const x = S.simDraft[key][+row.dataset.i], f = e.target.dataset.f;
+  x[f] = f === 'axle' || f === form.amount ? +e.target.value : e.target.value;
+  if (f === 'type') { const r = S.sim.schema[key].types[x.type][form.amount]; x[form.amount] = Math.min(r[1], Math.max(r[0], x[form.amount])); }
   renderSimForm();
 });
-$('opt-defects').addEventListener('click', e => {
+$(form.box).addEventListener('click', e => {
   const b = e.target.closest('[data-del]'); if (!b) return;
-  S.simDraft.defects.splice(+b.dataset.del, 1); renderSimForm();
+  S.simDraft[key].splice(+b.dataset.del, 1); renderSimForm();
 });
+}
 async function simPost(body) {
   simError(null);
   try {

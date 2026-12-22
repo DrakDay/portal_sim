@@ -29,6 +29,7 @@ function applySnapshot(s) {
   if (s.client_id) { S.clientId = s.client_id; S.lastSubSig = null; }
   S.status = s.status; S.meta = s.meta; S.health = s.health; S.conn = s.sim_connected;
   S.fusion = s.fusion; S.cloud = s.fusion_cloud; S.scans = s.scans || {}; S.removedBg = s.removed_bg || {};
+  S.acoustic = s.acoustic || {};
   if (s.frame && Acq.isCurrent(S, s.frame)) S.frame = s.frame;
   for (const f of Object.values(s.frames || {})) {
     if (!Acq.isCurrent(S, f)) continue;
@@ -66,6 +67,7 @@ function connect() {
     else { S.frame = f; if (S.viewMode === 'fusion') { renderPip(); return; } }
     schedule(S.viewMode === 'sim' || (S.layers.rgb_cameras[f.stream] || {}).on ? 'stage' : 'side', 'sensors');
   });
+  on('acoustic', a => { if (!Acq.isCurrent(S, a)) return; S.acoustic[a.stream] = a; schedule('sensors'); });
   on('fusion', f => {
     if (!Acq.isCurrent(S, f)) return;
     S.fusion = f;

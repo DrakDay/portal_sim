@@ -1,5 +1,5 @@
 // Drawing one instrument's latest sample, by modality: a LiDAR scan into an orbit view, a camera frame
-// into an <img>.
+// into an <img>, an array's sound map into a canvas.
 //
 // Split out of pages/sensors_page.js in Commit 5.2 (2026-12-20). The page decides which instruments to
 // show and in what layout; these put the data on the screen, and are called both from the grid of nine
@@ -35,13 +35,30 @@ function setImage(img, id) {
   return ok;
 }
 
+// The sound map as the array sees it: +X to the left for an array on the +Y side.
+const soundMirrored = id => (instrument(id) || {}).side === 'left';
+function drawSound(canvas, id) {
+  const a = currentSound(id);
+  canvas.hidden = !a || !S.disp;
+  if (canvas.hidden) return false;
+  if (canvas.drawn !== a) {
+    canvas.drawn = a;
+    canvas.width = a.nx; canvas.height = a.nz;
+    const ramp = (v, lo, hi) => Projection.temperatureToRgb(v, lo, hi, S.disp.thermal.palette);
+    canvas.getContext('2d').putImageData(
+      new ImageData(Layers.soundMapRgba(a, S.disp.acoustic_range_db, soundMirrored(id), ramp), a.nx, a.nz), 0, 0);
+  }
+  return true;
+}
+
 // grid mode ------------------------------------------------------------------------------------------------
 function tileBodyHtml(id) {
   const inst = instrument(id) || {};
   const [cls] = sensorStateText(id);
   if (cls === 'off') return `<div class="tile-msg" data-msg="${esc(id)}"></div>`;
   if (inst.type === 'lidar') return `<canvas data-pc="${esc(id)}"></canvas>`;
+  if (inst.type === 'acoustic') return `<canvas data-snd="${esc(id)}" hidden></canvas><div class="tile-msg" data-msg="${esc(id)}"></div>`;
   return `<img data-img="${esc(id)}" alt=""><div class="tile-msg" data-msg="${esc(id)}">等待画面…</div>`;
 }
 
-if (typeof module !== 'undefined') module.exports = { pcView, scanColours, drawLidarInto, setImage, tileBodyHtml };
+if (typeof module !== 'undefined') module.exports = { pcView, scanColours, drawLidarInto, setImage, drawSound, tileBodyHtml };

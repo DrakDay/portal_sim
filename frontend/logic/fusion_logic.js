@@ -194,7 +194,6 @@ const FusionLogic = (() => {
       thermal_hotspots:         { on: boolOr(th, 'hotspots_default', true),         opacity: 1.00 },
       thermal_preview:          { on: boolOr(th, 'preview_in_sim_default', true),   opacity: 1.00 },
       thermal_frustum_outlines: { on: boolOr(th, 'frustum_outlines_default', false), opacity: 0.60, hiddenDevices: {} },
-      acoustic:                 { on: false, opacity: 0.00, planned: true },
     };
   }
 

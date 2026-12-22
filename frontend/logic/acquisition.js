@@ -17,6 +17,7 @@ const Acq = {
     // acquisition they sit beside a mission state saying the robot is at its dock, which reads as a
     // photograph taken by a robot that never went out (reported 2026-12-18).
     S.robotFrames = {};
+    S.acoustic = {};
     S.browser = { frames: [], lastSeq: null, missingSeq: 0, e2e: [] };
   },
   // data: URL of the current acquisition's latest frame, or null.

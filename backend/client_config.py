@@ -128,7 +128,7 @@ def _live_instrument(inst, tcfg: dict, calibration: dict, sensors_cfg: dict) -> 
         calibration_source='config_baseline',
         fov_deg=fov_deg, vfov_bounds_deg=vfov_bounds_deg, resolution=tcfg.get('resolution'),
         nominal_hz=nominal_hz, min_range_m=tcfg.get('min_range_m'),
-        channels=tcfg.get('channels'), 
+        channels=tcfg.get('channels'),
         sample_rate_hz=delivered_rate_hz(tcfg) if inst.type == 'acoustic' else None,
         bracket_offset_xyz=tcfg.get('bracket_offset_xyz'),
     )
@@ -227,6 +227,7 @@ def _display_config(app_cfg) -> dict:
         max_background_points=int(disp.max_background_points),
         range_color_m=list(disp.range_color_m),
         intensity_color_range=list(disp.intensity_color_range),
+        acoustic_range_db=list(disp.acoustic_range_db),
         fusion_bbox_fill_alpha=float(disp.fusion_bbox_fill_alpha),
         scan_point_budget=dict(
             default=int(br.max_points_per_scan),

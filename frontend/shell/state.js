@@ -8,7 +8,7 @@ const fmtInt = v => (v === null || v === undefined) ? '—' : Number(v).toLocale
 
 // Display labels of contract enum values (unknown values are shown as they are).
 const KIND_LABEL = { lidar: 'LiDAR', rgb: 'RGB 相机', thermal: '热像仪', acoustic: '声学相机', presentation: '演示相机' };
-const DEFECT_LABEL = { bearing_overheat: '轴承过热', wheel_overheat: '车轮过热' };
+const DEFECT_LABEL = { bearing_overheat: '轴承过热', wheel_overheat: '车轮过热', abnormal_sound: '异响' };
 const COMPONENT_LABEL = { bearing: '轴承', wheel: '车轮', axle: '车轴', body: '车体' };
 const SIM_STATE_LABEL = { idle: '空闲', running: '运行中', paused: '已暂停', completed: '已完成', stopped: '已停止' };
 const DEV_STATE = {
@@ -29,6 +29,7 @@ const S = {
   cfg: null, disp: null, clientId: null, lastSubSig: null,
   acqKey: null, epoch: null, generation: null, pass_id: null,
   status: null, meta: null, health: null, fusion: null, cloud: null, frame: null,
+  acoustic: {},                                                   // array id -> fusion's latest sound map
   instrumentFrames: {}, scans: {}, removedBg: {}, browser: null,
   // Latest payload frame per robot camera (ptz_rgb / ptz_thermal). Kept apart from
   // instrumentFrames: the robot is an actuator, not one of the nine.
@@ -85,6 +86,10 @@ function sensorStateText(id) {
 }
 // The latest frame of one instrument, or null when it belongs to an earlier acquisition. A frame of a
 // finished pass is never shown under a new one.
+function currentSound(id) {
+  const a = S.acoustic[id];
+  return a && Acq.isCurrent(S, a) ? a : null;
+}
 function currentFrame(id) {
   const f = S.instrumentFrames[id];
   return f && Acq.isCurrent(S, f) ? f : null;

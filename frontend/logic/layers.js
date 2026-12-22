@@ -46,7 +46,31 @@ const Layers = (() => {
     return out;
   }
 
-  return { SCAN_COLOR_MODES, FUSED_COLOR_MODES, COLOURED_POINT_SIZE_PX, SCAN_MODE_FIELD, scanPointColours };
+  // A sound map (fusion/acoustic/evidence.py images: level_db row by row, lowest z and lowest x first) as
+  // RGBA pixels, top row first. mirror: x runs right to left, as an array on the +Y side sees the track.
+  // toRgb(level, lo, hi) is the ramp.
+  function soundMapRgba(image, limits, mirror, toRgb) {
+    const { nx, nz, level_db: level } = image;
+    const out = new Uint8ClampedArray(nx * nz * 4);
+    for (let row = 0; row < nz; row++) {
+      for (let col = 0; col < nx; col++) {
+        const rgb = toRgb(level[(nz - 1 - row) * nx + (mirror ? nx - 1 - col : col)], limits[0], limits[1]);
+        if (rgb) out.set([rgb[0], rgb[1], rgb[2], 255], 4 * (row * nx + col));
+      }
+    }
+    return out;
+  }
+
+  // The loudest cell of a sound map: { db, x, z } in portal metres.
+  function soundPeak(image) {
+    const { nx, nz, level_db: level, x_m: x, z_m: z } = image;
+    let k = 0;
+    for (let i = 1; i < level.length; i++) if (level[i] > level[k]) k = i;
+    const at = (span, i, n) => span[0] + (span[1] - span[0]) * i / Math.max(1, n - 1);
+    return { db: level[k], x: at(x, k % nx, nx), z: at(z, Math.floor(k / nx), nz) };
+  }
+
+  return { soundMapRgba, soundPeak, SCAN_COLOR_MODES, FUSED_COLOR_MODES, COLOURED_POINT_SIZE_PX, SCAN_MODE_FIELD, scanPointColours };
 })();
 
 if (typeof module !== 'undefined') module.exports = Layers;

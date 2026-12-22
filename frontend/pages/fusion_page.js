@@ -108,6 +108,21 @@ function hotspotForDefect(d) {
   const part = m ? `${d.component}_${m[1]}_${m[2]}` : null;
   return hotspotsNow().filter(h => h.part === part).sort((a, b) => b.t_peak_c - a.t_peak_c)[0] || null;
 }
+// What was measured behind one alert, in its own unit.
+function alertMeasure(d) {
+  if (d.type === 'abnormal_sound') {
+    const v = ((S.fusion && S.fusion.acoustic_levels) || []).find(e => e.name === d.location);
+    return v ? `1 m 处 ${fmt(v.level_db, 1)} dB · 轴承或车轮（阵列分不开）` : '对应声级不在当前结果中';
+  }
+  const h = hotspotForDefect(d);
+  return h ? `峰值 ${fmt(h.t_peak_c, 1)} °C · 比车体参考高 ${fmt(h.delta_c, 1)} °C · ${h.n_voxels} 体素` : '对应热点不在当前显示中';
+}
+// How many axle ends were listened to; silence is only health where somebody listened.
+function soundCoverage() {
+  const all = Object.values((S.fusion && S.fusion.acoustic_coverage) || {});
+  const n = all.reduce((k, c) => k + c.measured.length, 0), of = n + all.reduce((k, c) => k + c.unmeasured.length, 0);
+  return of ? `已听 ${n} / ${of} 个轴端` : '无声学数据';
+}
 function renderSide() {
   const f = S.fusion;
   const alert = f && f.alert;
@@ -126,23 +141,22 @@ function renderSide() {
   } else if (!defects.length) {
     const ti = thermalInfo();
     list.innerHTML = S.thermalLive
-      ? `<div class="alert-empty ok">✓ 未发现异常${ti.state === 'ok' ? `（已测温 ${(100 * ti.coverage).toFixed(0)}% 体素）` : ''}</div>`
-      : '<div class="alert-empty">无告警。本过车没有热像数据，无法判断过热；声学尚未接入。</div>';
+      ? `<div class="alert-empty ok">✓ 未发现异常${ti.state === 'ok' ? `（已测温 ${(100 * ti.coverage).toFixed(0)}% 体素，${soundCoverage()}）` : `（${soundCoverage()}）`}</div>`
+      : `<div class="alert-empty">无告警。本过车没有热像数据，无法判断过热；${soundCoverage()}。</div>`;
   } else {
     list.innerHTML = defects.map((d, i) => {
-      const h = hotspotForDefect(d);
       const key = `${d.type}@${d.location}`;
       const pct = Math.round(100 * Math.max(0, Math.min(1, d.confidence)));
-      const temp = h ? `峰值 ${fmt(h.t_peak_c, 1)} °C · 比车体参考高 ${fmt(h.delta_c, 1)} °C · ${h.n_voxels} 体素` : '对应热点不在当前显示中';
       return `<button class="alert-card ${S.focus && S.focus.key === key ? 'focus' : ''}" data-alert="${i}">` +
         `<div class="alert-title"><span>${esc(DEFECT_LABEL[d.type] || d.type)}</span><span class="alert-loc">${esc(locationLabel(d.location))}</span></div>` +
-        `<div class="alert-meta">${esc(temp)}</div>` +
-        `<div class="score" title="分数 = 簇温度超出阈值的幅度 / 满分温差，截断到 0–1。不是概率。"><span>分数</span><span class="track"><span class="fill" style="width:${pct}%"></span></span><span class="mono">${d.confidence.toFixed(2)}</span></div>` +
+        `<div class="alert-meta">${esc(alertMeasure(d))}</div>` +
+        `<div class="score" title="分数 = 实测温度或声级超出阈值的幅度 / 满分幅度，截断到 0–1。不是概率。"><span>分数</span><span class="track"><span class="fill" style="width:${pct}%"></span></span><span class="mono">${d.confidence.toFixed(2)}</span></div>` +
         `<div class="chips">${d.evidence.map(s => `<span class="chip">${esc(s)}</span>`).join('')}</div></button>`;
     }).join('');
     list.querySelectorAll('[data-alert]').forEach(b => b.addEventListener('click', () => {
       const d = defects[+b.dataset.alert];
-      focusHotspot(hotspotForDefect(d), `${d.type}@${d.location}`);
+      if (d.type === 'abnormal_sound') openSensor(d.evidence.find(s => (instrument(s) || {}).type === 'acoustic'));
+      else focusHotspot(hotspotForDefect(d), `${d.type}@${d.location}`);
     }));
   }
   const hs = hotspotsNow();
@@ -176,6 +190,7 @@ function renderSide() {
     ['空轨背景基准', (S.cfg && S.cfg.fusion && S.cfg.fusion.background_pass) || '未配置（不去背景）'],
     ['RGB 着色覆盖', ci.state === 'ok' ? `${(100 * ci.coverage).toFixed(1)}%（${fmtInt(ci.coloured)} / ${fmtInt(ci.voxels)}）` : (ci.state === 'no_rgb' ? '无 RGB 数据' : '—')],
     ['热像测温覆盖', ti.state === 'ok' ? `${(100 * ti.coverage).toFixed(1)}%` : (S.thermalLive ? '等待' : '无热像数据')],
+    ['声学覆盖', soundCoverage()],
     ['融合延迟', f ? `${fmt(f.latency_ms, 0)} ms` : '—'],
   ];
   $('pass-info').innerHTML = rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join('');

@@ -95,6 +95,9 @@
           <div class="form-row top"><label>故障注入</label>
             <div class="defects"><div id="opt-defects"></div><button class="btn small" id="opt-add-defect">+ 添加故障</button>
               <div class="hint">温升为真实温升；热像看到的表观温升要乘以发射率。温度表为占位值。</div></div></div>
+          <div class="form-row top"><label>异响注入</label>
+            <div class="defects"><div id="opt-sound-defects"></div><button class="btn small" id="opt-add-sound-defect">+ 添加异响</button>
+              <div class="hint">声级为 1 m 处声压级。声音是合成的，声级表为占位值。</div></div></div>
           <div class="form-row top"><label>命令</label><code class="cmd" id="opt-cmd">—</code></div>
           <div class="sim-log" id="sim-log" hidden></div>
           <div class="sim-error" id="sim-error" hidden></div>
@@ -158,6 +161,7 @@
       <div class="focus-view" id="focus-view" hidden>
         <canvas id="focus-pc"></canvas>
         <img id="focus-img" alt="">
+        <canvas id="focus-snd" hidden></canvas>
         <div class="focus-msg" id="focus-msg" hidden></div>
         <div class="focus-tools" id="focus-tools"></div>
         <div class="crosshair" id="focus-cross" hidden></div>
