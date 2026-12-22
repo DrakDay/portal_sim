@@ -48,6 +48,7 @@ of 3–5 when the task is to understand the system rather than to change a known
 | How the system works for a new developer | docs/DEVELOPER_GUIDE.md |
 | What the project is and how to run it | README.md |
 | Current status, evidence, blockers, next action (one page, rewritten in place) | docs/FUSION_STATE.md |
+| The one to-do list: work items in order, their checks, decisions the user owes | docs/IMPLEMENTATION_PLAN.md |
 | Dated session details: commands, numbers (append only) | docs/FUSION_LOG.md |
 | Shared workflow and document routing | AGENTS.md |
 

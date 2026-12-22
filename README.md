@@ -138,5 +138,6 @@ tests enforce this.
 | [docs/SENSOR_FUSION.md](docs/SENSOR_FUSION.md) | Design, interfaces, algorithms in detail, acceptance criteria |
 | [docs/ENGINEERING_STANDARDS.md](docs/ENGINEERING_STANDARDS.md) | Rules for code, configuration and tests; the automated checks |
 | [docs/FUSION_STATE.md](docs/FUSION_STATE.md) | What is verified today, what is blocked, what comes next (Chinese) |
+| [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) | What is built next, in which order, and what proves each item done? (Chinese) |
 | [docs/FUSION_LOG.md](docs/FUSION_LOG.md) | Dated session log (append only) |
 | [AGENTS.md](AGENTS.md) | Workflow for coding agents |

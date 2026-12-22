@@ -1,6 +1,6 @@
 # 项目状态与交接 | Rail Cart Inspection Portal
 
-2026-12-21 · 当前状态一页。只写“现在是什么、证据在哪、下一步做什么”。逐次会话的详细记录（命令、数字、评审轮次）按日期追加在 [FUSION_LOG.md](FUSION_LOG.md)；本页过期内容直接改写，不保留历史。需求见 [PROJECT_SPEC.md](PROJECT_SPEC.md)，设计与验收见 [SENSOR_FUSION.md](SENSOR_FUSION.md)，目录与边界见 [PROJECT_STRUCTURE.md](PROJECT_STRUCTURE.md)。
+2026-12-22 · 当前状态一页。只写“现在是什么、证据在哪、下一步做什么”。逐次会话的详细记录（命令、数字、评审轮次）按日期追加在 [FUSION_LOG.md](FUSION_LOG.md)；本页过期内容直接改写，不保留历史。需求见 [PROJECT_SPEC.md](PROJECT_SPEC.md)，设计与验收见 [SENSOR_FUSION.md](SENSOR_FUSION.md)，待办见 [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md)，目录与边界见 [PROJECT_STRUCTURE.md](PROJECT_STRUCTURE.md)。
 
 证据类型标注：**合成** = 单元测试或合成数据；**回放** = 对录制 `runs/` 的离线或网关回放；**仿真** = Isaac Sim 运行；**真机** = 尚无。
 
@@ -101,23 +101,12 @@
 - **过车窗内派狗改为排队（[USER 2026-12-20] 方案 A，取代「派狗即封口」）**：过车途中收到 `mission` 不再立即放狗，而是记下 `pending_mission` 并 ack `queued: true`；小车跑完整个过车窗后才封口并放狗（同一 `pass_id`、同一条时间轴、同一份 manifest）。**改前的实测损失**（`pass_20261220_132624`，告警落在 `t=2.17 s` 而过车窗是 `1.0→7.4 s`）：封口提前之外，中途建 `PhysicsScene`（8 substeps/update）打乱 multi-tick 节拍，`rgb_top` 在 `t=2.267` 前是干净的 0.050 s 节拍、其后塌到 0.25–0.30 s，134 帧只留 46 帧；热像 201 留 59；LiDAR 写 12 圈后停在 `t=2.067`。**改后 L1 实测**（`fast_smoke`，update 72/129 处派狗）：排队成功、`state` 仍为 `running`、封口理由变为「the cart finished its window」，五路门架 `frames_missing` 全为 **0**（22/22、22/22、22/22、33/33、33/33），`rgb_top` 21 个间隔**全部恰为 0.050 s**，`wp_1` 拍照成功。封口语义不变：封口后五台 portal 相机不再写视频、两台龙门 LiDAR 不再写扫描，但**引擎内 LiDAR 回波仍照常计算并推给前端**，浏览器 3D 点云在整个任务期间照常看到机器狗走动；manifest 里 `gantry_sealed` 与 `gantry_sealed_scans_published_not_written` 如实记账。`reset`/`shutdown` 会取消排队，排队不跨 pass。
 - **小车 `.usd` 非逐字节可复现**：同输入两次 `--rebuild-cart` 几何与 28 张贴图逐字节相同，但二进制 `.usd` 哈希不同；比对内容以 `portal_sim:cart_sources` 为准。
 
-## 实施计划（唯一待办清单，按依赖顺序）
+## 实施计划
 
-| # | 事项 | 说明 | 依赖 | 规模 |
-|---|---|---|---|---|
-| **0a** | **Agent 席位接真模型** | 不联网部分完成 2026-12-21：`decision/agent.py`（一问一答，出错或超时由规则回答）与 `tools/compare_seats.py`（十个固定场景），真模型经 `backend/claude_cli.py`（本机 Claude 登录）在 18 个编造场景上跑过三遍：不漏、不白跑，照片说错的问题修后 9 次未再现；18 个场景里 17 个三遍选择一致。开关已加（`robot.mission.trigger: agent`），实时仿真跑通一遍（12-21，两处故障，两问两答，去 wp_1、wp_2，报告归档）。复检照片现在总是保留（不保存整趟时放在报告旁的 `images/`，约 6 MB），第二趟实时仿真确认（12-22）。待做：照片还没有人或程序分析（见 0b）；默认仍是规则 | 用户决定 | 小 |
-| **0c** | **右侧雷达时钟偏差 100 ms 时只融合 21/126 圈，查原因** | 扰动测试（12-21，回放）发现，告警仍正确；仿真中各设备同钟，不会出现，真机可能出现 | 无 | 小 |
-| **0b** | **AMIP 后续：故障分级与覆盖清单、Reset 对照验证、复检图进感知（复检闭环，用户暂缓）** | 见 AMIP 第 10、14、15 节；回放源暂不形成巡检 | 无 | 中–大 |
-| **1** | **建充电桩模型** | `robot.dock` 实体化，同时作为碰撞体与 LiDAR 静态反射面 | 无 | 小–中 |
-| **2** | **重录 batch2（22 遍热像评估）** | 恢复误删数据，补齐 M4 告警层 P/R/F1 | 无 | 小（~30 min Isaac） |
-| **3** | **R7 查看器机器狗图层** | 查看器展示机器狗位置、路径与巡检图 | 无 | 中 |
-| **4** | **`pass_20261219_205719` 融合不出小车，查原因** | 速度估计一直为 0，只累积 1614 点；关掉声学结果相同，与声学无关 | 无 | 小 |
-| **5** | **用真实录音重标声级与阈值** | `sounds.yaml` 与 `fusion.acoustic` 阈值都是占位值 | 声学型号、实测录音 | 中 |
-| **6** | **几何部件分割、多模态冲突处理** | M4 剩余部分；从点云找车轮以替代部件表、异响先测位置再起名字，等确定有第二种车时再做；同一轴端的过热与异响目前是两条独立告警 | 无 | 大 |
-| **7** | **V2a 回放单帧步进** | 已有 `seek` 与预取，缺单步 | 无 | 小 |
-| **8** | **V2 Fusion Lab / V3 多模态分析 / M5 & V4 鲁棒性实验** | A/B 实验工作区与系统级扫参 | 无 | 大 |
+唯一待办清单在 [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md)（2026-12-22 重写，原表各项均已并入）。目标是 AMIP 第 17 节的 MVP 验收。P1 从复检热像读温度，P2 把读数写进巡检结论，这两项等用户确认恢复复检闭环。P4 和 P6 不依赖它们，可以先做。
 
-*小规模积压项*：统计走动中机器狗的 LiDAR 命中数；（可选）建好 dock 后重录一份新房间几何的空轨背景加速文件。
+Agent 席位（原 0a）已接通：`robot.mission.trigger: agent`，两趟实时仿真归档，默认仍是规则。
+
 （云台热像 MP4 已在 `1a3aecb` 修复：`instance image must be (H, W), got ()` 源于分割标注返回 `{'data':…, 'info':…}` 被
 `np.asarray` 变成 0 维对象数组而绕过空值判断；L1 `ptz-video` 探针实测 640×512、30/30 帧。）
 
