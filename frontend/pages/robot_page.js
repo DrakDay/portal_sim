@@ -267,7 +267,7 @@ function renderRobotMission() {
   ];
   if (m) {
     rows.push(['当前阶段', esc(m.phase || '—') + (m.waypoint ? ` · ${esc(m.waypoint)}` : '')]);
-    rows.push(['本次派出', m.saved ? '保存到 runs/' : '不保存（只看，不写盘）']);
+    rows.push(['本次派出', m.saved ? '保存到 runs/' : '整趟不保存，只留照片']);
     for (const [wp, outcome] of Object.entries(m.outcomes || {})) {
       rows.push([`${esc(wp)} 结果`, esc(outcome)]);
     }

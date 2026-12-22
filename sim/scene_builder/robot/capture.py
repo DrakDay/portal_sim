@@ -155,7 +155,7 @@ class PayloadCapture:
         """
         from PIL import Image
 
-        from portal_core.sensors.thermal import encode_png16
+        from portal_core.sensors.thermal import colourise, encode_png16
         from sim.scene_builder.robot import payload
 
         if not self.enabled:
@@ -207,12 +207,12 @@ class PayloadCapture:
                          apparent_c=dict(min=float(frame.apparent_c.min()),
                                          max=float(frame.apparent_c.max()),
                                          mean=float(frame.apparent_c.mean())))
-            # A viewer preview of a radiometric frame: the apparent temperatures scaled to 8 bit, since
-            # raw kelvin steps would render as near-black. Display only; the stored PNG is the data.
-            lo, hi = float(frame.apparent_c.min()), float(frame.apparent_c.max())
-            span = max(hi - lo, 1e-6)
-            grey = (((frame.apparent_c - lo) / span) * 255.0).astype(np.uint8)
-            entry['_image'] = np.repeat(grey[:, :, None], 3, axis=2)
+            # A viewer preview, since raw kelvin steps would render as near-black. Display only; the stored PNG
+            # is the data. On the payload's configured range, never the frame's own: stretched to its own
+            # maximum, a 33.6 C bearing was as white as a 70.6 C one (insp_20261222_010425).
+            thermal = self.ctx.sensors['ptz']['thermal']
+            preview = thermal['preview']
+            entry['_image'] = colourise(frame.observed_c, preview['range_c'], thermal['palettes'][preview['palette']])
         written['thermal'] = entry
         written['pose'] = pose
         return written

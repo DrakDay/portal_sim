@@ -807,7 +807,7 @@ records into its own writer (`runs/<pass>/robot/`, when saved) rather than insid
 the pause `_finish_pass` requested lands on the next update, so the dispatch must not test `is_playing()`. The
 `mission` command takes an optional ordered `waypoints` list (`portal_core.robot.mission.select_waypoints`).
 
-**Limits today.** Re-inspection images are not processed by perception (and exist after the pass only when the pass is saved; the view says so), so initial and final
+**Limits today.** Re-inspection images are not processed by perception (they are always kept, in the pass's `robot/` when it is saved, otherwise in the inspection's `images/`; the report lists the paths, the view only says whether they were kept), so initial and final
 findings are the same and the report says so. The robot saves images only when the pass is saved (no forced
 saving, user decision 2026-12-21). Waypoint coverage (`robot.waypoints[].covers`) is computed from
 geometry for the parked cart and written by hand; nothing recomputes it when a pose or `x_end` changes. The rule seat

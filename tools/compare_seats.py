@@ -140,10 +140,10 @@ def run(policy, scenario: Scenario, limits, caps: dict) -> Result:
             actions = insp.answer(policy.decide(json.loads(json.dumps(payload))), by=policy.name)
         elif kind == 'dispatch':
             sent += payload['waypoints']
-            shots = {w: {'error': 'lens blocked'} if w in scenario.no_image else {'rgb': 'a.png', 'thermal': 'b.png'}
+            shots = {w: {'error': 'lens blocked'} if w in scenario.no_image else {'rgb': {'path': 'a.png'}, 'thermal': {'path': 'b.png'}}
                      for w in payload['waypoints']}
             actions = insp.mission_refused('a mission is already running') if scenario.robot_refuses else (
-                insp.mission_finished(dict(finished=True, failure=None, saved=True, captures=shots,
+                insp.mission_finished(dict(finished=True, failure=None, captures=shots,
                                            outcomes={w: 'captured' for w in payload['waypoints']})))
         else:
             actions = []

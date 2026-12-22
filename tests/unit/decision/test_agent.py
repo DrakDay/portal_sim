@@ -42,10 +42,10 @@ class Answers(unittest.TestCase):
         self.assertEqual(lines[1:], ['gap: lidar_left silent', 'wheel@axle_2_right not covered'])
 
     def test_a_conclusion_says_when_images_were_not_kept(self):
-        for saved, said in ((False, True), (True, False)):
-            history = [dict(n=1, round=0, request=dict(waypoints=['wp_1']), outcome=dict(captures={'wp_1': ['rgb']}, saved=saved))]
+        for kept, said in ((False, True), (True, False)):
+            history = [dict(n=1, round=0, request=dict(waypoints=['wp_1']), outcome=dict(captures={'wp_1': ['rgb']}, images_kept=kept))]
             lines = seat(END).decide(view(history=history, missions_left=0, round_no=1))['conclusion']['unresolved']
-            self.assertEqual(any('were not kept' in line for line in lines), said)
+            self.assertEqual(any('not all kept' in line for line in lines), said)
 
     def test_a_conclusion_says_which_waypoints_brought_no_image(self):
         history = [dict(n=1, round=0, request=dict(waypoints=['wp_1', 'wp_2']), outcome=dict(captures={'wp_1': [], 'wp_2': ['rgb']}))]

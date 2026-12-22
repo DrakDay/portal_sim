@@ -19,6 +19,7 @@ the decision seat chose, once the gantry window is sealed; the interface's butto
 """
 from __future__ import annotations
 
+import json
 import logging
 import time
 from pathlib import Path
@@ -26,6 +27,7 @@ from pathlib import Path
 import numpy as np
 
 from portal_core.config.video import resolve_video_mapping
+from portal_core.inspection import inspection_id_for
 from sim import runtime as sim_runtime
 from sim.liveview.physics_lifecycle import MissionPhysicsScope
 from sim.liveview.pose_track import PoseTrack, world_from_body
@@ -295,11 +297,11 @@ class MissionPhase:
                             pan_deg=pan, tilt_deg=taken.ptz[1], zoom=taken.ptz[2])
         aimed['aim'] = note
         self.capture.settle(s.app)
-        out_dir = self._capture_dir(taken.waypoint_id)
+        out_dir, root = self._stills_dir(taken.waypoint_id)
         try:
             shots = self.capture.read(out_dir=out_dir, waypoint_id=taken.waypoint_id, pose=aimed,
-                                      synthesizer=self.synthesizer, seq=len(self.captures),
-                                      write=self.save)
+                                      synthesizer=self.synthesizer, seq=len(self.captures))
+            self._describe_stills(out_dir, root, taken.waypoint_id, shots)
         except Exception as exc:  # noqa: BLE001 - a failed photograph must not end the session
             logger.exception('[live] mission: capturing %s failed', taken.waypoint_id)
             self.captures[taken.waypoint_id] = dict(error=f'{type(exc).__name__}: {exc}')
@@ -309,11 +311,43 @@ class MissionPhase:
         logger.info('[live] mission: %s photographed (yaw error %+.1f deg, gimbal pan %+.1f)',
                     taken.waypoint_id, note['yaw_error_deg'], pan)
 
+    def _stills_dir(self, waypoint_id: str) -> tuple[Path, Path]:
+        """(directory for a waypoint's photographs, the root their recorded paths are relative to).
+
+        [USER 2026-12-22] The photographs are always kept, a few MB against 3 GB for a pass: without them a
+        dispatch nobody saved leaves nothing to look at. Saved, they go with the pass; otherwise beside the
+        inspection's report.
+        """
+        s, res = self.session, self.session.config.resources
+        if self.save:
+            return self._capture_dir(waypoint_id), res.output
+        folder = res.runs / s.config.inspection.output_dir / inspection_id_for(s.pass_id or 'mission') / 'images'
+        return res.writable(folder), res.runs
+
+    @staticmethod
+    def _describe_stills(out_dir: Path, root: Path, waypoint_id: str, shots: dict) -> None:
+        """Record where each photograph is, and beside them what they show: the pose, the optics, the scale.
+
+        The radiometric thermal PNG looks black in an ordinary viewer, so an 8-bit rendering goes with it.
+        """
+        from PIL import Image
+
+        if not shots:
+            return
+        for shot in shots.values():
+            if 'file' in shot:
+                shot['path'] = (out_dir / shot['file']).relative_to(root).as_posix()
+        if 'file' in shots.get('thermal', {}):
+            Image.fromarray(shots['thermal']['_image']).save(out_dir / f'{waypoint_id}_thermal_view.png')
+        described = {k: {kk: vv for kk, vv in v.items() if kk != '_image'} for k, v in shots.items()}
+        (out_dir / f'{waypoint_id}.json').write_text(json.dumps(
+            described, indent=1, default=lambda v: v.tolist() if hasattr(v, 'tolist') else str(v)), encoding='utf-8')
+
     def _capture_dir(self, name: str) -> Path:
         """A directory under this dispatch's robot/ folder: a waypoint's stills, or 'video'.
 
         Everything a dispatch writes lands under runs/<pass_id>/robot/, beside mission.json, so one
-        demonstration is one directory. Only written when the dispatch asked to be saved.
+        demonstration is one directory. Only written when the dispatch asked to be saved; see _stills_dir.
         """
         s = self.session
         root = s.config.resources.output / (s.pass_id or 'mission') / 'robot'
@@ -348,7 +382,7 @@ class MissionPhase:
             publisher.publish_frame(dict(stream=f'ptz_{key}', instrument=False, robot=True,
                                          waypoint_id=waypoint_id, pass_id=self.session.pass_id,
                                          epoch=self.session.epoch, generation=self.session.generation,
-                                         width=width, height=height, saved=self.save,
+                                         width=width, height=height, saved='file' in shot,
                                          resolution=shot.get('resolution'),
                                          hfov_deg=shot.get('hfov_deg'),
                                          rendered_wall=time.time()), jpeg)

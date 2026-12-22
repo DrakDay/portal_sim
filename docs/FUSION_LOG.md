@@ -11,6 +11,13 @@ FUSION_STATE "待办".
 
 ## Session log
 
+- 2026-12-22 — **复检照片总是保留，第二次 Agent 实时巡检**（Isaac 仿真，合成声音，整趟不保存；模型 2 次提问）。
+  - **改动**：`sim/liveview/mission_phase.py` `_stills_dir`：整趟保存时照片在 `runs/<pass>/robot/`，否则在 `runs/inspections/<id>/images/`；每点 RGB、16 位热像、热像预览、说明 JSON（位姿、视场、温度范围）。报告的 mission 增加 `images` 路径；视图只给 `images_kept`，不给路径。相机报错的一路不再算作拍到。
+  - **运行**：同一两处故障，`insp_20261222_010425`，墙钟 190 s，去 wp_1、wp_2，两点四张均在，共约 6.1 MB，未建整趟目录。发现 75.5 dB、70.56 °C。结论如实写明照片已保留、未经查看。无拒绝、无退回规则。
+  - **看图发现**：热像预览按每张自己的最高温拉伸，wp_2 最高 33.6 °C 的轴端与 70.6 °C 的一样白。已改为 `sensors.ptz.thermal.preview` 的固定范围与色板（查看器的预览同改）。用这趟已存的原始热像离线重画确认；**改后未再跑仿真**。
+  - 顺带：驱动脚本 `live_agent_pass.py` 从快照取不到巡检状态，等满时限才退出，不影响结果。
+  - **下一步**：复检照片由程序分析（AMIP 复检闭环，用户此前暂缓）。
+
 - 2026-12-21（续十四）— **Agent 席位开关与第一次实时巡检**（Isaac 仿真，合成声音，不保存；模型经本机 Claude 登录，2 次提问）。
   - **开关**：`robot.mission.trigger: agent`，`inspection.agent_model`（空 = 命令自带默认）、`inspection.agent_timeout_s: 60`（须小于 `decision_timeout_s`，配置校验）。默认仍为 `on_alert`。本机覆盖文件 `config/env/local_*.yaml` 不入库；网关与仿真器都用 `PORTAL_SIM_ENV=local_agent` 启动。
   - **运行**：`sim/live.py --rgb on --defect hot_bearing:1:left:40 --sound-defect noisy_bearing:2:right:80`，`pass_20261221_185013`，记录在 `runs/inspections/insp_20261221_185013/`。发现 2 右异响 75.5 dB、1 左过热 70.58 °C，无缺口。第一问 8.6 s，派往 wp_1 与 wp_2；两点均拍到 RGB 与热像，回站；第二问 4.9 s 后结束。开始到归档 188 s（墙钟），无拒绝，未退回规则。报告写明 2 右车轮无拍照点覆盖。

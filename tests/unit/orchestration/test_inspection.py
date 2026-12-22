@@ -145,13 +145,23 @@ class Checks(unittest.TestCase):
             self.assertEqual(insp.missions, [])
 
     def test_the_seat_is_told_when_the_images_were_not_kept(self):
-        for saved in (False, True):
+        for kept in (False, True):
             insp = make()
             to_decision(insp)
             insp.answer(dispatch('x', waypoints=['wp_1'], targets=[], question='q', completion='c'), by='agent')
-            view = insp.mission_finished(dict(finished=True, outcomes={'wp_1': 'captured'}, saved=saved,
-                                              captures={'wp_1': {'rgb': {}}}))[0][1]
-            self.assertEqual('not kept' in view['history'][0]['outcome']['perception'], not saved)
+            view = insp.mission_finished(dict(finished=True, outcomes={'wp_1': 'captured'},
+                                              captures={'wp_1': {'rgb': {'path': 'a.png'} if kept else {}}}))[0][1]
+            self.assertEqual('not kept' in view['history'][0]['outcome']['perception'], not kept)
+            self.assertNotIn('images', view['history'][0], 'the seat gets no file paths')
+            self.assertEqual(insp.missions[0]['images'], {'wp_1': {'rgb': 'a.png'} if kept else {}})
+
+    def test_a_camera_that_reports_an_error_took_no_image(self):
+        insp = make()
+        to_decision(insp)
+        insp.answer(dispatch('x', waypoints=['wp_1'], targets=[], question='q', completion='c'), by='agent')
+        view = insp.mission_finished(dict(finished=True, outcomes={'wp_1': 'captured'}, captures={'wp_1': {
+            'rgb': {'path': 'a.png'}, 'thermal': {'error': 'no data'}}}))[0][1]
+        self.assertEqual(view['history'][0]['outcome']['captures'], {'wp_1': ['rgb']})
 
     def test_a_capture_without_an_image_is_not_called_captured(self):
         insp = make()

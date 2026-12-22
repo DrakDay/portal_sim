@@ -12,7 +12,8 @@ seal time, and the orchestrator checks every request against the budget and the 
 Written per inspection, under runtime.runs_root / inspection.output_dir / <inspection_id>/:
     decisions.jsonl   every view put to the seat and every round's decision and verdict, in order
     report.json       the archived report (portal_core/inspection REPORT_SCHEMA)
-Both are small and written whether or not the pass itself is saved.
+    images/           the robot's photographs, written by the simulator when the pass itself is not saved
+All are small and written whether or not the pass itself is saved (a saved pass keeps its photographs in robot/).
 
 Nothing here raises into the gateway: a failure is logged and, where it concerns the inspection, ends it with the
 reason (AMIP §14), because a gateway that dies on a robot command takes the demonstration with it.
@@ -28,6 +29,7 @@ from pathlib import Path
 
 from decision import Policy, operator_dispatch
 from orchestration import AWAITING_DECISION, AWAITING_PERCEPTION, MISSION, OPEN, RECORDING, Inspection
+from portal_core.inspection import inspection_id_for
 
 from backend.state import LIVE
 
@@ -166,7 +168,7 @@ class InspectionHost:
     # ---- internals -------------------------------------------------------------------------------------------------
     def _open(self, lc: dict) -> Inspection:
         pass_id = lc['pass_id']
-        insp = Inspection(inspection_id=f"insp_{pass_id.removeprefix('pass_')}", pass_id=pass_id,
+        insp = Inspection(inspection_id=inspection_id_for(pass_id), pass_id=pass_id,
                           source=self.source, limits=self.limits, capabilities=self.caps, started_wall=self._wall())
         self.current, self.missions_seen = insp, int(lc.get('missions_finished', 0))
         self.reached, self.results, self.catchup_deadline, self.decision_deadline = {}, [], None, None

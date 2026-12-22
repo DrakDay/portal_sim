@@ -35,7 +35,7 @@ OPEN = (RECORDING, AWAITING_PERCEPTION, AWAITING_DECISION, MISSION)
 
 LIVE = 'live'
 NOT_PERCEIVED = 're-inspection images are not processed by perception; they do not change any finding'
-NOT_KEPT = 'the images were not kept, because the pass is not saved: nobody can examine them afterwards'
+NOT_KEPT = 'the images were not kept: nobody can examine them afterwards'
 NO_IMAGE = 'no image was obtained'
 LIMITATIONS = (view_parts.CONFIDENCE_DEFINITION,
                'measurement and association confidence are not computed; severity is unknown',
@@ -147,21 +147,25 @@ class Inspection:
         """The robot is home (or gave up). Its outcome joins the history and the seat is asked again."""
         if self.state != MISSION:
             return []
-        captures = {wp: sorted(k for k in (shots or {}) if k != 'error')
-                    for wp, shots in (summary.get('captures') or {}).items()}
+        # {waypoint: {camera: what the simulator says of the photograph}}; a camera that reports an error took none.
+        shots = {wp: {k: v for k, v in (taken or {}).items() if k != 'error' and not (isinstance(v, dict) and 'error' in v)}
+                 for wp, taken in (summary.get('captures') or {}).items()}
+        captures = {wp: sorted(taken) for wp, taken in shots.items()}
         # Coming home and bringing evidence are different things (AMIP §9 "到达观察点与取得有效证据分别记录"):
         # a mission whose every waypoint timed out still "finished".
         # The robot reports `captured` for having stood there and tried; without an image that is a failed capture, and a
         # seat told both would have to guess which is true.
         waypoints = {wp: 'capture_failed' if outcome == 'captured' and not captures.get(wp) else outcome
                      for wp, outcome in (summary.get('outcomes') or {}).items()}
-        saved = bool(summary.get('saved'))
-        meaning = NOT_PERCEIVED if saved else f'{NOT_PERCEIVED}; {NOT_KEPT}'
+        images = {wp: {k: v['path'] for k, v in taken.items() if isinstance(v, dict) and v.get('path')} for wp, taken in shots.items()}
+        kept = any(captures.values()) and all(len(images[wp]) == len(taken) for wp, taken in captures.items())
+        self.missions[-1]['images'] = images           # relative to the runs root; for the report, not for the seat
+        meaning = NOT_PERCEIVED if kept else f'{NOT_PERCEIVED}; {NOT_KEPT}'
         self.missions[-1]['outcome'] = dict(
             state='finished' if summary.get('finished') and not summary.get('failure') else 'failed',
             failure=summary.get('failure'), waypoints=waypoints, captures=captures,
             evidence_obtained=any(captures.values()), recording_errors=list(summary.get('acquisition_errors') or []),
-            saved=saved, perception=meaning if any(captures.values()) else NO_IMAGE)
+            images_kept=kept, perception=meaning if any(captures.values()) else NO_IMAGE)
         self.state = AWAITING_DECISION
         return self._ask()
 
@@ -194,7 +198,7 @@ class Inspection:
             budget=dict(missions_max=self.max_missions, missions_used=used,
                         missions_left=max(0, self.max_missions - used),
                         decision_rounds_left=self.max_calls - self.calls),
-            history=[dict(m) for m in self.missions], rejections=list(self.rejections))
+            history=[{k: v for k, v in m.items() if k != 'images'} for m in self.missions], rejections=list(self.rejections))
         validate_view(doc)
         return doc
 

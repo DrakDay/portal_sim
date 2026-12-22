@@ -40,6 +40,11 @@ REPORT_KEYS = ('schema', 'inspection_id', 'pass_id', 'source', 'state', 'end_rea
 REPORT_STATES = ('archived', 'aborted')
 
 
+def inspection_id_for(pass_id: str) -> str:
+    """The inspection of a pass; also the name of its directory, which the gateway and the simulator both write to."""
+    return f"insp_{pass_id.removeprefix('pass_')}"
+
+
 class ContractError(ValueError):
     """A document does not have the shape its schema promises. The message says which field and why."""
 
