@@ -7,6 +7,8 @@ import math
 import numpy as np
 from pxr import Gf, UsdGeom
 
+from portal_core.calibration.presentation import preset_look_at
+
 
 def look_at_matrix(eye, target, up=(0.0, 0.0, 1.0)) -> Gf.Matrix4d:
     """USD camera looks along -Z with +Y up; row-vector matrix (rows = camera axes in world, last row = eye)."""
@@ -22,21 +24,9 @@ def look_at_matrix(eye, target, up=(0.0, 0.0, 1.0)) -> Gf.Matrix4d:
 
 
 def preset_pose(cfg: dict, name: str, cart_x: float = 0.0, robot_xyz=None):
-    """Eye, target and focal length of a preset.
-
-    A preset follows the cart (offset along +X by cart_x), follows the robot (offset by its whole
-    position, because the robot moves in X and Y), or is stationary. `robot_xyz` None on a
-    follow_robot preset leaves it at the configured offsets from the origin, which is what a scene
-    without a robot on it can say.
-    """
-    p = cfg["presets"][name]
-    if p.get("follow_robot"):
-        off = np.zeros(3) if robot_xyz is None else np.asarray(robot_xyz, float)
-    elif p["follow_cart"]:
-        off = np.array([cart_x, 0.0, 0.0])
-    else:
-        off = np.zeros(3)
-    return np.asarray(p["eye"], float) + off, np.asarray(p["target"], float) + off, float(p["focal_mm"])
+    """Eye, target and focal length of a preset: the pose the viewer is told (portal_core `preset_look_at`)."""
+    eye, target, focal_mm = preset_look_at(cfg, name, cart_x=cart_x, robot_xyz=robot_xyz)
+    return np.asarray(eye), np.asarray(target), focal_mm
 
 
 def define_camera(stage, cfg: dict) -> UsdGeom.Camera:

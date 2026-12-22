@@ -65,14 +65,7 @@ class OrbitPresetMatchesPresentation(unittest.TestCase):
 
 
 class FollowRobotCalibration(unittest.TestCase):
-    """A follow_robot preset's REPORTED pose must agree with where the USD camera is actually put.
-
-    These two are computed in different modules -- portal_core/calibration/presentation.py reports the
-    pose the viewer projects overlays with and the run records, sim/scene_builder/presentation_camera.py
-    places the camera on the stage. follow_robot was added to the second and not the first, so the
-    reported pose was the configured offsets taken as absolute: aimed at the world origin instead of at
-    the robot, and the dock was nowhere in the frame however the operator looked (measured 2026-12-18).
-    """
+    """Where a follow_robot preset stands: with the robot, on its configured side, inside the room."""
 
     def setUp(self):
         from tests.fixtures.repository import CFG
@@ -84,15 +77,42 @@ class FollowRobotCalibration(unittest.TestCase):
 
     def test_the_pose_follows_the_robot_in_every_axis(self):
         from portal_core.calibration.presentation import presentation_camera_calibration
-        base = self.pc['presets'][self.name]
-        cal = presentation_camera_calibration(self.pc, self.name, robot_xyz=self.robot)
+        base = dict(self.pc['presets'][self.name], stand_toward_m=None)       # the plain offset, no side to choose
+        cal = presentation_camera_calibration(dict(self.pc, presets={self.name: base}), self.name, robot_xyz=self.robot)
         for i in range(3):
             self.assertAlmostEqual(cal['pose']['eye'][i], base['eye'][i] + self.robot[i], places=6)
             self.assertAlmostEqual(cal['pose']['target'][i], base['target'][i] + self.robot[i], places=6)
         self.assertTrue(cal['follow_robot'])
 
+    def test_it_stands_on_the_side_of_the_configured_point(self):
+        """Same distance and height as the offset, turned about the robot to face the point."""
+        from portal_core.calibration.presentation import preset_look_at
+        base = dict(self.pc['presets'][self.name], eye=[-3.0, -4.0, 1.5], stand_toward_m=[0.0, 0.0])
+        pc = dict(self.pc, presets={self.name: base})
+        eye, target, _ = preset_look_at(pc, self.name, robot_xyz=(-20.0, 0.0, 0.5))
+        self.assertEqual([round(v, 9) for v in eye], [-15.0, 0.0, 2.0])
+        self.assertEqual(target[0], base['target'][0] - 20.0)
+        # The robot on the point itself: no side is defined, and the camera must still stand off it.
+        eye, _, _ = preset_look_at(pc, self.name, robot_xyz=(0.0, 0.0, 0.0))
+        self.assertEqual(eye, [-3.0, -4.0, 1.5])
+
+    def test_it_stays_inside_the_room_wherever_the_mission_takes_the_robot(self):
+        """At wp_2 the camera stood behind the wall and the view was a blur (measured 2026-12-22)."""
+        from portal_core.calibration.presentation import preset_look_at
+        from tests.fixtures.repository import CFG
+        robot = CFG.robot
+        stops = [robot.dock.position_xyz_m, *(w.position_xyz_m for w in robot.waypoints), robot.dock.position_xyz_m]
+        # The inner wall faces, measured from the room mesh 2026-12-22 (portal frame).
+        x0, x1, y0, y1 = -3.317, 3.502, -1.409, 4.374
+        for a, b in zip(stops, stops[1:]):
+            for k in range(21):
+                at = [p + (q - p) * k / 20 for p, q in zip(a, b)]
+                eye, _, _ = preset_look_at(self.pc, self.name, robot_xyz=at)
+                with self.subTest(robot=[round(v, 2) for v in at]):
+                    self.assertTrue(x0 + 0.5 < eye[0] < x1 - 0.5 and y0 + 0.5 < eye[1] < y1 - 0.5, eye)
+
     def test_it_matches_what_places_the_usd_camera(self):
-        """The two implementations must not drift apart again."""
+        """What is reported is where the camera is."""
         from tests.fixtures.usd import load_pxr
         if load_pxr() is None:
             self.skipTest('pxr unavailable')

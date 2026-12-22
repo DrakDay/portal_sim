@@ -51,6 +51,7 @@ class FollowTests(unittest.TestCase):
         cfg = _cfg()
         name = next(n for n, p in cfg['presets'].items() if p.get('follow_robot'))
         base = cfg['presets'][name]
+        base.pop('stand_toward_m', None)                    # the offset alone; the side is test_presentation.py's
         robot = (1.378, 3.562, -0.317)
         eye, target, _ = preset_pose(cfg, name, 0.75, robot)
         for i in range(3):

@@ -35,6 +35,7 @@ Needs Isaac (it builds raycast contexts and drives the stage).
 from __future__ import annotations
 
 import logging
+import time
 from dataclasses import replace
 
 from portal_core import RunWriter, profiling
@@ -267,14 +268,23 @@ class MissionCoordinator:
 
     # ---- stepping -----------------------------------------------------------------------------------------------
     def step(self) -> None:
-        """One timeline update while the robot is out: physics and acquisition run, then the mission advances."""
+        """One timeline update while the robot is out: physics and acquisition run, then the mission advances.
+
+        The presentation view goes on at the pass's own rate. It used to stop at the dispatch and stand still for
+        the whole mission (measured 2026-12-22: no frame in 136 s of wall time).
+        """
         s = self.session
         with profiling.get().span('mission_step', cat='sim'):
             p = s.pass_ if s.continuous_mission else None
             if p is not None and p['updates'] < p['n_updates']:
                 with profiling.get().span('pose', cat='sim'):
                     s._set_pose(s.plan.cart_x(s._sim_t() + s.plan.dt))
+            s.presentation.follow_robot()
             s.cap.timed_update(s.app.update)
+            if s.mission.updates % s.frame_every == 0:
+                t0 = time.perf_counter()
+                s._grab_frame(playing=True)
+                s.cap.step_time['presentation_s'] += time.perf_counter() - t0
             if p is not None:
                 s._note_cart(s._sim_t())
                 if p['updates'] < p['n_updates']:

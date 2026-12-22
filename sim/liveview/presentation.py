@@ -25,6 +25,7 @@ import logging
 import time
 
 import numpy as np
+from pxr import Usd
 
 from portal_core import profiling
 from portal_core.calibration.presentation import (FREE_VIEW, all_presentation_presets_calibration,
@@ -93,6 +94,14 @@ class PresentationController:
                                             s.free_cam['focal_mm'])
         else:
             presentation_camera.set_pose(s.camera, self.pc, s.preset, x, self.robot_xyz())
+
+    def follow_robot(self) -> None:
+        """Re-place a camera that follows the robot. During a dispatch nothing else does: the pose is otherwise
+        written with the cart's, and the cart is parked."""
+        s = self.session
+        if s.free_cam is None and self.pc['presets'][s.preset].get('follow_robot'):
+            with Usd.EditContext(s.stage, s.session_layer):
+                self.set_pose(s.cart_x)
 
     # ---- frames -------------------------------------------------------------------------------------------------
     def frame_time(self, playing: bool) -> float | None:

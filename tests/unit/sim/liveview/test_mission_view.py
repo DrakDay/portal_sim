@@ -1,0 +1,70 @@
+"""sim/liveview/mission_coordinator.py `step`: the presentation view while the robot is out.
+
+Until 2026-12-22 the mission's step took no presentation frame and left the camera where the dispatch had put it,
+so the viewer showed one still picture for the whole mission. The module needs Isaac, so `step` is compiled out of
+the real source and run against stand-ins.
+"""
+from __future__ import annotations
+
+import ast
+import contextlib
+import time
+import types
+import unittest
+
+from tests.fixtures.repository import ROOT
+
+SOURCE = ROOT / 'sim' / 'liveview' / 'mission_coordinator.py'
+
+
+def _step():
+    tree = ast.parse(SOURCE.read_text(encoding='utf-8'))
+    fn = next(f for c in tree.body if isinstance(c, ast.ClassDef) for f in c.body
+              if isinstance(f, ast.FunctionDef) and f.name == 'step')
+    module = ast.Module(body=[fn], type_ignores=[])
+    ast.fix_missing_locations(module)
+    span = types.SimpleNamespace(span=lambda *a, **k: contextlib.nullcontext())
+    ns = dict(profiling=types.SimpleNamespace(get=lambda: span), time=time)
+    exec(compile(module, str(SOURCE), 'exec'), ns)        # noqa: S102 - the project's own source
+    return ns['step']
+
+
+class _Mission:
+    def __init__(self, lasts):
+        self.updates, self.lasts = 0, lasts
+
+    def step(self):
+        self.updates += 1
+        return self.updates < self.lasts
+
+
+def _run(updates, frame_every):
+    """What happened, in order, over a dispatch of `updates` updates made after its pass."""
+    log = []
+    session = types.SimpleNamespace(
+        mission=_Mission(updates), pass_=None, continuous_mission=False, frame_every=frame_every,
+        app=types.SimpleNamespace(update=lambda: None),
+        cap=types.SimpleNamespace(timed_update=lambda update: log.append('update'), step_time=dict(presentation_s=0.0)),
+        presentation=types.SimpleNamespace(follow_robot=lambda: log.append('camera')),
+        _grab_frame=lambda playing: log.append('frame' if playing else 'still'))
+    coordinator = types.SimpleNamespace(session=session, _finish=lambda p: log.append('finished'))
+    step = _step()
+    while 'finished' not in log:
+        step(coordinator)
+    return log
+
+
+class ViewDuringAMission(unittest.TestCase):
+    def test_frames_go_on_at_the_configured_rate(self):
+        log = _run(updates=40, frame_every=4)
+        self.assertEqual(log.count('update'), 40)
+        self.assertEqual(log.count('frame'), 10)
+        self.assertNotIn('still', log, 'a still render pauses the timeline and the gait does not recover')
+
+    def test_the_camera_is_placed_before_every_update(self):
+        log = [e for e in _run(updates=6, frame_every=100) if e != 'frame']
+        self.assertEqual(log, ['camera', 'update'] * 6 + ['finished'])
+
+
+if __name__ == '__main__':
+    unittest.main()

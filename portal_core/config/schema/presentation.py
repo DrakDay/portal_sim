@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Annotated
 
-from .field_types import Bounds, Clip, Positive, PositiveInt, Resolution, Unsigned, Vec3
+from .field_types import Bounds, Clip, Positive, PositiveInt, Resolution, Unsigned, Vec2, Vec3
 
 
 @dataclass(frozen=True)
@@ -19,6 +19,9 @@ class PresentationPreset:
     # scalar). For the demonstration view the user asked for, 2026-12-18. Mutually exclusive with
     # follow_cart; with no robot on the stage the preset holds at the dock.
     follow_robot: bool = False
+    # follow_robot only: the camera stands on the side of the robot that faces this portal-frame point (x, y), at the
+    # distance and height of `eye`. Without it the offset is fixed, and near a wall the camera ends up behind it.
+    stand_toward_m: Vec2 | None = None
 
 
 @dataclass(frozen=True)

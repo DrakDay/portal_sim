@@ -44,3 +44,6 @@ def validate_views_and_viewer(cfg: Config) -> None:
         if getattr(preset, 'follow_robot', False):
             require(cfg.robot.enabled, f'presentation.presets.{name}.follow_robot',
                     'follows the inspection robot, which robot.enabled turns off')
+        else:
+            require(preset.stand_toward_m is None, f'presentation.presets.{name}.stand_toward_m',
+                    'only a follow_robot preset has a side to choose')
