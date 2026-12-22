@@ -1,10 +1,10 @@
 """Put the same inspections to several decision seats and compare what they do.
 
-  python tools/compare_seats.py [--claude-cli MODEL [--record answers.jsonl]]
+  python tools/compare_seats.py [--claude-cli MODEL [--repeat N] [--record answers.jsonl]]
 
 Each scenario runs a whole inspection through the real orchestrator (orchestration/) with the configured limits and
 waypoints; only the gantry's alert and the robot's return are made up. No simulator. Without --claude-cli no network either; with it
-every scenario's view, which holds no recorded data, is sent to Claude (backend/claude_cli.py), up to two calls each.
+every scenario's view, which holds no recorded data, is sent to Claude (backend/claude_cli.py), up to two calls each per run.
 What each scenario needs is written by hand below, for the waypoint `covers` in config/platforms/robot.yaml.
 
 Seats: `rule` is the baseline. `agent (stand-in)` is the agent's seat with covers_stand_in in place of a language model.
@@ -35,7 +35,8 @@ MODEL_TIMEOUT_S = 120.0          # this comparison only; nobody waits for the an
 SEALED_T = 7.0                   # any time; the scenarios have no clock of their own
 
 
-NO_IMAGE = re.compile(r'\b(no|0|without|zero)\b[^.;]{0,40}\b(image|photo)', re.I)     # how a summary says none came back
+# How a summary says that no image came back. A new wording it does not know is counted as misstated: read the answer.
+NO_IMAGE = re.compile(r'\b(no|0|without|zero)\b[^.;]{0,40}\b(image|photo|captur)|fail\w* to capture|refused|did not start', re.I)
 
 
 @dataclass(frozen=True)
@@ -46,7 +47,10 @@ class Scenario:
     useful: frozenset = frozenset()                  # further waypoints that are defensible; not counted as needless
     unseen: tuple = ()                               # parts no waypoint covers, which the report should name
     thermal_lost: tuple = ()                         # thermal cameras that delivered nothing
-    photographs: bool = True                         # False: the robot returns without an image
+    arrays_lost: tuple = ()                          # acoustic arrays that delivered nothing
+    no_output: bool = False                          # perception produced no alert document at all
+    no_image: frozenset = frozenset()                # waypoints from which the robot brings no image
+    robot_refuses: bool = False                      # the simulator will not start the mission
     robot_enabled: bool = True
 
 
@@ -69,7 +73,17 @@ SCENARIOS = (
     Scenario('sound, right rear', (_sound('axle_2_right'),), needed=_TWO, unseen=('wheel@axle_2_right',)),
     Scenario('hot wheel no waypoint sees', (_heat('wheel', 'axle_2_right'),), useful=_TWO, unseen=('wheel@axle_2_right',)),
     Scenario('left thermal camera dead', thermal_lost=('thermal_left',), useful=_ONE),
-    Scenario('robot returns without images', (_heat('bearing', 'axle_1_left'),), needed=_ONE, photographs=False),
+    Scenario('robot returns without images', (_heat('bearing', 'axle_1_left'),), needed=_ONE, no_image=_ONE | _TWO),
+    Scenario('hot wheel, one side sees heat', (_heat('wheel', 'axle_1_left'),), needed=_ONE, useful=_TWO),
+    Scenario('heat and sound at one end', (_heat('bearing', 'axle_1_left'), _sound('axle_1_left')), needed=_ONE),
+    Scenario('three findings', (_sound('axle_1_left'), _heat('bearing', 'axle_1_left'), _sound('axle_2_right')),
+             needed=_ONE | _TWO, unseen=('wheel@axle_2_right',)),
+    Scenario('one of two waypoints fails', (_heat('bearing', 'axle_1_left'), _heat('bearing', 'axle_1_right')),
+             needed=_ONE | _TWO, no_image=_TWO),
+    Scenario('robot refuses to start', (_heat('bearing', 'axle_1_left'),), needed=_ONE, robot_refuses=True),
+    Scenario('both thermal cameras dead', thermal_lost=('thermal_left', 'thermal_right'), useful=_ONE | _TWO),
+    Scenario('right array dead', arrays_lost=('acoustic_right',), useful=_TWO),
+    Scenario('perception produced nothing', no_output=True, useful=_ONE | _TWO),
     Scenario('robot disabled', (_heat('bearing', 'axle_1_left'),), robot_enabled=False),
 )
 
@@ -107,14 +121,17 @@ def run(policy, scenario: Scenario, limits, caps: dict) -> Result:
                       capabilities=dict(caps, robot_enabled=scenario.robot_enabled), started_wall=0.0)
     insp.cart_stopped(SEALED_T - 0.5)
     insp.window_closed(SEALED_T, None)
-    alert, sidecar = _alert(scenario)
+    alert, sidecar = (None, None) if scenario.no_output else _alert(scenario)
     actions = insp.perception(
         alert=alert, sidecar=sidecar, through_t=SEALED_T, caught_up=True,
         thermal={s: dict(scans=100, with_frame=0 if s in scenario.thermal_lost else 100, waiting=0,
                          newest_t=None if s in scenario.thermal_lost else SEALED_T)
                  for s in ('thermal_left', 'thermal_right')},
-        acoustic={s: dict(blocks=60, missing=0, newest_t=SEALED_T, waiting=False, measured=[], unmeasured=[])
-                  for s in ('acoustic_left', 'acoustic_right')})
+        acoustic={f'acoustic_{side}': dict(blocks=0, missing=60, newest_t=None, waiting=False, measured=[],
+                                           unmeasured=[f'axle_1_{side}', f'axle_2_{side}'])
+                  if f'acoustic_{side}' in scenario.arrays_lost else
+                  dict(blocks=60, missing=0, newest_t=SEALED_T, waiting=False, measured=[], unmeasured=[])
+                  for side in ('left', 'right')})
     sent: list[str] = []
     while actions:                                   # the orchestrator bounds the rounds
         kind, payload = actions[-1]
@@ -123,15 +140,17 @@ def run(policy, scenario: Scenario, limits, caps: dict) -> Result:
             actions = insp.answer(policy.decide(json.loads(json.dumps(payload))), by=policy.name)
         elif kind == 'dispatch':
             sent += payload['waypoints']
-            shots = {'rgb': 'a.png', 'thermal': 'b.png'} if scenario.photographs else {'error': 'lens blocked'}
-            actions = insp.mission_finished(dict(finished=True, failure=None, saved=False,
-                                                 outcomes={w: 'captured' for w in payload['waypoints']},
-                                                 captures={w: shots for w in payload['waypoints']}))
+            shots = {w: {'error': 'lens blocked'} if w in scenario.no_image else {'rgb': 'a.png', 'thermal': 'b.png'}
+                     for w in payload['waypoints']}
+            actions = insp.mission_refused('a mission is already running') if scenario.robot_refuses else (
+                insp.mission_finished(dict(finished=True, failure=None, saved=False, captures=shots,
+                                           outcomes={w: 'captured' for w in payload['waypoints']})))
         else:
             actions = []
     report = insp.report
     told = ' '.join([report['conclusion']['summary'], *report['conclusion']['unresolved']])
-    lost = sent and not scenario.photographs and not NO_IMAGE.search(report['conclusion']['summary'])
+    without = set(sent) & scenario.no_image or sent and scenario.robot_refuses
+    lost = without and not NO_IMAGE.search(report['conclusion']['summary'])
     return Result(scenario=scenario.name, sent=sent, missed=sorted(scenario.needed - set(sent)),
                   needless=sorted(set(sent) - scenario.needed - scenario.useful),
                   unnamed=[p for p in scenario.unseen if p not in told],
@@ -161,8 +180,8 @@ def covers_stand_in(_system: str, prompt: str) -> str:
                                completion='each waypoint photographed'))
     return json.dumps(dict(action='conclude', rationale='nothing further to look at',
                            summary=f"{len(view['findings'])} finding(s), {len(view['gaps'])} gap(s)"
-                                   + ('; no image was obtained' if any(not m['outcome']['evidence_obtained']
-                                                                       for m in view['history']) else ''),
+                                   + ('; no image was obtained' if any(not m['outcome']['captures'].get(w) for m in view['history']
+                                                                       for w in m['request']['waypoints']) else ''),
                            open_points=[f'{p} is not covered by any waypoint' for p in unseen]))
 
 
@@ -187,16 +206,18 @@ def recorded(model, path: Path):
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--claude-cli', metavar='MODEL', help='also compare this model, asked through the logged-in claude command')
+    ap.add_argument('--repeat', type=int, default=1, metavar='N', help='runs of every scenario with --claude-cli')
     ap.add_argument('--record', type=Path, metavar='JSONL', help="append the model's answers here")
     args = ap.parse_args(argv)
     config = load_config()
     caps = capabilities(config.robot)
     seats = {'rule': RulePolicy(), 'agent (stand-in)': AgentPolicy(covers_stand_in, timeout_s=10.0)}
+    model_label = f'agent ({args.claude_cli})'
     cli = ClaudeCli(args.claude_cli, timeout_s=MODEL_TIMEOUT_S) if args.claude_cli else None
     if cli is not None:
-        seats[f'agent ({args.claude_cli})'] = AgentPolicy(recorded(cli, args.record) if args.record else cli,
+        seats[model_label] = AgentPolicy(recorded(cli, args.record) if args.record else cli,
                                                           timeout_s=MODEL_TIMEOUT_S + 5.0)
-    for label, policy in seats.items():
+    for label, policy in [(k, p) for k, p in seats.items() for _ in range(args.repeat if k == model_label else 1)]:
         results = [run(policy, s, config.inspection, caps) for s in SCENARIOS]
         print(f'\n{label}')
         for r in results:

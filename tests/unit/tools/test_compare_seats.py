@@ -8,7 +8,7 @@ import unittest
 from backend.inspection_host import capabilities
 from decision import AgentPolicy, RulePolicy
 from tests.fixtures.repository import CFG
-from tools.compare_seats import SCENARIOS, covers_stand_in, run
+from tools.compare_seats import NO_IMAGE, SCENARIOS, covers_stand_in, run
 
 CAPS = capabilities(CFG.robot)
 BY_NAME = {s.name: s for s in SCENARIOS}
@@ -56,6 +56,12 @@ class Counts(unittest.TestCase):
         self.assertEqual(play(agent(claims), 'robot returns without images').misstated, ['no image came back'])
         self.assertEqual(play(agent(claims), 'hot bearing, left').misstated, [])
         self.assertEqual(play(RulePolicy(), 'robot returns without images').misstated, [])
+
+    def test_the_ways_a_model_said_that_nothing_came_back_are_known(self):
+        for said in ('wp_2 returned no captures (capture_failed)', 'wp_1 produced no captures', 'no images were obtained',
+                     'The re-inspection at wp_1 failed to capture anything', 'The mission was refused by the simulator'):
+            self.assertTrue(NO_IMAGE.search(said), said)
+        self.assertFalse(NO_IMAGE.search('The re-inspection captured rgb and thermal images at wp_1 and wp_2.'))
 
     def test_an_agent_that_never_goes_is_counted_as_missing_the_fault(self):
         def lazy(*_):

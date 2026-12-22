@@ -139,7 +139,7 @@ class Inspection:
         if self.state != MISSION:
             return []
         self.missions[-1]['outcome'] = dict(state='refused_by_simulator', failure=reason, waypoints={},
-                                            captures={})
+                                            captures={}, evidence_obtained=False, perception=NO_IMAGE)
         self.state = AWAITING_DECISION
         return self._ask()
 

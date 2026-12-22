@@ -45,7 +45,7 @@ lists what each camera sees there, as <component>@<location>. Heat needs `therma
 - The robot has cameras and no microphone. It cannot repeat a sound measurement.
 - When no waypoint covers a part you would want to see, name it as <component>@<location> in open_points when you \
 conclude.
-- `budget.missions_left` is how often the robot may still go. `rejections` lists your refused requests and why; do not \
+- `budget.missions_left` is how often the robot may still go. One mission can visit several waypoints. `rejections` lists your refused requests and why; do not \
 repeat them. If `source` is not "live" there is no robot to send.
 - `history[].outcome.captures` lists the images obtained per waypoint; an empty list means none, and then say so. \
 Images that were obtained have not been examined by anybody. They neither confirm nor clear a finding; do not claim either.

@@ -782,7 +782,7 @@ bounded by `max_policy_calls`, and `decision_timeout_s` ends a seat that never a
 reaches exactly one end. The interface's dispatch button is an operator answer and goes through the same checks;
 it never reaches the simulator around the orchestrator, and it answers only the operator seat (`manual`): under `on_alert` or `off` it is refused rather than overriding the configured seat. The dispatch thread rechecks that its inspection is still current before sending, and a lost simulator connection aborts the open inspection.
 
-**Comparing seats.** `tools/compare_seats.py` plays ten made-up inspections through the real orchestrator per seat and counts waypoints missed, needless visits, uncovered parts the report does not name, missing images the summary does not admit, refusals and fallbacks. No simulator; network only with `--claude-cli`. A mission's waypoint that was reached but brought no image is `capture_failed` in the view, not `captured`.
+**Comparing seats.** `tools/compare_seats.py` plays made-up inspections through the real orchestrator per seat and counts waypoints missed, needless visits, uncovered parts the report does not name, missing images the summary does not admit, refusals and fallbacks. No simulator; network only with `--claude-cli`. A mission's waypoint that was reached but brought no image is `capture_failed` in the view, not `captured`.
 
 **The view** (what a seat may know): findings from the alert and its sidecar (type, component, location,
 `value` and `threshold` in `unit` (`C`, or `dB` SPL at 1 m), `defect_confidence` with its definition, `measurement_confidence` and
