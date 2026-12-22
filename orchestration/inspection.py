@@ -205,6 +205,12 @@ class Inspection:
         unknown = [w for w in request['waypoints'] if w not in known]
         if unknown:
             return f'unknown waypoint(s) {unknown}; available {sorted(known)}'
+        if len(set(request['waypoints'])) != len(request['waypoints']):
+            return f"a waypoint is requested twice: {request['waypoints']}"
+        ids = [f['id'] for f in self.findings]
+        unknown = [t for t in request['targets'] if t not in ids]
+        if unknown:
+            return f'unknown target(s) {unknown}; findings {ids}'
         return None
 
     def _refuse(self, decision, round_no: int, by: str, reason: str) -> list:

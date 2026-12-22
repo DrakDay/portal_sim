@@ -14,6 +14,7 @@ from types import SimpleNamespace
 
 from backend.app import Gateway
 from backend.inspection_host import InspectionHost, capabilities
+from decision import AgentPolicy
 from tests.fixtures.live_session import FakeSource, PRESETS, instruments, wait_until
 from tests.fixtures.repository import CFG
 
@@ -95,6 +96,22 @@ class Flow(unittest.TestCase):
         self.assertEqual(report['missions'][0]['outcome']['state'], 'finished')
         self.assertEqual([e['kind'] for e in h.log()], ['opened', 'view', 'round', 'view', 'round'])
         self.assertEqual(len(h.sent), 1)
+
+    def test_an_agent_in_the_seat_sends_the_robot_only_where_it_asked_and_its_answers_are_on_record(self):
+        answers = [dict(action='dispatch', rationale='wp_1 covers the left bearing', waypoints=['wp_1'], targets=['f1'],
+                        question='hot?', completion='photo'),
+                   dict(action='conclude', rationale='photographed', summary='one hot bearing', open_points=[])]
+        h = Harness()
+        h.host.policy = AgentPolicy(lambda *_: json.dumps(answers.pop(0)), timeout_s=5.0)
+        h.host.on_status(lifecycle())
+        h.seal_and_fuse()
+        wait_until(lambda: h.sent, timeout=5.0)
+        self.assertEqual(h.sent, [('mission', {'save': False, 'waypoints': ['wp_1']})])
+        h.host.on_status(lifecycle(cart_stopped_t=6.4, window_closed_t=7.0, missions_finished=1, last_mission=HOME))
+        report = h.report()
+        self.assertEqual([r['by'] for r in report['rounds']], ['agent', 'agent'])
+        self.assertEqual(report['conclusion']['summary'], 'one hot bearing')
+        self.assertIn('f1 bearing_overheat', report['conclusion']['unresolved'][0])
 
     def test_the_judgement_waits_for_sound_that_is_still_on_its_way(self):
         h = Harness()

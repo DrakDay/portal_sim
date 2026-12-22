@@ -762,7 +762,8 @@ decision is a replaceable seat and the orchestrator around it is deterministic.
 |---|---|---|
 | Simulation | `sim/liveview/session.py` `lifecycle` | Reports, as a level in every status: `pass_id`, `cart_stopped_t` (first update at or after the plan's `t_move1`, i.e. parked at `x_end`), `window_closed_t` and `coverage` (scans published per LiDAR), `missions_finished` and `last_mission`. Never decides. |
 | Orchestration | `orchestration/inspection.py` (pure) | The inspection's state, the view put to the seat, every check on a request, the report. |
-| Decision | `decision/policy.py` | Reads the view, answers `dispatch` with a request or `conclude`. `robot.mission.trigger` picks the occupant: `on_alert` = `RulePolicy` (same behaviour as the old per-alert dispatch), `manual` = the operator (the interface's button), `off` = never dispatches. An agent implements the same `Policy`. |
+| Decision | `decision/policy.py` | Reads the view, answers `dispatch` with a request or `conclude`. `robot.mission.trigger` picks the occupant: `on_alert` = `RulePolicy` (same behaviour as the old per-alert dispatch), `manual` = the operator (the interface's button), `off` = never dispatches. |
+| Agent's seat | `decision/agent.py` | `AgentPolicy(ask, timeout_s)`: one model call per view, a small JSON answer, the decision assembled here with every finding and gap listed as unresolved. A failed, slow or unusable answer, or two refused requests, hands the round to the rule and the rationale says so. Tested with fake models only: there is no model client yet, so no configuration value selects it. |
 | Host | `backend/inspection_host.py` | Turns status levels and fusion results into events, decides when perception has caught up, calls the seat on its own thread, sends `mission` with the requested waypoints, writes the record. |
 | Contracts | `portal_core/inspection/contracts.py` | `inspection_view/1`, `policy_decision/1`, `inspection_report/1`, checked at the seat's boundary. |
 
@@ -776,10 +777,12 @@ camera that never delivers costs the whole timeout and is then named in a `therm
 
 **Checks on a dispatch request**, in order; a refusal goes back to the seat with the reason (AMIP §14):
 the source is live; the robot is enabled; the mission budget is not used up; the cart has been reported parked;
-every requested waypoint is configured. A malformed decision is refused with the contract error. Rounds are
+every requested waypoint is configured and named once; every target is a finding of the view. A malformed decision is refused with the contract error. Rounds are
 bounded by `max_policy_calls`, and `decision_timeout_s` ends a seat that never answers, so every inspection
 reaches exactly one end. The interface's dispatch button is an operator answer and goes through the same checks;
 it never reaches the simulator around the orchestrator, and it answers only the operator seat (`manual`): under `on_alert` or `off` it is refused rather than overriding the configured seat. The dispatch thread rechecks that its inspection is still current before sending, and a lost simulator connection aborts the open inspection.
+
+**Comparing seats.** `tools/compare_seats.py` plays ten made-up inspections through the real orchestrator per seat and counts waypoints missed, needless visits, uncovered parts the report does not name, refusals and fallbacks. No simulator, no network.
 
 **The view** (what a seat may know): findings from the alert and its sidecar (type, component, location,
 `value` and `threshold` in `unit` (`C`, or `dB` SPL at 1 m), `defect_confidence` with its definition, `measurement_confidence` and

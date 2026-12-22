@@ -135,6 +135,15 @@ class Checks(unittest.TestCase):
         insp.answer(dispatch('x', waypoints=['wp_9'], targets=[], question='q', completion='c'), by='agent')
         self.assertIn("unknown waypoint(s) ['wp_9']", insp.rejections[0]['reason'])
 
+    def test_a_target_that_is_no_finding_and_a_repeated_waypoint_are_refused(self):
+        for request, reason in ((dict(waypoints=['wp_1'], targets=['f9']), "unknown target(s) ['f9']"),
+                                (dict(waypoints=['wp_1', 'wp_1'], targets=[]), 'requested twice')):
+            insp = make()
+            to_decision(insp)
+            insp.answer(dispatch('x', **request, question='q', completion='c'), by='agent')
+            self.assertIn(reason, insp.rejections[0]['reason'])
+            self.assertEqual(insp.missions, [])
+
     def test_replay_never_dispatches(self):
         insp = make(source='replay')
         drive(insp, RulePolicy(), to_decision(insp))

@@ -116,8 +116,9 @@ portal_sim/
 │  └─ projection.py  voxel_grid.py  decision.py
 │
 ├─ decision/                         the decision seat (AMIP §8): policy.py -- Policy, and today's occupants
-│                                    RulePolicy (on_alert), OperatorPolicy (manual), OffPolicy (off); an agent
-│                                    takes the same seat. Reads the inspection view only.
+│                                    RulePolicy (on_alert), OperatorPolicy (manual), OffPolicy (off); agent.py --
+│                                    AgentPolicy, a language model in the same seat with the rule as fallback
+│                                    (no model client yet). Reads the inspection view only.
 │
 ├─ orchestration/                    one inspection from the gantry window to the report (AMIP §7-§10):
 │                                    inspection.py (state machine, budget and request checks, report),

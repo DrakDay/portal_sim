@@ -43,6 +43,11 @@ def _gap_lines(view: dict) -> list[str]:
     return [f"gap: {g['detail']}" for g in view['gaps']]
 
 
+def unresolved_lines(view: dict, why: str) -> list[str]:
+    """Every finding, with why it stands, and every gap."""
+    return [f'{_label(f)}: {why}' for f in view['findings']] + _gap_lines(view)
+
+
 class RulePolicy:
     """The baseline seat, equal to the behaviour before the orchestrator: send the robot once whenever the
     gantry reported a defect, to every configured waypoint; conclude otherwise.
@@ -58,7 +63,7 @@ class RulePolicy:
             last = view['rejections'][-1]['reason']
             return conclude(f'the last request was refused ({last}); the rule has no alternative',
                             f'{len(findings)} finding(s); re-inspection refused: {last}',
-                            [f'{_label(f)}: not re-inspected ({last})' for f in findings] + _gap_lines(view))
+                            unresolved_lines(view, f'not re-inspected ({last})'))
         if not findings:
             gaps = _gap_lines(view)
             summary = ('the gantry reported no defect' if not gaps else
@@ -77,15 +82,14 @@ class RulePolicy:
             summary = (f"{len(findings)} finding(s) from the gantry; re-inspection {last.get('state')} ({shots}); "
                        'the images are not processed by perception, so the findings stand as the gantry made them')
             return conclude('re-inspection done; nothing left the rule can do',
-                            summary, [f'{_label(f)}: not confirmed by re-inspection' for f in findings]
-                            + _gap_lines(view))
+                            summary, unresolved_lines(view, 'not confirmed by re-inspection'))
         waypoints = [w['id'] for w in caps.get('waypoints') or []]
         if budget['missions_left'] <= 0 or not caps.get('robot_enabled') or not waypoints:
             why = ('no mission budget' if budget['missions_left'] <= 0 else
                    'the robot is not enabled' if not caps.get('robot_enabled') else 'no waypoint configured')
             return conclude(f'a defect was reported but the robot cannot go: {why}',
                             f'{len(findings)} finding(s); not re-inspected ({why})',
-                            [f'{_label(f)}: not re-inspected ({why})' for f in findings] + _gap_lines(view))
+                            unresolved_lines(view, f'not re-inspected ({why})'))
         targets = [f['id'] for f in findings]
         question = '; '.join(_question(f) for f in findings)
         return dispatch(f"{len(findings)} defect(s) reported by the gantry: {', '.join(_label(f) for f in findings)}",
@@ -108,7 +112,7 @@ class OffPolicy:
     def decide(self, view: dict) -> dict:
         findings = view['findings']
         return conclude('robot.mission.trigger is off', f'{len(findings)} finding(s); re-inspection is switched off',
-                        [f'{_label(f)}: not re-inspected (switched off)' for f in findings] + _gap_lines(view))
+                        unresolved_lines(view, 'not re-inspected (switched off)'))
 
 
 def policy_for(trigger: str) -> Policy:
