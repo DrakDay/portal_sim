@@ -205,6 +205,15 @@ console.log(JSON.stringify({ okRes: okRes.ok, noDisp, partialRes, badOvRes }));
         self.assertIn('display.overlays.lidar_fov', r['badOvRes']['missing'])
         self.assertIn('display.uncoloured.opacity', r['badOvRes']['missing'])
 
+    def test_only_ends_the_alert_calls_abnormal_are_marked(self):
+        script = r"""
+const L = require(process.argv[1]);
+const levels = [{ name: 'axle_1_left', level_db: 80 }, { name: 'axle_2_right', level_db: 52 }];
+const alert = { defects: [{ type: 'abnormal_sound', location: 'axle_1_left' }, { type: 'bearing_overheat', location: 'axle_2_right' }] };
+console.log(JSON.stringify([L.soundAlerts({ alert, acoustic_levels: levels }).map(v => v.name), L.soundAlerts(null), L.soundAlerts({ alert })]));
+"""
+        self.assertEqual(run_node(script, str(ROOT / 'frontend' / 'logic' / 'fusion_logic.js')), [['axle_1_left'], [], []])
+
     def test_layer_state_and_planned_group_collapse(self):
         script = r"""
 const L = require(process.argv[1]);

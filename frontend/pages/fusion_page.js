@@ -23,6 +23,7 @@ const LAYER_ITEMS = [
   ['fusion_bbox', '跟踪框与速度', 'fusion_bbox'],
   ['fusion_track', '其它目标（非小车）', 'fusion_track'],
   ['thermal_hotspots', '热点标记', 'alerts'],
+  ['sound_markers', '异响标记', 'acoustic'],
   ['sensor_markers', '传感器位置', null],
   ['removed_bg', '被去除的静态背景', 'removed_bg'],
 ];
@@ -38,6 +39,7 @@ $('btn-layers').addEventListener('click', e => {
 document.addEventListener('click', e => { if (!e.target.closest('.menu-wrap')) $('layer-menu').hidden = true; });
 function layerAvailable(k) {
   if (k === 'thermal_hotspots' || k === 'thermal_frustum_outlines') return S.thermalLive ? null : '本过车无热像';
+  if (k === 'sound_markers') return S.fusion && S.fusion.acoustic_coverage ? null : '本过车无声学数据';
   if (k === 'removed_bg') return S.cfg && S.cfg.fusion && S.cfg.fusion.background_pass ? null : '未配置空轨基准';
   return null;
 }
@@ -111,7 +113,7 @@ function hotspotForDefect(d) {
 // What was measured behind one alert, in its own unit.
 function alertMeasure(d) {
   if (d.type === 'abnormal_sound') {
-    const v = ((S.fusion && S.fusion.acoustic_levels) || []).find(e => e.name === d.location);
+    const v = soundAlertsNow().find(e => e.name === d.location);
     return v ? `1 m 处 ${fmt(v.level_db, 1)} dB · 轴承或车轮（阵列分不开）` : '对应声级不在当前结果中';
   }
   const h = hotspotForDefect(d);
@@ -155,7 +157,8 @@ function renderSide() {
     }).join('');
     list.querySelectorAll('[data-alert]').forEach(b => b.addEventListener('click', () => {
       const d = defects[+b.dataset.alert];
-      if (d.type === 'abnormal_sound') openSensor(d.evidence.find(s => (instrument(s) || {}).type === 'acoustic'));
+      const sound = d.type === 'abnormal_sound' && soundAlertsNow().find(v => v.name === d.location);
+      if (sound) focusSound(sound);
       else focusHotspot(hotspotForDefect(d), `${d.type}@${d.location}`);
     }));
   }

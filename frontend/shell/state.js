@@ -200,18 +200,21 @@ function cartCentre() {
   const h = (S.cfg && S.cfg.portal && S.cfg.portal.cart_height) || 0;
   return b && b.center ? [...b.center] : [0, 0, railZ + h / 2];
 }
-// Point the orbit camera at one hotspot. Sets the same S.orbit as applyOrbitPreset, so it belongs
+// Point the orbit camera at a point of the cart frame. Sets the same S.orbit as applyOrbitPreset, so it belongs
 // beside it: the alert panel calls it from a click on a defect, and the stage's hotspot overlay
 // registers it as the action of the marker it draws.
-function focusHotspot(h, key) {
-  if (!h || !Array.isArray(h.centroid_cart_m)) return;
-  const dx = displacement();
-  const c = [h.centroid_cart_m[0] + dx, h.centroid_cart_m[1], h.centroid_cart_m[2]];
+function focusCartPoint(p, key, part) {
+  if (!Array.isArray(p)) return;
+  const c = [p[0] + displacement(), p[1], p[2]];
   const side = c[1] >= 0 ? 1 : -1;
   S.orbit = { yaw: side * 1.25, pitch: 0.32, dist: 1.25, target: c };
-  S.followCart = false; S.preset = null; S.focus = { key, part: h.part };
+  S.followCart = false; S.preset = null; S.focus = { key, part };
   schedule('stage', 'side');
 }
+function focusHotspot(h, key) { if (h) focusCartPoint(h.centroid_cart_m, key, h.part); }
+// The abnormal sounds of the current alert with the level fusion measured at each axle end.
+function soundAlertsNow() { return FusionLogic.soundAlerts(S.fusion); }
+function focusSound(v) { focusCartPoint(v.nominal_cart_m, `abnormal_sound@${v.name}`, v.name); }
 // The hotspots of the current result, relayed from fusion/. Both the alert panel and the stage's
 // hotspot overlay draw them.
 function hotspotsNow() { return FusionLogic.activeThermalHotspots(S.fusion, S.cloud); }

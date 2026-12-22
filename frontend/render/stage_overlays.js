@@ -1,6 +1,6 @@
 // Everything the 3D stage draws on top of the cloud: the reference ground grid, sensor frusta and
-// coverage, the camera image planes, the scans, the segmented tracks, the cart box, sensor markers and
-// the thermal hotspots.
+// coverage, the camera image planes, the scans, the segmented tracks, the cart box, sensor markers,
+// the thermal hotspots and the axle ends with an abnormal sound.
 //
 // Split out of render/stage3d.js in Commit 5.2 (2026-12-20), which had grown to 660 lines holding the
 // WebGL renderer, every overlay, the free-camera controls and the pointer handling at once. Each
@@ -273,7 +273,28 @@ function drawHotspots(ctx, project, dx) {
   ctx.restore();
 }
 
+// A dashed ring round the whole axle end, unlike a hotspot's solid dot: the sound says which end, the ring's place
+// comes from the configured part table (fusion/acoustic/evidence.py nominal_cart_m).
+function drawSounds(ctx, project, dx) {
+  const col = S.disp.colors.acoustic;
+  ctx.save();
+  for (const v of soundAlertsNow()) {
+    const [x, y, z] = [v.nominal_cart_m[0] + dx, v.nominal_cart_m[1], v.nominal_cart_m[2]];
+    const q = project(x, y, z), side = project(x + v.radius_m, y, z), top = project(x, y, z + v.radius_m);
+    if (!q || !side || !top) continue;
+    const r = Math.max(12, Math.hypot(side[0] - q[0], side[1] - q[1]), Math.hypot(top[0] - q[0], top[1] - q[1]));
+    const focused = S.focus && S.focus.part === v.name;
+    ctx.beginPath(); ctx.arc(q[0], q[1], r, 0, Math.PI * 2);
+    ctx.setLineDash([7, 5]); ctx.strokeStyle = col; ctx.lineWidth = focused ? 3 : 2; ctx.stroke(); ctx.setLineDash([]);
+    // Below the ring: a hotspot of the same axle end puts its label above.
+    label(ctx, q[0] - 40, q[1] + r + 14, `异响 · ${locationLabel(v.name)} ${fmt(v.level_db, 1)} dB`, { fg: '#ddd6fe', bg: 'rgba(18,12,34,.92)', border: col, bold: true });
+    S.hits.push({ x: q[0], y: q[1] + r, r: 16, tip: `异响 · ${locationLabel(v.name)}\n1 m 处 ${fmt(v.level_db, 1)} dB，轴承或车轮（阵列分不开）\n虚线圈位置来自部件表，不是声音测出的\n点击查看声源图`,
+      act: () => openSensor(v.stream) });
+  }
+  ctx.restore();
+}
+
 if (typeof module !== 'undefined') module.exports = {
   drawGround, drawFrustum, drawCoverage, drawRgbPlanes, drawCloud, drawScans, drawTracks, drawBBox,
-  drawMarkers, drawHotspots,
+  drawMarkers, drawHotspots, drawSounds,
 };

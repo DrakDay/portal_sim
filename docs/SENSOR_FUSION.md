@@ -287,6 +287,8 @@ Online, every `OnlineLidarFusion.process()` result carries `alert` and `alert_di
 4. **Candidate** above min(`abs_threshold_db`, reference + `rise_db`), the reference being the second-quietest end, and never more than `dynamic_range_db` below the loudest.
 5. **Alert** `{type: abnormal_sound, component: axle, location: axle_<n>_<side>}`. Bearing and wheel of one end are 0.06 m apart in depth and cannot be told apart, so both are listed as `part_candidates`. Score: `clip((level_db − threshold_db) / full_excess_db, 0, 1)`, not a probability.
 
+The viewer marks an alerted axle end on the 3D cloud with a dashed ring at `nominal_cart_m`, radius `radius_m`. That place is the configured part table moved with the tracked cart, not a position measured from sound.
+
 Each result carries `acoustic_levels` and `acoustic_coverage` (`measured`, `unmeasured`, `missing` blocks, `waiting`). The inspection waits while an array is `waiting`, then names what stayed unknown as `acoustic_missing`. The sound map and spectrum are for display and are computed only in the gateway.
 
 **Limits.** All evidence is synthetic: free field, direct path, point sources, placeholder levels, a placeholder 8 × 8 array. The thresholds were chosen on the same assumptions as the synthesis and must be set again on recorded sound. A fault more than `dynamic_range_db` (15 dB) below a louder one is not reported. A modulated source reads up to about 4 dB low, because only 0.42 of a wheel turn passes the gate. A 5 cm error in the cart position next to an 80 dB fault produced one false alarm at the opposite end; the errors measured on recorded LiDAR were below 3 cm.

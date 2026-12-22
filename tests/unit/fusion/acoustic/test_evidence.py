@@ -63,6 +63,16 @@ class DetectionTests(unittest.TestCase):
         self.assertEqual(c['evidence']['streams'], ['acoustic_left', 'lidar_left'])
         self.assertGreater(c['level_db'], c['threshold_db'])
 
+    def test_a_level_says_where_its_axle_end_is_and_how_far_its_parts_reach(self):
+        m = listen(centre_error_m=0.02)
+        level = next(v for v in m.levels if v['name'] == 'axle_2_right')
+        parts = [p for p in PARTS if p['name'].endswith('_2_right')]
+        centre = float(recorded(())[0].plan.cart_x(1.0)) + 0.02
+        for p in parts:
+            away = np.linalg.norm(np.array(p['xyz_m']) + [centre, 0.0, 0.0] - level['nominal_cart_m'])
+            self.assertLessEqual(away + p['radius_m'], level['radius_m'] + 1e-9)
+        self.assertLess(level['radius_m'], 0.2)
+
 
 class CoverageTests(unittest.TestCase):
     def test_lost_blocks_are_counted_and_the_end_they_covered_is_unmeasured(self):

@@ -169,6 +169,13 @@ const FusionLogic = (() => {
     sensor_markers: true,
   };
 
+  // Axle ends the current alert calls abnormal in sound, each with fusion's level entry. Quiet ends are not listed.
+  function soundAlerts(fusion) {
+    const loud = new Set(((fusion && fusion.alert && fusion.alert.defects) || [])
+      .filter(d => d.type === 'abnormal_sound').map(d => d.location));
+    return ((fusion && fusion.acoustic_levels) || []).filter(v => loud.has(v.name));
+  }
+
   // Layer state management (display-only; never changes fusion inputs).
   function createLayerState(displayOverlays, displayThermal) {
     const ov = displayOverlays && typeof displayOverlays === 'object' ? displayOverlays : OVERLAY_DEFAULTS;
@@ -184,6 +191,7 @@ const FusionLogic = (() => {
       // else that walks in. On by default -- the point is to see that they were told apart.
       fusion_track:             { on: true,  opacity: 1.00 },
       alerts:                   { on: true,  opacity: 1.00 },
+      sound_markers:            { on: true,  opacity: 1.00 },
       sensor_markers:           { on: boolOr(ov, 'sensor_markers', true),        opacity: 1.00, hiddenDevices: {} },
       lidar_fov:                { on: boolOr(ov, 'lidar_fov', false),            opacity: 0.55, hiddenDevices: {} },
       rgb_frustum_outlines:     { on: boolOr(ov, 'rgb_frustum_outlines', false), opacity: 0.60, hiddenDevices: {} },
@@ -452,7 +460,7 @@ const FusionLogic = (() => {
     fusedCloudThermalInfo: thermal.fusedCloudThermalInfo,
     decodeRadiometricGrid: thermal.decodeRadiometricGrid,
     sampleRadiometricGrid: thermal.sampleRadiometricGrid,
-    isPlannedGroupCollapsed, computeTimeAlignment,
+    isPlannedGroupCollapsed, soundAlerts, computeTimeAlignment,
     createLayerState, applyDisplayOverlayDefaults, imageCursorToNorm,
     setLayerEnabled, setLayerOpacity,
     setLayerDeviceEnabled, isLayerDeviceVisible, shouldDrawRgbFrustumOutline,

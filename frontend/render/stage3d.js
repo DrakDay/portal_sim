@@ -129,6 +129,7 @@ function renderStage() {
     if (L.fusion_bbox.on && S.fusion && S.fusion.bbox_portal) drawBBox(ctx, project, S.fusion.bbox_portal);
     if (L.sensor_markers.on) drawMarkers(ctx, project);
     if (S.thermalLive && L.thermal_hotspots.on) drawHotspots(ctx, project, dx);
+    if (L.sound_markers.on) drawSounds(ctx, project, dx);
   }
   ctx.restore();
   renderLegend();

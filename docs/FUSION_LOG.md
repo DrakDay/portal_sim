@@ -11,6 +11,12 @@ FUSION_STATE "待办".
 
 ## Session log
 
+- 2026-12-21（续八）— **点云里标出异响的轴端**（用户要求）。
+  - 融合的每个轴端声级带 `nominal_cart_m`、`radius_m`（部件表位置 + 融合的小车中心），查看器在告警的轴端画虚线圈和声级，随车移动；图层菜单可关。点告警转视角，点圈的下沿看声源图。
+  - 用户决定：现在只有一种车，保留部件表；点云找车轮、声音测位置推迟到有第二种车。限制写入 FUSION_STATE。
+  - 验证：回放 `runs/pass_20261221_160457`，浏览器看图。没有重跑 Isaac。
+  - **下一步**：接第一个 AgentPolicy。
+
 - 2026-12-21（续七）— **两台声学相机接入全链路**（用户要求；提交 `524287d`、`84e1502` 及本条所在提交）。
   - **做了什么**：`synth/acoustic.py` 合成（自由场直达声）、`sim/acquisition/acoustic.py` 工作线程采集、录制/回放/实时通道的 `audio` 消息、`fusion/acoustic/` 波束形成与四声源联合求解、决策规则 `abnormal_sound`、巡检等待与 `acoustic_missing` 缺口、查看器声源图/频谱/告警/异响注入表单。命令行 `--sound-defect noisy_bearing:1:left:80`，默认不注入。
   - **接口变化**：巡检视图与报告升到 `/2`，发现改为 `value`、`threshold`、`unit`，不再是 `value_c`、`threshold_c`。

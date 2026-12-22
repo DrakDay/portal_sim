@@ -25,14 +25,19 @@ _PART = re.compile(r'(?P<component>[a-z]+)_(?P<axle>\d+)_(?P<side>left|right)')
 
 
 def axle_ends(nominal_parts: list[dict]) -> list[dict]:
-    """The nominal parts grouped by axle and side: name axle_<n>_<side>, mean position, the parts it stands for."""
+    """The nominal parts grouped by axle and side: name axle_<n>_<side>, mean position, the parts it stands for, and
+    the radius about that position that holds them all."""
     groups: dict[str, list[dict]] = {}
     for part in nominal_parts:
         m = _PART.fullmatch(part['name'])
         if m is not None:
             groups.setdefault(f"axle_{m['axle']}_{m['side']}", []).append(part)
-    return [dict(name=name, side=name.rsplit('_', 1)[1], parts=[p['name'] for p in parts],
-                 xyz=np.mean([p['xyz_m'] for p in parts], axis=0)) for name, parts in sorted(groups.items())]
+    ends = []
+    for name, parts in sorted(groups.items()):
+        xyz = np.mean([p['xyz_m'] for p in parts], axis=0)
+        ends.append(dict(name=name, side=name.rsplit('_', 1)[1], parts=[p['name'] for p in parts], xyz=xyz,
+                         radius_m=float(max(np.linalg.norm(p['xyz_m'] - xyz) + p['radius_m'] for p in parts))))
+    return ends
 
 
 def solve_sources(response: np.ndarray, measured: np.ndarray, iterations: int = 200) -> np.ndarray:
@@ -116,7 +121,10 @@ class AcousticMapper:
 
     # ---- levels ----------------------------------------------------------------------------------------------------
     def update(self, cart_center_x: float) -> list[dict]:
-        """Source level of every measured axle end, given the cart centre in fusion's cart frame."""
+        """Source level of every measured axle end, given the cart centre in fusion's cart frame.
+
+        nominal_cart_m, radius_m: where the axle end is by the configured part table, in the frame of a hotspot's
+        centroid_cart_m. The sound chose which end; it did not measure this position."""
         self.levels = []
         if len(self.track) < 2:
             return self.levels
@@ -148,7 +156,9 @@ class AcousticMapper:
             stream, use, _ = windows[end['name']]
             a = self.arrays[stream]
             self.levels.append(dict(name=end['name'], stream=stream, level_db=float(db), blocks=int(len(use)),
-                                    parts=list(end['parts']), t_first=float(a['t'][use[0]] - a['block_s'] / 2),
+                                    parts=list(end['parts']), radius_m=end['radius_m'],
+                                    nominal_cart_m=[float(cart_center_x + end['xyz'][0]), *map(float, end['xyz'][1:])],
+                                    t_first=float(a['t'][use[0]] - a['block_s'] / 2),
                                     t_last=float(a['t'][use[-1]] + a['block_s'] / 2)))
         return self.levels
 
