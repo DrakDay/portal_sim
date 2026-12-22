@@ -11,6 +11,18 @@ FUSION_STATE "待办".
 
 ## Session log
 
+- 2026-12-21（续七）— **两台声学相机接入全链路**（用户要求；提交 `524287d`、`84e1502` 及本条所在提交）。
+  - **做了什么**：`synth/acoustic.py` 合成（自由场直达声）、`sim/acquisition/acoustic.py` 工作线程采集、录制/回放/实时通道的 `audio` 消息、`fusion/acoustic/` 波束形成与四声源联合求解、决策规则 `abnormal_sound`、巡检等待与 `acoustic_missing` 缺口、查看器声源图/频谱/告警/异响注入表单。命令行 `--sound-defect noisy_bearing:1:left:80`，默认不注入。
+  - **接口变化**：巡检视图与报告升到 `/2`，发现改为 `value`、`threshold`、`unit`，不再是 `value_c`、`threshold_c`。
+  - **录制 + 回放（仿真，合成声音，`runs/pass_20261221_160457`，无 RGB，687 MB，其中声学 164 MB）**：注入轴承异响 2 右 80 dB、轴承过热 1 左；两条都报出，无误报。异响读数 75.5 dB，比注入低 4.5 dB；去掉调制重算为 78.4 dB，差值主要来自车轮相位，不是定位误差（小车位置误差 ≤ 5 mm）。
+  - **实时（仿真，合成声音，不保存）**：过热 1 左、轴承异响 1 左 80 dB、车轮异响 2 右 75 dB 三条都报出（异响 78.8、71.4 dB），两侧各 67 块无丢失；派狗、拍照、结论照常。健康车 4 遍无告警，四端 51.7–52.0 dB；随机种子相同，读数逐遍一致，只算一个独立样本。
+  - **成本**：健康过车墙钟，开声学 33.1/31.5/31.0 s，关声学 31.3/30.4/29.8 s（各 3 遍，轮询误差约 0.5 s），约多 1 s；RTF 均约 0.26。合成约 22 ms/块（`wip/explore/acoustic_cost.py`，仿真外，5 个声源）；改写前没有在同一条件下测过，不给倍数。
+  - **关声学时**：结论写“声音未知，不能说健康”，按设计工作。
+  - **测试**：触及的目录 backend 172、portal_core 334、sim 386、fusion 251、frontend 46、evaluation 50、tools 16、integration 6、orchestration 17、decision 9、architecture 42 均通过。未跑全套。
+  - **未验证**：右侧轴承与左侧车轮等其余组合只在合成扫描里跑过；仿真里只有一个随机种子；无任何真实声音。
+  - **附带发现**：`pass_20261219_205719` 融合速度一直为 0，关掉声学也一样，未查原因。
+  - **下一步**：接第一个 AgentPolicy，视图里已同时有温度与声音的发现和缺口。
+
 - 2026-12-21（续六）— **wp_1 拉近、`covers` 写入配置、修复检照片读到旧画面**（前两项为用户要求；第三项在验证时发现）。
   - **wp_1**：(−0.80, 2.70) zoom 1.1 → (−0.65, 2.70)、tilt −8.0、zoom 1.5。狗停下时偏航几乎总偏 −12…−16°（wp_1 录制 34 次里 33 次），镜头随之往 −X 移约 0.12 m，站位往 +X 预补。几何（`wip/explore/waypoint_search.py --zoom`）：热像里左轴承约 650 → 1250 px；偏航 −12…−20°、位置 ±0.10 m 内两个左轴承都不出画；偏航 +20° 时左前轴承出热像画面。
   - **`covers`**：`portal_core/config/schema/robot.py` `Covers{rgb, thermal}`，写法 `<component>@<location>`；加载时按 `fusion.thermal.nominal_parts` 校验拼写；`backend/inspection_host.py` 放进席位视图。规则席位不读它，仍跑全部点。`fast_smoke` 停车位不同，故不写。

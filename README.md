@@ -11,8 +11,8 @@ run without it, on recorded passes, and are written so that a recorder for the r
 simulator.
 
 **Status** (what is verified, with which evidence, and what is open): [docs/FUSION_STATE.md](docs/FUSION_STATE.md).
-Acoustic sensing, part of the decision layer and several viewer workspaces are not implemented yet; thermal
-temperatures are placeholders.
+Part of the decision layer and several viewer workspaces are not implemented yet; temperatures and sound levels are
+placeholders, and both thermal images and sound are synthetic.
 
 ## How it fits together
 

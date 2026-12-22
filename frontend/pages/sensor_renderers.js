@@ -51,6 +51,18 @@ function drawSound(canvas, id) {
   return true;
 }
 
+// The block's spectrum as an SVG line; the shaded part is the band the map and the levels use.
+function spectrumSvg(a) {
+  const f = a.spectrum_hz, v = a.spectrum_db, w = 300, h = 90;
+  const fMax = f[f.length - 1], lo = Math.min(...v), hi = Math.max(...v, lo + 1);
+  const x = hz => (w * hz / fMax).toFixed(1);
+  const pts = v.map((d, i) => `${x(f[i])},${(h - h * (d - lo) / (hi - lo)).toFixed(1)}`).join(' ');
+  return `<svg viewBox="0 0 ${w} ${h}" style="width:100%;margin-top:8px" role="img" aria-label="频谱">` +
+    `<rect x="${x(a.band_hz[0])}" y="0" width="${x(a.band_hz[1] - a.band_hz[0])}" height="${h}" fill="currentColor" opacity="0.08"></rect>` +
+    `<polyline points="${pts}" fill="none" stroke="${S.disp ? S.disp.colors.acoustic : 'currentColor'}" stroke-width="1.5"></polyline></svg>` +
+    `<div class="hint">频谱 0–${fmt(fMax / 1000, 0)} kHz · 每频格 ${fmt(lo, 0)}–${fmt(hi, 0)} dB（传声器处，通道平均）· 阴影 = 定位所用频段</div>`;
+}
+
 // grid mode ------------------------------------------------------------------------------------------------
 function tileBodyHtml(id) {
   const inst = instrument(id) || {};
@@ -61,4 +73,4 @@ function tileBodyHtml(id) {
   return `<img data-img="${esc(id)}" alt=""><div class="tile-msg" data-msg="${esc(id)}">等待画面…</div>`;
 }
 
-if (typeof module !== 'undefined') module.exports = { pcView, scanColours, drawLidarInto, setImage, drawSound, tileBodyHtml };
+if (typeof module !== 'undefined') module.exports = { pcView, scanColours, drawLidarInto, setImage, drawSound, spectrumSvg, tileBodyHtml };

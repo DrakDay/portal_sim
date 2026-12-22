@@ -16,6 +16,12 @@ function reasonLabel(r) {
   for (const [re, zh] of REASON_LABEL) if (re.test(r)) return zh;
   return r;
 }
+// The loudest cell of a sound map, or that nothing rose above the floor the map is clipped at.
+function soundPeakText(a, withPlace) {
+  const p = Layers.soundPeak(a), lo = S.disp.acoustic_range_db[0];
+  if (p.db <= lo) return `低于 ${lo} dB`;
+  return `${fmt(p.db, 1)} dB${withPlace ? ` · x=${fmt(p.x, 2)} m, z=${fmt(p.z, 2)} m` : ''}`;
+}
 function sampleLine(id) {
   const inst = instrument(id) || {};
   if (inst.type === 'lidar') {
@@ -24,7 +30,7 @@ function sampleLine(id) {
   }
   if (inst.type === 'acoustic') {
     const a = currentSound(id);
-    return a ? `${a.t_start.toFixed(1)}–${a.t_end.toFixed(1)} s · 最响 ${fmt(Layers.soundPeak(a).db, 1)} dB` : '无声源图';
+    return a ? `${a.t_start.toFixed(1)}–${a.t_end.toFixed(1)} s · 最响 ${soundPeakText(a)}` : '无声源图';
   }
   const f = currentFrame(id);
   return f ? `#${f.seq} · ${fmt(f.sim_t, 3)} s · ${f.width}×${f.height}` : '无画面';
@@ -232,9 +238,9 @@ function renderPropertyPanel(id) {
   } else if (inst.type === 'acoustic') {
     const a = currentSound(id);
     if (a) {
-      const p = Layers.soundPeak(a);
+      extra = spectrumSvg(a);
       sample.push(['时间窗', `${a.t_start.toFixed(2)} – ${a.t_end.toFixed(2)} s`],
-        ['最响处', `${fmt(p.db, 1)} dB · x=${fmt(p.x, 2)} m, z=${fmt(p.z, 2)} m`]);
+        ['最响处', soundPeakText(a, true)]);
     }
     for (const v of (S.fusion && S.fusion.acoustic_levels) || []) {
       if (v.stream === id) sample.push([locationLabel(v.name), `${fmt(v.level_db, 1)} dB（${v.blocks} 块）`]);

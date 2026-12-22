@@ -105,7 +105,7 @@ Treat these as initial settings. RGB resolution is a configuration setting (`sen
 |---|---|---|
 | LiDAR | OS0-64, 1024 columns at 10 Hz. Check native configuration first. If needed, select alternating rings from a 128-channel profile | Verify effective ring IDs, per-point times, scan duration and near-range overrides. Log any approximation and missing returns |
 | Thermal | 640 × 480 at 30 Hz. Map component temperatures to visible pixels, blur, add seeded noise and quantize | Save float32 °C arrays and preview PNGs. Document noise assumptions, quantization scale, focus and uncalibrated distortion |
-| Acoustic | Placeholder 64 microphones per side, 200 kHz. Generate delayed and attenuated signals plus noise using moving sources | Store float32 Pa. Use spherical propagation delays for near-field delay-and-sum. Test direct path first. Report reflections only when modeled |
+| Acoustic | Placeholder 64 microphones per side, 200 kHz converter, 50 kHz delivered. Generate delayed and attenuated signals plus noise using moving sources | Store float32 Pa. Use spherical propagation delays for near-field delay-and-sum. Test direct path first. Report reflections only when modeled |
 | RGB | Top and two side cameras, Basler ace 2 R a2A2448-23gcBAS (IMX547, global shutter): 2448 × 2048 dataset / 1224 × 1024 live at 20 Hz (23 fps is the sensor maximum, [USER 2026-12-19]); lenses 3.5 mm top (87.6° × 77.4°) and 4 mm sides (80.0° × 70.1°), FOV derived from focal length and sensor size; OpenCV pinhole distortion coefficients (zero = ideal) | Check orientation, black frames, blur and cart visibility. Record ideal optics assumptions |
 
 The acoustic system is passive. A structural defect edits the shared mesh once. Verify that its visible silhouette, eligible LiDAR returns, semantic masks and attached sources reflect the same change. A temperature-only or audio-only anomaly does not imply a visible defect.
@@ -124,7 +124,7 @@ Keep the existing runs/pass_XXXX/ layout. All acquisition times use float64 simu
 | rgb_top/, rgb_left/, rgb_right/ | Lossless RGB PNG by simulation time plus frames.json |
 | lidar_left/, lidar_right/ | NPY points with x, y, z, intensity, ring, t. Document coordinate frame and dtype |
 | thermal_left/, thermal_right/ | NPY temperature matrices with timestamped false-color PNG previews |
-| acoustic_left/, acoustic_right/ | waveform.npy in channels × samples and meta.json with start time, sampling rate, microphone coordinates and units |
+| acoustic_left/, acoustic_right/ | waveform.npy in channels × samples (float32 Pa) and meta.json with sampling rate, microphone coordinates, units and the time window of every 0.1 s block |
 | labels.json and truth/ | Evaluation-only defect labels, cart_trajectory.csv and sound_sources.npz |
 
 For sample index i, use t = t_start + i / sample_rate. Associate audio windows by their time bounds and record any algorithmic delay. Compare RGB and thermal acquisition times with the relevant LiDAR returns. A 10 Hz sweep spans roughly 0.1 s, during which a cart at 0.5 m/s moves 5 cm. Preserve per-point times for motion correction. Use estimated motion for compensation.
@@ -250,8 +250,8 @@ GPU is otherwise used only on the simulation side (for example the `warp` LiDAR 
 | Capability | Status in code |
 |---|---|
 | Feature-level geometric component segmentation (wheels, bearings, axles from LiDAR/RGB; §5 step 2) | Not implemented geometrically; M3 thermal hotspots associate to configured `nominal_parts` (cart-centre-relative spheres) only |
-| Decision-level fusion and alerts (§5 steps 4–5, Alert JSON) | **Thermal-only slice implemented 2026-12-15** (see "Thermal decision and Alert JSON" below). Not implemented: acoustic and RGB/LiDAR structural evidence, conflicting-stream handling, multi-cart tracking, a probabilistic score |
-| Acoustic fusion (beamforming, spectra; §5 step 3) | Not implemented in `fusion/`. LiDAR, RGB and thermal (T4, synthetic-verified) are implemented |
+| Decision-level fusion and alerts (§5 steps 4–5, Alert JSON) | **Thermal slice 2026-12-15, abnormal sound 2026-12-21** (see "Thermal decision and Alert JSON" and "Abnormal sound" below). Not implemented: RGB/LiDAR structural evidence, conflicting-stream handling, multi-cart tracking, a probabilistic score |
+| Acoustic fusion (beamforming, spectra; §5 step 3) | **Implemented 2026-12-21** in `fusion/acoustic/`, verified on synthetic sound only (see "Abnormal sound" below) |
 | Uncertainty and probabilistic filtering (Kalman or particle filter, covariance; §5 step 1 "retain uncertainty") | Not implemented. Velocity uses a sliding median and a deterministic constant-velocity prediction, with no variance and no confidence output |
 | Motion degrees of freedom other than X (lateral Y, vertical Z, yaw or pitch) | Not estimated. The cart is assumed to move rigidly along X only. Characterised on synthetic motion by `evaluation/motion_robustness.py` (2026-12-15, 46 scans × 3500 points per stream): constant 0.25 m/s → velocity RMSE 0.005 m/s; ±0.08 m/s sinusoidal speed → 0.043 m/s (median window lag); ±20 mm lateral sway → fused width +0.040 m and twice the voxels; ±1° yaw → 0.016 m/s. Synthetic fixture, not simulation evidence |
 | LiDAR-to-LiDAR extrinsic refinement, ICP or NDT between sensors | Not implemented. Recorded `sensor_to_portal` is trusted |
@@ -276,6 +276,20 @@ Unverified: this audit did not re-measure accuracy or latency. The figures above
 6. **Identity and time.** `cart_id` = `decision.cart_id_format` with the pass ID and tracked cart index 0 (one cart per pass); `timestamp` = sim time of the fused state the decision is based on (scan `t_end` online, last scan of the pass in replay).
 
 Online, every `OnlineLidarFusion.process()` result carries `alert` and `alert_diagnostics` (clean scans: `defects: []`); the gateway relays `alert` in the `fusion` event unchanged. `tools/run_fusion.py` writes the final decision of the pass, taken on the final fused cloud, as `alert.json` and `alert_diagnostics.json`. `evaluation/alert_accuracy.py` matches defects to the injected faults at (type, location) granularity (`evaluation.alert_accuracy.alert_types`) and reports TP / FP / FN, precision, recall, F1 and healthy passes with alerts. Replay of `pass_0010` (`hot_bearing` axle 1 left, +40 °C): one defect `bearing_overheat @ axle_1_left`, score 1.00, evidence `lidar_left, thermal_left, thermal_right`; TP 1, FP 0, FN 0. One pass only: the 22-pass batch2 needed for meaningful rates was lost on 2026-12-15 and must be re-recorded (FUSION_STATE).
+
+### Abnormal sound (implemented 2026-12-21)
+
+`fusion/acoustic/` turns the blocks of the two arrays into one level per axle end and hands loud ends to `decide()`.
+
+1. **Per block** (0.1 s, on arrival): short-time spectra, then near-field frequency-domain delay-and-sum on a fixed line at axle height, 4–8 kHz. The result does not depend on where the cart is, so a block never waits for a scan and may arrive after it.
+2. **Per result**: fusion's own cart track places the four axle ends on those lines. An end is read only while it is within `gate_m` of the array centre, and averaged over those blocks. Fewer than `min_blocks` means not measured, which is reported as such and never as quiet.
+3. **Separate the ends.** A loud end leaks into what the other array and the neighbouring axle read. The four readings are solved together (non-negative) with the arrays' computed response, giving a source level in dB SPL at 1 m.
+4. **Candidate** above min(`abs_threshold_db`, reference + `rise_db`), the reference being the second-quietest end, and never more than `dynamic_range_db` below the loudest.
+5. **Alert** `{type: abnormal_sound, component: axle, location: axle_<n>_<side>}`. Bearing and wheel of one end are 0.06 m apart in depth and cannot be told apart, so both are listed as `part_candidates`. Score: `clip((level_db − threshold_db) / full_excess_db, 0, 1)`, not a probability.
+
+Each result carries `acoustic_levels` and `acoustic_coverage` (`measured`, `unmeasured`, `missing` blocks, `waiting`). The inspection waits while an array is `waiting`, then names what stayed unknown as `acoustic_missing`. The sound map and spectrum are for display and are computed only in the gateway.
+
+**Limits.** All evidence is synthetic: free field, direct path, point sources, placeholder levels, a placeholder 8 × 8 array. The thresholds were chosen on the same assumptions as the synthesis and must be set again on recorded sound. A fault more than `dynamic_range_db` (15 dB) below a louder one is not reported. A modulated source reads up to about 4 dB low, because only 0.42 of a wheel turn passes the gate. A 5 cm error in the cart position next to an 80 dB fault produced one false alarm at the opposite end; the errors measured on recorded LiDAR were below 3 cm.
 
 ### Comparison with mature registration methods (2026-12-14)
 
@@ -313,7 +327,7 @@ $env:PORTAL_SIM_OUTPUT_ROOT = (Join-Path (Get-Location).Path 'wip\icp_eval')
 
 **These are desktop estimates, not target numbers.** They were measured on the development desktop (AMD64 CPU, RTX 5080, Isaac Sim bundled Python 3.12, NumPy 2.3.1, Warp 1.17.0) with `tools/bench_fusion.py`, which times each stage by wrapping the component methods of one `OnlineLidarFusion` instance. Replays ran as fast as possible (`--rate 0`) unless marked paced (`--rate 1`). The deployment targets are Jetson AGX Orin and Thor (PROJECT_SPEC), and every number must be re-measured there.
 
-**Budget.** `lidar_online.latency_budget_s` = 0.1 s per scan period, which contains two LiDAR scans (left and right) processed one after the other. Working allocation for one scan (half a period), to keep headroom for later modalities: LiDAR stages 1–7 ≤ 20 ms; RGB colouring ≤ 15 ms; thermal and acoustic fusion together ≤ 15 ms (not implemented). Stage 6 is on demand (gateway every `viewer.fusion.cloud_every_scans`), so it is not charged to every scan.
+**Budget.** `lidar_online.latency_budget_s` = 0.1 s per scan period, which contains two LiDAR scans (left and right) processed one after the other. Working allocation for one scan (half a period), to keep headroom for later modalities: LiDAR stages 1–7 ≤ 20 ms; RGB colouring ≤ 15 ms; thermal and acoustic fusion together ≤ 15 ms. Stage 6 is on demand (gateway every `viewer.fusion.cloud_every_scans`), so it is not charged to every scan.
 
 Per scan, p50 / p95 in ms. Old = `main` 3c30dca (CPU NumPy with Python loops); numpy = this branch; gpu = this branch with `compute.backend: gpu`.
 
@@ -343,7 +357,7 @@ What changed and what it costs:
 | LiDAR (per scan) | Native points (64 × 1024 at 10 Hz) for stage 1; foreground points N_fg (~3–5k) for stages 3–5; model voxels (~21k) for stage 6 | p50 ≈ 6.8 ms numpy / 5.1 ms gpu per scan (pass_0005, `process()` minus colour; stage 6 extra) | Stage 1 linear in native points. Stage 4 linear in N_fg × 41 δ candidates (numpy) or flat on GPU. A second LiDAR pair would add the same again per scan |
 | RGB camera (per scan) | One reduced decode per used frame (~6.5 ms CPU, on workers) + projection/z-buffer of model voxels + scan points (~1.1 ms) + sampling | ≈ 2 ms per camera in the scan path + decode on workers | Linear in cameras and model voxels. Decode is linear in frames used (~1–2 per camera per period), not frames received |
 | Thermal (2 × 640 × 480 at 30 Hz, T4 implemented; synthetic-verified) | Shared projection/z-buffer (`fusion/projection.py`) on float32 °C arrays + lazy ring median/p90/max + 3D hotspot clustering | Synthetic desktop CPU (2,500 fg pts, 18k occluders, 2 cameras w/ `k1`): `map_scan` p50 2.72 ms / p95 3.05 ms; warm `detect_cloud_hotspots` 1.21 ms (within ≤ 3 ms/scan target; recorded runs & Jetson pending) | Linear in cameras and occluder voxels (exact depth/ROI pruning skips far-side occluded work) |
-| Acoustic (2 × 64 mic at 200 kHz, not implemented) | Delay-and-sum per window: mics × samples × grid points (64 × 20,000 samples per 0.1 s × G) | Unmeasured. With G = 10³ grid points that is ~1.3 × 10⁹ multiply-adds per side per 0.1 s | Linear in G and window length; GPU or FFT-domain beamforming is expected to be required. Budget it before choosing G |
+| Acoustic (2 × 64 mic, 50 kHz delivered) | Frequency-domain delay-and-sum per 0.1 s block: mics × band bins × points on one line | About 5.5 ms per block and array; level update p50 0.7 ms, p95 6.7 ms, max 29 ms (desktop CPU, one recorded pass with synthetic sound, 2026-12-21) | Linear in mics, bins and points |
 
 **Live vs dataset profile.** The dataset profile records 2448 × 2048 RGB; the live profile streams 1224 × 1024 JPEG (quality 80). Both decode to about 612 px wide (`sample_width_px` 600), so the colour math is the same; decode per frame should be cheaper live (fewer coded bytes), but this was not re-measured in this round. Earlier live measurements are in FUSION_STATE (colour 6.3–7.2 ms p50). The LiDAR stages do not depend on the profile.
 
@@ -766,9 +780,9 @@ reaches exactly one end. The interface's dispatch button is an operator answer a
 it never reaches the simulator around the orchestrator, and it answers only the operator seat (`manual`): under `on_alert` or `off` it is refused rather than overriding the configured seat. The dispatch thread rechecks that its inspection is still current before sending, and a lost simulator connection aborts the open inspection.
 
 **The view** (what a seat may know): findings from the alert and its sidecar (type, component, location,
-`value_c`, `threshold_c`, `defect_confidence` with its definition, `measurement_confidence` and
+`value` and `threshold` in `unit` (`C`, or `dB` SPL at 1 m), `defect_confidence` with its definition, `measurement_confidence` and
 `association_confidence` = `not computed`, `severity` = `unknown`, evidence streams and interval); gaps
-(`perception_incomplete`, `no_perception_output`, `thermal_missing`, `unattributed_candidate`, `stream_silent`), each with a
+(`perception_incomplete`, `no_perception_output`, `thermal_missing`, `acoustic_missing`, `unattributed_candidate`, `stream_silent`), each with a
 sentence, so missing evidence is never read as health; capabilities (robot enabled, payload, waypoints with
 `covers`: the parts each camera sees there, `{rgb: [...], thermal: [...]}`, each `<component>@<location>` as in a
 finding, or `not configured`); budget; history of missions with their outcomes; earlier refusals. No truth, no

@@ -18,8 +18,7 @@ Contents: [1 What it does](#1-what-it-does) · [2 Processes and data flow](#2-pr
 ## 1. What it does
 
 A rail cart rolls once through an arch portal that carries nine instruments: two Ouster OS0-64 LiDARs, three
-Basler RGB cameras (top, left, right), two FLIR A70 thermal cameras and two passive acoustic cameras (not
-implemented yet). From that single pass the system must report, for a downstream workflow, which part of the cart
+Basler RGB cameras (top, left, right), two FLIR A70 thermal cameras and two passive acoustic cameras. From that single pass the system must report, for a downstream workflow, which part of the cart
 is defective, with evidence.
 
 Today everything upstream of the report is simulated in Isaac Sim 6.2 and everything downstream is real code:
@@ -27,10 +26,11 @@ Today everything upstream of the report is simulated in Isaac Sim 6.2 and everyt
 | Step | Where | State |
 |---|---|---|
 | Lab scene: scanned room (3D Gaussian splat), measured rails and portal, one editable mesh cart | `sim/scene_builder/` | done |
-| One pass recorded by all instruments on one timeline | `sim/acquisition/`, `synth/` | LiDAR, RGB, thermal done; acoustic not started |
+| One pass recorded by all instruments on one timeline | `sim/acquisition/`, `synth/` | done (thermal and sound are synthetic) |
 | Geometry and motion of the cart from the two LiDARs | `fusion/lidar/` | done |
 | Colour and temperature of the cart surface | `fusion/rgb/`, `fusion/thermal/` | done (temperatures are placeholder values) |
-| Alert: defect type, component, location, evidence | `fusion/decision.py` | thermal rules only |
+| Abnormal sound per axle end | `fusion/acoustic/` | done (sound levels are placeholder values) |
+| Alert: defect type, component, location, evidence | `fusion/decision.py` | thermal and sound rules |
 | Metrics against truth | `evaluation/` | done for the above |
 | Live and replay viewer in the browser | `backend/`, `frontend/` | two pages plus a performance page |
 
@@ -426,10 +426,10 @@ stops geometry. Put anything the backend must relay into the result dictionary; 
 (`tests/fixtures/` has cameras, images and clouds), and measure it with `tools/bench_fusion.py` against the
 100 ms budget.
 
-**The acoustic modality** (planned). Contract in `portal_core/sensors/acoustic.py` (frame entry, encoding,
-validators), source trajectories as generation-only data from `sim/acquisition/`, synthesis in
-`synth/acoustic.py`, beamforming and evidence in `fusion/acoustic/`, rules in `fusion/decision.py`, metrics in
-`evaluation/`. The instruments already exist in `config/sensors/sensors.yaml` and in the scene.
+**The acoustic modality** is a worked example of a full one. Contract in `portal_core/sensors/acoustic.py`, sources
+and levels in `config/sensors/sounds.yaml` (generation only), synthesis in `synth/acoustic.py`, capture on a worker
+thread in `sim/acquisition/acoustic.py`, beamforming and evidence in `fusion/acoustic/`, rule in `fusion/decision.py`,
+and one test through the whole chain in `tests/integration/test_sound_to_alert.py`.
 
 ## 14. Connecting real sensors
 

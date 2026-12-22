@@ -124,7 +124,8 @@ A70 和 64 通道阵列较大，按原高度直接替换会重叠。两侧声学
 ### 2 × 被动式声学相机，型号待定
 
 - 预算每侧 64 麦克风，200 kHz，32-bit。被动接收并波束成形，禁止按主动超声测距建模。config/sensors/sensors.yaml 内阵列几何先用规则网格。
-- 在仿真外合成。声源绑定车轮/轴承 prim，每帧读世界坐标，计算到每个麦克风的传播延迟和衰减，叠加正常或异常信号及背景噪声。
+- 转换器 200 kHz，设备端 4 倍抽取，交付与录制 50 kHz（[CHOICE 2026-12-21]，`acoustic.yaml decimation`；阵元间距 0.02 m 的可用频段约到 8.6 kHz）。型号确定后按实际交付采样率改。
+- 在渲染外合成（`synth/acoustic.py`）。声源位于小车模型的车轮/轴承处，按本遍的计划运动求世界坐标，计算到每个麦克风的传播延迟和衰减，叠加正常或异常信号及背景噪声。当前为自由场直达声，无反射、遮挡和指向性；声级是占位值（`config/sensors/sounds.yaml`）。
 - 保存 64 通道波形和起始 sim time。用 delay-and-sum 生成近场声源定位图，验证异常车轮、反射与运动声源跟踪。未模拟反射时注明限制。
 
 ### 3 × RGB（顶部、左侧、右侧）
@@ -222,7 +223,7 @@ runs/pass_XXXX/
 ```
 
 - manifest.json 保存车速、随机种子、缺陷注入、传感器和几何参数、Isaac Sim 版本。RGB PNG 用 sim time 命名。LiDAR .npy 含 x, y, z, intensity, ring, t。热像 .npy 温度矩阵和伪彩 PNG。
-- 声学 waveform.npy 为通道 × 采样、float32 Pa。meta.json 保存起始时间、采样率、麦克风坐标。labels.json 记录缺陷类型、部件、位置、时间。truth/ 内 cart_trajectory.csv（t, cart_x）、sound_sources.npz（各声源逐帧世界坐标）。
+- 声学 waveform.npy 为通道 × 采样、float32 Pa，每侧每遍约 82 MB。meta.json 保存采样率、麦克风坐标和每个 0.1 s 块的起止时间。labels.json 记录缺陷类型、部件、位置、时间。truth/ 内 cart_trajectory.csv（t, cart_x）、sound_sources.npz（各声源逐帧世界坐标）、注入的异响清单。
 
 ## Isaac Sim 6.2 既往经验
 

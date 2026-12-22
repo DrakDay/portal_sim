@@ -196,11 +196,12 @@ class AcousticMapper:
                 for s, a in self.arrays.items()}
 
     def images(self, seen: dict | None = None) -> dict:
-        """The latest block of each array for display, except where `seen[stream]` is already its end time: source-level map over portal x-z, and the spectrum, in dB.
+        """The latest block of each array for display, except where `seen[stream]` is already its end time.
 
+        A source-level map over portal x-z, not below floor_db, and the spectrum at the microphones, in dB per bin.
         Computed here and not per block, so a replay without a viewer does not pay for it."""
-        def db(power):
-            return [round(float(v), 1) for v in np.maximum(pressure_db(power), self.c['floor_db'])]
+        def db(power, floor):
+            return [round(float(v), 1) for v in np.maximum(pressure_db(power), floor)]
 
         out = {}
         for s, a in self.arrays.items():
@@ -211,7 +212,7 @@ class AcousticMapper:
             keep = (f > 0) & (f <= float(self.c['spectrum_max_hz']))
             out[s] = dict(t_start=latest['t_start'], t_end=latest['t_end'], x_m=[float(a['x'][0]), float(a['x'][-1])],
                           z_m=[float(a['z'][0]), float(a['z'][-1])], y_m=a['y'], nx=len(a['x']), nz=len(a['z']),
-                          level_db=db(a['image'].power(spectrum[:, :, a['bins']])), band_hz=list(self.c['band_hz']),
+                          level_db=db(a['image'].power(spectrum[:, :, a['bins']]), self.c['floor_db']), band_hz=list(self.c['band_hz']),
                           spectrum_hz=[round(float(v), 1) for v in f[keep]],
-                          spectrum_db=db((np.abs(spectrum[:, :, keep]) ** 2).mean(axis=(0, 1))))
+                          spectrum_db=db((np.abs(spectrum[:, :, keep]) ** 2).mean(axis=(0, 1)), 0.0))
         return out
