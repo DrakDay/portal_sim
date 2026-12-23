@@ -1,18 +1,22 @@
 # Rail Cart Inspection Portal
 
-A simulation of a trackside inspection portal for rail carts, with the multi-sensor fusion pipeline and the web
-viewer that will later run on the real rig. A cart passes once through an arch that carries nine instruments
-(2 LiDAR, 3 RGB cameras, 2 thermal cameras, 2 passive acoustic cameras). The pass is rendered in NVIDIA Isaac Sim
-6.3, recorded to disk, fused into a coloured, temperature-mapped 3D model of the cart, checked for overheated
-bearings and wheels, and shown live or replayed in a browser.
+A simulation of a trackside inspection portal for rail carts, with the multi-sensor fusion pipeline, the
+re-inspection workflow and the web viewer that will later run on the real rig. A cart passes once through an arch
+that carries nine instruments (2 LiDAR, 3 RGB cameras, 2 thermal cameras, 2 passive acoustic cameras). The pass is
+rendered in NVIDIA Isaac Sim 6.3, fused into a coloured, temperature-mapped 3D model of the cart, and checked for
+overheated bearings and wheels and for abnormal sound at each axle end. When something is found, a decision seat
+(a fixed rule by default, or a language-model agent) may send a quadruped robot to fixed points to photograph the
+parked cart in RGB and thermal. Every pass ends in an archived inspection report, and everything can be watched
+live or replayed in a browser.
 
 The simulator is the only part that needs Isaac Sim. Recording format, fusion, evaluation, backend and frontend
 run without it, on recorded passes, and are written so that a recorder for the real sensors can replace the
 simulator.
 
 **Status** (what is verified, with which evidence, and what is open): [docs/FUSION_STATE.md](docs/FUSION_STATE.md).
-Part of the decision layer is not implemented yet; temperatures and sound levels are
-placeholders, and both thermal images and sound are synthetic.
+The robot's photographs are kept but not yet analysed, so a re-inspection does not change a finding. Temperatures
+and sound levels are placeholders, and both thermal images and sound are synthetic. The system-level design the
+code evolves toward is [docs/AMIP_System_Design_v1.md](docs/AMIP_System_Design_v1.md).
 
 ## How it fits together
 
@@ -21,10 +25,14 @@ flowchart LR
     CFG[config/*.yaml] -.-> SIM & FUS & BE
     SIM[sim/<br/>Isaac Sim: scene, one pass] -->|runs/pass_XXXX/| REC[(recorded pass)]
     SIM -. live channel .-> BE
-    REC --> FUS[fusion/<br/>LiDAR geometry and motion,<br/>RGB colour, thermal, alerts]
+    REC --> FUS[fusion/<br/>LiDAR geometry and motion,<br/>RGB colour, thermal, sound, alerts]
     REC --> EVAL[evaluation/<br/>metrics against truth]
     FUS --> EVAL
     FUS --> BE[backend/<br/>HTTP + server-sent events]
+    BE --> ORC[orchestration/<br/>one inspection per pass]
+    ORC <-->|view / decision| DEC[decision/<br/>rule, agent, operator]
+    ORC -->|mission| SIM
+    ORC --> RPT[(runs/inspections/)]
     BE --> FE[frontend/<br/>browser]
     CORE[portal_core/<br/>contracts shared by all] --- SIM & FUS & EVAL & BE
 ```
@@ -32,10 +40,12 @@ flowchart LR
 | Directory | What it holds |
 |---|---|
 | `config/` | Every parameter: measured geometry, sensors, pass plan, fusion and evaluation settings |
-| `sim/` | Isaac Sim side: `scene.py` builds the stage, `capture.py` records one pass, `live.py` runs passes on command |
-| `synth/` | Signal synthesis on the generation side (thermal images from part temperatures) |
+| `sim/` | Isaac Sim side: `scene.py` builds the stage, `capture.py` records one pass, `live.py` runs passes and robot missions on command |
+| `synth/` | Signal synthesis on the generation side: thermal images from part temperatures, microphone signals from moving sound sources |
 | `portal_core/` | Contracts shared by every layer: typed configuration, run layout, sensor data formats, camera model, live channel, profiler |
-| `fusion/` | Inference from observations only: LiDAR preprocessing, motion, accumulation; RGB colouring; thermal mapping and hotspots; alerts |
+| `fusion/` | Inference from observations only: LiDAR segmentation, motion, accumulation; RGB colouring; thermal mapping and hotspots; beamforming per axle end; alerts |
+| `orchestration/` | The inspection of one pass as a deterministic state machine: what the decision seat may see, every check on a robot request, budgets, the report |
+| `decision/` | The decision seat and its occupants: the rule (default), a language-model agent with the rule as fallback, the operator, off |
 | `evaluation/` | Metrics against truth. The only code that reads truth |
 | `backend/` | Local web backend (`python -m backend`): relays a live simulator or a recorded pass to the browser |
 | `frontend/` | Static web frontend (no build step) |
@@ -78,6 +88,7 @@ All commands are run from the repository root.
 & "$env:ISAAC_SIM_DIR\python.bat" -m unittest discover -s tests
 
 # 2. Viewer on the live simulator (saving a pass to disk is optional, off by default). Open http://127.0.0.1:8780/
+#    and start the simulator from New inspection; the pass, the robot and the report then run in the page.
 & "$env:ISAAC_SIM_DIR\python.bat" -m backend --live
 
 # 3. Viewer on a recorded pass (no Isaac Sim)
@@ -96,6 +107,19 @@ Commands that start Isaac Sim (they need the GPU and take minutes):
 & "$env:ISAAC_SIM_DIR\python.bat" sim\capture.py --defect hot_bearing:1:left:40   # record a pass with a hot bearing
 & "$env:ISAAC_SIM_DIR\python.bat" sim\live.py                        # live simulator, controlled from the viewer
 ```
+
+The viewer (English) has eight pages: New inspection, the three steps of the current inspection (Pass,
+Re-inspection, Result), and Fusion, Sensors, History and Performance. Archived inspections can be reopened from
+History, and recorded passes replayed with a time bar.
+
+**Who decides on re-inspection** is `robot.mission.trigger` in `config/platforms/robot.yaml`: `on_alert` (the
+rule: send the robot to every point when the gantry reports a defect; the default), `agent` (a language model reads
+the inspection's view and answers; failures, timeouts and refused requests fall back to the rule), `manual` (the
+operator's button) or `off`. The agent runs through the local `claude` command line on this machine's own login,
+without tools or repository access; the view's text leaves the machine. To try it on one machine only, put the
+setting in an unversioned overlay such as `config/env/local_agent.yaml` and select it with
+`PORTAL_SIM_ENV=local_agent`. `tools\compare_seats.py` plays made-up inspections through the real orchestrator to
+compare seats without the simulator (`--claude-cli <model>` to include the agent).
 
 Every script prints its options with `--help`. `--background <empty_pass>` is optional (an accelerator for
 LiDAR object segmentation). Saving a live pass is also optional (off by default); saved passes are named by
@@ -122,8 +146,17 @@ runs/pass_YYYYMMDD_HHMMSS/
   lidar_left/  lidar_right/         one .npy per scan (x, y, z, intensity, ring, t), sensor frame, float64 time
   rgb_top/  rgb_left/  rgb_right/   lossless PNG frames
   thermal_left/  thermal_right/     16-bit radiometric PNG, 0.01 K per count
-  truth/                            cart trajectory, per-point hit labels, thermal instance masks
+  acoustic_left/  acoustic_right/   waveform.npy (channels x samples, Pa) and meta.json (rate, microphone positions, block times)
+  robot/                            mission record, photographs per point (RGB and thermal), robot videos
+  truth/                            cart trajectory, per-point hit labels, thermal instance masks, sound sources
+
+runs/inspections/insp_YYYYMMDD_HHMMSS/
+  report.json                       findings, gaps, decision rounds, missions and outcomes, conclusion, limits
+  decisions.jsonl                   every view put to the decision seat and every answer, in order
+  images/                           the robot's photographs when the pass itself was not saved
 ```
+
+An inspection report is written for every live pass, saved or not; it is a few kB.
 
 Fusion and the backend read a pass only through `portal_core.runs.Run`, which exposes the observations and an
 allowlisted part of the manifest. `truth/` and the generation plan are for the simulator and `evaluation/` only;
@@ -133,6 +166,7 @@ tests enforce this.
 
 | Document | Question it answers |
 |---|---|
+| [docs/AMIP_System_Design_v1.md](docs/AMIP_System_Design_v1.md) | What is the system, which modules does it have, how does an inspection run? (frozen design, Chinese) |
 | [docs/DEVELOPER_GUIDE.md](docs/DEVELOPER_GUIDE.md) | How does the system work, where do I start reading, how do I debug and extend it? |
 | [docs/PROJECT_STRUCTURE.md](docs/PROJECT_STRUCTURE.md) | Where does each piece of code live, and what may depend on what? |
 | [docs/PROJECT_SPEC.md](docs/PROJECT_SPEC.md) | What is being built, with which measured data and constraints? (Chinese) |
