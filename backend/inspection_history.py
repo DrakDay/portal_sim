@@ -13,6 +13,8 @@ import re
 import time
 from pathlib import Path
 
+import numpy as np
+
 from portal_core import Run
 from portal_core.runs.view_recording import INDEX_FILE, VIEW_DIR
 from portal_core.sensors.thermal import live_frame
@@ -23,6 +25,9 @@ INSPECTION_ID = re.compile(r'insp_[0-9A-Za-z_]+')
 REPORT_FILE, DECISIONS_FILE = 'report.json', 'decisions.jsonl'
 # The thermal photo is a 16-bit temperature grid no browser can draw. The robot writes a coloured picture beside it.
 THERMAL_SUFFIX, THERMAL_VIEW_SUFFIX = '_thermal.png', '_thermal_view.png'
+# A pixel shows a heat finding when it is this close to the finding's temperature, as a share of its distance from the
+# threshold. Narrow enough to leave out another, cooler or hotter, part of the same picture. Chooses a picture only.
+NEAR_VALUE = 0.25
 CARD_KEYS = ('id', 'type', 'component', 'location', 'value', 'threshold', 'unit')
 
 
@@ -115,8 +120,28 @@ class InspectionHistory:
         report = self._report(inspection_id)
         pass_dir = self._pass_dir(report.get('pass_id'))
         return dict(report=report, photos=self._photos(report), log=self._decisions(inspection_id),
+                    best_views={} if pass_dir is None else self._best_views(Run(pass_dir), report),
                     recorded=pass_dir is not None,
                     view_recorded=pass_dir is not None and (pass_dir / VIEW_DIR / INDEX_FILE).is_file())
+
+    @staticmethod
+    def _best_views(run: Run, report: dict) -> dict[str, float]:
+        """finding id -> the pass time at which one of its thermal cameras saw it best: the frame of its evidence with
+        the most pixels near the finding's temperature. The middle of the evidence can miss the part altogether."""
+        out = {}
+        for f in _findings(report):
+            evidence = f.get('evidence') or {}
+            t0, t1 = evidence.get('t_first'), evidence.get('t_last')
+            streams = [s for s in evidence.get('streams') or [] if s in run.thermal_streams]
+            if not streams or None in (t0, t1, f.get('value'), f.get('threshold')):
+                continue
+            near = NEAR_VALUE * abs(f['value'] - f['threshold'])
+            seen = [(int(np.count_nonzero(np.abs(run.load_thermal_c(s, e) - f['value']) <= near)), e['sim_t'])
+                    for s in streams for e in run.frames(s) if t0 <= e['sim_t'] <= t1]
+            pixels, t = max(seen, default=(0, None))
+            if pixels:
+                out[f['id']] = t
+        return out
 
     def _decisions(self, inspection_id: str) -> list[dict]:
         """The decision log without the views put to the seat, which repeat the report."""

@@ -8,6 +8,7 @@ from pathlib import Path
 
 from backend.inspection_history import InspectionHistory
 from tests.fixtures.rgb_recording import rgb_run
+from tests.fixtures.thermal_stream import thermal_run
 
 INSP = 'insp_20260101_000000'
 FINDING = dict(id='f1', type='bearing_overheat', component='bearing', location='axle_1_left', value=70.5, threshold=38.8,
@@ -92,6 +93,16 @@ class History(unittest.TestCase):
         for stream, t in (('rgb_top', 0.5), ('lidar_left', 2.0), ('truth', 2.0)):
             with self.assertRaises(FileNotFoundError):
                 self.history.gantry_picture(INSP, stream, t)
+
+    def test_the_best_view_of_a_heat_finding_is_the_frame_that_shows_its_temperature(self):
+        run = thermal_run(self.runs)                                          # 20 C at 1.0 s, one degree more every 1/30 s
+        def best(value, **evidence):
+            finding = dict(FINDING, value=value, threshold=21.0, evidence=dict(streams=['lidar_left', 'thermal_left'], **evidence))
+            self.write(report(pass_id=run.pass_id, final=[finding]))
+            return self.history.detail(INSP)['best_views']
+        self.assertAlmostEqual(best(23.0, t_first=1.0, t_last=1.2)['f1'], 1.1)
+        self.assertEqual(best(23.0, t_first=1.0, t_last=1.05), {})            # not seen at that temperature
+        self.assertEqual(best(23.0), {})                                      # no evidence times
 
     def test_an_unsaved_pass_has_no_gantry_pictures(self):
         self.write(report())

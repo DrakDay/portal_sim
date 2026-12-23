@@ -4,7 +4,7 @@ passes and the merged trace, all computed by portal_core/profiling/analysis.py (
 
 Session names are validated (profiling.SESSION_NAME) and resolved strictly inside the profiles directory. Loaded
 sessions are cached by their chunk files' names, sizes and modification times, so a session still being recorded is
-reloaded when it grows.
+reloaded when it grows. The list keeps its row of every session under the same key: reading them all takes seconds.
 """
 from __future__ import annotations
 
@@ -26,6 +26,8 @@ class ProfileHistory:
         self.max_cached = max_cached
         self.lock = threading.Lock()
         self.cache: dict[str, tuple[tuple, dict]] = {}
+        self.list_lock = threading.Lock()                # one reader fills the rows, the next request finds them
+        self.rows: dict[str, tuple[tuple, dict]] = {}
 
     def _dir(self, name: str) -> Path:
         if not isinstance(name, str) or not SESSION_NAME.fullmatch(name):
@@ -57,27 +59,34 @@ class ProfileHistory:
 
     def list(self) -> dict:
         """Sessions, newest first, with their processes and passes (pass_id, start, duration)."""
-        out = []
-        if self.root.is_dir():
-            dirs = [d for d in self.root.iterdir() if d.is_dir() and SESSION_NAME.fullmatch(d.name)
-                    and any(d.glob(f'*{TRACE_SUFFIX}'))]
-            for d in sorted(dirs, key=lambda p: p.stat().st_mtime, reverse=True):
-                try:
-                    s = self.load(d.name)
-                except (OSError, ValueError) as exc:      # a broken chunk must not hide the other sessions
-                    out.append(dict(session=d.name, error=f'{type(exc).__name__}: {exc}', passes=[], processes=[]))
-                    continue
-                ev = s['events']
-                t0 = ev[0]['ts'] if ev else None
-                t1 = max((e['ts'] + e.get('dur', 0) for e in ev), default=t0)
-                passes = [dict(pass_id=p, start_us=w[0], duration_s=None if w[1] is None else round((w[1] - w[0]) / 1e6, 2),
-                               complete=w[1] is not None)
-                          for p, w in sorted(pa.pass_windows(ev).items(), key=lambda kv: kv[1][0])]
-                out.append(dict(session=d.name, recording=d.name == self.current_session(),
-                                start_us=t0, duration_s=None if t0 is None else round((t1 - t0) / 1e6, 1),
-                                processes=sorted({m.get('process') for m in s['processes'].values() if m.get('process')}),
-                                passes=passes))
-        return dict(root=str(self.root), sessions=out)
+        if not self.root.is_dir():
+            return dict(root=str(self.root), sessions=[])
+        dirs = [d for d in self.root.iterdir() if d.is_dir() and SESSION_NAME.fullmatch(d.name)
+                and any(d.glob(f'*{TRACE_SUFFIX}'))]
+        with self.list_lock:
+            rows = [self._row(d) for d in sorted(dirs, key=lambda p: p.stat().st_mtime, reverse=True)]
+        return dict(root=str(self.root), sessions=[dict(r, recording=r['session'] == self.current_session()) for r in rows])
+
+    def _row(self, d: Path) -> dict:
+        sig = self._signature(d)
+        hit = self.rows.get(d.name)
+        if hit is not None and hit[0] == sig:
+            return hit[1]
+        try:
+            # Not through load(): the list would push the sessions being looked at out of its small cache.
+            s = pa.load_session(d)
+            ev = s['events']
+            t0 = ev[0]['ts'] if ev else None
+            t1 = max((e['ts'] + e.get('dur', 0) for e in ev), default=t0)
+            passes = [dict(pass_id=p, start_us=w[0], duration_s=None if w[1] is None else round((w[1] - w[0]) / 1e6, 2),
+                           complete=w[1] is not None)
+                      for p, w in sorted(pa.pass_windows(ev).items(), key=lambda kv: kv[1][0])]
+            row = dict(session=d.name, start_us=t0, duration_s=None if t0 is None else round((t1 - t0) / 1e6, 1),
+                       processes=sorted({m.get('process') for m in s['processes'].values() if m.get('process')}), passes=passes)
+        except (OSError, ValueError) as exc:              # a broken chunk must not hide the other sessions
+            row = dict(session=d.name, error=f'{type(exc).__name__}: {exc}', passes=[], processes=[])
+        self.rows[d.name] = (sig, row)
+        return row
 
     def detail(self, name: str, pass_id: str | None) -> dict:
         return dict(session=name, pass_id=pass_id, **pa.pass_detail(self.load(name), pass_id))

@@ -5,8 +5,10 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from portal_core import profiling
+from portal_core.profiling import analysis
 from tests.fixtures.live_session import PRESETS, instruments
 from tests.fixtures.profile_sessions import synthetic_session
 from tests.fixtures.repository import CFG, ROOT
@@ -52,6 +54,14 @@ class History(unittest.TestCase):
         (self.root / 'sess' / f'sim-1-0002{profiling.TRACE_SUFFIX}').write_text(json.dumps(extra), encoding='utf-8')
         self.assertIsNot(self.h.load('sess'), first)
         self.assertIn('pass_0002', [p['pass_id'] for p in self.h.list()['sessions'][0]['passes']])
+
+    def test_the_list_reads_a_session_once_and_keeps_the_open_one_loaded(self):
+        opened = self.h.load('sess')
+        with mock.patch.object(analysis, 'load_session', wraps=analysis.load_session) as read:
+            first = self.h.list()
+            self.assertEqual(self.h.list(), first)
+            self.assertEqual(read.call_count, 1)
+        self.assertIs(self.h.load('sess'), opened)
 
     def test_http_routes(self):
         import http.client
