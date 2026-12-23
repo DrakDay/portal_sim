@@ -11,6 +11,14 @@ FUSION_STATE "待办".
 
 ## Session log
 
+- 2026-12-22（续四）— **清理注释和文档的措辞**（用户要求；只改文字，不改行为）。
+  - **注释**：八个提交 `ef18ca1` `95f8526` `bc95597` `5f4ffa9` `7a15de2` `176dedc` `c4d801b` `2f701fb`，覆盖 portal_core、sim、fusion、backend、decision、orchestration、frontend、evaluation、tools、experiments、config、tests。`synth/` 看过，没有要改的。
+  - **文档**：AGENTS、README、ENGINEERING_STANDARDS、PROJECT_STRUCTURE、DEVELOPER_GUIDE、PROJECT_SPEC、SENSOR_FUSION 逐段改写有问题的段落。FUSION_STATE 整页重写，从 27 KB 减到 11 KB，去掉已经记在本日志里的重构经过和修复经过。IMPLEMENTATION_PLAN 看过，没有要改的。
+  - **顺带改正的过期内容**：Isaac Sim 版本 6.2 改为 6.3；RGB、LiDAR、声学参数的配置文件名；`lidar_proxy.py` 改为 `room_unified.py`；指向已不存在的「阻塞 5」的引用。
+  - **没动**：本日志已有条目、`docs/archive/`、`AMIP_System_Design_v1.md`、`docs/learning/`。
+  - **检查**：注释改完后全套 1405 项，7 项跳过，只有已知的 2 项报错（`test_docked_robot`、`test_physics_stage`）。文档改完后，本地链接、锚点和代码路径用脚本核对过，没有测试读取这些文档的内容，所以没有重跑测试。
+  - **下一步**：让 `capture.timeline.updates_hz` 真正传给 Isaac，先看 60、30、20 Hz 的实测结果。
+
 - 2026-12-22（续三）— **录像改用系统自带编码器**（用户要求：不能让每台电脑都手工装 `imageio_ffmpeg`；后期要支持多平台）。
   - **不能用的**：Isaac 的 OpenCV 编译时去掉了视频编码；`omni.videoencoding` 是全局单例，一次只能录一个文件，而一趟同时录 7 路。
   - **改动**：新增 `portal_core/sensors/media_foundation.py`（用 `ctypes` 调 Windows Media Foundation）；`video_stream.py` 按平台选编码器，显卡打不开时改用 CPU；`sensors.video_encoding` 改为 `hardware`、`quality`（0–100）、`max_queue`，删去 `codec`、`fallback_codec`、`nvenc_params`；三处采集代码随之简化。
