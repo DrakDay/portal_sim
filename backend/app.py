@@ -63,7 +63,7 @@ class Gateway:
         self.profile_history = None                    # backend/profile_history.py ProfileHistory (性能 page history)
         self.inspection_history = None                 # backend/inspection_history.py InspectionHistory
         self.launch_schema: dict | None = None
-        self.hub = BrowserHub(viewer_cfg.browser.queues)
+        self.hub = BrowserHub()
         self.lock = threading.RLock()
         self.source = None
         self.removed_bg_requested = False

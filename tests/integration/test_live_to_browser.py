@@ -163,7 +163,7 @@ class RgbFrameRelay(unittest.TestCase):
         self.assertIsNone(state.last_frame)
         self.assertIn('rgb_top', state.snapshot()['frames'])
         self.assertEqual(state.health()['devices']['rgb_top']['nominal_hz'], 30)
-        client = BrowserClient(dict(frame=3))
+        client = BrowserClient()
         client.push('frame', dict(stream='rgb_top'))
         client.push('frame', dict(stream='presentation'))
         self.assertEqual(len(client.q), 2)

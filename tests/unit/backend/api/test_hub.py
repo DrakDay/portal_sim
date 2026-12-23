@@ -17,7 +17,7 @@ class BrowserClientQueues(unittest.TestCase):
     def test_browser_client_fusion_queue_keyed_globally_while_scans_stay_per_stream(self):
         from backend.api.hub import BrowserClient
 
-        client = BrowserClient(dict(scan=4, frame=2, fusion=16, status=8))
+        client = BrowserClient()
         client.push('fusion', dict(stream='lidar_left', processed=10, displacement=1.20))
         client.push('fusion', dict(stream='lidar_right', processed=11, displacement=1.22))
         client.push('fusion', dict(stream='lidar_left', processed=12, displacement=1.25))
@@ -38,6 +38,22 @@ class BrowserClientQueues(unittest.TestCase):
         self.assertEqual(fusion_evts[0]['processed'], 12)
         self.assertEqual(len(scan_evts), 2)
         self.assertEqual({p['stream']: p['t_start'] for p in scan_evts}, {'lidar_left': 6.1, 'lidar_right': 6.0})
+
+    def test_the_last_picture_of_every_stream_arrives_when_they_all_come_at_once(self):
+        """A replay that stops delivers one last picture per stream back to back. With a bound on the total, the robot's
+        camera was pushed out by the streams after it, and its panel stayed empty while paused (2026-12-22)."""
+        from backend.api.hub import BrowserClient
+
+        client = BrowserClient()
+        streams = ['ptz_rgb_live', 'ptz_thermal_live', 'presentation', 'rgb_top', 'rgb_left', 'rgb_right']
+        for t in (1.0, 2.0):
+            for stream in streams:
+                client.push('frame', dict(stream=stream, sim_t=t))
+        got = []
+        while (item := client.get(0.001)) is not None:
+            got.append((item[1]['stream'], item[1]['sim_t']))
+        self.assertEqual(got, [(s, 2.0) for s in streams])
+        self.assertEqual(client.dropped, dict(frame=len(streams)))
 
 
 class ClientSubscriptions(unittest.TestCase):

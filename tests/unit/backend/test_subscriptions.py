@@ -11,9 +11,6 @@ from backend.api.hub import BrowserClient, BrowserHub
 from backend.subscriptions import (INSTRUMENT_RGB, INSTRUMENT_THERMAL, PRESENTATION, ROBOT,
                                    classify_frame, default_subscriptions, frame_probe, newly_enabled,
                                    validate_subscription_request, wants_event, wants_frame)
-from tests.fixtures.repository import CFG
-
-LIMITS = dict(scan=4, frame=4, fusion=4, status=4)
 
 
 def ptz_frame(stream='ptz_rgb', **extra):
@@ -92,7 +89,7 @@ class HubDelivery(unittest.TestCase):
     """The real BrowserClient: `push` must agree with `wants`, which is what the defect broke."""
 
     def _client(self, **subs):
-        c = BrowserClient(LIMITS)
+        c = BrowserClient()
         c.set_subscription(**subs)
         return c
 
@@ -142,7 +139,7 @@ class HubDelivery(unittest.TestCase):
         self.assertEqual(len(self.drain(client)), 1)
 
     def test_subscriptions_reports_the_robot_key(self):
-        client = BrowserClient(LIMITS)
+        client = BrowserClient()
         self.assertTrue(client.subscriptions()['robot'])
         client.set_subscription(robot=False)
         self.assertFalse(client.subscriptions()['robot'])
@@ -152,7 +149,7 @@ class HubProbe(unittest.TestCase):
     """any_wants_frame: asked before a frame is encoded, so it must carry the robot flag too."""
 
     def hub(self):
-        return BrowserHub(CFG.viewer.browser.queues)
+        return BrowserHub()
 
     def test_a_probe_without_the_robot_flag_is_an_instrument_probe(self):
         probe = frame_probe('ptz_rgb', False)

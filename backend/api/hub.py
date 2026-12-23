@@ -1,5 +1,5 @@
-"""Browser fan-out. Each connected browser has a bounded queue per event kind (viewer.yaml browser.queues): a slow
-or vanished browser loses its own oldest previews, counted, and never slows acquisition or fusion."""
+"""Browser fan-out. Each connected browser has a queue that holds the latest sample of each stream: a slow or vanished
+browser loses its own older samples, counted, and never slows acquisition or fusion."""
 from __future__ import annotations
 
 import threading
@@ -10,8 +10,10 @@ from portal_core.live import SubscriberQueue
 
 from backend.subscriptions import default_subscriptions, frame_probe, wants_event
 
-# Events not listed in browser.queues (meta, health, connection, ack) are small and always delivered.
-QUEUED_KINDS = ('scan', 'frame', 'fusion', 'status')
+# Only the latest of these matters, per stream or per event. The others (meta, health, connection, ack) are small and all
+# of them are delivered.
+LATEST_PER_STREAM = ('scan', 'frame', 'acoustic')
+LATEST_PER_EVENT = ('fusion', 'fusion_cloud', 'status')
 
 
 def sse_latency_name(event: str, tag: str) -> str:
@@ -21,9 +23,9 @@ def sse_latency_name(event: str, tag: str) -> str:
 
 
 class BrowserClient:
-    def __init__(self, limits: dict[str, int], client_id: str = 'c-0'):
+    def __init__(self, client_id: str = 'c-0'):
         self.client_id = client_id
-        self.q = SubscriberQueue(limits)
+        self.q = SubscriberQueue({})
         self.cv = threading.Condition()
         self.closed = False
         # Display-only per-client stream filter (default = all streams, backwards-compatible).
@@ -68,18 +70,17 @@ class BrowserClient:
         """origin: Gateway.message_origin() stamps this event descends from (profiling only): the SSE writer records
         the cumulative delay '<tag>_to_sse[.<event>]', the time the event waited in this queue and, for the events in
         origin['paths'], the segments 'seg.<path>.*' (portal_core/profiling/live_stats.py segment_samples)."""
-        kind = {'fusion_cloud': 'fusion', 'acoustic': 'frame'}.get(event, event)     # the bounded queue it shares
         # Scans are latest-wins per stream so one busy stream never evicts another stream's only pending sample;
         # fusion results are latest-wins overall ('fusion') so a slow browser never receives an older stream's pose out of order.
-        if event in ('scan', 'frame', 'acoustic'):
+        if event in LATEST_PER_STREAM:
             key = (event, payload.get('stream')) if isinstance(payload, dict) else event
         else:
-            key = event
+            key = event if event in LATEST_PER_EVENT else None
         with self.cv:
             # `wants()` decides, so that a robot PTZ frame is not tested against the presentation subscription.
             if not wants_event(self._subs, event, payload):
                 return
-            header = dict(type=kind if kind in self.q.limits else 'other', event=event)
+            header = dict(type=event, event=event)
             prof = profiling.get()
             if prof.enabled:
                 header['t_push_ns'] = prof.now_ns()
@@ -87,7 +88,7 @@ class BrowserClient:
                     header['origin'] = dict(name=sse_latency_name(event, origin['tag']), path=origin['paths'].get(event),
                                             start=origin['start'], published=origin.get('published'),
                                             received=origin.get('received'), queued=time.time())
-            self.q.push(header, payload, key=key if kind in self.q.limits else None)
+            self.q.push(header, payload, key=key)
             self.cv.notify()
 
     def get(self, timeout_s: float):
@@ -116,8 +117,7 @@ class BrowserClient:
 
 
 class BrowserHub:
-    def __init__(self, queues):
-        self.limits = {k: getattr(queues, k) for k in QUEUED_KINDS}
+    def __init__(self):
         self.clients: list[BrowserClient] = []
         self.lock = threading.Lock()
         self.connects = self.disconnects = 0
@@ -125,7 +125,7 @@ class BrowserHub:
     def connect(self) -> BrowserClient:
         with self.lock:
             self.connects += 1
-            c = BrowserClient(self.limits, client_id=f'c-{self.connects}')
+            c = BrowserClient(client_id=f'c-{self.connects}')
             self.clients.append(c)
         return c
 

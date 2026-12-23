@@ -8,20 +8,11 @@ from .field_types import Bounds, Fraction, Nonnegative, Positive, PositiveInt, S
 
 
 @dataclass(frozen=True)
-class BrowserQueues:
-    scan: PositiveInt
-    frame: PositiveInt
-    fusion: PositiveInt
-    status: PositiveInt
-
-
-@dataclass(frozen=True)
 class ViewerBrowser:
     max_points_per_scan: PositiveInt
     min_points_per_scan: PositiveInt
     max_points_per_scan_cap: PositiveInt
     points_per_scan_step: PositiveInt
-    queues: BrowserQueues
     keepalive_s: Positive
 
 

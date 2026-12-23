@@ -62,7 +62,7 @@ def wants_frame(subs: dict, payload) -> bool:
 def wants_event(subs: dict, event: str, payload) -> bool:
     """Does this subscription want this event? Only 'scan' and 'frame' are gated; the rest always go.
 
-    Events outside browser.queues (meta, health, connection, ack, source, profile) are small, rare and
+    The other events (meta, health, connection, ack, source, profile) are small, rare and
     describe the gateway rather than a sample: a browser that missed one would show stale state with no
     way to notice.
     """

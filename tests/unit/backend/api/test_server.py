@@ -23,7 +23,7 @@ class AtomicSubscribeTests(unittest.TestCase):
         threading.Thread(target=server.serve_forever, kwargs=dict(poll_interval=0.05), daemon=True).start()
         self.addCleanup(lambda: (server.shutdown(), server.server_close()))
         started = threading.Event()
-        n_left = CFG.viewer.browser.queues.scan + 1           # more than the browser scan queue holds
+        n_left = 5                                         # more than one pending scan of a stream
 
         def new_epoch_traffic():                           # a reset and new samples racing the reconnect
             started.set()

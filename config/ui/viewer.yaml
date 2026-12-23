@@ -13,11 +13,6 @@ browser:
   min_points_per_scan: 2000       # [CHOICE] 浏览器可调显示点数预算下限
   max_points_per_scan_cap: 64000  # [CHOICE] 浏览器可调显示点数预算硬上限
   points_per_scan_step: 2000      # [CHOICE] 浏览器显示点数预算步长
-  queues:                         # 每个浏览器连接的有界队列；慢的浏览器丢最旧消息并计数，不影响采集与融合
-    scan: 4
-    frame: 2
-    fusion: 16
-    status: 8
   keepalive_s: 5.0           # SSE 心跳间隔
 
 speed:

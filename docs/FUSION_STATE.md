@@ -68,7 +68,7 @@
 
 ## 测试
 
-非 Isaac 单测共 1450 项（2026-12-22）：8 项跳过，2 项报错，其余通过。两项报错是 `test_docked_robot` 与 `test_physics_stage`，Isaac 6.3 下 `physxSchema` 插件加载不了，未修。
+非 Isaac 单测共 1452 项（2026-12-22）：8 项跳过，2 项报错，其余通过。两项报错是 `test_docked_robot` 与 `test_physics_stage`，Isaac 6.3 下 `physxSchema` 插件加载不了，未修。
 
 Isaac 侧模块没有行为测试。`tests/architecture/test_module_imports.py` 用桩验证它们能导入、`--help` 能用，不能验证 Isaac 或 PhysX 的 API 语义，这类改动要用 `tools/sim_probe.py` 或实跑验证。
 

@@ -60,7 +60,11 @@ def check_loopback(host: str, port: int, what: str) -> None:
 
 
 class SubscriberQueue:
-    """Ordered message queue of one subscriber with a bound per droppable kind (pure; used by LivePublisher)."""
+    """Ordered message queue of one subscriber (pure; used by LivePublisher and backend/api/hub.py).
+
+    A message pushed with a key replaces the pending one of that key, so keyed messages are bounded by the number of keys.
+    The others are bounded per kind by `limits`; a kind without a limit is never dropped.
+    """
 
     def __init__(self, limits: dict[str, int]):
         self.limits = dict(limits)
@@ -78,19 +82,18 @@ class SubscriberQueue:
         as dropped, so one busy stream can never evict another stream's only pending sample.
         """
         kind, dropped = header['type'], None
-        if key is not None and kind in self.limits:
+        if key is not None:
             for i, (h, _) in enumerate(self.items):
                 if h['type'] == kind and h.get('_key') == key:
                     del self.items[i]
-                    self.counts[kind] -= 1
-                    self.dropped[kind] += 1
+                    self.dropped[kind] = self.dropped.get(kind, 0) + 1
                     dropped = kind
                     break
             header = dict(header, _key=key)
-        if kind in self.limits:
+        elif kind in self.limits:
             if self.counts[kind] >= self.limits[kind]:
                 for i, (h, _) in enumerate(self.items):        # oldest message of the same kind
-                    if h['type'] == kind:
+                    if h['type'] == kind and '_key' not in h:
                         del self.items[i]
                         self.counts[kind] -= 1
                         self.dropped[kind] += 1
@@ -102,7 +105,7 @@ class SubscriberQueue:
 
     def pop(self) -> tuple[dict, bytes]:
         header, payload = self.items.popleft()
-        if header['type'] in self.counts:
+        if header['type'] in self.counts and '_key' not in header:
             self.counts[header['type']] -= 1
         return header, payload
 

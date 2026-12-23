@@ -43,6 +43,13 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(got, ['r0', 'l5'])                # the only right sample survives; left keeps its latest
         self.assertEqual(q.dropped['scan'], 5)
 
+    def test_keyed_streams_are_not_bounded_together(self):
+        q = SubscriberQueue(dict(frame=2))
+        for i in range(3):
+            for stream in ('a', 'b', 'c'):
+                q.push(dict(type='frame', i=f'{stream}{i}'), key=stream)
+        self.assertEqual([q.pop()[0]['i'] for _ in range(len(q))], ['a2', 'b2', 'c2'])
+
     def test_round_trip_all_message_kinds_and_new_epoch_in_order(self):
         settings = live_settings()
         pub = LivePublisher('127.0.0.1', 0, 8, settings=settings)

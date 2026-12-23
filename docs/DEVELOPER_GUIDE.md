@@ -256,7 +256,7 @@ The only package that may import `portal_core.runs.truth` or open `truth/`.
 `__main__.py` wires the pieces. `app.Gateway` owns one source (`sources/live.LiveLink` or
 `sources/replay.ReplaySource`), `state.GatewayState` (pure: messages in, browser events and device health out),
 `fusion_worker.FusionWorker` (fusion on its own thread with an unbounded scan queue, so no browser can make fusion
-lose a scan) and `api/hub.BrowserHub` (one bounded queue per browser and event kind). `api/server.py`
+lose a scan) and `api/hub.BrowserHub` (one queue per browser, latest sample of each stream). `api/server.py`
 serves the frontend files, the JSON API and the event stream with the standard library: one route is one
 method of `ViewerHandler`, listed in its `GET_ROUTES` / `POST_ROUTES`. `client_config.py`
 assembles what the browser needs before it draws; `sim_launcher.SimLauncher` starts and stops `sim/live.py`;
