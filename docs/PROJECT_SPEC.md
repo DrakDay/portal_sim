@@ -1,8 +1,8 @@
-# Rail Cart Inspection Portal — Multi-Sensor Fusion Simulation & Visualization Platform
+# Rail Cart Inspection Portal | Multi-Sensor Fusion Simulation & Visualization Platform
 
 ## 项目目标
 
-在 Isaac Sim 6.2 中复现实验室轨道小车检测门架。以 **Web Viewer** 为主要操作入口，以 **Fusion Lab** 为多传感器融合实验工作区。让使用者能跟随一次小车过门过程，查看原始观测、选择传感器组合、对比融合结果、定位异常部件并追溯告警证据。
+在 Isaac Sim 6.3 中复现实验室轨道小车检测门架。以 **Web Viewer** 为主要操作入口，以 **Fusion Lab** 为多传感器融合实验工作区。让使用者能跟随一次小车过门过程，查看原始观测、选择传感器组合、对比融合结果、定位异常部件并追溯告警证据。
 
 固定实验台共有 **9 台传感器、4 种模态**，即 2 × LiDAR、2 × 热像、2 × 被动声学相机、3 × RGB（顶部、左侧、右侧）。演示相机独立，不计入九路。仿真先行，真机正在采购。未来真机沿用相同的配置结构、坐标约定、处理算法和可视化模块，按实物更新标定。
 
@@ -38,12 +38,12 @@
 
 ## 几何依据
 
-**几何以实验室测试台实测为准（2026-12-11 决定）**。实验室轨道、拱形门架和转向架小车是真实模型。实测来自同事的 3DGS 重建 `assets/environments/projectroom/scan/`，尺度已用吊顶板校验，误差约 0.1%。房间坐标与配准见 `config/scene/lab_room.yaml`，门架坐标见 `config/scene/portal.yaml`。原始参考文档（物理布局、网络带宽、安装方案）从未纳入版本控制，2026-12-17 用户确认不再引用；一切几何以实测与 YAML 中的注释来源为准。未实测的参数标记占位，有冲突时问用户。
+**几何以实验室测试台实测为准（2026-12-11 决定）**。实验室轨道、拱形门架和转向架小车是真实模型。实测来自同事的 3DGS 重建 `assets/environments/projectroom/scan/`，尺度已用吊顶板校验，误差约 0.1%。房间坐标与配准见 `config/scene/lab_room.yaml`，门架坐标见 `config/scene/portal.yaml`。原始参考文档（物理布局、网络带宽、安装方案）不在版本库里，[USER 2026-12-17] 不再引用；一切几何以实测与 YAML 中的注释来源为准。未实测的参数标记占位，有冲突时问用户。
 
 ## 环境
 
 - Windows 11，RTX 5080（16 GB）。后期要支持多平台（用户 2026-12-22）：平台相关的代码集中在一处，配置里不写平台专有参数；依赖不靠每台电脑手工安装
-- Isaac Sim 6.2 Windows 版，安装在 `E:\App\isaacsim`，环境变量 `ISAAC_SIM_DIR`
+- Isaac Sim 6.3 Windows 版，安装在 `E:\App\isaacsim`，环境变量 `ISAAC_SIM_DIR`
 - 项目目录 `E:\work\portal_sim`
 - 暂时不使用 ROS 2，数据直接写文件。Viewer 可通过本地后端读取文件和预览流。未来可能经局域网接 Ubuntu 边缘机 ROS 2，frame 和话题名按 ROS 习惯命名。
 - PowerShell 运行脚本用 `& "$env:ISAAC_SIM_DIR\python.bat" <script>`。Python 用 pathlib，不写死路径分隔符。
@@ -69,7 +69,7 @@
 
 ## 坐标系与单位
 
-世界坐标等于门架坐标。+X 沿轨道，Y 横跨轨道，Z 向上，单位米。小车沿 −X 行进（2026-12-16 用户确认真实行进方向；`capture.pass` x_start 0.8 → x_end −0.8，车体朝向不变）；此前的录制为沿 +X。原点在门架截面与轨道中心线交点，轨面 z = 0。left 在 +Y，right 在 −Y。时间统一用 sim time（秒，float64），每路均有时间戳。
+世界坐标等于门架坐标。+X 沿轨道，Y 横跨轨道，Z 向上，单位米。小车沿 −X 行进（2026-12-16 用户确认真实行进方向；`capture.pass` x_start 0.8 → x_end −0.8，车体朝向不变）；2026-12-16 之前的录制为沿 +X。原点在门架截面与轨道中心线交点，轨面 z = 0。left 在 +Y，right 在 −Y。时间统一用 sim time（秒，float64），每路均有时间戳。
 
 - `portal/rgb_top`、`portal/rgb_left`、`portal/rgb_right`
 - `portal/lidar_left`、`portal/lidar_right`
@@ -123,7 +123,7 @@ A70 和 64 通道阵列较大，按原高度直接替换会重叠。两侧声学
 
 ### 2 × 被动式声学相机，型号待定
 
-- 预算每侧 64 麦克风，200 kHz，32-bit。被动接收并波束成形，禁止按主动超声测距建模。config/sensors/sensors.yaml 内阵列几何先用规则网格。
+- 预算每侧 64 麦克风，200 kHz，32-bit。被动接收并波束成形，禁止按主动超声测距建模。config/sensors/acoustic.yaml 内阵列几何先用规则网格。
 - 转换器 200 kHz，设备端 4 倍抽取，交付与录制 50 kHz（[CHOICE 2026-12-21]，`acoustic.yaml decimation`；阵元间距 0.02 m 的可用频段约到 8.6 kHz）。型号确定后按实际交付采样率改。
 - 在渲染外合成（`synth/acoustic.py`）。声源位于小车模型的车轮/轴承处，按本遍的计划运动求世界坐标，计算到每个麦克风的传播延迟和衰减，叠加正常或异常信号及背景噪声。当前为自由场直达声，无反射、遮挡和指向性；声级是占位值（`config/sensors/sounds.yaml`）。
 - 保存 64 通道波形和起始 sim time。用 delay-and-sum 生成近场声源定位图，验证异常车轮、反射与运动声源跟踪。未模拟反射时注明限制。
@@ -132,7 +132,7 @@ A70 和 64 通道阵列较大，按原高度直接替换会重叠。两侧声学
 
 - **相机（硬件决定：用户 2026-12-14 选定，三台相同）**：Basler ace 2 R a2A2448-23gcBAS，Sony IMX547 全局快门，1/1.8 英寸，2448 × 2048（5 MP，约 1.2:1），满分辨率最高 23 fps，GigE。像素 2.74 µm 为 IMX547 公开规格，尚未与 Basler 数据手册核对（配置标注 [ASSUMED, verify datasheet]）；传感器约 6.71 × 5.61 mm。
 - **镜头（用户 2026-12-14：推荐焦距，型号待定）**：C 口、适配 ≥ 1/1.8 英寸（像圈 ≥ 9 mm，无暗角）；顶部约 3.5 mm，侧面 4 mm。FOV 由焦距与传感器尺寸推出（顶部 87.6° × 77.4°，侧面 80.0° × 70.1°）。畸变按 OpenCV pinhole 系数（k1, k2, p1, p2, k3）配置，默认全零 = 理想针孔，镜头选型标定后填写。
-- 采集：dataset 为满分辨率 2448 × 2048 @ **20 Hz**；live 为 2×2 合并 1224 × 1024 @ **20 Hz**（同一视场、1/4 像素量，减轻查看器与仿真负担）。**帧率 20 Hz（[USER 2026-12-19]，此前 23 Hz）**：23 fps 只是传感器硬件上限，20 Hz 既在上限之内，又整除 60 Hz 时间线与 10 Hz LiDAR，符合真机外触发习惯，并让三台相机可以走 RTX 多 tick（`sensors.rgb.render_mode: rtx_multitick`，整遍实测 RTF +37 %、画面与融合告警无变化）。分辨率与帧率按 profile、按相机在 config/sensors/sensors.yaml 配置，校验与传感器宽高比一致、不超过传感器分辨率与 23 fps；多 tick 模式下还校验帧率整除 `capture.timeline.updates_hz`。C 口直接装在横梁底中央，镜头离轨面 0.935 m，到车顶 0.669 m。
+- 采集：dataset 为满分辨率 2448 × 2048 @ **20 Hz**；live 为 2×2 合并 1224 × 1024 @ **20 Hz**（同一视场、1/4 像素量，减轻查看器与仿真负担）。**帧率 20 Hz（[USER 2026-12-19]）**：低于传感器硬件上限 23 fps，整除 60 Hz 时间线与 10 Hz LiDAR，符合真机外触发习惯，并让三台相机走 RTX 多 tick（`sensors.rgb.render_mode: rtx_multitick`）。分辨率与帧率按 profile、按相机在 config/sensors/rgb.yaml 配置，校验与传感器宽高比一致、不超过传感器分辨率与 23 fps；多 tick 模式下还校验帧率整除 `capture.timeline.updates_hz`。C 口直接装在横梁底中央，镜头离轨面 0.935 m，到车顶 0.669 m。
 - 车顶覆盖目标 ≥ 1.10 m（横跨）× 0.73 m（沿轨），已含 20% 余量。3.5 mm 镜头在 0.669 m 处覆盖 1.282 × 1.073 m（长边横跨轨道），余量 +0.18 m（+17 %）/ +0.34 m（+47 %）。
 - 覆盖脚本按 `body_length_sweep` 0.149 / 0.10 / 0 m（对应工作距离 0.669 / 0.718 / 0.818 m）输出所需最小 FOV。
 
@@ -175,8 +175,8 @@ A70 和 64 通道阵列较大，按原高度直接替换会重叠。两侧声学
 
 - DeepStream 的核心价值是 nvinfer（TensorRT 推理）、多路批处理与帧不出显存的零拷贝管线，
   这些属于 **Thor** 那一端。
-- 仿真器这一端只需要**编码出口**，已经由系统自带的 H.264 编码器覆盖（Windows，走显卡，实测 1224×1024 每帧 2.7 ms）；
-  入口没有解码这一步——帧来自 RTX 渲染，本来就在 GPU 上。
+- 仿真器这一端只需要**编码出口**，由系统自带的 H.264 编码器完成（Windows，走显卡，实测 1224×1024 每帧 2.7 ms）。
+  没有解码这一步，因为帧来自 RTX 渲染，本来就在 GPU 上。
 - 本项目的检测跑在 **LiDAR 体素与热像辐射数据**上，不在 RGB 视频帧上；视频按上面的规则是主存储流，
   不进融合。所以 DeepStream 最值钱的那部分在仿真器里用不上。
 - 性能瓶颈是 RTX 渲染与物理仿真，不是编码（实测 RTF 约 0.2，编码每墙钟秒仅需 0.05 s）。
@@ -189,8 +189,8 @@ A70 和 64 通道阵列较大，按原高度直接替换会重叠。两侧声学
 ### 场景组合
 
 - **保留静态实验室**。从 `assets/environments/projectroom/derived/gs_cart_removed.usdc` 派生可复现背景。检查原停车位置残留的深色踏面、阴影和漂浮点。房间几何和传感器外壳只用于 LiDAR、物理碰撞和间隙检查，对相机隐藏（`primvars:hideForCamera`，列表在 scene.yaml `camera_hidden_paths`）；画面中的钢轨和门架由 GS 显示。背景只清理旧传感器 Gaussian（2026-12-11 用户决定）。**LiDAR 不使用 GS 回波**（2026-12-11 用户选方案 1）：GS 对 RTX LiDAR 可见，但同一光束逐圈深度随机跳动（静止场景 |dr| 中位 3.3 cm、p90 54 cm），且无法只对 LiDAR 隐藏。采集时把打在 GS 上的回波沿原光线对房间 mesh、外壳和小车重新求交。保留原始采集和选择参数。
-- **房间统一 mesh**（[USER 2026-12-18]）。房间以**一份**提交的 mesh 进入场景：`assets/environments/projectroom/room_unified.usdc`（`/World/RoomUnified`，lab_room.yaml `room_unified`），同时承担 LiDAR 反射面、机器狗碰撞体与门架间隙几何三个角色。此前是两份按不同参数从清理后 GS 程序化生成的 mesh（LiDAR 代理 + 碰撞 mesh），钢轨与门架另有各自的实测子树；现在钢轨与门架是这一份资产里的具名网格，凡需区分之处（LiDAR 命中分类、热像发射率、净空表）都通过 `room_unified.groups` 指名。实测特性：机器狗通道地面为单一平面（峰峰 0.0 mm），巡检点净空 0.758 / 0.760 m（旧碰撞 mesh 为 0.655 / 0.662 m）。**资产没有天花板**（用户故意删除），因此仰角约 +16° 以上的射线无回波（OS0 4096 线实测命中率 82.8 % / 74.7 %，旧代理因有兜底外壳为 100 %）；房顶不是观测对象，用户确认接受。`portal.ground_z = -0.317` 与资产地面 -0.3101 相差 6.9 mm，用户接受不作补偿。
-- **唯一小车**。2026-12-11 定型并冻结为 `assets/subjects/rail_cart/rail_cart.usd`（portal.yaml `cart.asset`），场景直接引用、构建时不再生成。改车时编辑 config/subjects/cart_model.yaml 或 sim/scene_builder/cart/ 下的生成模块（2026-12-20 起为 geometry_refine / materials / splat_baker / uv_atlas，refinement.py 仅做再导出）后运行 `scene.py --rebuild-cart` 覆盖该资产；缺陷用每次运行的 USD override 叠加，不改冻结资产。以 config/subjects/cart_model.yaml 和既有网格为起点，使用 body、wheel、axle、bearing 标签，轨道为 rail。生成外观、检测、伪热像、声源、部件真值和包络时共用同一组变换及部件 ID。原车 `assets/environments/projectroom/derived/gs_cart_only.usdc` 仅供离线参考，禁止挂入正式采集场景。
+- **房间统一 mesh**（[USER 2026-12-18]）。房间以**一份**提交的 mesh 进入场景：`assets/environments/projectroom/room_unified.usdc`（`/World/RoomUnified`，lab_room.yaml `room_unified`），同时承担 LiDAR 反射面、机器狗碰撞体与门架间隙几何三个角色。钢轨与门架是这一份资产里的具名网格，凡需区分之处（LiDAR 命中分类、热像发射率、净空表）都通过 `room_unified.groups` 指名。实测特性：机器狗通道地面为单一平面（峰峰 0.0 mm），巡检点净空 0.758 / 0.760 m。**资产没有天花板**（用户故意删除），因此仰角约 +16° 以上的射线无回波（OS0 4096 线实测命中率 82.8 % / 74.7 %）；房顶不是观测对象，用户确认接受。`portal.ground_z = -0.317` 与资产地面 -0.3101 相差 6.9 mm，用户接受不作补偿。
+- **唯一小车**。2026-12-11 定型并冻结为 `assets/subjects/rail_cart/rail_cart.usd`（portal.yaml `cart.asset`），场景直接引用、构建时不再生成。改车时编辑 config/subjects/cart_model.yaml 或 sim/scene_builder/cart/ 下的生成模块（geometry_refine / materials / splat_baker / uv_atlas，refinement.py 仅做再导出）后运行 `scene.py --rebuild-cart` 覆盖该资产；缺陷用每次运行的 USD override 叠加，不改冻结资产。以 config/subjects/cart_model.yaml 和既有网格为起点，使用 body、wheel、axle、bearing 标签，轨道为 rail。生成外观、检测、伪热像、声源、部件真值和包络时共用同一组变换及部件 ID。原车 `assets/environments/projectroom/derived/gs_cart_only.usdc` 仅供离线参考，禁止挂入正式采集场景。
 - **外观复刻**。历史平均轮廓 IoU 约 0.88，不能代表材质相似度。优先把实心侧架改成开口三角桁架，补齐轮缘、深色踏面、车轴、轴承座、横梁和电子盒。保持实测轮径、轴距、车宽和车高。采用多视角参考投影、UV 贴图和 PBR 材质，还原红色轮漆、金属、橡胶与磨损，避免把固定阴影、高光或背景烘焙进基础色。
 - **外观验收**。固定内外参、车位、曝光、裁剪范围，比较顶部、左右、斜前后和近景。保留未参与贴图的验证视角。输出参考、渲染、轮廓差异、颜色误差和遮挡说明。缺失的踏面用实物照片或测量补充。原 3DGS 缺口不应复制到结构件。细则见架构文档第 3 节。
 
@@ -281,6 +281,6 @@ runs/pass_XXXX/
 
 侧面由单帧 136° 改为 4 mm 镜头扫描通过的小车（用户 2026-12-14）：每帧覆盖车轮与侧架全高，整侧在过车中覆盖。2026-12-14 复核临时安装位置（无需改动，待用户确认）：左侧侧架面 0.227 m 处每帧 0.381 m（沿轨）× 0.319 m（高），z −0.026…0.292 m，覆盖轨面到车顶 0…0.266 m，上下各余 26 mm；车轮外侧面 0.246 m 处 0.412 × 0.344 m，覆盖轮缘 −0.012…0.240 m，一个完整车轮（Ø 0.252 m）可在一帧内；右侧距离 0.277 / 0.296 m，余量更大。两轴距 0.532 m 大于单帧沿轨覆盖，故按扫描覆盖；过车起止处车头/车尾完全在视场外（最小余量：右侧车轮面结束端 12 mm）。实物畸变、遮挡与对焦仍需标定。
 
-三台 RGB 的 Dataset profile 为 2448 × 2048、Live 为 1224 × 1024（2×2 合并），均 **20 Hz**（分辨率为 Basler 选型，用户 2026-12-14；帧率 23 → 20 Hz 为 [USER 2026-12-19]，见上文采集说明；此前 1080p/30 Hz 与 4K 参考作废）。分辨率按 profile、按相机在 config/sensors/sensors.yaml 配置（宽高为正偶数、与传感器宽高比一致、不超过传感器分辨率，帧率不超过 23 fps），内参由焦距、传感器尺寸与分辨率推出，生效值写入 manifest。
+三台 RGB 的 Dataset profile 为 2448 × 2048、Live 为 1224 × 1024（2×2 合并），均 **20 Hz**（分辨率为 Basler 选型，[USER 2026-12-14]；帧率 [USER 2026-12-19]，见上文采集说明）。分辨率按 profile、按相机在 config/sensors/rgb.yaml 配置（宽高为正偶数、与传感器宽高比一致、不超过传感器分辨率，帧率不超过 23 fps），内参由焦距、传感器尺寸与分辨率推出，生效值写入 manifest。
 
 无模糊曝光上限（1 px 运动，车速 0.25 m/s）：顶部（车顶 0.669 m）满分辨率 2.09 ms / 合并 4.19 ms；左侧侧架面 0.62 / 1.24 ms、车轮面 0.67 / 1.35 ms；右侧侧架面 0.76 / 1.52 ms、车轮面 0.81 / 1.62 ms。`exposure_s` 默认仍为 0（用户决定）。畸变系数默认全零（理想针孔），投影与查看器使用同一模型。录制采用无损 PNG；实时 JPEG 质量可配置，默认 80。`exposure_s = 0` 是用户 2026-12-13 的理想仿真选择，真实相机确定后更新。
