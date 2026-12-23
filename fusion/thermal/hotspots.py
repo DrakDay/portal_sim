@@ -15,13 +15,13 @@ HOTSPOT_STATS = ('median', 'p90')
 def cluster_voxel_keys(hot_keys: np.ndarray, gap: int = 1) -> list[np.ndarray]:
     """3D connected components of packed voxel keys with Chebyshev distance <= gap (gap=1 -> 26-neighbourhood).
 
-    Returns a list of index arrays into hot_keys (pure NumPy + `fusion.voxel_grid.UnionFind`, the same
-    union-find and the same `neighbour_offsets` the scan segmentation clusters with).
+    Returns a list of index arrays into hot_keys (pure NumPy + `fusion.voxel_grid.UnionFind` and `neighbour_offsets`, as in
+    the scan segmentation).
 
-    Two paths, same partition. Normally the neighbour of a packed key is the key plus a constant, so one
-    searchsorted per offset answers every voxel at once. Near the edges of the 16-bit Y or Z field that
-    constant would carry into the next axis, so coordinates are compared as tuples instead -- slower,
-    and reached only by a cart sitting +-32 768 voxels from the origin.
+    Two paths give the same partition. Normally the neighbour of a packed key is the key plus a constant, so one searchsorted
+    per offset answers every voxel at once. Near the edges of the 16-bit Y or Z field that constant would carry into the next
+    axis, so coordinates are compared as tuples instead. That path is slower and is reached only by a cart +-32 768 voxels
+    from the origin.
     """
     keys = np.asarray(hot_keys, np.int64)
     h = len(keys)

@@ -1,12 +1,8 @@
 """Running online fusion over a recorded pass in this process, and writing its output directory.
 
-Split out of the 2026-12-20 replay work: portal_core/runs/replay.py merges and paces the recorded streams,
-and this module is everything that needs fusion itself, which portal_core may not import.
-
-replay_pass replaces the `subprocess.run([sys.executable, 'tools/run_fusion.py', ...])` that
-evaluation/thermal_accuracy.py used to reach for. A subprocess there could not be driven from a test, hid its
-failures inside a captured CalledProcessError, and made the evaluation depend on tools/ -- the entry-point
-layer -- rather than on the library. The fusion result now comes back as a value.
+portal_core/runs/replay.py merges and paces the recorded streams. This module does the part that needs fusion, which
+portal_core may not import. tools/run_fusion.py and evaluation/thermal_accuracy.py call replay_pass and get the fusion
+result back as a value.
 """
 from __future__ import annotations
 
@@ -24,8 +20,7 @@ from portal_core.sensors.lidar import lidar_provenance
 def drive_fusion(fusion, scans, *, on_scan=None) -> list[float]:
     """Feed scans and frames to an OnlineLidarFusion; return the per-frame seconds spent adding frames.
 
-    on_scan, when given, is called with each scan result -- that is the progress logging tools/run_fusion.py
-    prints, kept out of here so the same loop serves a library caller that wants no output at all.
+    on_scan, when given, is called with each scan result (tools/run_fusion.py prints its progress from it).
     """
     frame_s: list[float] = []
     for scan in scans:

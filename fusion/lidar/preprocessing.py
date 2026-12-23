@@ -1,19 +1,11 @@
 """Apply a device profile, segment the scan into objects, and isolate the cart's returns.
 
-Until 2026-12-18 this module answered "which returns are the cart?" by geometry alone: keep whatever
-falls inside a narrow corridor over the track, then drop whatever the empty-track background also
-contains. Everything surviving was handed to the cart pipeline, which made "the cart" mean "anything in
-the corridor that was not there during the empty-track pass" -- so an inspection robot walking past was
-fused into the cart cloud.
+The scan is segmented into objects and only the cart's cluster feeds the cart pipeline. The other clusters come back as
+tracks, so a robot walking past is not fused into the cart cloud. fusion/lidar/clustering.py finds the objects and
+fusion/lidar/tracking.py identifies the cart.
 
-Now the scan is segmented into objects and only the cart's cluster feeds the cart pipeline; the other
-clusters come back as tracks. See fusion/lidar/clustering.py for how the objects are found and
-fusion/lidar/tracking.py for why the identification asks "is this the cart?" rather than "what is
-this?".
-
-Background subtraction is kept, but demoted. It no longer decides what the cart is -- it only removes
-returns already known to be static before clustering, which is cheap and keeps the walls from being
-re-clustered every scan. Fusion works without it (`background=None`), at some cost in clustering time.
+Background subtraction only removes returns known to be static before clustering, so that the walls are not re-clustered
+every scan. Fusion works without it (`background=None`), with more clustering time.
 """
 from __future__ import annotations
 
@@ -48,12 +40,11 @@ class ScanPreprocessor:
                 ) -> tuple[np.ndarray, np.ndarray, int]:
         """Return the cart's XYZ, the aligned acquisition times, and the device-filtered point count.
 
-        Other objects found in the scan are left in `last_tracks` rather than returned: the stages that
-        follow (motion, accumulation, colour, thermal) are all about the cart, and handing them a second
-        object would corrupt exactly the measurements this split exists to protect.
+        Other objects found in the scan are left in `last_tracks`. The stages that follow (motion, accumulation, colour, thermal)
+        are all about the cart, and a second object would corrupt them.
 
-        `t_end` is the scan's end time; segmentation uses it to measure how fast each tracked object is
-        travelling, which is what separates the cart from anything standing beside it.
+        `t_end` is the scan's end time. Segmentation uses it to measure each tracked object's speed, which separates the cart from
+        anything standing beside it.
         """
         mask = select_mask(points, self.profiles[stream])
         T = self.transforms[stream]
@@ -75,9 +66,8 @@ class ScanPreprocessor:
 
     def _segmented(self, xyz, times, profile_points, t_end):
         s = self.seg
-        # Coarse box first, purely to bound the clustering cost. It is deliberately much wider than the
-        # old corridor so that an object beside the track is still clustered and reported as a track
-        # instead of being silently discarded before anything can see it.
+        # Coarse box first, to bound the clustering cost. It is much wider than the track corridor, so that an
+        # object beside the track is still clustered and reported as a track.
         keep = ((np.abs(xyz[:, 1]) <= s['prefilter_abs_y_m'])
                 & (xyz[:, 2] <= s['prefilter_z_max_m'])
                 & (xyz[:, 0] >= self.x_edges[0]) & (xyz[:, 0] <= self.x_edges[-1]))

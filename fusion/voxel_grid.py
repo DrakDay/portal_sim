@@ -39,11 +39,8 @@ def key_indices(keys: np.ndarray) -> np.ndarray:
 class UnionFind:
     """Union-Find over n items with path halving and union by rank.
 
-    One copy for every clustering in fusion. Both callers need the same three things -- merge two
-    items, find a representative, and read the groups out in a stable order -- and both used to carry
-    their own (fusion/thermal/hotspots.py on a Python list, fusion/lidar/clustering.py on an
-    ndarray with min-root union). Keeping two meant two chances to get path compression wrong on the
-    hot path of a 115 000-return scan.
+    Merges two items, finds a representative, and reads the groups out in a stable order. Used by fusion/thermal/hotspots.py
+    and fusion/lidar/clustering.py.
     """
 
     __slots__ = ('parent', 'rank')
@@ -82,10 +79,9 @@ class UnionFind:
 def neighbour_offsets(gap: int = 1) -> list[tuple[int, int, int]]:
     """Half the (2*gap+1)^3 - 1 neighbourhood: the offsets strictly greater than (0, 0, 0) in tuple order.
 
-    Half is enough for connectivity -- probing a cell's forward neighbours covers its backward ones when
-    those cells are probed in turn -- and halves the number of searchsorted passes. gap = 1 is the
-    26-neighbourhood (Chebyshev distance 1), which is what both the hotspot clustering and the scan
-    segmentation use.
+    Half is enough for connectivity, because a cell's backward neighbours are covered when those cells are probed in turn,
+    and it halves the number of searchsorted passes. gap = 1 is the 26-neighbourhood (Chebyshev distance 1), which the
+    hotspot clustering and the scan segmentation use.
     """
     gap = int(gap)
     if gap < 1:

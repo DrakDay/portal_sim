@@ -11,8 +11,8 @@ Sound is not a voxel modality: fusion/acoustic/ beamforms the arrays' blocks as 
 ends once this pipeline knows where the cart was. Its candidates join the hotspots at stage 10.
 A failing modality stage is logged and reported in the result; geometry and tracking are always emitted.
 
-Stages 8 and 9 are not named here. They come from `MODALITY_STAGE_FACTORIES`, so a modality is in the
-pipeline exactly when its configuration section is enabled.
+Stages 8 and 9 come from `MODALITY_STAGE_FACTORIES`: a modality is in the pipeline when its configuration section is
+enabled.
 """
 from __future__ import annotations
 
@@ -89,10 +89,8 @@ class OnlineLidarFusion:
     def modality(self, name: str):
         """The implementation of one modality stage by configuration section name, or None if disabled.
 
-        The supported way to reach a stage from outside -- a test driving a failure, a tool reading a
-        store's decode counters. Replaces reaching for `_colour` / `_thermal`, which named two
-        modalities in code that no longer names any (2026-12-20). To TIME a stage rather than touch it,
-        pass a `StageObserver` to the constructor instead; that needs no access at all.
+        The supported way to reach a stage from outside, for a test driving a failure or a tool reading a store's decode counters.
+        To time a stage, pass a `StageObserver` to the constructor instead.
         """
         return self._impl(name)
 
@@ -437,9 +435,8 @@ class OnlineLidarFusion:
     def thermal_cart_arrays(self, min_observations: int | None = None) -> tuple[np.ndarray, np.ndarray | None]:
         """cart_cloud() rows plus the per-voxel median temperature alone, without the base64 layer.
 
-        For a caller that wants the numbers and not the contract payload -- a benchmark timing the
-        thermal lookup, or a check comparing per-voxel values. Encoding the layer dominates the cost of
-        `thermal_cart_cloud` on a large cloud, so timing that call measures mostly base64.
+        For a caller that wants the numbers and not the contract payload, such as a benchmark timing the thermal lookup or a
+        check comparing per-voxel values. On a large cloud, encoding the layer takes most of the time of `thermal_cart_cloud`.
         """
         rows, thermal = self.thermal_cart_cloud(min_observations)
         return rows, None if thermal is None else thermal['temperature']

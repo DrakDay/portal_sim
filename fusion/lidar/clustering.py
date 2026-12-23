@@ -1,24 +1,13 @@
 """Split a scan's returns into spatially connected objects: ground removal, then voxel clustering.
 
-Split out of fusion/lidar/segmentation.py on 2026-12-20 (Commit 3.2). This half answers "what distinct
-things are in this scan?" and nothing else; `fusion/lidar/tracking.py` answers "which of them is the
-cart?". The division matters because the first question has one right answer and the second is a
-judgement -- a bug in clustering is a geometry bug, a bug in identification is a policy bug, and they
-were previously debugged in the same file.
+This module finds the objects in a scan. `fusion/lidar/tracking.py` decides which of them is the cart.
 
-Why clustering at all (2026-12-18). Until then the pipeline answered "which points are the cart?" with
-static background subtraction: record an empty-track pass, and whatever is *not* in it during a cart
-pass is the cart. That is not object perception, it is change detection, and it carries an assumption
-the project has now outgrown -- that the only thing that ever moves is the cart. An inspection robot
-walking into the corridor has no empty-track background to match, so every one of its returns was
-fused into the cart cloud. `portal_core/config/validation.py` even encoded the weakness as a robot
-constraint, refusing any waypoint within the fusion corridor.
+Clustering is needed because static background subtraction only tells what changed since the empty-track pass. An
+inspection robot in the corridor is not in that background either, and without clustering its returns would be fused into
+the cart cloud.
 
-What this deliberately does NOT do is maintain a list of known object types. The user's requirement
-(2026-12-18) was explicit: the things that may appear later are open-ended -- a different robot,
-several robots, drones, something nobody has thought of. A table of expected sizes would need an entry
-per newcomer, which is the very maintenance burden this is meant to remove. So every cluster is
-reported with an id and a bounding box, and only the cart is singled out, by tracking.py.
+There is no list of known object types ([USER 2026-12-18]: what may appear later is open-ended, such as another robot,
+several robots or drones). Every cluster is reported with an id and a bounding box, and only the cart is singled out.
 
 Pure NumPy, no Isaac Sim, no truth access.
 """
@@ -59,16 +48,14 @@ class Cluster:
 def remove_ground(xyz: np.ndarray, *, ground_z: float, tolerance: float) -> np.ndarray:
     """Boolean mask of returns standing clear of the ground plane.
 
-    The lab floor is a single measured plane (lab_room.yaml records it flat to 0.0 mm peak-to-peak under
-    the robot lane), so a height threshold is enough and a RANSAC plane fit would only add a random
-    component to a deterministic pipeline. If a sloped or multi-level floor ever appears, this is the one
-    function to replace.
+    The lab floor is a single measured plane (lab_room.yaml records it flat to 0.0 mm peak-to-peak under the robot lane), so a
+    height threshold is enough, and unlike a RANSAC plane fit it is deterministic. Replace this function if a sloped or
+    multi-level floor appears.
 
-    `ground_z` is not necessarily the floor. Measured 2026-12-18 on pass_0031: the cart body occupies
-    z = 0.00 .. 0.28 while the sleepers and ballast it stands on run from -0.34 up to the rail top at
-    z = 0, with no gap between them. Cutting at the floor (-0.317) therefore leaves the cart welded to the
-    track bed as one 1.26 m cluster, and the cart is never found. Cutting at the rail top separates them,
-    which is what `segmentation.ground_z_m` configures.
+    `ground_z` is not necessarily the floor. On pass_0031 (measured 2026-12-18) the cart body occupies z = 0.00 .. 0.28 while
+    the sleepers and ballast run from -0.34 up to the rail top at z = 0, with no gap between them. Cutting at the floor
+    (-0.317) leaves the cart joined to the track bed as one 1.26 m cluster, and the cart is never found. Cutting at the rail
+    top separates them; `segmentation.ground_z_m` configures that.
     """
     return xyz[:, 2] > ground_z + tolerance
 
@@ -76,17 +63,13 @@ def remove_ground(xyz: np.ndarray, *, ground_z: float, tolerance: float) -> np.n
 def cluster(xyz: np.ndarray, *, voxel_m: float, min_points: int) -> list[np.ndarray]:
     """Group returns into connected components, by 26-connectivity on a voxel grid.
 
-    Voxel connectivity rather than a KD-tree radius search: the scan carries ~115 000 returns and the
-    result must land inside one scan period, so the cost has to be near-linear. Occupied voxels are
-    labelled by repeatedly merging neighbours (union-find, `fusion.voxel_grid.UnionFind`, shared with
-    the hotspot clustering), which touches each occupied voxel a constant number of times instead of
-    searching neighbourhoods per point.
+    The scan carries ~115 000 returns and the result must land inside one scan period, so the cost has to be near-linear.
+    Occupied voxels are labelled by merging neighbours (`fusion.voxel_grid.UnionFind`), which touches each voxel a constant
+    number of times. A KD-tree radius search would search a neighbourhood per point.
 
     Returns index arrays into `xyz`, largest cluster first, each with at least `min_points` members.
-    Clusters of equal size are ordered by their smallest member index, so the result does not depend
-    on which voxel union-find happened to make a root (2026-12-20: before the shared implementation,
-    the order of equal-size clusters followed the root indices, which was an accident of the union
-    rule rather than anything a caller could rely on).
+    Clusters of equal size are ordered by their smallest member index, so the result does not depend on which voxel
+    union-find made a root.
     """
     if not len(xyz):
         return []

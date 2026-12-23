@@ -62,14 +62,12 @@ def _validate_calibration(calib: dict | None, stream: str) -> dict | None:
 class FrameStore(TimedFrameStore):
     """Recent frames of one RGB camera (current acquisition only).
 
-    The time buffer, the refusal of out-of-order frames and the keep_s eviction are
-    fusion.frame_store.TimedFrameStore, shared with the thermal store. What is RGB's own is the
-    decoding: images are decoded once at reduced size, JPEG frames at the smallest DCT scale
-    (1, 1/2, 1/4, 1/8) whose width is still >= sample_width_px; raw (lossless PNG) arrays by integer box
-    reduction k = max(1, w // lossless_width_px) (lossless_width_px defaults to sample_width_px). With an
-    executor, decoding starts when the frame arrives (off the per-scan path) and image()/nearest_ready()
-    never block on unfinished futures; without an executor, decoding happens on first use. Failed
-    decodes are marked permanently and never retried.
+    The time buffer, the refusal of out-of-order frames and the keep_s eviction are fusion.frame_store.TimedFrameStore,
+    shared with the thermal store. This class adds the decoding. Images are decoded once at reduced size: JPEG frames at the
+    smallest DCT scale (1, 1/2, 1/4, 1/8) whose width is still >= sample_width_px; raw (lossless PNG) arrays by integer box
+    reduction k = max(1, w // lossless_width_px) (lossless_width_px defaults to sample_width_px). With an executor, decoding
+    starts when the frame arrives (off the per-scan path) and image()/nearest_ready() never block on unfinished futures;
+    without an executor, decoding happens on first use. Failed decodes are marked permanently and never retried.
     """
 
     def __init__(self, stream: str, calibration: dict | None, keep_s: float, sample_width_px: int, executor=None,
@@ -126,8 +124,8 @@ class FrameStore(TimedFrameStore):
         item = (t, entry, jpeg, rgb)
         self._buffered.add(t)
         if self.executor is not None and self.decode_on_arrival:
-            # Submitted before _append, so the decode is already under way when the frame becomes
-            # visible to nearest()/image(); _append can evict this very frame only if keep_s is 0.
+            # Submitted before _append, so the decode is under way when the frame becomes visible to
+            # nearest()/image(). _append can evict this same frame only if keep_s is 0.
             self._decoded[t] = self.executor.submit(self._decode, item)
         self._append(item)
 

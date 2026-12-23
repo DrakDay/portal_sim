@@ -1,12 +1,10 @@
 """The buffering every instrument frame store does: keep recent frames in simulation time, find the nearest.
 
-Both modality stores (fusion/rgb/frames.py FrameStore, fusion/thermal/frames.py ThermalFrameStore) buffer
-the frames of one camera for the current acquisition and answer "which frame is nearest this scan?".
-Everything above that differs -- RGB decodes JPEG at a reduced DCT scale on a thread pool, thermal
-decodes PNG16 to degrees Celsius lazily on the calling thread -- so what is shared here is the buffer
-and nothing else.
+Both modality stores (fusion/rgb/frames.py FrameStore, fusion/thermal/frames.py ThermalFrameStore) buffer the frames of
+one camera for the current acquisition and answer "which frame is nearest this scan?". Only the buffer is shared; each
+store decodes in its own way.
 
-Pure NumPy-free Python; no Isaac Sim, no truth access.
+Plain Python; no NumPy, no Isaac Sim, no truth access.
 """
 from __future__ import annotations
 
@@ -35,12 +33,11 @@ def nearest_frame(frames, t: float, max_offset_s: float):
 class TimedFrameStore:
     """Recent frames of one camera, keyed by simulation time, for the current acquisition only.
 
-    Holds the buffer and the two rules both modalities share:
-      * a frame at or before the newest buffered time is REFUSED. Out of order or repeated, the first
-        delivery is the one kept -- a later duplicate of a frame already fused would be counted twice.
-        (The thermal store replaces this rule: it inserts a late frame by time, because its scans wait.)
-      * a frame older than keep_s behind the newest is evicted, with `_on_evict` to let a subclass drop
-        whatever it cached alongside (a decoded array, a pending future).
+    Holds the buffer and two rules:
+      * a frame at or before the newest buffered time is refused, so the first delivery is the one kept and no frame is
+        counted twice. (The thermal store replaces this rule: it inserts a late frame by time, because its scans wait.)
+      * a frame older than keep_s behind the newest is evicted, with `_on_evict` to let a subclass drop whatever it cached
+        alongside (a decoded array, a pending future).
 
     A subclass decides what an item holds and how it is decoded. `_make_item(entry, ...)` builds the
     tuple, whose first element must be the frame time.

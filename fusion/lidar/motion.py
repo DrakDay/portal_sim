@@ -9,17 +9,12 @@ from fusion.compute.dispatch import NUMPY
 class WindowDisplacementTracker:
     """One cart displacement per scan window, coalesced across the LiDARs that reported in it.
 
-    Moved out of fusion/online.py on 2026-12-20 (Commit 3.2), unchanged: it is motion state, and the
-    pipeline that owned it should only have to ask for a number.
+    Each LiDAR estimates the cart's displacement at the time of its own track update (`track_t`), and the two sensors scan
+    milliseconds apart. Projecting each to the window's common `t_end` and averaging gives one figure per window.
 
-    Each LiDAR estimates the cart's displacement at the time of its own track update (`track_t`), and
-    the two sensors scan milliseconds apart. Projecting each to the window's common `t_end` and
-    averaging gives one figure per window rather than two that disagree by a scan's worth of travel.
-
-    No monotonic clamp: a genuine cart direction reversal updates immediately on the next window. When a
-    scan is unregistered (track lost, cart exited), the last VERIFIED window displacement is held rather
-    than dead-reckoned onwards -- an unregistered scan is precisely the case where the velocity estimate
-    cannot be trusted to extrapolate.
+    There is no monotonic clamp: a cart that reverses updates on the next window. When a scan is unregistered (track lost,
+    cart exited), the last verified window displacement is held and not extrapolated, because the velocity estimate cannot be
+    trusted there.
     """
 
     def __init__(self, *, expected_streams: int, min_accumulate_speed_mps: float):
@@ -118,8 +113,8 @@ class MotionEstimator:
         """Correlation with the original float32 per-lag reduction for the lags that can decide the result.
 
         The exact float64 correlation finds every lag whose float32 value can be within rounding of the maximum (bound E
-        on |float32 - exact| below); only those lags and their refinement neighbours are reduced in float32, exactly as
-        the original implementation did (same centring, same slices, same np.sum). All other lags are set to -inf: they
+        on |float32 - exact| below). Only those lags and their refinement neighbours are reduced in float32, as the original
+        implementation did (same centring, same slices, same np.sum). All other lags are set to -inf: they
         are strictly below the float32 maximum, so argmax, ties (first index wins) and the parabola equal the original.
         """
         exact = MotionEstimator._correlation(a, b, max_lag)

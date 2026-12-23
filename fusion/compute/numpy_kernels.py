@@ -10,10 +10,9 @@ def registration_scores(fg: np.ndarray, s: np.ndarray, deltas: np.ndarray, voxel
                         model_keys: np.ndarray, occupancy: tuple[np.ndarray | None, np.ndarray] | None = None) -> np.ndarray:
     """Number of foreground points that fall into model voxels for every X correction in deltas, (D,) int64.
 
-    Point p maps to the cart-frame voxel of (x - s - delta, y, z). All candidates are evaluated in one array pass; the
-    float arithmetic per element is the same as voxel_keys() on the shifted copy (x - s first, then - delta), so the
-    scores equal the former per-delta loop exactly. occupancy: precomputed (grid, lo) of model_keys (the
-    accumulator keeps one up to date), otherwise built here.
+    Point p maps to the cart-frame voxel of (x - s - delta, y, z). All candidates are evaluated in one array pass. The float
+    arithmetic per element is that of voxel_keys() on the shifted copy (x - s first, then - delta). occupancy: precomputed
+    (grid, lo) of model_keys (the accumulator keeps one up to date), otherwise built here.
     """
     if not len(model_keys) or not len(fg):
         return np.zeros(len(deltas), np.int64)

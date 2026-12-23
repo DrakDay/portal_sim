@@ -74,9 +74,7 @@ class ThermalMapper:
             raise ValueError(f'thermal.hotspot.statistic: expected one of {HOTSPOT_STATS}, '
                              f'got {self.hotspot_cfg["statistic"]!r}')
         self.nominal_parts = [dict(p) for p in cfg['nominal_parts']]
-        # fusion.projection plus this modality's own overrides. `projection_cfg` used to be the RGB
-        # colouriser's whole block, read key by key as a fallback: the thermal projection then silently
-        # followed whatever the RGB colouring was set to (2026-12-19).
+        # fusion.projection plus this modality's own overrides, never the RGB colouriser's block.
         self.proj_cfg = resolve_projection(projection_cfg, cfg.get('projection'))
 
         streams = manifest.get('streams') or {}

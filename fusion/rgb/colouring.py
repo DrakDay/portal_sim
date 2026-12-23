@@ -45,12 +45,10 @@ def sample_colours(image: np.ndarray, u: np.ndarray, v: np.ndarray, width: int, 
                    method: str = 'nearest') -> np.ndarray:
     """Colour at full-resolution pixel coordinates (u, v) from an image possibly reduced in size.
 
-    The pixel geometry is `fusion.projection.sample_corners`, shared with the scalar (radiometric)
-    sampler so the half-pixel convention cannot differ between the two modalities. What stays here is
-    the combination: 'nearest' takes the containing pixel; 'bilinear' interpolates the four surrounding
-    pixel centres (clamp to edge) in the image's sRGB values, as two horizontal lerps then one vertical
-    one. That order is deliberate -- it is what the recorded colours were produced with, and the
-    four-weight form the scalar sampler uses rounds differently in the last bits.
+    The pixel geometry is `fusion.projection.sample_corners`, shared with the scalar (radiometric) sampler. 'nearest' takes
+    the containing pixel; 'bilinear' interpolates the four surrounding pixel centres (clamp to edge) in the image's sRGB
+    values, as two horizontal lerps then one vertical one. Keep that order: the recorded colours were produced with it, and
+    the four-weight form of the scalar sampler rounds differently in the last bits.
     """
     if method not in SAMPLING_METHODS:
         raise ValueError(f'rgb_colour.sampling: expected one of {SAMPLING_METHODS}, got {method!r}')
@@ -71,10 +69,8 @@ def select_colours(views: list[dict], colours: list[np.ndarray], rule: str, n: i
     Returns (rgb float (N, 3), coloured bool (N,), chosen camera index (N,), -1 = none; 'weighted' reports the
     highest-weight camera).
 
-    The rule itself is `fusion.projection.selection_weights`, shared with the scalar (thermal) selector
-    so 'nearest', 'centre' and 'weighted' mean one thing across both modalities. The combination stays
-    here because it is not the same: a colour is three channels and there is no such thing as a
-    no-data RGB pixel, so visibility alone decides, where the scalar path must also exclude NaN.
+    The rule is `fusion.projection.selection_weights`, shared with the scalar (thermal) selector. Here visibility alone
+    decides, because an RGB pixel always has a value; the scalar path must also exclude NaN.
     """
     if rule not in SELECTION_RULES:
         raise ValueError(f'rgb_colour.selection: expected one of {SELECTION_RULES}, got {rule!r}')
@@ -97,10 +93,9 @@ def select_colours(views: list[dict], colours: list[np.ndarray], rule: str, n: i
 class RgbColouriser:
     """Online RGB colouring of the cart-frame fused cloud (one instance per acquisition, owned by OnlineLidarFusion).
 
-    Which frame each camera contributes and when a queued scan becomes colourable is
-    fusion/rgb/scheduler.py (`decode_policy`, the bounded FIFO, prefetching); the per-voxel colour
-    accumulator is fusion/rgb/voxels.py. What stays here is stage 8 itself -- motion compensation,
-    projection, sampling, selection -- and the pass summary.
+    This is stage 8: motion compensation, projection, sampling, selection, and the pass summary. fusion/rgb/scheduler.py
+    decides which frame each camera contributes and when a queued scan can be coloured; fusion/rgb/voxels.py accumulates the
+    colour per voxel.
 
     stable_count > 0: returns whose voxel already holds that many colour observations are not re-projected (their
     colour is stable); they still update the voxel's observation range and are counted as skipped_stable.

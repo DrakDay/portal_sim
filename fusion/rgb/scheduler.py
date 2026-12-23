@@ -1,13 +1,10 @@
 """When a scan's RGB frames are ready to colour with, and what to do while they are not.
 
-Split out of fusion/rgb/colouring.py on 2026-12-20 (Commit 3.1). The colouring stage itself is per-scan
-arithmetic; this is the bookkeeping around it -- which frame each camera contributes, whether its decode
-has finished, and a bounded FIFO of scans still waiting. Keeping the two apart means the decode policy
-can be reasoned about (and tested) without a camera model in the way.
+Decides which frame each camera contributes and whether its decode has finished, and keeps a bounded FIFO of the scans
+still waiting. fusion/rgb/colouring.py does the colouring.
 
-The guarantee the whole arrangement exists to keep: the LiDAR path is never blocked on a JPEG decode.
-A scan whose frames are not ready is queued and coloured on a later call; `flush` at the end of a pass
-is the only place anything waits.
+The LiDAR path is never blocked on a JPEG decode. A scan whose frames are not ready is queued and coloured on a later
+call. Only `flush`, at the end of a pass, waits.
 
 Pure Python + NumPy, no Isaac Sim, no truth access.
 """
@@ -39,11 +36,10 @@ class ColourJob:
 class FrameScheduler:
     """Chooses each scan's frames, tracks the queue of scans whose decodes have not finished, and drains it.
 
-    `stores` is the per-camera FrameStore mapping and `counters` the colouriser's `totals` dict, which
-    this updates in place (prefetched, evicted, deferred, max_queue, dropped_overflow, dropped_reset) so
-    the pass summary keeps reporting exactly the fields it did before the split.
+    `stores` is the per-camera FrameStore mapping. `counters` is the colouriser's `totals` dict, updated in place
+    (prefetched, evicted, deferred, max_queue, dropped_overflow, dropped_reset) for the pass summary.
 
-    `run_job` is the callback that actually colours one job; the scheduler never looks inside it.
+    `run_job` is the callback that colours one job.
     """
 
     def __init__(self, policy: str, *, stores: dict, cameras: list[str], executor, max_frame_offset_s: float,
@@ -111,9 +107,9 @@ class FrameScheduler:
     def submit(self, job: ColourJob) -> tuple[list[tuple[ColourJob, dict]], bool]:
         """Queue one scan, colour whatever is ready, and bound the backlog.
 
-        Returns (completed jobs with their per-scan statistics, whether THIS job was deferred). The
-        oldest scan is dropped when the queue would exceed max_pending: its returns still record their
-        observation range, they simply never get a colour (counted as dropped_overflow).
+        Returns (completed jobs with their per-scan statistics, whether this job was deferred). The oldest scan is dropped when
+        the queue would exceed max_pending: its returns still record their observation range but get no colour (counted as
+        dropped_overflow).
         """
         self.select_frames(job)
         self._jobs.append(job)

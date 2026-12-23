@@ -1,9 +1,9 @@
-"""Decision-level fusion (M4 thin slice, 2026-12-15): candidate anomalies -> Alert JSON.
+"""Decision-level fusion: candidate anomalies -> Alert JSON.
 
 Input is fusion's own output only (a candidate anomaly with its nominal-part association and evidence streams); no
-truth, labels or injected defect parameters. There are two kinds of candidate, told apart by what they measured: a
-thermal hotspot (deg C) and an abnormal sound at an axle end (dB SPL at 1 m, fusion/acoustic/evidence.py). The rules
-treat them alike; only `measure` below knows how each says how far past its threshold it went.
+truth, labels or injected defect parameters. There are two kinds of candidate: a thermal hotspot (deg C) and an abnormal
+sound at an axle end (dB SPL at 1 m, fusion/acoustic/evidence.py). The rules treat them alike; `measure` below computes
+how far each went past its threshold.
 
 Rules come from config/fusion/fusion.yaml `decision`:
 
@@ -36,9 +36,8 @@ DEFECT_KEYS = ('type', 'component', 'location', 'confidence', 'evidence')
 # sits on, how far past its threshold it reached, and who saw it.
 CANDIDATE_KEYS = ('id', 'part', 't_stat_c', 't_reference_c', 'evidence')
 SOUND_KEYS = ('id', 'part', 'level_db', 'threshold_db', 'evidence')
-# What the DIAGNOSTICS sidecar reports beside them. A candidate without these is still decided on; the
-# sidecar simply records None, because a diagnostic that is merely absent must not cost a real defect
-# its alert. A thermal hotspot always carries all three.
+# What the diagnostics sidecar reports beside them. A candidate without these is still decided on, and the
+# sidecar records None. A thermal hotspot always carries all three.
 DETAIL_KEYS = ('t_peak_c', 'delta_c', 'n_voxels')
 
 
@@ -91,9 +90,8 @@ def decide(hotspots: list[dict], *, pass_id: str, timestamp: float, decision_cfg
     best: dict[tuple[str, str], dict] = {}
     abstained = []
     for h in hotspots:
-        # A candidate the rules cannot read abstains with a reason rather than failing the pass. It was
-        # previously a KeyError on the first missing field, which would have cost every LATER candidate
-        # its decision too -- including ones that were perfectly readable.
+        # A candidate the rules cannot read abstains with a reason. It must not raise, because that would cost
+        # every later candidate its decision too.
         incomplete = missing_candidate_keys(h)
         if incomplete:
             abstained.append(dict(hotspot=h.get('id'), part=h.get('part'),

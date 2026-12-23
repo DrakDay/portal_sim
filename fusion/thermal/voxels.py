@@ -1,9 +1,8 @@
 """Per cart-frame voxel temperature: a bounded ring of degrees Celsius, its robust statistics and its evidence.
 
-Split out of fusion/thermal/mapping.py on 2026-12-20 (Commit 3.1), which now holds the per-scan stage-9
-pipeline alone. The voxel addressing and the sample ring are fusion/voxel_store.py, shared with the RGB
-colour accumulator; what is here is what thermal does with them -- median / p90 / max, and the evidence
-(which cameras and LiDARs observed a voxel, which frames, over what time span) a hotspot is reported with.
+The statistics are median / p90 / max. The evidence is what a hotspot is reported with: which cameras and LiDARs observed
+a voxel, which frames, over what time span. The voxel addressing and the sample ring are fusion/voxel_store.py, shared
+with the RGB colour accumulator.
 
 Pure NumPy, no Isaac Sim, no truth access.
 """

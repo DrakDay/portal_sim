@@ -299,15 +299,11 @@ def sample_corners(u: np.ndarray, v: np.ndarray, width: int, height: int, shape:
                    method: str) -> tuple:
     """Where full-resolution pixel coordinates (u, v) land in an image of `shape` (ih, iw), possibly reduced.
 
-    The geometry shared by every sampler, scalar or multi-channel: pixel (i, j) covers [i, i+1) x [j, j+1)
-    in its own image, so its centre is (i + 0.5, j + 0.5). Returns
-      * ('nearest', y, x) -- the containing pixel, clamped to the image, or
-      * ('bilinear', (y0, y1, x0, x1), (wx, wy)) -- the four surrounding pixel centres (clamp to edge)
+    Shared by every sampler, scalar or multi-channel. Pixel (i, j) covers [i, i+1) x [j, j+1) in its own image, so its centre
+    is (i + 0.5, j + 0.5). Returns
+      * ('nearest', y, x): the containing pixel, clamped to the image, or
+      * ('bilinear', (y0, y1, x0, x1), (wx, wy)): the four surrounding pixel centres (clamp to edge)
         and the fractional offsets within them.
-
-    Factored out on 2026-12-20: fusion/rgb/colouring.py `sample_colours` and `sample_scalar` below had
-    each written these ten lines out, and a fix to the half-pixel convention in one would not have
-    reached the other.
     """
     if method not in SAMPLING_METHODS:
         raise ValueError(f'sampling: expected one of {SAMPLING_METHODS}, got {method!r}')
@@ -358,13 +354,12 @@ def sample_scalar(image: np.ndarray, u: np.ndarray, v: np.ndarray, width: int, h
 def selection_weights(views: list[dict], vis: np.ndarray, rule: str) -> tuple[np.ndarray, np.ndarray]:
     """Which camera wins each point, under one selection rule: (chosen (C, N) float weights, chosen index (N,)).
 
-    `vis` is the (C, N) boolean of which camera may contribute to which point -- for RGB simply each
-    view's `visible`, for a scalar modality that AND a finite value. The rules, all three of them in one
-    place rather than once per modality:
-      * 'weighted' -- every visible camera contributes, with weight 1 / depth^2; the reported index is
-        the highest-weight one. Returns those weights.
-      * 'nearest' / 'centre' -- one camera wins outright, by smallest depth or smallest normalized
-        radius from the principal point. Returns None in place of weights.
+    `vis` is the (C, N) boolean of which camera may contribute to which point: for RGB each view's `visible`, for a scalar
+    modality that AND a finite value. The rules, shared by both modalities:
+      * 'weighted': every visible camera contributes, with weight 1 / depth^2; the reported index is the highest-weight one.
+        Returns those weights.
+      * 'nearest' / 'centre': one camera wins outright, by smallest depth or smallest normalized radius from the principal
+        point. Returns None in place of weights.
     The index is -1 where no camera is visible; the caller decides what a point with no camera gets.
     """
     if rule not in SELECTION_RULES:

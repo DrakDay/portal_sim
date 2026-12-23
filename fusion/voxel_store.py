@@ -1,10 +1,8 @@
 """The per-voxel accumulator every modality keeps: find a voxel's row, add rows for new voxels, write
 observations into a bounded ring of its most recent samples.
 
-fusion/rgb/voxels.py VoxelColours and fusion/thermal/voxels.py VoxelThermal both do exactly this, over
-the same cart-frame voxel keys, and differ only in what a sample is (uint8 RGB triple against float32
-degrees Celsius) and what is computed from the ring (a robust colour against median/p90/max). This base
-holds the addressing and the ring arithmetic; each subclass holds its own statistics.
+fusion/rgb/voxels.py VoxelColours and fusion/thermal/voxels.py VoxelThermal use it over the same cart-frame voxel keys.
+They differ in what a sample is (uint8 RGB triple, float32 degrees Celsius) and in the statistics computed from the ring.
 
 Pure NumPy, no Isaac Sim, no truth access.
 """
@@ -16,16 +14,15 @@ import numpy as np
 class VoxelRingStore:
     """Rows addressed by packed voxel key, each with an exact observation count and a ring of K samples.
 
-    Rows are in first-observation order and never move or disappear within an acquisition, so a row
-    index handed out by `lookup` stays valid (fusion/thermal/voxels.py returns them for the hotspot
-    evidence). Keys are found by binary search in a sorted copy of the key column: a scan asks about
-    tens of thousands of voxels at once, and a Python dict lookup per key would not fit the scan period.
+    Rows are in first-observation order and never move or disappear within an acquisition, so a row index handed out by
+    `lookup` stays valid (fusion/thermal/voxels.py returns them for the hotspot evidence). Keys are found by binary search in
+    a sorted copy of the key column: a scan asks about tens of thousands of voxels at once, and a Python dict lookup per key
+    would not fit the scan period.
 
-    The ring: observation j (0-based, in scan order) of a voxel that already holds c observations goes
-    to slot (c + j) % K, so the ring always holds the most recent K observations. When one scan brings
-    more than K observations of a single voxel, only its last K are written -- to unique slots, which is
-    why `_ring_slots` computes a rank per voxel rather than writing in arrival order. The count stays
-    exact regardless; it is not capped at K.
+    The ring: observation j (0-based, in scan order) of a voxel that already holds c observations goes to slot (c + j) % K,
+    so the ring always holds the most recent K observations. When one scan brings more than K observations of a single voxel,
+    only its last K are written, to unique slots; `_ring_slots` computes a rank per voxel for this. The count stays exact and
+    is not capped at K.
 
     A subclass:
       * passes `samples=K` to __init__,

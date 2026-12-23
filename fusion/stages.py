@@ -1,23 +1,17 @@
-"""The per-scan voxel modality stages of the online pipeline, as a registry rather than a list of branches.
+"""The per-scan voxel modality stages of the online pipeline, as a registry.
 
-Stages 8 (RGB colour) and 9 (thermal) do the same thing to a scan from fusion/online.py's point of view:
-take the foreground returns, their times and displacement, project them into whatever instrument frames
-are time-aligned, and accumulate something per cart-frame voxel. They differ in what that something is.
-Until 2026-12-20 OnlineLidarFusion held each one as its own attribute, its own try/except, its own
-counter and its own pair of methods; adding a third modality meant adding all of that again. Sound is not
-one of these: it is measured per axle end, not per voxel (fusion/acoustic/evidence.py).
+Stages 8 (RGB colour) and 9 (thermal) take the same input from fusion/online.py: the foreground returns, their times and
+displacement. Each projects them into the instrument frames that are time-aligned and accumulates something per
+cart-frame voxel. Sound is not one of these: it is measured per axle end, not per voxel (fusion/acoustic/evidence.py).
 
-What a stage owes the pipeline is `VoxelModalityStage` below. `MODALITY_STAGE_FACTORIES` maps a
-configuration section name to the function that builds one, so the pipeline iterates over whatever is
-enabled instead of naming modalities.
+`VoxelModalityStage` below is the interface of a stage. `MODALITY_STAGE_FACTORIES` maps a configuration section name to
+the function that builds one, and the pipeline iterates over whatever is enabled.
 
-Failure policy, which is the same for every stage and now written once: a modality that raises is
-logged, counted, and reported as `available: False` in that scan's result. Geometry and tracking are
-never dropped for it -- a thermal camera delivering corrupt frames must not cost the pass its cart
-cloud.
+Failure policy, the same for every stage: a modality that raises is logged, counted, and reported as `available: False`
+in that scan's result. Geometry and tracking are never dropped for it, so corrupt thermal frames do not cost the pass its
+cart cloud.
 
-`StageObserver` is how a caller watches the stages without reaching inside them. tools/bench_fusion.py
-used to monkey-patch six private attributes to time them; it now passes an observer.
+`StageObserver` lets a caller time the stages from outside (tools/bench_fusion.py does).
 
 Pure Python + NumPy, no Isaac Sim, no truth access.
 """
@@ -79,9 +73,8 @@ class NullObserver:
 class TimingObserver:
     """Accumulates wall time per stage name, for a benchmark or a profiling run.
 
-    `totals` is seconds per stage since the last `reset`; `counts` how many scans each covered. Reading
-    it concurrently with a scan in flight is not supported -- the pipeline is single-threaded per
-    acquisition, which is what makes a plain dict enough here.
+    `totals` is seconds per stage since the last `reset`; `counts` how many scans each covered. Do not read it while a scan
+    is in flight: it is a plain dict, and the pipeline is single-threaded per acquisition.
     """
 
     def __init__(self):
@@ -158,9 +151,8 @@ def _thermal_stage(manifest: dict, cfg: dict, *, voxel_m: float, projection_cfg:
     return ModalityStage('thermal', impl, scan_method='map_scan', result_keys=('mapped',))
 
 
-# Configuration section -> factory. A modality appears in the pipeline exactly when its section exists
-# and carries `enabled: true`; the acoustic arrays are configured but have no synthesizer, so they have
-# no entry here and the pipeline never asks for one.
+# Configuration section -> factory. A modality is in the pipeline when its section exists and carries
+# `enabled: true`. The acoustic arrays have no entry here because sound is not a voxel modality.
 MODALITY_STAGE_FACTORIES = {
     'rgb_colour': _rgb_stage,
     'thermal': _thermal_stage,
@@ -171,9 +163,8 @@ def build_stages(manifest: dict, fusion_cfg: dict, *, voxel_m: float,
                  sensor_origins: dict) -> list[ModalityStage]:
     """Every enabled voxel modality stage, in registry order.
 
-    The shared projection geometry is passed to each; a stage resolves it with its OWN overrides and is
-    never handed another modality's block (2026-12-19, when the thermal projection silently followed
-    whatever the RGB colouring was set to).
+    The shared projection geometry is passed to each. A stage resolves it with its own overrides and never receives another
+    modality's block.
     """
     projection = fusion_cfg['projection']
     stages = []
@@ -189,9 +180,8 @@ def build_stages(manifest: dict, fusion_cfg: dict, *, voxel_m: float,
 class StageRunner:
     """Runs one stage for one scan under the shared failure policy, reporting to an observer.
 
-    `errors` counts the failures of each stage by name; the pipeline surfaces it in the modality's
-    cloud summary (`colour_errors`, `thermal_errors`), which is how a reader tells "nothing was mapped"
-    apart from "mapping kept failing".
+    `errors` counts the failures of each stage by name. The pipeline reports it in the modality's cloud summary
+    (`colour_errors`, `thermal_errors`), so a reader can tell "nothing was mapped" from "mapping kept failing".
     """
 
     def __init__(self, observer: StageObserver | None = None):

@@ -1,8 +1,6 @@
 """Per cart-frame voxel colour: the running mean or a robust estimator over a bounded ring of samples.
 
-Split out of fusion/rgb/colouring.py on 2026-12-20 (Commit 3.1), which now holds the per-scan stage-8
-pipeline alone. The voxel addressing and the sample ring are fusion/voxel_store.py, shared with the
-thermal accumulator; what is here is what RGB does with them.
+The voxel addressing and the sample ring are fusion/voxel_store.py, shared with the thermal accumulator.
 
 Pure NumPy, no Isaac Sim, no truth access.
 """

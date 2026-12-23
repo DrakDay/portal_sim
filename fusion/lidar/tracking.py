@@ -1,16 +1,11 @@
 """Decide which of a scan's clusters is the cart, and keep track of the others across scans.
 
-Split out of fusion/lidar/segmentation.py on 2026-12-20 (Commit 3.2). `fusion/lidar/clustering.py`
-finds the objects; this decides which one is the cart and gives the rest ids so they can be reported.
+Each cluster is asked "is this the cart?", not "what is this?". The cart is the one object the project knows: its size is
+measured (config/scene/portal.yaml), it sits on the track, and it travels along X. Everything else is reported as a track
+with an id and a bounding box and kept out of the cart pipeline. A new kind of object needs no configuration.
 
-The question asked of each cluster is not "what is this?" but "is this the cart?". The cart is the one
-object the project knows exactly: its size is measured (config/scene/portal.yaml), it sits on the
-track, and it travels along X. Everything else is reported as a track with an id and a bounding box,
-and kept out of the cart pipeline. Nothing needs configuring when a new kind of object turns up.
-
-Classifying the others (robot vs drone vs person) would need a learned detector and labelled data; it
-is not attempted. The tracks carry the geometry, so a classifier could be added above this later
-without disturbing the clustering underneath.
+Classifying the others (robot, drone, person) would need a learned detector and labelled data, and is not attempted. The
+tracks carry the geometry, so a classifier could be added on top.
 
 Pure NumPy, no Isaac Sim, no truth access.
 """
@@ -24,13 +19,11 @@ from fusion.lidar.clustering import Cluster
 class CartIdentifier:
     """Decide which cluster, if any, is the cart.
 
-    Three independent conditions, all of them physical properties of the cart rather than tuned
-    parameters: it fits the measured envelope, it sits over the track, and (once moving) it travels along
-    X. A cluster failing any of them is not the cart; it is not thereby claimed to be anything else.
+    Three independent conditions, all physical properties of the cart: it fits the measured envelope, it sits over the track,
+    and (once moving) it travels along X. A cluster failing any of them is not the cart, and nothing else is claimed about it.
 
-    Only the *upper* size bound is enforced. A scan sees one side of the cart, and at the ends of a pass
-    only part of it, so the observed cluster is routinely smaller than the real thing; requiring a minimum
-    size would drop the cart exactly when it enters and leaves. Oversize is the informative failure: a
+    Only the upper size bound is enforced. A scan sees one side of the cart, and at the ends of a pass only part of it, so the
+    observed cluster is routinely smaller than the cart. A minimum size would drop the cart when it enters and leaves. A
     cluster larger than the envelope is the cart merged with something else, or a wall.
     """
 
@@ -76,10 +69,9 @@ class CartIdentifier:
     def track(self, clusters: list[Cluster], t: float) -> list[int]:
         """Associate clusters with persistent tracks by nearest centre; returns one track id per cluster.
 
-        Association is nearest-centre within `track_match_radius_m`, which is all this needs: the objects
-        are metres apart and the scan rate is high. It exists to measure velocity -- a single scan cannot
-        tell a parked cart from a standing robot, but a few scans can, because the cart is the only thing
-        that travels along the rails.
+        Association is nearest-centre within `track_match_radius_m`, which is enough because the objects are metres apart and the
+        scan rate is high. It exists to measure velocity: the cart is the only thing that travels along the rails, and one scan
+        cannot tell a parked cart from a standing robot.
         """
         ids, taken = [], set()
         for c in clusters:
@@ -118,21 +110,15 @@ class CartIdentifier:
     def choose(self, clusters: list[Cluster], track_ids: list[int] | None = None) -> tuple[int | None, list[list[str]]]:
         """Index of the cart cluster and the per-cluster rejection reasons.
 
-        When several clusters pass the static tests, movement decides: the cart travels along the rails
-        and the things that get confused with it -- a robot standing in the corridor, a stack of parts --
-        do not. Size alone is not enough, measured 2026-12-18: injected quadruped returns present a
-        0.68 x 0.50 x 0.36 face that fits the cart envelope, because a scan only ever sees one side.
-        Without the speed test only the point-count tie-break kept it out, which a more distant cart
-        would have lost.
+        When several clusters pass the static tests, movement decides: the cart travels along the rails, and a robot standing in
+        the corridor or a stack of parts does not. Size is not enough, because a scan sees one side only: injected quadruped
+        returns present a 0.68 x 0.50 x 0.36 face that fits the cart envelope (measured 2026-12-18).
 
-        Falls back to the point count while no velocity is known yet (the first scans of a pass, or a
-        genuinely stationary cart): the largest candidate is the best available guess, and a stationary
-        cart is not accumulated anyway (min_accumulate_speed_mps).
+        Falls back to the point count while no velocity is known yet (the first scans of a pass, or a stationary cart) and takes
+        the largest candidate. A stationary cart is not accumulated anyway (min_accumulate_speed_mps).
 
-        Two candidates of exactly equal point count are decided by `segment`'s order, which since
-        2026-12-20 is the smallest member index -- deterministic, where before it followed whichever
-        voxel union-find had made a root. The choice between two equal-size clusters is arbitrary
-        either way; what matters is that the same scan now gives the same answer twice.
+        Two candidates of equal point count are decided by `segment`'s order, the smallest member index. The choice between them
+        is arbitrary, but the same scan always gives the same answer.
         """
         all_reasons = [self.reasons(c) for c in clusters]
         candidates = [i for i, why in enumerate(all_reasons) if not why]

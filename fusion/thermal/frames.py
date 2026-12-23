@@ -33,12 +33,11 @@ def _decode_raw_celsius(raw: np.ndarray, kelvin_per_lsb: float) -> np.ndarray:
 class ThermalFrameStore(TimedFrameStore):
     """Recent radiometric frames of one thermal camera (current acquisition only).
 
-    The time buffer and the keep_s eviction are fusion.frame_store.TimedFrameStore, shared with the RGB
-    store. Thermal's own are the late frames -- one delivered out of order is inserted by its time, not
-    refused, since scans wait for it (fusion/thermal/mapping.py) -- and the radiometry: accepts 16-bit PNG bytes (png16_kelvin), uint16 raw arrays, float deg C arrays, or live
-    radiometric preview grids (entry['radiometric']). Never derives temperature from false-colour JPEG
-    previews. Decodes lazily on first use (on the calling thread -- there is no decode pool here) and
-    permanently marks corrupt frames failed so they are never retried.
+    The time buffer and the keep_s eviction are fusion.frame_store.TimedFrameStore, shared with the RGB store. Two things
+    differ here. A frame delivered out of order is inserted by its time and not refused, since scans wait for it
+    (fusion/thermal/mapping.py). And the frames are radiometric: 16-bit PNG bytes (png16_kelvin), uint16 raw arrays, float
+    deg C arrays, or live radiometric preview grids (entry['radiometric']). Temperature is never derived from false-colour
+    JPEG previews. Frames are decoded on first use, on the calling thread; corrupt ones are marked failed and never retried.
     """
 
     def __init__(self, stream: str, calibration: dict | None, keep_s: float, *,
