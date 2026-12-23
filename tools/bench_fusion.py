@@ -3,10 +3,8 @@
   python tools/bench_fusion.py --replay pass_0005 --background pass_0004 [--no-rgb] [--json out.json]
 
 Replays scans and RGB frames in acquisition order (as fast as possible, or paced with --rate like tools/run_fusion.py)
-and times
-each pipeline stage of docs/SENSOR_FUSION.md "Implemented fusion algorithms" by wrapping the component methods of one
-OnlineLidarFusion instance (fusion code itself is not modified). The two modality stages are timed through the
-pipeline's own StageObserver (fusion/stages.py); the four non-stage collaborators it names in `collaborators`
+and times each pipeline stage of docs/SENSOR_FUSION.md "Implemented fusion algorithms" on one OnlineLidarFusion instance.
+The two modality stages are timed through the pipeline's StageObserver (fusion/stages.py); the four other collaborators
 are timed by wrapping one method each:
   1 preprocess   ScanPreprocessor.process minus the background lookup (device profile, transform, corridor)
   3 background   Background.contains
@@ -18,7 +16,7 @@ are timed by wrapping one method each:
   8 colour       the rgb_colour stage (RgbColouriser.colour_scan), via the observer
   9 thermal      the thermal stage (ThermalMapper.map_scan), via the observer (M3; recorded thermal frames fed as
                  deg C; --no-thermal to skip), plus the thermal layer build (thermal_cart_cloud) once at the end.
-                 A modality this tool predates is timed under its own stage name rather than dropped.
+                 A modality this tool does not know is timed under its own stage name.
   total          OnlineLidarFusion.process (stage 2 has no separate step online)
 Also reports per-scan-period totals (both LiDARs) against lidar_online.latency_budget_s, and add_frame() time.
 Numbers are machine-specific measurements (record the host); never copy them into config.
@@ -51,11 +49,6 @@ STAGES = ('1_preprocess', '3_background', '4_motion', '5_accumulate', '6_extent'
 class _StageTimer:
     """Collects per-stage wall time for one scan, as fusion/stages.py StageObserver.
 
-    Until 2026-12-20 this benchmark timed the pipeline by replacing six private attributes' methods with
-    timing wrappers -- which meant it knew the pipeline's internal names, broke whenever one changed,
-    and could not time a modality it had not been taught about. The pipeline now reports its stages, so
-    the modality timings come from this and need no access at all.
-
     `cur` is the sink the surrounding loop reads and clears per scan, keyed the way STAGES names them.
     """
 
@@ -71,8 +64,7 @@ class _StageTimer:
     def stage_finished(self, name: str, seconds: float, *, failed: bool = False) -> None:
         key = self.KEYS.get(name)
         if key is None:
-            # A modality this benchmark predates: timed under its own name rather than dropped, so a
-            # new stage shows up in the report instead of silently costing unattributed time.
+            # A modality this benchmark does not know is timed under its own name, so its cost shows in the report.
             key = name
             self.unknown.add(name)
         self.sink[key] = self.sink.get(key, 0.0) + seconds
@@ -81,8 +73,7 @@ class _StageTimer:
 def _timed(obj, name: str, sink: dict, key: str):
     """Time one method of a collaborator the pipeline exposes (preprocessor, motion, accumulator, background).
 
-    These four are not stages and have no observer; they are timed by wrapping, as before. The
-    modality stages are not wrapped -- see _StageTimer.
+    These four are not stages and have no observer. The modality stages are timed by _StageTimer.
     """
     fn = getattr(obj, name)
 

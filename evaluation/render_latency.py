@@ -2,11 +2,11 @@
 
 A pass recorded with the step motion profile (capture.pass.motion.profile: steps) moves the cart in discrete jumps.
 For a candidate time offset L (sample shows the truth state at stamp - L):
-  * image streams (RGB): frame i must differ from frame i-1 exactly when a truth jump lies in (t[i-1] - L, t[i] - L];
-    the feasible offsets are those with the fewest violations;
+  * image streams (RGB): frame i must differ from frame i-1 when, and only when, a truth jump lies in
+    (t[i-1] - L, t[i] - L]; the feasible offsets are those with the fewest violations;
   * LiDAR: cart points (truth hit labels) moved into the cart frame with the truth pose at t_point - L form the most
     compact cloud at the right offset (voxel count).
-After the render-state fix the feasible offset set contains 0 (within evaluation.render_latency_check.tolerance_s).
+The feasible offset set must contain 0 (within evaluation.render_latency_check.tolerance_s).
 A static pass has no jumps: no frame may change and the LiDAR cloud is offset-independent.
 
 Pure functions (numpy only) plus run readers; truth is read only here (evaluation layer).

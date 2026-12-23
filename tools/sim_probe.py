@@ -1,12 +1,6 @@
 """Fast, isolated Isaac probes: check one subsystem in 1-3 minutes instead of a ~20 minute full run.
 
-Every simulation-side question used to be answered the same way: start a full live mission, wait about
-twenty minutes at RTF ~0.017, and read the result off the output -- or fail to, because the interesting
-warning was in Kit's own log, which lands in the user profile and nobody opened. Checking that
-`ptz_rgb.mp4` really is 1920x1080 cost a mission. So did finding out whether stopping the gantry cameras
-helps, or why the 3DGS went grey.
-
-This is the L1 tier of the three-tier scheme (ENGINEERING_STANDARDS, the refactoring plan):
+This is the middle one of three tiers of checks:
 
     L0  ~10 s    the non-Isaac unittest suite; run before every commit
     L1  1-3 min  this tool; run when touching sim/ or the render path
@@ -14,19 +8,18 @@ This is the L1 tier of the three-tier scheme (ENGINEERING_STANDARDS, the refacto
 
 Modes:
   --mode ptz-video    (~30-60 s)  bare stage, PTZ pair only. Records both videos, writes one lossless
-                                  frame each, and checks the resolutions ARE 1920x1080 and 640x512,
+                                  frame each, and checks that the resolutions are 1920x1080 and 640x512,
                                   that no frame was dropped, that nothing is black, and that the
                                   thermal frame is not flat.
   --mode render-load  (~2-3 min)  bare stage, render products added group by group, reporting ms/update
                                   and whether the 3DGS survived. --verify-pause measures what
-                                  set_rendering(False) actually saves and that resuming is clean.
+                                  set_rendering(False) saves and that resuming is clean.
   --mode short-pass   (~1-2 min)  a very short Single Pass under PORTAL_SIM_ENV=fast_smoke.
   --mode mission-short(~2-3 min)  one near waypoint, for PhysX, the dock hold and PTZ aiming.
 
-Output goes to wip/data/probes/<timestamp>/ (see the user's rule on intermediate files). It NEVER writes
-to runs/: a probe is not a recording, and nothing downstream should be able to mistake one for a pass.
+Output goes to wip/data/probes/<timestamp>/ and never to runs/, because a probe is not a recording.
 
-Kit's own log is directed into that directory and summarised on exit, every mode, always.
+Kit's own log is written into that directory and summarised on exit, in every mode.
 """
 from __future__ import annotations
 
@@ -132,12 +125,10 @@ def probe_ptz_video(app, config, out: Path, updates: int, checks: Checks) -> dic
     print(f'ptz-video: expecting {payload.RGB} {expected[payload.RGB]}, '
           f'{payload.THERMAL} {expected[payload.THERMAL]}', flush=True)
 
-    # The PRODUCTION scene, not an empty stage. An empty one is faster to open but gives the annotators
-    # nothing: measured 2026-12-20, every buffer came back empty (0 of 30 frames) and Kit logged
-    # "InstanceSegmentation : missing RenderVar InstanceMapSD". The semantics the segmentation annotator
-    # reads, the lights the RGB camera needs and the geometry both look at all live in the built scene.
-    # It is still isolated: no gantry instrument, no walking, no mission -- only this stage and the two
-    # payload cameras.
+    # The production scene, because an empty stage gives the annotators nothing: every buffer came back empty
+    # (0 of 30 frames) and Kit logged "InstanceSegmentation : missing RenderVar InstanceMapSD" (measured
+    # 2026-12-20). The segmentation annotator needs the semantics of the built scene and the RGB camera its lights.
+    # No gantry instrument, no walking and no mission: only this stage and the two payload cameras.
     from pxr import UsdGeom
     scene = ROOT / cfg['scene']['output']
     if not scene.is_file():
@@ -163,9 +154,8 @@ def probe_ptz_video(app, config, out: Path, updates: int, checks: Checks) -> dic
     cap = robot_capture.PayloadCapture(ctx, updates_hz=cfg['capture']['timeline']['updates_hz'], video_rate_hz=rate)
     payload.aim(stage, ctx, body_xyz=dock['position_xyz_m'], body_yaw_deg=dock['yaw_deg'],
                 pan_deg=0.0, tilt_deg=-10.0, zoom=1.0)
-    # The timeline must PLAY: the payload renders on an RTX multi-tick product (tick_rate = the video
-    # rate), and the renderer only honours a per-sensor tick while the timeline is running. Without it
-    # the products never deliver -- which is what the first run of this probe measured.
+    # The timeline must play: the payload renders on an RTX multi-tick product (tick_rate = the video rate),
+    # and such a product delivers nothing while the timeline is stopped.
     import omni.timeline
     timeline = omni.timeline.get_timeline_interface()
     timeline.play()
@@ -238,9 +228,7 @@ def probe_ptz_video(app, config, out: Path, updates: int, checks: Checks) -> dic
         if mp4.is_file():
             checks.check(f'{which}.mp4 is not empty', mp4.stat().st_size > 1024,
                          f'{mp4.stat().st_size} bytes')
-        # Unconditional: an unreadable file must FAIL, not vanish. `if shape is not None` would have
-        # skipped this check -- the only one that reads the recorded bytes -- exactly when the recording
-        # was broken, which is the case it exists to catch.
+        # Unconditional, so that an unreadable file fails. This is the only check that reads the recorded bytes.
         shape = _mp4_resolution(mp4)
         checks.check(f'{which}.mp4 is {expected[which][0]}x{expected[which][1]}',
                      shape == expected[which],
@@ -275,14 +263,11 @@ def _thermal_synthesizer(cfg: dict, fps: float):
 def _mp4_resolution(path: Path):
     """(width, height) of a recorded MP4, read out of the container, or None if it cannot be read.
 
-    Reading the FILE rather than trusting the configuration is the whole point of this probe: the
-    configuration said 1920x1080 all along while the encoder was being handed another device's size.
+    The file is read because the configuration can say 1920x1080 while the encoder is handed another size.
 
-    Parsed here rather than with OpenCV: cv2.VideoCapture cannot open these files in this Isaac build
-    (measured 2026-12-20 -- isOpened() False, dimensions 0x0, because the H.264 decoder is absent), so
-    using it would silently skip the one check this probe exists for. The track header is plain bytes
-    and needs no codec: ISO/IEC 14496-12 `tkhd`, whose last two 16.16 fixed-point fields are the track's
-    display width and height.
+    Parsed here because cv2.VideoCapture cannot open these files in this Isaac build (measured 2026-12-20: isOpened() False,
+    no H.264 decoder). The track header is plain bytes and needs no codec: ISO/IEC 14496-12 `tkhd`, whose last two 16.16
+    fixed-point fields are the track's display width and height.
     """
     if not path.is_file():
         return None
@@ -308,7 +293,7 @@ def _mp4_resolution(path: Path):
             width = int.from_bytes(data[body + fixed:body + fixed + 4], 'big') >> 16
             height = int.from_bytes(data[body + fixed + 4:body + fixed + 8], 'big') >> 16
             if width and height:
-                best = (width, height)      # the video track; a file here has exactly one
+                best = (width, height)      # the video track; a file here has one
         offset += 4
     return best
 
@@ -318,11 +303,10 @@ def _mp4_resolution(path: Path):
 def _group_products(cfg, paths, groups, ctx=None):
     """(group, stream, camera prim path, resolution, tick_rate_hz) for each product a group owns.
 
-    Resolutions AND tick rates are the configured ones, so a timing is a timing of what the project
-    actually renders. The tick matters as much as the resolution: a multi-tick camera renders on its own
-    grid (3 RGB at 20 Hz + 2 thermal at 30 Hz = 120 renders/s) while an every-update product renders 60
-    times a second each (300 for the same five). Timing the wrong shape overstated the gantry's cost by a
-    factor of nearly three -- measured 2026-12-20, see wip/explore/FINDINGS_render_product_pause.md.
+    Resolutions and tick rates are the configured ones, so the timing is of what the project renders. A multi-tick camera
+    renders on its own grid (3 RGB at 20 Hz + 2 thermal at 30 Hz = 120 renders/s), and an every-update product renders 60 times
+    a second (300 for the same five). Timing the second kind overstated the gantry's cost by nearly three times (measured
+    2026-12-20, wip/explore/FINDINGS_render_product_pause.md).
     """
     import itertools
     instances = cfg['sensors']['instances']
@@ -333,8 +317,8 @@ def _group_products(cfg, paths, groups, ctx=None):
     th = cfg['sensors']['thermal']
     th_tick = tick_rate(th['render_mode'], th['fps'])
     ptz = cfg['sensors']['ptz']
-    # Both payload heads share one tick: the faster of the two enabled video channels, exactly as
-    # sim/liveview/mission_phase.py computes it before handing it to PayloadCapture.
+    # Both payload heads share one tick: the faster of the two enabled video channels, as
+    # sim/liveview/mission_phase.py computes it for PayloadCapture.
     ptz_rates = [float(ptz[ch]['video'].get('rate_hz') or 0.0) for ch in ('rgb', 'thermal')
                  if ptz[ch]['video']['enabled']]
     ptz_tick = max(ptz_rates) if ptz_rates else 0.0
@@ -371,10 +355,9 @@ def _group_products(cfg, paths, groups, ctx=None):
 def _attach_probe_camera(rep, cam_path: str, res, tick: float) -> dict:
     """One camera built the way production builds it, as a camera_common channel.
 
-    `tick > 0` means `rtx_multitick`: an `RtxCamera` + `CameraSensor`, whose annotator goes on the
-    sensor's render product PATH (a writer or annotator on the wrapper object receives nothing). `tick
-    == 0` is a plain Replicator product. Returned in the shape `camera_common.channel_texture` reads, so
-    the probe pauses exactly what a capture would.
+    `tick > 0` means `rtx_multitick`: an `RtxCamera` + `CameraSensor`, whose annotator goes on the sensor's render product
+    path (a writer or annotator on the wrapper object receives nothing). `tick == 0` is a plain Replicator product. Returned
+    in the shape `camera_common.channel_texture` reads, so the probe pauses what a capture would.
     """
     annotator = rep.AnnotatorRegistry.get_annotator('rgb')
     if tick > 0:
@@ -392,8 +375,8 @@ def probe_render_load(app, config, out: Path, updates: int, checks: Checks, *,
                       include=None, bisect: bool = False, verify_pause: bool = False) -> dict:
     """Add render products group by group on the production stage, timing each step.
 
-    Answers "what does each group cost" and "did the 3DGS survive" without a pass, and with
-    --verify-pause measures what set_rendering(False) saves -- the saving commit 2.3 is built on.
+    Reports what each group costs and whether the 3DGS survived, without a pass. With --verify-pause it measures what
+    set_rendering(False) saves.
     """
     import numpy as np
     import omni.replicator.core as rep
@@ -441,8 +424,8 @@ def probe_render_load(app, config, out: Path, updates: int, checks: Checks, *,
 
     channels: dict[str, dict] = {}
     added: list[str] = []
-    # bisect: one group at a time, each timed on top of the previous -- so a group's own cost is the
-    # difference between consecutive rows. Without it, everything is added and timed once.
+    # bisect: one group at a time, each timed on top of the previous, so a group's own cost is the difference
+    # between consecutive rows. Without it, everything is added and timed once.
     stages = [[g] for g in groups] if bisect else [groups]
     for stage_groups in stages:
         for group, stream, cam_path, res, tick in _group_products(cfg, paths, stage_groups, ctx):
@@ -504,9 +487,8 @@ def _splat_alive(channels: dict, np) -> bool | None:
 def _verify_pause(app, channels: dict, updates: int, checks: Checks, np, runtime) -> dict:
     """Measure what pausing every render product saves, and that resuming comes back clean.
 
-    This is the measurement the gantry pause of commit 2.3 rests on, taken on the real stage with the
-    cameras built as the captures build them -- which is the whole point, because the same five cameras
-    measured as every-update Replicator products looked nearly three times as expensive.
+    Taken on the production stage with the cameras built as the captures build them, because every-update Replicator products
+    cost nearly three times as much.
     """
     from sim.acquisition.camera_common import set_channels_rendering
 
@@ -589,11 +571,11 @@ def _time_updates(app, count: int) -> float:
 def probe_short_pass(app, config, out: Path, updates: int, checks: Checks) -> dict:
     """A very short Single Pass: every instrument delivers, nothing fails.
 
-    Requires PORTAL_SIM_ENV=fast_smoke, which shortens the travel to 0.25 m each way. Without it this
-    would be the ordinary ~20 minute pass and there would be no point running it here.
+    Requires PORTAL_SIM_ENV=fast_smoke, which shortens the travel to 0.25 m each way. Without it this is the ordinary ~20
+    minute pass.
 
-    The pass is a real one -- the same CaptureSession the project records with -- so its manifest is
-    read back rather than its log believed. It writes into the probe directory, never runs/.
+    The pass runs through the project's own CaptureSession, and its manifest is read back. It writes into the probe directory,
+    never runs/.
     """
     import os
 
@@ -609,9 +591,8 @@ def probe_short_pass(app, config, out: Path, updates: int, checks: Checks) -> di
     checks.check('probe output is not the recordings root', 'PORTAL_SIM_RUNS_ROOT' in os.environ,
                  'set by main(); a probe pass must not land in runs/')
 
-    # Imported here, immediately before use, exactly as sim/capture.py does it: that entry point exits
-    # 0 on this same workload while an earlier version of this probe (importing CaptureSession at the
-    # top of the function) came back with -1 from Kit's shutdown on an otherwise clean run.
+    # Imported here, immediately before use, as sim/capture.py does it. With the import at the top of the function the
+    # probe came back with -1 from Kit's shutdown on an otherwise clean run.
     from sim.acquisition.session import CaptureSession
     started = time.perf_counter()
     CaptureSession(app, config, ROOT, live=False).run()
@@ -646,14 +627,12 @@ def probe_short_pass(app, config, out: Path, updates: int, checks: Checks) -> di
 def probe_mission_short(app, config, out: Path, updates: int, checks: Checks, *, after_pass: bool = False) -> dict:
     """One near waypoint: PhysX, the dock hold, PTZ aiming, and the gantry pause at the seal.
 
-    Drives a real `LiveSession` by calling the same methods its control loop calls, rather than talking
-    to it over the control channel: the probe IS the operator here, and a socket in between would only
-    add a way for the test to hang.
+    Drives a real `LiveSession` by calling the methods its control loop calls. The probe is the operator, so there is no
+    control channel in between that could hang.
 
-    What it is for, beyond "the robot walked": `capture.seal.pause_camera_rendering` stops the five
-    gantry cameras when the robot is dispatched, and the contract is that the two LiDAR keep publishing
-    to the viewer regardless. Both halves are measured here, on a real dispatch -- the saving
-    (ms/update before and during the mission) and the point clouds that must keep arriving.
+    It also checks `capture.seal.pause_camera_rendering`, which stops the five gantry cameras when the robot is dispatched
+    while the two LiDARs keep publishing to the viewer. Both are measured on a real dispatch: ms/update before and during the
+    mission, and the point clouds that must keep arriving.
     """
     import os
 
@@ -686,8 +665,8 @@ def probe_mission_short(app, config, out: Path, updates: int, checks: Checks, *,
         print(f'  capture.seal: enabled={sealing}, pause_camera_rendering='
               f'{session.recording.pause_camera_rendering}', flush=True)
 
-        # A dispatch needs the timeline to have run (the articulation gets its physics views from
-        # play()), so a short pass comes first -- exactly as the viewer requires of the operator.
+        # A dispatch needs the timeline to have run (the articulation gets its physics views from play()), so a
+        # short pass comes first.
         session._start_pass(save=False)
         # next_state takes a COMMAND, not a target state: 'start' and 'mission' are what the control
         # channel sends. Passing the state names raised CommandRejected("unknown command 'running'")
@@ -709,8 +688,8 @@ def probe_mission_short(app, config, out: Path, updates: int, checks: Checks, *,
                      f'{pass_scans}')
 
         if after_pass:
-            # The orchestrator's path since 2026-12-21: the seat is asked once the window is sealed, so the
-            # robot leaves after the pass has been finished -- and the timeline paused by _finish_pass.
+            # The orchestrator asks the seat once the window is sealed, so the robot leaves after the pass has been
+            # finished and _finish_pass has paused the timeline.
             from sim.acquisition.plan import FLUSH_UPDATES
             p = session.pass_
             while p['updates'] < p['n_updates'] or p['flush'] < FLUSH_UPDATES:
@@ -798,11 +777,8 @@ def probe_mission_short(app, config, out: Path, updates: int, checks: Checks, *,
         gantry = {i['id'] for i in cfg['sensors']['instances'] if i['type'] in ('rgb', 'thermal')}
         gantry_previews = {s: n for s, n in previews.items() if s in gantry}
         print(f'  previews published while sealed: {dict(sorted(previews.items()))}', flush=True)
-        # With the cameras PAUSED there is nothing to preview -- that is the point of pausing them. With
-        # the configured default (pause off) every gantry camera must keep reaching the browser, which
-        # is the requirement that sent this check here: until 2026-12-20 the live JPEG sat after
-        # `if kept is None: return` in both captures, so all five panels went dark the moment the cart
-        # left its window, which is also when the recording seals.
+        # With the cameras paused there is nothing to preview. With the configured default (pause off) every gantry
+        # camera must keep reaching the browser, also after the recording is sealed.
         if sealing and not pausing:
             missing = sorted(gantry - set(gantry_previews))
             checks.check('every gantry camera kept previewing through the sealed dispatch', not missing,
@@ -824,12 +800,9 @@ def probe_mission_short(app, config, out: Path, updates: int, checks: Checks, *,
 
         # Resuming must be lossless: the next recording renders again.
         #
-        # Measured here and NOT compared with a render cost. Two attempts to do that on 2026-12-20 both
-        # measured something else: the mission's teardown has already removed the payload's two render
-        # products (and, until 2026-12-21, the PhysicsScene), so the stacks differ, and it PAUSES the
-        # timeline, without which a multi-tick product renders nothing at all -- which gave 23.48 ms/update
-        # "paused" against 12.01 "resumed", and then 84.99 against 503.52 with the timeline played. What the pause saves
-        # is measured properly by `--mode render-load --verify-pause`, which changes one thing at a time.
+        # Not compared with a render cost. The mission's teardown has already removed the payload's two render products
+        # and paused the timeline, without which a multi-tick product renders nothing, so the two timings would measure
+        # different things. `--mode render-load --verify-pause` measures what the pause saves, changing one thing at a time.
         session.timeline.play()
         sim_runtime.update(app, 10)
         session._unseal_recording()
@@ -898,9 +871,8 @@ def main(argv=None) -> int:
     out = probe_dir(args.out, args.mode)
     out.mkdir(parents=True, exist_ok=True)
     kit_log = out / 'kit.log'
-    # A probe that records a pass writes it under the probe directory, never into runs/. Done by
-    # pointing the resource root at it BEFORE the configuration is loaded, so every path the session
-    # derives follows -- rather than by trusting the session not to write where it always writes.
+    # A probe that records a pass writes it under the probe directory, never into runs/. The resource root is pointed at
+    # it before the configuration is loaded, so every path the session derives follows.
     if args.mode in ('short-pass', 'mission-short'):
         import os
         os.environ['PORTAL_SIM_RUNS_ROOT'] = str(out / 'runs')
@@ -914,9 +886,8 @@ def main(argv=None) -> int:
     if seal:
         overrides.setdefault('capture', {})['seal'] = seal
     config = load_config(overrides=overrides)
-    # Guard the rule rather than trust it: a probe must never be mistaken for a recording. Checked the
-    # other way round from the obvious -- the probe directory must not sit inside the PROJECT's runs
-    # root, while the pass modes above deliberately put a runs root inside the probe directory.
+    # A probe must never be mistaken for a recording. Checked this way round, because the pass modes above put a runs
+    # root inside the probe directory: the probe directory must not sit inside the project's runs root.
     project_runs = (ROOT / 'runs').resolve()
     if out.resolve() == project_runs or project_runs in out.resolve().parents:
         raise SystemExit(f'refusing to write a probe into the recordings directory: {out}')

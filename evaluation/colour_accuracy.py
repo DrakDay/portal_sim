@@ -93,9 +93,8 @@ def evaluate(run, fusion, reference_path, cfg):
                 thresholds=cfg.as_dict()['evaluation']['colour_accuracy'],
                 fusion_config=results['resolved_config'], rgb_source=results['summary']['rgb_colour']['source'],
                 background=results['summary']['background'], recording_scene=manifest['scene'],
-                # rglob, not glob: glob('*.py') covered only the five top-level modules and missed the 18
-                # under fusion/rgb/, fusion/lidar/ and fusion/compute/ -- including fusion/rgb/colouring.py,
-                # the code that produces the very colours this report measures (2026-12-20).
+                # rglob, because glob('*.py') misses the modules in fusion/rgb/, fusion/lidar/ and fusion/compute/,
+                # including fusion/rgb/colouring.py, which produces the colours this report measures.
                 code_sha256={str(p.relative_to(ROOT)): file_sha256(p) for p in
                              [Path(__file__), ROOT/'tools/export_colour_reference.py', ROOT/'tools/run_fusion.py',
                               *sorted((ROOT/'fusion').rglob('*.py'))]},

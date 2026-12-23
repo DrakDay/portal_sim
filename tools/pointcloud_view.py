@@ -7,8 +7,8 @@ Every point inside the crop box is kept by default (coordinates stored as int16 
 Each frame merges corresponding LiDAR scans in the portal frame.
 Default applies the emulated hardware recorded in the run manifest (channels, min range); --native keeps all
 simulated rings and returns >= the simulation near range. Colour modes: source, height, ring, and
-"hit (truth)" = which prim each ray hit (cart / proxies / 3DGS) read from runs/<pass>/truth/ — a diagnostic
-colouring only; fusion never reads it.
+"hit (truth)" = which prim each ray hit (cart / proxies / 3DGS), read from runs/<pass>/truth/. That one is a
+diagnostic colouring; fusion never reads it.
 """
 from __future__ import annotations
 

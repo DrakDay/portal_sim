@@ -1,8 +1,7 @@
 """Scan preparation for the offline ICP benchmark: deterministic stress perturbations and foreground frames.
 
-Split out of evaluation/icp_benchmark.py (2026-12-20). The external runners never see a recorded Run: they
-receive the uniform frames this module builds, which is what lets Mode A (both LiDARs merged per scan period)
-and Mode B (one stream) feed the very same runner code.
+The external runners never see a recorded Run. They receive the uniform frames this module builds, so Mode A (both LiDARs
+merged per scan period) and Mode B (one stream) use the same runner code.
 """
 from __future__ import annotations
 

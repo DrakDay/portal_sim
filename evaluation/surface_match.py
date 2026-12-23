@@ -1,11 +1,7 @@
 """Matching fused cart voxels to the exported reference surface. This module reads truth.
 
-Split out of evaluation/colour_accuracy.py (2026-12-20). evaluation/thermal_accuracy.py already reused
-closest_on_triangles / nearest_surface / truth_alignment through a function-local
-`from evaluation.colour_accuracy import ...`, i.e. one evaluation script importing another to borrow geometry.
-The matching is the same question in both -- which cart surface is this voxel on, and where is the cart --
-and only the per-voxel truth differs (colour there, apparent temperature here), so it lives in one module
-both of them import.
+It answers which cart surface a voxel is on, and where the cart is. evaluation/colour_accuracy.py and
+evaluation/thermal_accuracy.py both use it; they differ only in the per-voxel truth (colour, apparent temperature).
 
 The matching is exact and deterministic: no random surface sampling, no ICP. Ties resolve by export triangle
 order, so a result does not depend on the batch size.

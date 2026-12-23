@@ -135,7 +135,7 @@ function check(p) {
     const rx = L.rules.rail_x;
     if (p.x < rx[0] - 1.5 || p.x > rx[1] + 1.5) e.push('x far outside the scanned room');
   }
-  // Obstacle under the body footprint: measured, not a rule the loader has — but it is why a point fails in Isaac.
+  // Obstacle under the body footprint: measured, not a rule of the configuration loader. Such a point fails in Isaac.
   if (occupiedNear(p.x, p.y, L.rules.clearance_radius))
     w.push('geometry within the ' + L.rules.clearance_radius.toFixed(2) + ' m clearance radius');
   if (!hasFloor(p.x, p.y)) w.push('no scanned floor here');
@@ -181,7 +181,7 @@ function draw() {
   }
 
   // forbidden band |y| < min_abs_y, then the obstacles again on top of it: the track bed lies inside the
-  // band, and drawing the band over it would hide the very geometry the band exists because of.
+  // band, and the band would hide it.
   const m = L.rules.min_abs_y;
   cx.fillStyle = 'rgba(229,96,77,.13)';
   cx.fillRect(0, sy(m), cv.clientWidth, sy(-m) - sy(m));
@@ -400,7 +400,7 @@ function sync() {
   list.querySelectorAll('button.x').forEach(b => b.onclick = ev => {
     pts.splice(+ev.target.dataset.i, 1); sel = -1; sync(); draw();
   });
-  // Typed and preset angles: dragging cannot land exactly on -90, and these waypoints face the cart.
+  // Typed and preset angles, because dragging cannot land on -90 and these waypoints face the cart.
   list.querySelectorAll('input[data-yaw]').forEach(inp => {
     inp.onclick = ev => ev.stopPropagation();
     inp.oninput = ev => {

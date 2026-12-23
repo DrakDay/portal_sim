@@ -124,7 +124,7 @@ def main():
     lidar_cfg, fc = cfg['sensors']['lidar'], cfg['fusion']['lidar_online']
     rgb_source = resolve_rgb_source(live=a.live, configured=cfg['fusion']['rgb_colour']['offline_source'],
                                     override='png' if a.rgb_lossless else a.rgb_source)
-    # Fusion sees only the cart geometry it needs, and the result records exactly that subset.
+    # Fusion sees only the cart geometry it needs, and the result records that subset.
     fusion_config = dict(fusion=cfg['fusion'], portal=fusion_portal_config(cfg['portal']))
     bg = Background.from_empty_run(Run(resources.run_input(a.background)), lidar_cfg, fc['background_voxel_m'],
                                    fc['background_dilate_voxels'], resources=resources,

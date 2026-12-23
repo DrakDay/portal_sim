@@ -1,10 +1,9 @@
 r"""Export the measured floor plan the waypoint picker draws on: obstacles, floor, rules -> JSON.
 
-Everything here is measured or configured, never sketched. The obstacle footprint comes from the unified
-room mesh through `sim/scene_builder/robot/occupancy.py`, the same map the mission plans its routes on, so
-what the page shows as blocked is what the planner refuses to cross. The rules mirror
-`portal_core/config/validation.py`, so a point the page marks red is one the configuration loader would
-reject.
+Everything here is measured or configured. The obstacle footprint comes from the unified room mesh through
+`sim/scene_builder/robot/occupancy.py`, the map the mission plans its routes on, so what the page shows as blocked is what
+the planner refuses to cross. The rules mirror `portal_core/config/validation.py`, so a point the page marks red is one
+the configuration loader would reject.
 
 Run (from the repository root):
 

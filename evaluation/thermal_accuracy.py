@@ -182,10 +182,7 @@ def evaluate_pass(run: Path, fusion: Path, reference_path: Path, cfg, scenario: 
 def replay(run: Path, out_root: Path, background: str) -> Path:
     """CPU replay of one recorded pass through online fusion; returns its fusion output directory.
 
-    This called `tools/run_fusion.py` as a subprocess until 2026-12-20. A subprocess could not be driven from
-    a test, reported a failure only as a captured CalledProcessError with the real traceback inside its stderr,
-    and made evaluation/ depend on tools/, the entry-point layer. portal_core.runs.replay.replay_pass is the
-    same fusion run as a library call, writing the same files.
+    Calls fusion.replay.replay_pass, which writes the same files as tools/run_fusion.py.
     """
     existing = sorted(out_root.glob(f'{run.name}/fusion_online_replay_x0'))
     if existing and (existing[0] / 'thermal_layer.json').is_file():

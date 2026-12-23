@@ -1,7 +1,6 @@
 """Offline comparison benchmark: KISS-ICP and small_gicp (GICP / PLANE_ICP / VGICP) vs OnlineLidarFusion.
 
-This package is the benchmark; evaluation/icp_benchmark.py stays as its command-line entry point and re-exports
-the names it published before the 2026-12-20 split, so existing commands and imports keep working:
+evaluation/icp_benchmark.py is its command-line entry point and re-exports the public names.
 
     se3.py      pure SE(3) algebra (inverse, log/exp, polar projection, deskew)
     frames.py   deterministic stress perturbations and uniform foreground frames
@@ -10,7 +9,7 @@ the names it published before the 2026-12-20 split, so existing commands and imp
     plots.py    matplotlib comparison figures
     report.py   the markdown report
 
-run_pass_suite below is the orchestration that ties them together for one recorded cart pass.
+run_pass_suite below runs them for one recorded cart pass.
 """
 from __future__ import annotations
 

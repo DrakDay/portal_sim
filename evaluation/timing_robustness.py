@@ -3,8 +3,8 @@
 Replays one recorded pass through the unchanged fusion after perturbing it the way real devices do: wrong clocks,
 jittered stamps, lost samples, late and reordered delivery (experiments/timing_robustness.yaml). Two times are kept
 apart, as in AMIP section 10: the acquisition stamp a sample carries, and when it is delivered. Clock errors and stamp
-jitter change the first, late delivery only the second. The recorded content never changes, so an exposure really taken
-at another moment is not modelled.
+jitter change the first, late delivery only the second. The recorded content never changes, so an exposure taken at
+another moment is not modelled.
 
 Reported per case: the final alert against the injected fault, how many accumulated scans found a thermal frame, the
 hotspot (voxels, temperature rise, shift from the unperturbed run), the fused speed error against truth, and the cart
@@ -44,7 +44,7 @@ logger = logging.getLogger(__name__)
 
 
 def check_case(case: dict, modality: dict[str, str]) -> None:
-    """Reject a misspelt effect or target: either would silently run as an unperturbed case."""
+    """Reject a misspelt effect or target, which would otherwise run as an unperturbed case."""
     unknown = set(case) - CASE_KEYS
     if unknown:
         raise ValueError(f"case {case.get('name')!r}: unknown keys {sorted(unknown)}")
