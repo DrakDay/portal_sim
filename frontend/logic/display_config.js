@@ -2,7 +2,7 @@
 //
 // The viewer never invents a display parameter. Every colour, range, budget and default comes from
 // config/ui/viewer.yaml through /api/config, and a missing one is reported rather than filled in: the
-// stage says "显示配置无效" and names the key, instead of drawing a plausible picture from a default
+// stage says "Invalid display configuration" and names the key, instead of drawing a plausible picture from a default
 // nobody configured (frontend/app.js init).
 //
 // Split out of logic/fusion_logic.js in Commit 5.2 (2026-12-20): 137 lines of key checking beside the
@@ -13,7 +13,7 @@ const DisplayConfig = (() => {
   function validateDisplayConfig(cfg) {
     const disp = cfg && cfg.display;
     if (!disp || typeof disp !== 'object') {
-      return { ok: false, missing: ['display'], error: '配置缺失：/api/config 缺少 viewer.display，已禁用叠加层' };
+      return { ok: false, missing: ['display'], error: 'Configuration missing: /api/config has no viewer.display; overlays disabled' };
     }
     const missing = [];
     for (const k of ['max_background_points', 'fusion_bbox_fill_alpha']) {
@@ -140,7 +140,7 @@ const DisplayConfig = (() => {
       return {
         ok: false,
         missing,
-        error: `配置缺失：viewer.display 缺少 ${missing.slice(0, 3).join(', ')}${missing.length > 3 ? ' 等' : ''}，已禁用叠加层`,
+        error: `Configuration missing: viewer.display lacks ${missing.slice(0, 3).join(', ')}${missing.length > 3 ? ' and more' : ''}; overlays disabled`,
       };
     }
     return { ok: true, display: disp };

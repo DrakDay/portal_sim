@@ -60,7 +60,7 @@ class Gateway:
         self._source_token = 0                        # callbacks of a replaced source are ignored
         self._switch_lock = threading.Lock()
         self.launcher = None                           # backend/sim_launcher.py SimLauncher (viewer.sim_launch)
-        self.profile_history = None                    # backend/profile_history.py ProfileHistory (性能 page history)
+        self.profile_history = None                    # backend/profile_history.py ProfileHistory (Performance page history)
         self.inspection_history = None                 # backend/inspection_history.py InspectionHistory
         self.launch_schema: dict | None = None
         self.hub = BrowserHub()
@@ -147,7 +147,7 @@ class Gateway:
                     self.fusion.submit_audio(msg, msg['acq'])
             elif kind == 'status':
                 self.counts['status'] += 1
-                block = msg['status'].pop('profile', None)       # 性能 page data travels in 'profile' events only
+                block = msg['status'].pop('profile', None)       # Performance page data travels in 'profile' events only
                 if isinstance(block, dict):
                     self.sim_profile = (block, time.monotonic())
                 events = self.state.on_status(msg['status'])
@@ -351,7 +351,7 @@ class Gateway:
             if self.inspections is not None:
                 self.inspections.tick()
 
-    # ---- 性能 page (viewer.profile_panel) -------------------------------------------------------------------------
+    # ---- Performance page (viewer.profile_panel) -------------------------------------------------------------------------
     def profile_payload(self, now: float | None = None) -> dict | None:
         """'profile' event: the gateway's own rolling statistics and the simulator's latest snapshot (relayed as
         received), or None when neither process is profiling."""
@@ -366,7 +366,7 @@ class Gateway:
         gw = None
         if live is not None:
             gw = dict(live.snapshot(), process='gateway')
-            gw['segments'] = live_stats.latency_segments(gw['latency'])     # 端到端延迟 rows (computed here)
+            gw['segments'] = live_stats.latency_segments(gw['latency'])     # End-to-end delay rows (computed here)
         return dict(recording=session is not None, session=None if session is None else session.session,
                     output=None if session is None else str(session.dir), window_s=self.profile_panel.window_s,
                     wall=time.time(), gateway=gw,
@@ -457,7 +457,7 @@ class Gateway:
         logger.info('source switched to %s%s', kind, f' {pass_name}' if pass_name else '')
         return 200, dict(ok=True, source=kind, replay_pass=self.replay_pass)
 
-    # ---- live simulator process (viewer 启动 / 停止) ----------------------------------------------------------------
+    # ---- live simulator process (viewer Start / Stop) -----------------------------------------------------------------
     def sim_status(self) -> dict:
         if self.launcher is None:
             return dict(enabled=False)

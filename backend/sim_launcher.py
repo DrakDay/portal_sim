@@ -4,7 +4,7 @@ The browser never runs code: it sends launch *options*; this module validates th
 (the same loader sim/live.py uses), builds a fixed command line and runs it as a child process of the gateway. The
 command is always `$ISAAC_SIM_DIR/python.bat sim/live.py` with whitelisted flags; output goes to a log file under the
 output root. Stop sends the simulator's own `shutdown` control command and, if it has not exited within
-viewer.sim_launch.stop_timeout_s, ends the process tree. A click on 启动 in the viewer is the user's approval for that
+viewer.sim_launch.stop_timeout_s, ends the process tree. A click on Start in the viewer is the user's approval for that
 Isaac run (ENGINEERING_STANDARDS §6).
 """
 from __future__ import annotations

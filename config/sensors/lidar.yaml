@@ -3,7 +3,7 @@
 
 # Ouster OS0-64
 model: Ouster OS0-64
-purpose: 侧面 3D 点云：车体轮廓、部件缺失 / 变形、通过包络
+purpose: 'Side 3D point cloud: body outline, missing / deformed parts, clearance envelope'
 frame_origin: center
 mount_z: {left: 0.338, right: 0.298}   # [SPLAT] 旧 RealSense：离地 +Y ~0.655 / -Y ~0.615
 rpy_deg: [0.0, 0.0, -90.0]

@@ -11,18 +11,18 @@ function axleLines(axle) {
 const one = name => () => [{ name, label: '', colour: 'var(--ink)' }];
 const limitOf = type => { const f = Findings.fromFusion(S.fusion).find(x => x.type === type); return f ? f.threshold : null; };
 const CHARTS = {
-  heat: { title: '热像最高温', unit: '°C', digits: 1, lines: () => sideLines('thermal', 'heat') },
-  sound: { title: '声源图最响', unit: 'dB', digits: 1, lines: () => sideLines('acoustic', 'sound') },
-  speed: { title: '车速', unit: 'm/s', digits: 2, zero: true, lines: one('speed') },
-  voxels: { title: '融合体素', unit: '个', digits: 0, zero: true, lines: one('voxels') },
-  proc: { title: '融合每圈耗时', unit: 'ms', digits: 0, zero: true, lines: one('proc'), limit: () => S.fusion && S.fusion.budget_ms },
-  latency: { title: '融合延迟', unit: 'ms', digits: 0, zero: true, lines: one('latency') },
-  step: { title: '仿真每步耗时', unit: 'ms', digits: 0, zero: true, lines: one('step') },
+  heat: { title: 'Hottest', unit: '°C', digits: 1, lines: () => sideLines('thermal', 'heat') },
+  sound: { title: 'Loudest', unit: 'dB', digits: 1, lines: () => sideLines('acoustic', 'sound') },
+  speed: { title: 'Cart speed', unit: 'm/s', digits: 2, zero: true, lines: one('speed') },
+  voxels: { title: 'Fused voxels', unit: '', digits: 0, zero: true, lines: one('voxels') },
+  proc: { title: 'Fusion per scan', unit: 'ms', digits: 0, zero: true, lines: one('proc'), limit: () => S.fusion && S.fusion.budget_ms },
+  latency: { title: 'Fusion delay', unit: 'ms', digits: 0, zero: true, lines: one('latency') },
+  step: { title: 'Sim per step', unit: 'ms', digits: 0, zero: true, lines: one('step') },
 };
 // "level1": the sound level fusion measured at both ends of axle 1.
 function chartSpec(key) {
   const m = /^level(\d+)$/.exec(key);
-  return m ? { title: `第 ${m[1]} 轴声级`, unit: 'dB', digits: 1, lines: () => axleLines(m[1]), limit: () => limitOf('abnormal_sound') } : CHARTS[key];
+  return m ? { title: `Axle ${m[1]} sound`, unit: 'dB', digits: 1, lines: () => axleLines(m[1]), limit: () => limitOf('abnormal_sound') } : CHARTS[key];
 }
 // The axles whose sound level is measured, from fusion's own list of axle ends.
 const levelCharts = () => [...new Set(Findings.axleEnds(S.fusion).map(e => /^axle_(\d+)_/.exec(e.name)[1]))].map(n => `level${n}`);
@@ -35,7 +35,7 @@ function chartSpan() {
 }
 function readingHtml(spec, lines, t) {
   const parts = lines.map(l => [l, Series.at(S.series[l.name], t)]).filter(([, v]) => v !== null);
-  if (!parts.length) return '<span class="dim">没有数据</span>';
+  if (!parts.length) return '<span class="dim">No data</span>';
   const text = v => (spec.digits ? v.toFixed(spec.digits) : fmtInt(Math.round(v)));
   return parts.map(([l, v]) => `${l.label ? `<i class="sw" style="background:${l.colour}"></i><span class="dim">${esc(l.label)}</span> ` : ''}<b>${text(v)}</b>`).join(' ') + ` <span class="dim">${spec.unit}</span>`;
 }

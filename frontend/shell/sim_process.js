@@ -2,7 +2,7 @@
 // (/api/source). Changing the source reloads the page, so what to do next is kept in this tab's session storage.
 'use strict';
 
-const PROC_LABEL = { stopped: '没有运行', starting: '正在启动', running: '运行中', stopping: '正在停止', exited: '已退出' };
+const PROC_LABEL = { stopped: 'not running', starting: 'starting', running: 'running', stopping: 'stopping', exited: 'exited' };
 const procState = () => (S.sim && S.sim.process && S.sim.process.state) || 'stopped';
 const procActive = () => ['starting', 'running', 'stopping'].includes(procState());
 
@@ -53,7 +53,7 @@ async function openSource(body, next = {}) {
   try {
     const r = await post('/api/source', body);
     if (r.ok) { location.reload(); return; }
-    showAck(`打不开：${r.error}`, true);
+    showAck(`Cannot open: ${r.error}`, true);
   } catch (e) { showAck(String(e), true); }
   setNext({}); S.pending = false; schedule('rail', 'page');
 }
@@ -61,7 +61,7 @@ const openRecording = (pass, next, page = 'live') => { location.hash = `#${page}
 
 ACTIONS.stopSim = () => {
   const busy = ['running', 'paused', 'mission'].includes(simState()) && S.conn;
-  if (busy && !confirm('停止仿真？正在进行的巡检会中断。')) return;
+  if (busy && !confirm('Stop the simulator? The inspection in progress will be aborted.')) return;
   setNext({});
   simPost({ action: 'stop' });
 };

@@ -34,18 +34,18 @@ ACTIONS.main = key => {
 function railSteps() {
   const t = simT(), st = simState(), n = Findings.fromFusion(S.fusion).length;
   const done = openInspection(), found = done ? done.findings.length : n;
-  const verdict = done && (done.state === 'aborted' ? ['wait', '中断'] : ['ok', found ? `${found} 处异常` : '没有异常']);
-  if (!hasPass() || t === null || st === 'idle') return { live: ['wait', '等待'], robot: ['wait', '等待'], result: verdict || ['wait', '等待'] };
+  const verdict = done && (done.state === 'aborted' ? ['wait', 'Aborted'] : ['ok', found ? `${found} finding${found === 1 ? '' : 's'}` : 'Nothing found']);
+  if (!hasPass() || t === null || st === 'idle') return { live: ['wait', 'Waiting'], robot: ['wait', 'Waiting'], result: verdict || ['wait', 'Waiting'] };
   const phases = S.phases, start = phases.length ? phases[0].t : null, end = passEnd();
   const inPass = start === null ? t < (S.status.pass_sim_s || end) - 1e-3 && st !== 'completed' : t < start;
-  const live = inPass ? ['cur', `${seconds(t)}，${n} 处异常`] : ['ok', `${found} 处异常`];
-  let robot = ['wait', '等待'];
+  const live = inPass ? ['cur', `${seconds(t)}, ${n} finding${n === 1 ? '' : 's'}`] : ['ok', `${found} finding${found === 1 ? '' : 's'}`];
+  let robot = ['wait', 'Waiting'];
   if (start !== null && t >= start) {
     const back = phases[phases.length - 1].phase === null && t >= phases[phases.length - 1].t - 1e-3;
-    robot = back ? ['ok', `拍了 ${Timeline.photos(phases, end).length} 个点`]
+    robot = back ? ['ok', `Photographed ${Timeline.photos(phases, end).length} point(s)`]
       : ['cur', Timeline.sentence({ phases, order: waypointOrder(), t, end, state: st })];
-  } else if (start === null && (done || st === 'completed')) robot = ['wait', isReplay() && done && done.missions ? '没有录制' : '没有派出'];
-  const result = verdict || (S.inspection && !inPass && robot[0] !== 'cur' ? ['cur', '正在整理'] : ['wait', '等待']);
+  } else if (start === null && (done || st === 'completed')) robot = ['wait', isReplay() && done && done.missions ? 'Not recorded' : 'Not sent'];
+  const result = verdict || (S.inspection && !inPass && robot[0] !== 'cur' ? ['cur', 'Compiling'] : ['wait', 'Waiting']);
   return { live, robot, result };
 }
 function renderRail() {
@@ -56,17 +56,17 @@ function renderRail() {
     $(`rail-${k}`).textContent = text;
   }
   const busy = !isReplay() && S.conn && ['running', 'paused', 'mission'].includes(simState());
-  $('rail-pass').textContent = isReplay() ? passTime(S.cfg.replay_pass) : busy ? '正在巡检' : S.conn ? '仿真已就绪'
-    : procActive() ? `仿真${PROC_LABEL[procState()]}` : '没有打开的巡检';
+  $('rail-pass').textContent = isReplay() ? passTime(S.cfg.replay_pass) : busy ? 'Inspecting' : S.conn ? 'Simulator ready'
+    : procActive() ? `Simulator ${PROC_LABEL[procState()]}` : 'No inspection open';
   $('btn-new').hidden = busy;
   $('btn-stop').hidden = !procActive();
   $('btn-stop').disabled = procState() === 'stopping';
-  $('btn-stop').textContent = procState() === 'stopping' ? '正在停止' : '停止仿真';
-  $('rail-sensors').textContent = `${instruments().length} 个仪器`;
-  $('rail-history').textContent = S.inspections ? `${S.inspections.length} 次` : '';
+  $('btn-stop').textContent = procState() === 'stopping' ? 'Stopping' : 'Stop simulator';
+  $('rail-sensors').textContent = `${instruments().length} instruments`;
+  $('rail-history').textContent = S.inspections ? `${S.inspections.length} inspections` : '';
   $('conn-dot').className = `dot ${S.conn ? 'ok' : 'off'}`;
-  $('conn-text').textContent = !S.linked ? '网关断开' : isReplay() ? '回放' : S.conn ? '仿真已连接' : '仿真未连接';
-  $('btn-theme').textContent = currentTheme() === 'dark' ? '浅色' : '深色';
+  $('conn-text').textContent = !S.linked ? 'Gateway disconnected' : isReplay() ? 'Replay' : S.conn ? 'Simulator connected' : 'Simulator not connected';
+  $('btn-theme').textContent = currentTheme() === 'dark' ? 'Light' : 'Dark';
 }
 // Pages that show a pass say what to do when there is none.
 function renderNoPass() {
@@ -74,8 +74,8 @@ function renderNoPass() {
   const page = $(`page-${S.page}`);
   page.classList.toggle('none', none);
   const box = page.querySelector('.empty');
-  if (none) put(box, procActive() ? '<h2>仿真正在启动</h2><p>场景加载约 1 到 2 分钟。</p><div><button class="cta" data-act="go:new">看进度</button></div>'
-    : '<h2>没有在运行的巡检</h2><p>新建一次，在本机 Isaac Sim 里跑。或者打开以前的一次，拖动时间看每一秒。</p>' +
-      '<div><button class="cta" data-act="go:new">新建巡检</button><button class="gb" data-act="go:history">打开历史巡检</button></div>');
+  if (none) put(box, procActive() ? '<h2>The simulator is starting</h2><p>Loading the scene takes 1 to 2 minutes.</p><div><button class="cta" data-act="go:new">Show progress</button></div>'
+    : '<h2>No inspection running</h2><p>Start a new one in Isaac Sim on this machine, or open an earlier one and drag through it second by second.</p>' +
+      '<div><button class="cta" data-act="go:new">New inspection</button><button class="gb" data-act="go:history">Open history</button></div>');
   return none;
 }

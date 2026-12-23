@@ -109,7 +109,7 @@ class EveryPageIsWired(unittest.TestCase):
         self.assertEqual(sorted(containers), sorted(rendered))
         links = re.findall(r'<a href="#(\w+)" data-page="(\w+)"', html)
         self.assertTrue(all(a == b for a, b in links), links)
-        self.assertEqual(sorted([a for a, _ in links] + ['new']), sorted(containers))     # 新建巡检 is a button
+        self.assertEqual(sorted([a for a, _ in links] + ['new']), sorted(containers))     # New inspection is a button
         for page, function in rendered.items():
             self.assertIn(f'function {function}()', (FRONTEND / 'pages' / f'{page}_page.js').read_text(encoding='utf-8'))
 

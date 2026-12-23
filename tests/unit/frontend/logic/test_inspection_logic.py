@@ -39,7 +39,7 @@ class TimelineSteps(unittest.TestCase):
         body = """
 const now = 12.5, sofar = A.slice(0, 4), say = p => M.sentence({ phases: p, order: ['wp_1'], t: p[p.length - 1].t, end: p[p.length - 1].t, state: 'mission' });
 console.log(JSON.stringify([M.at(M.steps(sofar, now), now).kind, say(sofar), say(A.slice(0, 2)), say(A)]));"""
-        self.assertEqual(js('timeline.js', body, PHASES), ['shoot', '在 1 号点拍照', '机器狗去 1 号点', '机器狗已回到坞站'])
+        self.assertEqual(js('timeline.js', body, PHASES), ['shoot', 'Photographing at point 1', 'Robot walking to point 1', 'Robot back at the dock'])
 
     def test_the_sentence_says_what_is_going_on(self):
         body = """
@@ -47,7 +47,8 @@ const order = ['wp_1', 'wp_2'];
 const say = (t, o = {}) => M.sentence({ phases: A, order, t, end: 30, state: 'running', cartStoppedT: 7, ...o });
 console.log(JSON.stringify([say(null), say(3), say(7.5), say(10), say(12), say(22), say(28), say(3, { phases: [], end: 3 })]));"""
         self.assertEqual(js('timeline.js', body, PHASES),
-                         ['等小车出发', '正在过车', '小车已停', '机器狗去 1 号点', '在 1 号点拍照', '机器狗返回', '机器狗已回到坞站', '过车结束'])
+                         ['Waiting for the cart', 'Cart passing', 'Cart parked', 'Robot walking to point 1', 'Photographing at point 1', 'Robot returning',
+                          'Robot back at the dock', 'Pass finished'])
 
     def test_nothing_reported_is_nothing_drawn(self):
         self.assertEqual(js('timeline.js', 'console.log(JSON.stringify([M.steps([], 0), M.steps(null, 5)]));'),
@@ -95,14 +96,14 @@ class LabelNames(unittest.TestCase):
         body = """console.log(JSON.stringify([M.locationLabel('axle_2_right'), M.partLabel('bearing_1_left'), M.partLabel(null),
   M.locationLabel('roof'), M.instrumentLabel({ type: 'rgb', mount: 'beam_underside' }), M.instrumentLabel({ type: 'lidar', side: 'left' }),
   M.instrumentLabel({ type: 'radar', side: 'right' }), M.limitLabel('something new')]));"""
-        self.assertEqual(js('labels.js', body), ['第 2 轴右侧', '第 1 轴左侧轴承', '没有对应部件', 'roof', '顶部相机', '左侧 LiDAR',
-                                                '右侧radar', 'something new'])
+        self.assertEqual(js('labels.js', body), ['Axle 2 right', 'Axle 1 left bearing', 'No matching part', 'roof', 'Top camera',
+                                                'Left LiDAR', 'Right radar', 'something new'])
 
     def test_the_limits_of_a_report_are_translated(self):
         """The report states its limits in English (orchestration/inspection.py). One reworded there fails here."""
         from orchestration.inspection import LIMITATIONS
         out = js('labels.js', 'console.log(JSON.stringify(A.map(M.limitLabel)));', list(LIMITATIONS))
-        self.assertTrue(all(zh != en for zh, en in zip(out, LIMITATIONS)), out)
+        self.assertTrue(all(short != full for short, full in zip(out, LIMITATIONS)), out)
 
 
     def test_every_reason_an_inspection_ends_for_is_translated(self):

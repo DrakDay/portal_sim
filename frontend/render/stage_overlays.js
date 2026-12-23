@@ -70,7 +70,7 @@ function drawCoverage(ctx, project) {
     ctx.fillStyle = `rgba(${cr},${cg},${cb},${cov.fill_alpha})`; ctx.fill();
     ctx.strokeStyle = `rgba(${cr},${cg},${cb},.85)`; ctx.setLineDash([5, 4]); ctx.stroke(); ctx.setLineDash([]);
     const c = project(origin[0], origin[1], pg.ground_z);
-    if (c && g.lowerRadiusM !== null) label(ctx, c[0] - 60, c[1], `${Labels.instrumentLabel(inst)} 盲区半径 ${g.lowerRadiusM.toFixed(2)} m`);
+    if (c && g.lowerRadiusM !== null) label(ctx, c[0] - 60, c[1], `${Labels.instrumentLabel(inst)} blind radius ${g.lowerRadiusM.toFixed(2)} m`);
   }
   ctx.restore();
 }
@@ -128,7 +128,7 @@ function drawRgbPlanes(ctx, cam, rect) {
     if (eye) for (const k of [0, n, n * cols + n, n * cols]) { ctx.beginPath(); ctx.moveTo(...eye); ctx.lineTo(...pv[k]); ctx.stroke(); }
     ctx.setLineDash([]);
     const top = pv[Math.floor(n / 2)];
-    if (top) label(ctx, top[0] - 40, top[1] - 12, `${Labels.instrumentLabel(inst)}${img ? '' : '，没有画面'}`);
+    if (top) label(ctx, top[0] - 40, top[1] - 12, `${Labels.instrumentLabel(inst)}${img ? '' : ', no image'}`);
     ctx.restore();
   }
 }
@@ -253,7 +253,7 @@ function drawMarkers(ctx, project) {
     ctx.beginPath(); ctx.arc(p[0], p[1], 4.5, 0, Math.PI * 2);
     ctx.fillStyle = cls === 'off' ? themeColour('--pap') : col; ctx.fill();
     ctx.strokeStyle = col; ctx.lineWidth = 1.6; ctx.stroke();
-    S.hits.push({ x: p[0], y: p[1], r: 12, tip: `${Labels.instrumentLabel(inst)}\n${inst.model || ''}\n${stLabel}，点一下打开`, act: () => openSensor(inst.id) });
+    S.hits.push({ x: p[0], y: p[1], r: 12, tip: `${Labels.instrumentLabel(inst)}\n${inst.model || ''}\n${stLabel}, click to open`, act: () => openSensor(inst.id) });
   }
   ctx.restore();
 }
@@ -270,7 +270,7 @@ function drawHotspots(ctx, project, dx) {
     ctx.strokeStyle = col; ctx.lineWidth = focused ? 3 : 2; ctx.stroke();
     ctx.beginPath(); ctx.arc(q[0], q[1], 3, 0, Math.PI * 2); ctx.fillStyle = col; ctx.fill();
     label(ctx, q[0] + 16, q[1] - 14, `${Labels.partLabel(h.part)} ${fmt(h.t_peak_c, 1)} °C`, { border: col, bold: true });
-    S.hits.push({ x: q[0], y: q[1], r: 18, tip: `${Labels.partLabel(h.part)}\n最高 ${fmt(h.t_peak_c, 1)} °C，比车体高 ${fmt(h.delta_c, 1)} °C\n${h.n_voxels} 个体素`,
+    S.hits.push({ x: q[0], y: q[1], r: 18, tip: `${Labels.partLabel(h.part)}\nmax ${fmt(h.t_peak_c, 1)} °C, ${fmt(h.delta_c, 1)} °C above the body\n${h.n_voxels} voxels`,
       act: () => focusFinding(h.part) });
   }
   ctx.restore();
@@ -290,8 +290,8 @@ function drawSounds(ctx, project, dx) {
     ctx.beginPath(); ctx.arc(q[0], q[1], r, 0, Math.PI * 2);
     ctx.setLineDash([7, 5]); ctx.strokeStyle = col; ctx.lineWidth = focused ? 3 : 2; ctx.stroke(); ctx.setLineDash([]);
     // Below the ring: a hotspot of the same axle end puts its label above.
-    label(ctx, q[0] - 40, q[1] + r + 14, `${Labels.locationLabel(v.name)}异响 ${fmt(v.level_db, 1)} dB`, { border: col, bold: true });
-    S.hits.push({ x: q[0], y: q[1] + r, r: 16, tip: `${Labels.locationLabel(v.name)}异响\n换算到 1 m 处 ${fmt(v.level_db, 1)} dB，轴承或车轮\n圈的位置来自部件表，不是声音测出的`,
+    label(ctx, q[0] - 40, q[1] + r + 14, `${Labels.locationLabel(v.name)} sound ${fmt(v.level_db, 1)} dB`, { border: col, bold: true });
+    S.hits.push({ x: q[0], y: q[1] + r, r: 16, tip: `${Labels.locationLabel(v.name)} abnormal sound\n${fmt(v.level_db, 1)} dB at 1 m, bearing or wheel\nThe circle comes from the part table, not from the sound`,
       act: () => openSensor(v.stream) });
   }
   ctx.restore();

@@ -12,7 +12,7 @@ default_preset: overview
 
 presets:
   overview:
-    label: 总览
+    label: Overview
     # [USER 2026-12-18] 总览里要能看见机器狗。原机位 (2.0, 1.8, 1.45) 瞄着门架、12 mm 镜头，
     # 坞站在光轴外 90.3°，所以机器狗怎么都不在画面里（实测）。现在瞄在小车与坞站的中点、
     # 换 8 mm 广角：两者偏离光轴最大 40.2°，半视场 52.6°，都在画面内。俯角 31°，与斜视轨道视角一致。
@@ -21,17 +21,17 @@ presets:
     target: [0.69, 1.78, 0.07]
     focal_mm: 8.0
   trackside:
-    label: 轨旁
+    label: Trackside
     eye: [-0.95, 1.75, 0.5]
     target: [-0.15, -0.05, 0.25]
     focal_mm: 12.0
   portal_closeup:
-    label: 门架近景
+    label: Gantry close-up
     eye: [1.35, 0.45, 0.85]
     target: [0.0, -0.05, 0.45]
     focal_mm: 14.0
   cart_follow:
-    label: 跟随小车
+    label: Follow the cart
     follow_cart: true
     eye: [0.55, 1.25, 0.85]       # offsets from the cart origin (mid-axle, rail top); behind the cart (travel -X, 2026-12-16)
     target: [-0.15, 0.0, 0.15]
@@ -40,7 +40,7 @@ presets:
   # eye / target 是相对机器狗自身位置的偏移（机器狗在 X 与 Y 两个方向都动，所以不能像 follow_cart
   # 那样只给一个 x 标量）。机位在狗的斜后上方，看向狗身略高处，这样狗与它前方的路同时在画面里。
   robot_follow:
-    label: 跟随机器狗
+    label: Follow the robot
     follow_robot: true
     # eye / target 是相对机器狗自身位置的偏移（机器狗在 X 与 Y 两个方向都动）。
     # 相机始终站在机器狗朝 stand_toward_m（门架坐标 x, y）的一侧，eye 只决定水平距离 2.26 m 与高度。

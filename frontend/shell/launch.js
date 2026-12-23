@@ -1,8 +1,8 @@
 // What the next simulator start will use: the cart, the faults, the options, and whether the pass is saved. Edited on the
-// 新建巡检 page, kept for this browser tab. What may be chosen comes from the gateway (/api/sim schema).
+// New inspection page, kept for this browser tab. What may be chosen comes from the gateway (/api/sim schema).
 'use strict';
 
-const FAULT_LABEL = { hot_bearing: '轴承过热', hot_wheel: '车轮过热', noisy_bearing: '轴承异响', noisy_wheel: '车轮异响' };
+const FAULT_LABEL = { hot_bearing: 'Hot bearing', hot_wheel: 'Hot wheel', noisy_bearing: 'Noisy bearing', noisy_wheel: 'Noisy wheel' };
 // Launch option -> its amount field, the unit, and the simulator's flag.
 const FAULT_FORMS = {
   defects: { amount: 'delta_c', unit: '°C', sign: '+', flag: '--defect' },

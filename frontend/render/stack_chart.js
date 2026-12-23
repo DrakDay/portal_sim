@@ -1,4 +1,4 @@
-// The time every simulator update took, stacked by its parts, and what hovering it shows (性能 page).
+// The time every simulator update took, stacked by its parts, and what hovering it shows (Performance page).
 //
 // The series is what the profiler measured: `t_s` are the ends of the updates in seconds. Nothing is recomputed here.
 'use strict';
@@ -61,7 +61,7 @@ function drawStackChart(series, x0, x1, opts) {
 function stackChartHover(e, labelOf, redraw) {
   const ch = stackChart, s = ch.series, cfg = pp();
   const i = e ? PerfLogic.hitBar(ch.bars, e.clientX - $('perf-chart').getBoundingClientRect().left) : -1;
-  const head = i < 0 || !s ? '' : `${isMission(s, i) ? '复检，' : ''}${known(s.sim_t[i]) ? `仿真 ${fmt(s.sim_t[i], 3)} 秒，` : ''}用了 ${fmt(s.ms[i], 1)} ms`;
+  const head = i < 0 || !s ? '' : `${isMission(s, i) ? 'Re-inspection, ' : ''}${known(s.sim_t[i]) ? `sim ${fmt(s.sim_t[i], 3)} s, ` : ''}took ${fmt(s.ms[i], 1)} ms`;
   if (e) showTip(e, i < 0 || !s ? '' : `<b>${head}</b>` + cfg.stack_keys.filter(k => s.stack[k][i] > 0.05)
     .map(k => `<div><i class="sw" style="background:${esc(cfg.stack_colors[k])}"></i>${esc(labelOf(k))} ${fmt(s.stack[k][i], 1)}</div>`).join(''));
   if (ch.hover !== i) { ch.hover = i; redraw(); }

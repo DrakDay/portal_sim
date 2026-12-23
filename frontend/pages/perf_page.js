@@ -1,9 +1,9 @@
-// 性能: how long the simulator and the gateway take. 实时 shows the last seconds as the gateway reports them; a saved pass
+// Performance: how long the simulator and the gateway take. Live shows the last seconds as the gateway reports them; a saved pass
 // is read back through /api/profiles (backend/profile_history.py). Both are the same statistics in one shape (perfData),
 // so the page draws them the same way. Tables are in pages/perf_tables.js, the chart in render/stack_chart.js.
 'use strict';
 
-// sel: null for 实时, or { session, pass }. range: the seconds the chart shows.
+// sel: null for Live, or { session, pass }. range: the seconds the chart shows.
 const perfView = { list: null, reading: false, error: null, sel: undefined, detail: null, range: null, compareSel: null, compare: null, all: false, tab: 'stack' };
 const perfKey = s => (s ? `${s.session}|${s.pass || ''}` : '');
 const perfSel = key => { const [session, pass] = key.split('|'); return session ? { session, pass: pass || null } : null; };
@@ -16,8 +16,8 @@ const sessionTime = s => {
 // Every saved pass, and the whole session where it holds no pass: [key, name].
 function perfChoices() {
   return ((perfView.list && perfView.list.sessions) || []).flatMap(s => (s.passes.length
-    ? s.passes.map(p => [perfKey({ session: s.session, pass: p.pass_id }), `${passTime(p.pass_id)}${known(p.duration_s) ? `，${fmt(p.duration_s, 0)} 秒` : ''}`])
-    : [[perfKey({ session: s.session }), `${sessionTime(s)}，没有过车${s.processes.includes('sim') ? '' : '，只有网关'}`]]));
+    ? s.passes.map(p => [perfKey({ session: s.session, pass: p.pass_id }), `${passTime(p.pass_id)}${known(p.duration_s) ? `, ${fmt(p.duration_s, 0)} s` : ''}`])
+    : [[perfKey({ session: s.session }), `${sessionTime(s)}, no pass${s.processes.includes('sim') ? '' : ', gateway only'}`]]));
 }
 async function loadPerfList() {
   const v = perfView;
@@ -91,58 +91,58 @@ function savedPerf(d) {
 // What the page shows now: { data } or { text } saying why there is nothing.
 function perfNow() {
   const v = perfView, cfg = pp();
-  if (v.sel) return v.detail ? { data: savedPerf(v.detail) } : { text: v.error ? `读不到：${v.error}` : '正在读取' };
+  if (v.sel) return v.detail ? { data: savedPerf(v.detail) } : { text: v.error ? `Cannot read: ${v.error}` : 'Reading' };
   const fresh = PerfLogic.freshness(S.profile, perfAge(), cfg.stale_after_s);
   if (fresh !== 'none') return { data: livePerf(), stale: fresh === 'stale' };
-  return { text: '现在没有性能数据。新建巡检时打开“性能记录”，或者在上面选一次以前的记录。' };
+  return { text: 'No performance data now. Turn on "Record performance" when you start an inspection, or pick an earlier recording above.' };
 }
 
-const PERF_TABS = [['stack', '每步的组成'], ['slow', '最慢的更新'], ['lat', '端到端延迟'], ['span', '线程']];
+const PERF_TABS = [['stack', 'Step breakdown'], ['slow', 'Slowest updates'], ['lat', 'End-to-end delay'], ['span', 'Threads']];
 function perfTable(d) {
   switch (perfView.tab) {
     case 'slow': return slowTableHtml(d.slowest);
-    case 'lat': return segmentsHtml(d.segments, d.latency, '这段记录没有经过网关，没有这项数据');
+    case 'lat': return segmentsHtml(d.segments, d.latency, 'This recording did not go through the gateway, so there is no such data');
     case 'span': return `<table class="perf-table">${spansTableHtml(Object.entries(d.spans).flatMap(([proc, s]) => Object.entries(s).map(([n, st]) => [PROC_NAME[proc] || proc, n, st])))}</table>`;
     case 'cmp': return compareHtml(perfView.compare, perfView.all);
-    default: return d.stack ? `<table class="perf-table">${stackTableHtml(d.stack)}</table>` : '<p class="dim">没有仿真更新</p>';
+    default: return d.stack ? `<table class="perf-table">${stackTableHtml(d.stack)}</table>` : '<p class="dim">No simulator updates</p>';
   }
 }
 function perfKpis(d) {
   const cfg = pp(), ms = v => (known(v) ? `${fmt(v, 0)} ms` : '—'), gb = v => (known(v) ? `${fmt(v / 1024, 1)} GB` : '—'), s = d.step || {};
-  const pass = d.missionLoop ? '过车' : '';
-  return [[`${pass}每步中位数`, ms(s.p50)], [`${pass}每步 95%`, ms(s.p95), PerfLogic.level(s.p95, cfg.step_warn_p95_ms)], [`${pass}最慢一步`, ms(s.max)],
-    ...(d.missionLoop ? [['复检每步中位数', ms(d.missionLoop.step_ms.p50)], ['复检每步 95%', ms(d.missionLoop.step_ms.p95), PerfLogic.level(d.missionLoop.step_ms.p95, cfg.step_warn_p95_ms)]] : []),
-    ['显卡占用', known(d.gpu) ? `${fmt(d.gpu, 0)}%` : '—'], ['显存', gb(d.memory)], ['仿真内存', gb(d.rss)]]
-    .map(([k, v, level]) => `<div class="${level === 'warn' ? 'warn' : ''}" ${level === 'warn' ? `title="超过 ${cfg.step_warn_p95_ms} ms"` : ''}><span class="dim">${k}</span><b>${v}</b></div>`).join('');
+  const pass = t => (d.missionLoop ? `Pass ${t}` : t.charAt(0).toUpperCase() + t.slice(1));
+  return [[pass('step median'), ms(s.p50)], [pass('step 95%'), ms(s.p95), PerfLogic.level(s.p95, cfg.step_warn_p95_ms)], [pass('slowest step'), ms(s.max)],
+    ...(d.missionLoop ? [['Re-inspection step median', ms(d.missionLoop.step_ms.p50)], ['Re-inspection step 95%', ms(d.missionLoop.step_ms.p95), PerfLogic.level(d.missionLoop.step_ms.p95, cfg.step_warn_p95_ms)]] : []),
+    ['GPU load', known(d.gpu) ? `${fmt(d.gpu, 0)}%` : '—'], ['GPU memory', gb(d.memory)], ['Simulator memory', gb(d.rss)]]
+    .map(([k, v, level]) => `<div class="${level === 'warn' ? 'warn' : ''}" ${level === 'warn' ? `title="Over ${cfg.step_warn_p95_ms} ms"` : ''}><span class="dim">${k}</span><b>${v}</b></div>`).join('');
 }
 // Live: the speed of what runs now. Saved: the pass and, when the robot went out, the mission (a recording made before
 // 2026-12-23 kept no sim time for the mission, so its speed is unknown).
 function perfTitle(d) {
-  if (!d) return '性能';
-  const x = v => `实时的 ${fmt(v, 2)} 倍`;
-  const y = v => (known(v) ? `${fmt(v, 2)} 倍` : '未记录');
-  if (d.missionLoop) return `仿真速度：过车 ${y(d.rtf)}，复检 ${y(d.missionLoop.rtf_wall)}`;
-  return known(d.rtf) ? `${d.mission ? '复检中，' : ''}仿真速度是${x(d.rtf)}` : '性能';
+  if (!d) return 'Performance';
+  const x = v => `${fmt(v, 2)}× real time`;
+  const y = v => (known(v) ? `${fmt(v, 2)}×` : 'not recorded');
+  if (d.missionLoop) return `Sim speed: pass ${y(d.rtf)}, re-inspection ${y(d.missionLoop.rtf_wall)}`;
+  return known(d.rtf) ? `${d.mission ? 'Re-inspecting, ' : ''}sim speed ${x(d.rtf)}` : 'Performance';
 }
 function renderPerf() {
   const v = perfView;
   if (!v.list) loadPerfList();
   const now = perfNow(), d = now.data, choices = perfChoices(), cur = perfKey(v.sel), nameOfKey = k => (choices.find(c => c[0] === k) || [k, k])[1];
   $('perf-title').textContent = perfTitle(d);
-  $('perf-state').textContent = (now.stale ? '数据已经停止更新' : !v.sel && d ? `最近 ${fmt(pp().window_s, 0)} 秒`
-    : '') + (v.reading ? '　正在读取以前的记录' : '');
-  putMenus($('perf-menus'), menuHtml('perf', v.sel ? nameOfKey(cur) : '实时', choicesHtml('perf', [['', '实时'], ...choices], cur)) +
-    (v.sel && v.detail ? menuHtml('compare', v.compareSel ? `对比 ${nameOfKey(perfKey(v.compareSel))}` : '对比',
-      choicesHtml('compare', [['', '不对比'], ...choices.filter(([k]) => k !== cur)], perfKey(v.compareSel))) +
-      `<a class="gb" href="/api/profiles/trace?${perfQuery(v.sel)}" download title="可以在 Perfetto 里打开">下载 trace</a>` : ''));
+  $('perf-state').textContent = (now.stale ? 'Data stopped updating' : !v.sel && d ? `Last ${fmt(pp().window_s, 0)} s`
+    : '') + (v.reading ? '  Reading earlier recordings' : '');
+  putMenus($('perf-menus'), menuHtml('perf', v.sel ? nameOfKey(cur) : 'Live', choicesHtml('perf', [['', 'Live'], ...choices], cur)) +
+    (v.sel && v.detail ? menuHtml('compare', v.compareSel ? `Compare ${nameOfKey(perfKey(v.compareSel))}` : 'Compare',
+      choicesHtml('compare', [['', 'No comparison'], ...choices.filter(([k]) => k !== cur)], perfKey(v.compareSel))) +
+      `<a class="gb" href="/api/profiles/trace?${perfQuery(v.sel)}" download title="Opens in Perfetto">Download trace</a>` : ''));
   $('page-perf').classList.toggle('none', !d);
-  if (!d) { put($('page-perf').querySelector('.empty'), `<h2>${v.sel ? '' : '没有性能数据'}</h2><p>${esc(now.text)}</p>`); return; }
-  put($('perf-legend'), `每次仿真更新的耗时（ms）${d.missionLoop || d.mission ? '，浅色底是复检' : ''}${legendHtml()}`);
+  if (!d) { put($('page-perf').querySelector('.empty'), `<h2>${v.sel ? '' : 'No performance data'}</h2><p>${esc(now.text)}</p>`); return; }
+  put($('perf-legend'), `Time per simulator update (ms)${d.missionLoop || d.mission ? ', re-inspection on the light band' : ''}${legendHtml()}`);
   const span = d.x[1] - d.x[0];
-  drawStackChart(d.series, d.x[0], d.x[1], { dim: now.stale, emptyText: isReplay() && !v.sel ? '回放时没有仿真更新。在右上角选一次以前的记录。' : '这段时间没有仿真更新', ticks: v.sel ? 10 : 5,
-    tickLabel: t => (v.sel ? `${fmt(t, span < 3 ? 1 : 0)} 秒` : t > -1e-9 ? '现在' : `${fmt(-t, 0)} 秒前`) });
+  drawStackChart(d.series, d.x[0], d.x[1], { dim: now.stale, emptyText: isReplay() && !v.sel ? 'A replay has no simulator updates. Pick an earlier recording at the top right.' : 'No simulator updates in this period', ticks: v.sel ? 10 : 5,
+    tickLabel: t => (v.sel ? `${fmt(t, span < 3 ? 1 : 0)} s` : t > -1e-9 ? 'now' : `${fmt(-t, 0)} s ago`) });
   put($('perf-kpis'), perfKpis(d));
-  put($('perf-tabs'), segHtml('perftab', [...PERF_TABS, ...(v.compareSel ? [['cmp', '对比']] : [])], v.tab));
+  put($('perf-tabs'), segHtml('perftab', [...PERF_TABS, ...(v.compareSel ? [['cmp', 'Comparison']] : [])], v.tab));
   put($('perf-table'), perfTable(d));
 }
 

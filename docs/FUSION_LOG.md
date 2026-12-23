@@ -11,6 +11,12 @@ FUSION_STATE "待办".
 
 ## Session log
 
+- 2026-12-23（续三）— **查看器界面改成英文**。[USER 2026-12-23] 直接替换，不做中英切换。
+  - **改动**：`frontend/` 全部界面文字（约 500 行，`index.html`、`logic/labels.js`、`timeline.js`、各页面和渲染文件）、`config/ui/presentation.yaml` 与 `viewer.yaml` 的视角名、`config/sensors/{acoustic,lidar,thermal}.yaml` 显示用的 `model` / `purpose`。`<html lang>` 改为 `en`。报告的长句在界面上仍按开头匹配成短句（`Labels.limitLabel`、`endReasonLabel`），现在是英文短句。性能页一处按中文名比较进程的逻辑改为比较 `PROC_NAME.sim`。英文较长，改了三处版式：结果页异常标签超长省略、按钮换行、缩略图空白提示缩小字号，数据面板图表标题缩短并允许换行。巡检报告、决策记录、Agent 的输入输出本来就是英文，没动。
+  - **影响**：`config/sensors/*.yaml` 与 `config/ui/*.yaml` 变了，此后录制的 `config_sha16` 与场景侧记的 `config_sha256` 会和旧值不同；没有代码比对这两个值，仿真照常启动。
+  - **核对**：`tests/unit/frontend`（60，标签与时间线断言改成英文）、`tests/architecture`、`tests/unit/backend`、`tests/unit/portal_core/config` 全过。浏览器逐页看过：历史、结果、新建巡检、传感器、性能，以及回放 `17:57` 那一遍的过车、融合、复检页，控制台无错误。实时仿真下的页面没有重新跑。
+  - **下一步**：下次实时巡检时看一眼过车和复检页的实时文字。
+
 - 2026-12-23（续二）— **深度相机能否代替 LiDAR 做几何：仿真探针**。只做验证，没改项目代码。
   - **做法**：`wip/explore/depth_probe.py` 录一遍健康过车（LiDAR 开，RGB、热像、声学关，`runs/pass_20261223_114854`），同时在两侧 LiDAR 的安装点（即原 RealSense 位置，左 y +0.789 z 0.338，右 y −0.840 z 0.298）各放两台理想深度相机：水平朝轨道（level）和下俯 38°（down），848×480、水平视场 87°、30 Hz，共 932 帧（`wip/data/depth_probe/20261223_114841`，727 MB）。`wip/explore/depth_probe_eval.py` 离线按型号加最近距离、最远距离和噪声（RealSense D400 规格书 2026-03，表 4-12、4-15），抽 1/4 像素，送进与 `OnlineLidarFusion.process` 同序的几何阶段；这个复制在同一遍 LiDAR 上与生产代码逐扫描一致（134 圈，速度、位移、体素数全同）。
   - **结果**（仿真；位移为各路配准点对真值去偏后的 RMSE；轴承为外侧半球内的体素数，1L/1R/2L/2R）：

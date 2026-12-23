@@ -11,9 +11,9 @@ function budgetControlHtml() {
   const b = budgetCfg();
   if (!b) return '';
   const cur = S.scanPointBudget ?? b.default;
-  return `<div class="budget">每圈显示点数 <input type="range" data-budget min="${b.min}" max="${b.max}" step="${b.step}" value="${cur}">` +
+  return `<div class="budget">Points shown per scan <input type="range" data-budget min="${b.min}" max="${b.max}" step="${b.step}" value="${cur}">` +
     `<span class="mono" data-budget-val>${fmtInt(cur)}</span></div>` +
-    '<div class="hint">只影响显示。融合和录制始终用全部的点。</div>';
+    '<div class="hint">Display only. Fusion and recording always use every point.</div>';
 }
 
 // Wire every budget slider under `root`. `input` only moves the readout; `change` posts it, so dragging

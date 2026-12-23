@@ -21,10 +21,10 @@ function feedKind(key) {
   return (instrument(key) || {}).type;
 }
 function feedName(key) {
-  const fixed = { sim: '仿真画面', cloud: '融合点云', map: '俯视图' }[key];
+  const fixed = { sim: 'Simulator view', cloud: 'Fused cloud', map: 'Top view' }[key];
   if (fixed) return fixed;
   const ptz = ptzFeed(key);
-  return ptz ? `${Labels.PTZ_LABEL[ptz.channel] || ptz.channel}${ptz.live ? '' : '照片'}` : Labels.instrumentLabel(instrument(key));
+  return ptz ? `${Labels.PTZ_LABEL[ptz.channel] || ptz.channel}${ptz.live ? '' : ' photo'}` : Labels.instrumentLabel(instrument(key));
 }
 // The latest frame of a robot camera. A head that has no live picture now shows its last photograph.
 function ptzFrame(key) {
@@ -43,7 +43,7 @@ function feedTime(key) {
     default: { const f = currentFrame(key); return f ? f.sim_t : null; }
   }
 }
-const REASONS = [[/not on the live channel/i, '这一路没有开'], [/not recorded/i, '没有录制']];
+const REASONS = [[/not on the live channel/i, 'This stream is off'], [/not recorded/i, 'Not recorded']];
 function reasonLabel(text) {
   for (const [re, zh] of REASONS) if (re.test(text || '')) return zh;
   return text || '';
@@ -51,18 +51,18 @@ function reasonLabel(text) {
 // Why there is no picture.
 function feedMissing(key) {
   const kind = feedKind(key);
-  if (!isReplay() && !S.conn) return '仿真未连接';
-  if (kind === 'sim' && isReplay() && S.status && S.status.presentation) return '没有录制仿真画面';
+  if (!isReplay() && !S.conn) return 'Simulator not connected';
+  if (kind === 'sim' && isReplay() && S.status && S.status.presentation) return 'The simulator view was not recorded';
   if (kind === 'ptz') {
-    if (isReplay() && S.status && S.status.presentation) return '没有录制云台画面';
-    return S.phases.length || !isReplay() ? '派出机器狗后有画面' : '这次没有派出机器狗';
+    if (isReplay() && S.status && S.status.presentation) return 'The PTZ view was not recorded';
+    return S.phases.length || !isReplay() ? 'Pictures appear once the robot is sent' : 'The robot was not sent this time';
   }
   if (instrument(key)) {
     const h = health(key), [cls, text] = sensorStateText(key);
     if (cls === 'off') return reasonLabel(h && h.reason) || text;
   }
-  if (simState() === 'idle') return '开始后有画面';
-  return kind === 'cloud' ? '小车到门架下才有点云' : '正在等第一帧';
+  if (simState() === 'idle') return 'Pictures appear once it starts';
+  return kind === 'cloud' ? 'The cloud appears when the cart reaches the gantry' : 'Waiting for the first frame';
 }
 
 // ---------------------------------------------------------------- one LiDAR scan in a view that can be turned
@@ -97,10 +97,10 @@ function spectrumSvg(a) {
   const fMax = f[f.length - 1], lo = Math.min(...v), hi = Math.max(...v, lo + 1);
   const x = hz => (w * hz / fMax).toFixed(1);
   const pts = v.map((d, i) => `${x(f[i])},${(h - h * (d - lo) / (hi - lo)).toFixed(1)}`).join(' ');
-  return `<svg viewBox="0 0 ${w} ${h}" class="spectrum" role="img" aria-label="频谱">` +
+  return `<svg viewBox="0 0 ${w} ${h}" class="spectrum" role="img" aria-label="Spectrum">` +
     `<rect x="${x(a.band_hz[0])}" y="0" width="${x(a.band_hz[1] - a.band_hz[0])}" height="${h}" fill="var(--line2)"></rect>` +
     `<polyline points="${pts}" fill="none" stroke="var(--ink)" stroke-width="1.5"></polyline></svg>` +
-    `<p class="dim small">0 到 ${fmt(fMax / 1000, 0)} kHz，${fmt(lo, 0)} 到 ${fmt(hi, 0)} dB。灰色部分是定位用的频段。</p>`;
+    `<p class="dim small">0 to ${fmt(fMax / 1000, 0)} kHz, ${fmt(lo, 0)} to ${fmt(hi, 0)} dB. The grey part is the band used for localisation.</p>`;
 }
 
 // ---------------------------------------------------------------- painting

@@ -75,7 +75,7 @@ function drawLayers(ctx, cam, rect, W, H, dpr, L, own) {
   if (on('sound_markers')) drawSounds(ctx, project, dx);
 }
 // The simulator picture's layers, one switch each (S.simLayers).
-const SIM_LAYERS = [['marks', '异常标记'], ['box', '小车跟踪框'], ['sensors', '仪器位置'], ['fov', '仪器视场'], ['lidar_scan', '当前扫描']];
+const SIM_LAYERS = [['marks', 'Finding markers'], ['box', 'Cart tracking box'], ['sensors', 'Instrument positions'], ['fov', 'Instrument fields of view'], ['lidar_scan', 'Current scan']];
 function simLayers() {
   const has = k => ({ on: S.simLayers.has(k) });
   return {
@@ -123,7 +123,7 @@ function renderStage() {
     const cam = Projection.makeOrbitCamera(S.orbit, W, H), rect = { x: 0, y: 0, w: W, h: H };
     drawGround(ctx, cam, rect);
     drawLayers(ctx, cam, rect, W, H, dpr, S.layers, true);
-    if (!S.cloud || !S.cloud.xyz_b64) missing = S.cfg.fusion && !S.cfg.fusion.enabled ? '网关没有运行融合' : feedMissing(key);
+    if (!S.cloud || !S.cloud.xyz_b64) missing = S.cfg.fusion && !S.cfg.fusion.enabled ? 'The gateway is not running fusion' : feedMissing(key);
   }
   ctx.restore();
   none.hidden = missing === null; none.textContent = missing || '';
@@ -141,19 +141,19 @@ function drawCloudThumb(el) {
 }
 
 // ---------------------------------------------------------------- the buttons over the picture
-const CLOUD_MODES = [['rgb', '彩色'], ['thermal', '温度'], ['device', '按 LiDAR'], ['range', '距离']];
-const SCAN_MODES = [['device', '单色'], ['range', '距离'], ['intensity', '强度']];
+const CLOUD_MODES = [['rgb', 'Colour'], ['thermal', 'Temperature'], ['device', 'By LiDAR'], ['range', 'Range']];
+const SCAN_MODES = [['device', 'Plain'], ['range', 'Range'], ['intensity', 'Intensity']];
 const orbitChoices = () => S.disp.orbit_presets.map(o => [o.name, o.label]);
-const nameOf = (choices, v) => (choices.find(c => c[0] === v) || [null, '自由视角'])[1];
+const nameOf = (choices, v) => (choices.find(c => c[0] === v) || [null, 'Free view'])[1];
 function stageToolsHtml(kind) {
   if (kind === 'sim') {
     const presets = Object.entries(S.cfg.presets).map(([k, p]) => [k, p.label]), cur = S.freeCam ? null : S.status && S.status.preset;
-    return menuHtml('simlay', '标记', SIM_LAYERS.map(([k, n]) => `<button data-act="simlayer:${k}" class="${S.simLayers.has(k) ? 'on' : ''}">${n}</button>`).join('')) +
-      (isReplay() || !S.conn ? '' : menuHtml('preset', nameOf(presets, cur), choicesHtml('preset', presets, cur) + '<p>拖动旋转，右键平移，滚轮缩放，双击复位</p>'));
+    return menuHtml('simlay', 'Markers', SIM_LAYERS.map(([k, n]) => `<button data-act="simlayer:${k}" class="${S.simLayers.has(k) ? 'on' : ''}">${n}</button>`).join('')) +
+      (isReplay() || !S.conn ? '' : menuHtml('preset', nameOf(presets, cur), choicesHtml('preset', presets, cur) + '<p>Drag to rotate, right-drag to pan, wheel to zoom, double-click to reset</p>'));
   }
   if (kind === 'cloud' && S.page !== 'fusion') {
     return menuHtml('mode', nameOf(CLOUD_MODES, S.layers.lidar_accum.colorMode), choicesHtml('mode', CLOUD_MODES, S.layers.lidar_accum.colorMode)) +
-      menuHtml('orbit', '视角', choicesHtml('orbit', orbitChoices(), S.preset));
+      menuHtml('orbit', 'View', choicesHtml('orbit', orbitChoices(), S.preset));
   }
   return kind === 'lidar' ? segHtml('scanview', SCAN_MODES, S.scanMode) : '';
 }
@@ -173,15 +173,15 @@ function cloudLegend() {
   if (mode === 'thermal') {
     const r = FusionLogic.resolveThermalRange(S.cloud, null, d), i = thermalInfo();
     return r ? rampHtml(Projection.ironPaletteGradientCss(d.thermal.palette), `${r[0].toFixed(0)} °C`, `${r[1].toFixed(0)} °C`) +
-      (i.state === 'ok' ? `<span class="dim">测到 ${percentText(i.coverage)} 的点，灰色的点没有测到</span>` : '') : '<span>还没有温度</span>';
+      (i.state === 'ok' ? `<span class="dim">${percentText(i.coverage)} of points measured; grey points were not</span>` : '') : '<span>No temperature yet</span>';
   }
-  if (mode === 'device') return (S.cloud.sources || []).map(s => `<i style="background:${lidarHex(s)}"></i><span>${esc(Labels.instrumentLabel(instrument(s)))}先看到</span>`).join('');
+  if (mode === 'device') return (S.cloud.sources || []).map(s => `<i style="background:${lidarHex(s)}"></i><span>first seen by ${esc(Labels.instrumentLabel(instrument(s)))}</span>`).join('');
   if (mode === 'range') {
     const [lo, hi] = d.range_color_m;
-    return rampHtml(rampCss(u => Projection.rangeToRgb(lo + u * (hi - lo), lo, hi)), `${lo} m`, `${hi} m`) + '<span class="dim">到 LiDAR 的距离</span>';
+    return rampHtml(rampCss(u => Projection.rangeToRgb(lo + u * (hi - lo), lo, hi)), `${lo} m`, `${hi} m`) + '<span class="dim">distance to the LiDAR</span>';
   }
   const i = FusionLogic.fusedCloudColourInfo(S.cloud);
-  return i.state === 'ok' ? `<span>相机给 ${percentText(i.coverage)} 的点上了色，灰色的点没有拍到</span>` : '<span>这次没有相机颜色</span>';
+  return i.state === 'ok' ? `<span>Cameras coloured ${percentText(i.coverage)} of points; grey points were not seen</span>` : '<span>No camera colour this time</span>';
 }
 function thermalInfo() {
   const dec = S.cloud && S.cloud.xyz_b64 ? decodedCloud(S.cloud) : null;
@@ -197,7 +197,7 @@ function renderLegend(kind, key) {
   } else if (kind === 'acoustic' && currentSound(key)) {
     const a = currentSound(key), x = soundMirrored(key) ? [a.x_m[1], a.x_m[0]] : a.x_m;
     html = rampHtml(iron, `${d.acoustic_range_db[0]} dB`, `${d.acoustic_range_db[1]} dB`) +
-      `<span class="dim">左边 x = ${fmt(x[0], 1)} m，右边 x = ${fmt(x[1], 1)} m，高 ${fmt(a.z_m[0], 1)} 到 ${fmt(a.z_m[1], 1)} m</span>`;
+      `<span class="dim">left x = ${fmt(x[0], 1)} m, right x = ${fmt(x[1], 1)} m, height ${fmt(a.z_m[0], 1)} to ${fmt(a.z_m[1], 1)} m</span>`;
   } else if (kind === 'lidar' && S.scanMode !== 'device' && S.scans[key]) {
     const range = S.scanMode === 'range', [lo, hi] = range ? d.range_color_m : d.intensity_color_range;
     const ramp = range ? Projection.rangeToRgb : Projection.intensityToRgb;
@@ -212,7 +212,7 @@ function renderReadout() {
   el.hidden = !f || !S.cursor;
   if (el.hidden) return;
   const grid = decodedGrid(key, f), v = grid ? FusionLogic.sampleRadiometricGrid(grid, S.cursor.normX, S.cursor.normY) : null;
-  el.textContent = !v ? '没有温度数据' : v.valid ? `${v.tempC.toFixed(1)} °C` : '这里没有测到';
+  el.textContent = !v ? 'No temperature data' : v.valid ? `${v.tempC.toFixed(1)} °C` : 'Not measured here';
   el.style.left = `${S.cursor.x}px`; el.style.top = `${S.cursor.y}px`;
 }
 

@@ -9,7 +9,7 @@
   POST /api/control           {"cmd": ..., "args": {...}} -> the simulator's (or replay's) acknowledgement
   POST /api/source            {"kind": "live"} | {"kind": "replay", "pass": ...}: switch the data source
   GET  /api/sim, POST /api/sim  live simulator process: launch options, status; {"action": "start"|"stop"}
-  GET  /api/profiles[/detail|/compare|/trace]  saved profiler sessions (性能 page history; read-only)
+  GET  /api/profiles[/detail|/compare|/trace]  saved profiler sessions (Performance page history; read-only)
   GET  /api/inspections[/detail|/photo|/gantry] archived inspections, the robot's photos, gantry pictures (read-only)
 There is no route to the simulator's python_server or to any recorded file other than through the observation reader
 and the photos an inspection report names.

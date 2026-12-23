@@ -46,28 +46,28 @@ const Timeline = (() => {
   const photos = (phases, end) => steps(phases, end).filter(s => s.kind === 'shoot' && !s.open)
     .map(s => ({ t: s.t1, waypoint: s.waypoint }));
 
-  // "1 号点": points are numbered in the order they are configured.
+  // "point 1": points are numbered in the order they are configured.
   function pointLabel(waypoint, order) {
     const i = (order || []).indexOf(waypoint);
-    return i < 0 ? (waypoint || '') : `${i + 1} 号点`;
+    return i < 0 ? (waypoint || '') : `point ${i + 1}`;
   }
   function stepLabel(step, order) {
-    if (step.kind === 'pass') return '过车';
-    if (step.kind === 'walk') return `去 ${pointLabel(step.waypoint, order)}`;
-    if (step.kind === 'shoot') return '拍照';
-    return step.kind === 'home' ? '返回' : '机器狗';
+    if (step.kind === 'pass') return 'Pass';
+    if (step.kind === 'walk') return `To ${pointLabel(step.waypoint, order)}`;
+    if (step.kind === 'shoot') return 'Photo';
+    return step.kind === 'home' ? 'Return' : 'Robot';
   }
   // What is going on at time t, as one sentence.
   function sentence(o) {
     const { phases, order, t, end, state, cartStoppedT } = o;
-    if (t === null || t === undefined || state === 'idle') return '等小车出发';
+    if (t === null || t === undefined || state === 'idle') return 'Waiting for the cart';
     const step = at(steps(phases, end), t);
-    if (!step) return (phases || []).length ? '机器狗已回到坞站' : '过车结束';
-    if (step.kind === 'walk') return `机器狗去 ${pointLabel(step.waypoint, order)}`;
-    if (step.kind === 'shoot') return `在 ${pointLabel(step.waypoint, order)}拍照`;
-    if (step.kind === 'home') return '机器狗返回';
-    if (step.kind === 'other') return '机器狗在执行任务';
-    return cartStoppedT !== null && cartStoppedT !== undefined && t >= cartStoppedT ? '小车已停' : '正在过车';
+    if (!step) return (phases || []).length ? 'Robot back at the dock' : 'Pass finished';
+    if (step.kind === 'walk') return `Robot walking to ${pointLabel(step.waypoint, order)}`;
+    if (step.kind === 'shoot') return `Photographing at ${pointLabel(step.waypoint, order)}`;
+    if (step.kind === 'home') return 'Robot returning';
+    if (step.kind === 'other') return 'Robot on its mission';
+    return cartStoppedT !== null && cartStoppedT !== undefined && t >= cartStoppedT ? 'Cart parked' : 'Cart passing';
   }
 
   return { steps, at, photos, pointLabel, stepLabel, sentence };

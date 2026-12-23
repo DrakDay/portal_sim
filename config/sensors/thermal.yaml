@@ -4,7 +4,7 @@
 
 # FLIR A70 Image Streaming, 95° lens
 model: FLIR A70 Image Streaming, 95° lens
-purpose: 侧面长波红外热像：轴承 / 车轮温度（过热检测）
+purpose: 'Side long-wave infrared: bearing / wheel temperature (overheat detection)'
 spectral_band_um: [7.5, 14.0]   # [SPEC]
 frame_origin: front_face
 mount_z: {left: 0.173, right: 0.193}   # [SPLAT] 旧 FLIR AX8：离地 +Y ~0.49 / -Y ~0.51

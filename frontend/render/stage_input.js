@@ -46,8 +46,8 @@ async function flushFreeCam() {
   FC.wanted = null; FC.inFlight = true; schedule('stage');
   try {
     const a = await post('/api/control', { cmd: 'camera', args });
-    if (!a.ok) showAck(`视角没有改：${a.error || '被拒绝'}`, true);
-  } catch (err) { showAck(`视角没有改：${err}`, true); }
+    if (!a.ok) showAck(`View not changed: ${a.error || 'refused'}`, true);
+  } catch (err) { showAck(`View not changed: ${err}`, true); }
   FC.inFlight = false;
   if (FC.wanted) flushFreeCam(); else schedule('stage');
 }
@@ -84,7 +84,7 @@ canvas.addEventListener('mousemove', e => {
     drag.x = e.clientX; drag.y = e.clientY;
     if (drag.pan) {
       const s = f.dist * 0.0015, cy = Math.cos(f.yaw), sy = Math.sin(f.yaw);
-      f.target[0] -= -sy * dx * s; f.target[1] -= cy * dx * s; f.target[2] += dy * s;   // same grab feel as 3D 融合
+      f.target[0] -= -sy * dx * s; f.target[1] -= cy * dx * s; f.target[2] += dy * s;   // same grab feel as the 3D fusion view
     } else {
       f.yaw -= dx * 0.006; f.pitch += dy * 0.006;
     }

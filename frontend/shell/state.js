@@ -7,7 +7,7 @@ const known = v => v !== null && v !== undefined && !Number.isNaN(+v);
 // A value that rounds to zero has no sign: "-0.00" would read as moving backwards.
 const fmt = (v, d = 2, u = '') => (known(v) ? `${(+v).toFixed(d).replace(/^-(0(\.0*)?)$/, '$1')}${u}` : '—');
 const fmtInt = v => (known(v) ? Number(v).toLocaleString() : '—');
-const seconds = (t, d = 1) => (known(t) ? `${(+t).toFixed(d)} 秒` : '—');
+const seconds = (t, d = 1) => (known(t) ? `${(+t).toFixed(d)} s` : '—');
 // Write HTML only when it changed: pages render on every event, and rewriting equal HTML would drop focus and scroll.
 function put(el, html) { if (el.shownHtml !== html) { el.shownHtml = html; el.innerHTML = html; } }
 
@@ -55,12 +55,12 @@ function deviceHex(id) {
   return S.disp.colors[kind] || S.disp.colors.presentation;
 }
 const health = id => (S.health && S.health.devices && S.health.devices[id]) || null;
-// One instrument's state: [class, name]. "仿真未连接", "没有录制" and "无数据" are different things to whoever is looking.
+// One instrument's state: [class, name]. "Simulator not connected", "Not recorded" and "No data" are different things to whoever is looking.
 function sensorStateText(id) {
   const h = health(id);
-  if (!isReplay() && !S.conn) return ['off', '仿真未连接'];
-  if (!h) return ['off', '无状态'];
-  if (h.state === 'not captured') return ['off', isReplay() ? '没有录制' : '未采集'];
+  if (!isReplay() && !S.conn) return ['off', 'Simulator not connected'];
+  if (!h) return ['off', 'No state'];
+  if (h.state === 'not captured') return ['off', isReplay() ? 'Not recorded' : 'Not captured'];
   return Labels.DEVICE_STATE[h.state] || ['idle', h.state];
 }
 // The latest frame of one instrument, or null when it belongs to an earlier acquisition. A frame of a
@@ -199,7 +199,7 @@ function cartCentre() {
 // track it is on decides which side it is seen from.
 function focusFinding(part) {
   const f = Findings.fromFusion(S.fusion).find(x => x.part === part || x.location === part), p = f && findingPoint(f);
-  if (!p) { showAck('现在的点云里还没有这一处'); return; }
+  if (!p) { showAck('This finding is not in the current cloud yet'); return; }
   const side = p[1] >= 0 ? 1 : -1;
   S.orbit = { yaw: side * 1.25, pitch: 0.32, dist: 1.25, target: p };
   S.followCart = false; S.preset = null; S.focus = { key: f.key, part: f.part };
@@ -251,7 +251,7 @@ async function postDisplay(patch) {
   try {
     const r = await fetch('/api/display', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch) });
     const d = await r.json();
-    if (d && !d.ok) showAck(`显示设置被拒绝：${d.error}`, true);
+    if (d && !d.ok) showAck(`Display setting refused: ${d.error}`, true);
   } catch (_) { /* display hints are best effort; fusion is unaffected */ }
 }
 function syncSubscriptions(force = false) {
@@ -303,7 +303,7 @@ async function send(cmd, args = {}) {
   try {
     const a = await post('/api/control', { cmd, args });
     if (a.ok) { if (a.state && S.status) S.status.state = a.state; return true; }
-    showAck(a.error || '命令被拒绝', true);
+    showAck(a.error || 'Command refused', true);
   } catch (e) {
     showAck(String(e), true);
   } finally {

@@ -1,4 +1,4 @@
-// 过车: one large picture, the other pictures as a strip, and the numbers of the pass in a panel that can be closed.
+// Pass: one large picture, the other pictures as a strip, and the numbers of the pass in a panel that can be closed.
 'use strict';
 
 const THUMB_KINDS = ['rgb', 'thermal', 'acoustic'];
@@ -22,7 +22,7 @@ function renderLive() {
   panel.hidden = !S.dataOpen;
   if (!S.dataOpen) return;
   put($('live-findings'), Findings.fromFusion(S.fusion).map(f =>
-    `<button class="fc" data-act="see:${esc(f.key)}" title="在点云里看"><span class="dim">${esc(findingName(f))}</span>${measureHtml(f)}</button>`).join('')
+    `<button class="fc" data-act="see:${esc(f.key)}" title="Show in the point cloud"><span class="dim">${esc(findingName(f))}</span>${measureHtml(f)}</button>`).join('')
     || `<p class="dim nf">${noFindingText()}</p>`);
   const charts = ['heat', 'sound', ...levelCharts(), 'speed', 'voxels', 'proc', 'latency', ...(S.series.step ? ['step'] : [])];
   put($('live-charts'), charts.map(chartHtml).join(''));

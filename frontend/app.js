@@ -24,7 +24,7 @@ function onStatus(st) {
   const was = simState();
   S.status = st; S.conn = st.sim_connected !== false;
   sampleStatus(st);
-  if (was !== simState()) schedule('feeds');                          // "没有画面" says something else in another state
+  if (was !== simState()) schedule('feeds');                          // "no picture" says something else in another state
   schedule('rail', 'time', 'page', ...(S.page === 'robot' || mainKey() === 'map' ? ['stage', 'feeds'] : []));
   runNextStep();
 }
@@ -115,7 +115,7 @@ async function init() {
   initTheme();
   S.cfg = await getJson('/api/config');
   const chk = FusionLogic.validateDisplayConfig(S.cfg);
-  if (!chk.ok) { showAck(`显示配置无效：${chk.error}`, true); return; }
+  if (!chk.ok) { showAck(`Invalid display configuration: ${chk.error}`, true); return; }
   S.disp = chk.display;
   S.layers = FusionLogic.createLayerState(S.disp.overlays, S.disp.thermal);
   Projection.setPalette(S.disp.thermal.palette, S.disp.thermal.palette_stops);

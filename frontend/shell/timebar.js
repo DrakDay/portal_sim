@@ -7,7 +7,7 @@ let scrub = null;                                            // time under the p
 function playAction() {
   const st = simState();
   if (seeking()) return null;
-  return { running: ['pause', '暂停'], paused: ['resume', '继续'], idle: ['start', '开始'], completed: ['start', '重新开始'] }[st] || null;
+  return { running: ['pause', 'Pause'], paused: ['resume', 'Resume'], idle: ['start', 'Start'], completed: ['start', 'Start again'] }[st] || null;
 }
 ACTIONS.play = () => {
   const a = playAction();
@@ -17,7 +17,7 @@ ACTIONS.rate = v => { closeMenus(); send('speed', { rate: v === 'max' ? null : +
 ACTIONS.reset = () => { closeMenus(); send('reset'); };
 ACTIONS.seek = t => seekTo(+t);
 function seekTo(t) {
-  if (!isReplay()) { showAck('实时仿真不能跳转，录下来以后可以回放'); return; }
+  if (!isReplay()) { showAck('A live simulation cannot jump; record it to replay it'); return; }
   send('seek', { t: Math.round(Math.max(0, Math.min(passEnd(), t)) * 1000) / 1000 });
 }
 $('tl-range').addEventListener('input', e => { scrub = +e.target.value; renderTimebar(); });
@@ -28,12 +28,12 @@ $('tl-range').addEventListener('change', e => { const t = +e.target.value; scrub
 function timeMarks(end) {
   const report = isReplay() ? openReport() : null, holding = new Set(Findings.fromFusion(S.fusion).map(f => f.key));
   const alerts = report
-    ? report.report.findings.final.map(Findings.fromReport).filter(f => known(f.t0)).map(f => ({ t: f.t0, type: f.type, location: f.location, why: '开始有证据' }))
-    : Object.entries(S.alertOnsets).filter(([key]) => holding.has(key)).map(([, a]) => ({ ...a, why: '首次告警' }));
+    ? report.report.findings.final.map(Findings.fromReport).filter(f => known(f.t0)).map(f => ({ t: f.t0, type: f.type, location: f.location, why: 'evidence starts' }))
+    : Object.entries(S.alertOnsets).filter(([key]) => holding.has(key)).map(([, a]) => ({ ...a, why: 'first alert' }));
   const order = waypointOrder();
   return [
-    ...alerts.map(a => ({ t: a.t, text: Labels.DEFECT_LABEL[a.type] || a.type, title: `${Labels.locationLabel(a.location)} ${a.why}，${seconds(a.t)}` })),
-    ...Timeline.photos(S.phases, end).map(p => ({ t: p.t, text: `照片 ${order.indexOf(p.waypoint) + 1 || ''}`, title: `${Timeline.pointLabel(p.waypoint, order)}，${seconds(p.t)}`, photo: true })),
+    ...alerts.map(a => ({ t: a.t, text: Labels.DEFECT_LABEL[a.type] || a.type, title: `${Labels.locationLabel(a.location)}: ${a.why}, ${seconds(a.t)}` })),
+    ...Timeline.photos(S.phases, end).map(p => ({ t: p.t, text: `Photo ${order.indexOf(p.waypoint) + 1 || ''}`, title: `${Labels.capital(Timeline.pointLabel(p.waypoint, order))}, ${seconds(p.t)}`, photo: true })),
   ];
 }
 const MARK_CHAR_PX = 13;                                     // widest character of a mark's text (.ev in style.css)
@@ -42,7 +42,7 @@ function renderTimebar() {
   const end = passEnd(), t = scrub ?? simT(), a = playAction(), play = $('btn-play');
   put(play, `<svg width="12" height="12" viewBox="0 0 14 14" fill="currentColor"><path d="${PLAY_ICON[a && a[0] === 'pause' ? 'pause' : 'play']}"/></svg>`);
   play.disabled = !a || S.pending || !S.conn;
-  play.title = play.ariaLabel = a ? `${a[1]}（空格键）` : seeking() ? '正在跳转' : '机器狗返回后可以重新开始';
+  play.title = play.ariaLabel = a ? `${a[1]} (space)` : seeking() ? 'Seeking' : 'You can start again once the robot is back';
   const steps = Timeline.steps(S.phases, end), order = waypointOrder();
   put($('tl-steps'), steps.map(s => `<span style="flex:${(s.t1 - s.t0).toFixed(3)}"><i></i><em>${s.t1 - s.t0 > end * 0.06 ? esc(Timeline.stepLabel(s, order)) : ''}</em></span>`).join(''));
   [...$('tl-steps').children].forEach((el, i) => {
@@ -62,14 +62,14 @@ function renderTimebar() {
   }).join(''));
   const range = $('tl-range');
   range.max = end || 1; range.disabled = !isReplay() || !S.conn || !end;
-  range.title = isReplay() ? '' : '实时仿真不能跳转';
+  range.title = isReplay() ? '' : 'A live simulation cannot jump';
   if (scrub === null) range.value = t || 0;
-  $('tl-now').textContent = seeking() ? '正在跳转' : seconds(t);
-  const rate = S.status ? S.status.requested_rate : undefined, label = v => (v === null ? '尽快' : `${v}×`);
-  const measured = S.status && known(S.status.rtf_measured) ? `，实测 ${S.status.rtf_measured.toFixed(2)}×` : '';
-  $('tl-rate').querySelector('summary').textContent = rate === undefined ? '速度' : label(rate);
-  $('tl-rate').title = `请求的速度${measured}`;
+  $('tl-now').textContent = seeking() ? 'Seeking' : seconds(t);
+  const rate = S.status ? S.status.requested_rate : undefined, label = v => (v === null ? 'Max' : `${v}×`);
+  const measured = S.status && known(S.status.rtf_measured) ? `, measured ${S.status.rtf_measured.toFixed(2)}×` : '';
+  $('tl-rate').querySelector('summary').textContent = rate === undefined ? 'Speed' : label(rate);
+  $('tl-rate').title = `Requested speed${measured}`;
   put($('tl-rate-menu'), [...S.cfg.speed.choices, ...(S.cfg.speed.allow_unthrottled ? [null] : [])]
     .map(v => `<button data-act="rate:${v === null ? 'max' : v}" class="${rate === v ? 'on' : ''}">${label(v)}</button>`).join('') +
-    '<hr><button data-act="reset">回到起点</button>');
+    '<hr><button data-act="reset">Back to start</button>');
 }

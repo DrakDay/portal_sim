@@ -8,13 +8,13 @@ async function getJson(path) {
   return j;
 }
 async function loadInspections() {
-  try { S.inspections = (await getJson('/api/inspections')).inspections; } catch (e) { showAck(`读不到历史巡检：${e.message}`, true); }
+  try { S.inspections = (await getJson('/api/inspections')).inspections; } catch (e) { showAck(`Cannot read the history: ${e.message}`, true); }
   const cur = openInspection();
   if (cur) loadDetail(cur.inspection_id);
   schedule('rail', 'page', 'time');
 }
 async function loadRuns() {
-  try { S.runs = await getJson('/api/runs'); } catch (e) { showAck(`读不到录制列表：${e.message}`, true); }
+  try { S.runs = await getJson('/api/runs'); } catch (e) { showAck(`Cannot read the recordings: ${e.message}`, true); }
   schedule('page');
 }
 async function loadDetail(id) {

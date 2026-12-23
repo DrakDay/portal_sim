@@ -1,39 +1,39 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-theme="light">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>检测门架</title>
+  <title>Inspection Portal</title>
   <link rel="stylesheet" href="/frontend/style.css">
 </head>
 <body>
 <div id="app">
   <aside class="rail">
-    <h1>检测门架</h1>
-    <button class="cta" id="btn-new" data-act="go:new">新建巡检</button>
-    <button class="cta halt" id="btn-stop" data-act="stopSim" hidden>停止仿真</button>
+    <h1>Inspection Portal</h1>
+    <button class="cta" id="btn-new" data-act="go:new">New inspection</button>
+    <button class="cta halt" id="btn-stop" data-act="stopSim" hidden>Stop simulator</button>
     <p class="gp" id="rail-pass"></p>
-    <nav aria-label="页面">
+    <nav aria-label="Pages">
       <div class="flow">
-        <a href="#live" data-page="live"><i></i><span>过车<small id="rail-live"></small></span></a>
-        <a href="#robot" data-page="robot"><i></i><span>复检<small id="rail-robot"></small></span></a>
-        <a href="#result" data-page="result"><i></i><span>结果<small id="rail-result"></small></span></a>
+        <a href="#live" data-page="live"><i></i><span>Pass<small id="rail-live"></small></span></a>
+        <a href="#robot" data-page="robot"><i></i><span>Re-inspection<small id="rail-robot"></small></span></a>
+        <a href="#result" data-page="result"><i></i><span>Result<small id="rail-result"></small></span></a>
       </div>
-      <p class="gp">检查</p>
-      <a href="#fusion" data-page="fusion"><span>融合<small>点云和证据</small></span></a>
-      <a href="#sensors" data-page="sensors"><span>传感器<small id="rail-sensors"></small></span></a>
-      <a href="#history" data-page="history"><span>历史巡检<small id="rail-history"></small></span></a>
-      <a href="#perf" data-page="perf"><span>性能<small>仿真和网关耗时</small></span></a>
+      <p class="gp">Inspect</p>
+      <a href="#fusion" data-page="fusion"><span>Fusion<small>Point cloud and evidence</small></span></a>
+      <a href="#sensors" data-page="sensors"><span>Sensors<small id="rail-sensors"></small></span></a>
+      <a href="#history" data-page="history"><span>History<small id="rail-history"></small></span></a>
+      <a href="#perf" data-page="perf"><span>Performance<small>Simulator and gateway timing</small></span></a>
     </nav>
-    <div class="ft"><span><i class="dot" id="conn-dot"></i> <span id="conn-text">正在连接</span></span><button id="btn-theme" data-act="theme"></button></div>
+    <div class="ft"><span><i class="dot" id="conn-dot"></i> <span id="conn-text">Connecting</span></span><button id="btn-theme" data-act="theme"></button></div>
   </aside>
 
   <main class="pg live" id="page-live" hidden>
-    <header class="ph"><h2 id="live-title"></h2><button class="gb r" id="btn-data" data-act="data">打开数据</button></header>
+    <header class="ph"><h2 id="live-title"></h2><button class="gb r" id="btn-data" data-act="data">Show data</button></header>
     <div class="slot" data-slot="stage"></div>
     <div class="tns" id="live-thumbs"></div>
     <aside class="data sc" id="live-data">
-      <div class="dh"><b>数据</b><button class="r dim" data-act="data">收起</button></div>
+      <div class="dh"><b>Data</b><button class="r dim" data-act="data">Hide</button></div>
       <div id="live-findings"></div>
       <div id="live-charts"></div>
     </aside>
@@ -43,8 +43,8 @@
 
   <main class="pg robot" id="page-robot" hidden>
     <header class="ph"><h2 id="robot-title"></h2>
-      <label class="chk r" id="mission-save-label"><input type="checkbox" id="mission-save"> 保存这次复检</label>
-      <button class="gb last" id="btn-mission" data-act="dispatch">派出机器狗</button></header>
+      <label class="chk r" id="mission-save-label"><input type="checkbox" id="mission-save"> Save this re-inspection</label>
+      <button class="gb last" id="btn-mission" data-act="dispatch">Send robot</button></header>
     <div class="slot" data-slot="stage"></div>
     <div class="rs" id="robot-views"></div>
     <div class="wps" id="robot-mission"></div>
@@ -62,7 +62,7 @@
   </main>
 
   <main class="pg fusion" id="page-fusion" hidden>
-    <header class="ph"><h2>融合</h2><span class="r tools" id="fusion-modes"></span><span id="fusion-layers"></span></header>
+    <header class="ph"><h2>Fusion</h2><span class="r tools" id="fusion-modes"></span><span id="fusion-layers"></span></header>
     <div class="slot" data-slot="stage"></div>
     <aside class="data sc"><div id="fusion-evidence"></div><div id="fusion-ends"></div><div id="fusion-cart"></div></aside>
     <section class="card charts" id="fusion-charts"></section>
@@ -79,12 +79,12 @@
   </main>
 
   <main class="pg history" id="page-history" hidden>
-    <header class="ph"><h2>历史巡检</h2><span id="history-filter"></span></header>
+    <header class="ph"><h2>History</h2><span id="history-filter"></span></header>
     <div class="sc" id="history-list"></div>
   </main>
 
   <main class="pg perf" id="page-perf" hidden>
-    <header class="ph keep"><h2 id="perf-title">性能</h2><span class="dim" id="perf-state"></span><span class="r tools" id="perf-menus"></span></header>
+    <header class="ph keep"><h2 id="perf-title">Performance</h2><span class="dim" id="perf-state"></span><span class="r tools" id="perf-menus"></span></header>
     <section class="card pc"><div class="legend" id="perf-legend"></div>
       <div class="pchart"><canvas id="perf-chart"></canvas><span class="no" id="perf-chart-msg" hidden></span></div></section>
     <div class="kp" id="perf-kpis"></div>
@@ -93,7 +93,7 @@
   </main>
 
   <main class="pg new" id="page-new" hidden>
-    <header class="ph"><h2 id="new-title">新建巡检</h2></header>
+    <header class="ph"><h2 id="new-title">New inspection</h2></header>
     <section class="card" id="new-cart"></section>
     <section class="card sc" id="new-faults"></section>
     <section class="card options" id="new-options"></section>
@@ -114,10 +114,10 @@
   </div>
   <div class="time" id="timebar">
     <button class="pl" id="btn-play" data-act="play"></button>
-    <div class="trk"><input type="range" id="tl-range" min="0" max="1" step="0.05" value="0" aria-label="时间">
+    <div class="trk"><input type="range" id="tl-range" min="0" max="1" step="0.05" value="0" aria-label="Time">
       <div class="sg" id="tl-steps"></div><div class="kn" id="tl-knob"></div><div id="tl-marks"></div></div>
     <b id="tl-now"></b>
-    <details class="menu up" id="tl-rate"><summary class="gb">速度</summary><div class="pop" id="tl-rate-menu"></div></details>
+    <details class="menu up" id="tl-rate"><summary class="gb">Speed</summary><div class="pop" id="tl-rate-menu"></div></details>
   </div>
 </div>
 <div id="tip" hidden></div>
