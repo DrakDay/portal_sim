@@ -54,6 +54,7 @@ class PassPlan:
 
 @dataclass(frozen=True)
 class Timeline:
+    # Passed to Kit by sim/runtime.set_update_rate: every app.update() advances 1/updates_hz s.
     updates_hz: Positive
 
 

@@ -115,9 +115,10 @@ payload: ptz                   # config/sensors/<payload>.yaml
 physics:
   enabled: true             # [USER 2026-12-17] 必须跑物理：要验证路径可行性与真实拍照位姿
   # [MEASURED 2026-12-17] 策略 env config（physx_env.yaml）要求 dt = 0.002 s（500 Hz）、decimation 10，
-  # 即策略本身 50 Hz。500 Hz 除不尽 60 Hz 时间轴（需 8.333 子步）。
-  # [USER 2026-12-17] 取 8 子步 = 480 Hz：时间轴与九路仪器不动，物理步长比训练时长 4%。
-  substeps_per_update: 8
+  # 即策略本身 50 Hz。500 Hz 不是 60 Hz 更新率的整数倍。
+  # [USER 2026-12-17] 取 480 Hz：物理步长比训练时长 4%。
+  # 必须是 capture.timeline.updates_hz 的整数倍；改更新率时这里不用动，步态不受影响。
+  rate_hz: 480
   # 策略评估周期（dt × decimation = 50 Hz）由查询网络的 runner 读取，随 R5 一起加，不在这里空放。
   gravity_m_s2: 9.81        # 放这里而不是 portal.yaml：这是仿真属性，不是实测门架几何
   enable_ccd: true          # 防止快速移动的脚在一步内穿过薄碰撞体（地面板厚 0.10 m，属廉价保险）

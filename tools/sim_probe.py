@@ -899,6 +899,7 @@ def main(argv=None) -> int:
     checks = Checks()
     started = time.perf_counter()
     app = runtime.start_app(kit_log_path=kit_log)
+    runtime.set_update_rate(config.capture.timeline.updates_hz)
     result: dict = {}
 
     def body():

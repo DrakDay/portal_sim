@@ -5,8 +5,9 @@ nothing else is dynamically simulated. [USER 2026-12-17] The gait must be simula
 an image was taken from are results and not assumptions.
 
 Rates. The bundled policy was trained at 500 Hz (`assets/platforms/spot/policies/physx_env.yaml` `dt: 0.002`) with
-decimation 10, so the network is queried at 50 Hz. 500 Hz does not divide the 60 Hz timeline, so the user chose 8 substeps
-per update = 480 Hz. The physics step is 4 % longer than in training; configuration validation bounds that deviation.
+decimation 10, so the network is queried at 50 Hz. 500 Hz is not a multiple of the 60 Hz update rate, so the user chose
+480 Hz (`robot.physics.rate_hz`). The physics step is 4 % longer than in training; configuration validation bounds that
+deviation. The rate does not depend on `capture.timeline.updates_hz`, so changing the update rate leaves the gait alone.
 
 Colliders. The room is one committed mesh (`environment/room_unified.py`), which applies the collision APIs.
 `sim/scene_builder/robot/robot_assets.py` reads what the robot asset carries, and `sim/scene_builder/robot/hold.py`
@@ -26,7 +27,7 @@ __all__ = ['DockedRobotHold', 'GEOMETRY_TYPES', 'add_robot', 'build_physics_scen
 
 
 def build_physics_scene(stage, cfg: dict, paths) -> float:
-    """The session's one PhysicsScene, on the session layer, with the substep rate the robot policy needs.
+    """The session's one PhysicsScene, on the session layer, at the rate the robot policy needs.
 
     `cfg` is the resolved configuration (Config.as_dict()), `paths` the ScenePaths. Called once per session, before the first
     timeline.play() (sim/acquisition/session.py, sim/liveview/session.py). The scene is never rebuilt, retuned or removed
@@ -35,8 +36,8 @@ def build_physics_scene(stage, cfg: dict, paths) -> float:
     and only a stop/play clears it, and every scene on a stage advances the same clock, so a second one made it run 16x fast.
     Authoring it before play also stops SimulationManager creating a /PhysicsScene of its own.
 
-    Refuses a stage that already carries a PhysicsScene. Returns the physics dt, the timeline step divided by the configured
-    substeps, so physics never lands between two timeline updates.
+    Refuses a stage that already carries a PhysicsScene. Returns the physics dt. Validation
+    keeps the rate a whole multiple of the update rate, so physics never lands between two updates.
     """
     existing = [p.GetPath().pathString for p in stage.Traverse() if p.IsA(UsdPhysics.Scene)]
     if existing:
@@ -44,8 +45,7 @@ def build_physics_scene(stage, cfg: dict, paths) -> float:
                            f'{paths.physics_scene}, because every scene on the stage advances the one physics clock')
     physics = cfg['robot']['physics']
     updates_hz = cfg['capture']['timeline']['updates_hz']
-    substeps = physics['substeps_per_update']
-    physics_dt = 1.0 / (updates_hz * substeps)
+    rate_hz = physics['rate_hz']
     # PhysX-specific settings live in their own schema, which ships in omni.usd.schema.physx rather than in the
     # core USD libraries; import it here so this module can be read and tested without it.
     from pxr import PhysxSchema
@@ -54,15 +54,15 @@ def build_physics_scene(stage, cfg: dict, paths) -> float:
         scene.CreateGravityDirectionAttr().Set(Gf.Vec3f(0.0, 0.0, -1.0))
         scene.CreateGravityMagnitudeAttr().Set(physics['gravity_m_s2'])
         physx = PhysxSchema.PhysxSceneAPI.Apply(scene.GetPrim())
-        # Time stepping: PhysX is told the rate, and the runtime steps it `substeps` times per timeline update.
-        physx.CreateTimeStepsPerSecondAttr().Set(float(updates_hz * substeps))
+        # Time stepping: PhysX is told the rate and takes rate_hz / updates_hz steps per update.
+        physx.CreateTimeStepsPerSecondAttr().Set(float(rate_hz))
         physx.CreateEnableCCDAttr().Set(physics['enable_ccd'])
         physx.CreateSolverTypeAttr().Set(physics['solver'])
         scene.GetPrim().SetCustomDataByKey(
             'portal_sim:note',
-            f'{updates_hz} Hz timeline x {substeps} substeps = {updates_hz * substeps} Hz physics, authored once '
+            f'{rate_hz:g} Hz physics, {rate_hz / updates_hz:g} steps per {updates_hz:g} Hz update, authored once '
             f'before play; the bundled policy was trained at 500 Hz (see sim/scene_builder/robot/physics_stage.py)')
-    return physics_dt
+    return 1.0 / rate_hz
 
 
 def add_robot(stage, ctx) -> dict:

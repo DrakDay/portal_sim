@@ -68,6 +68,32 @@ class LaunchConfig(unittest.TestCase):
         self.assertIs(self.launch_config(headless=True)['headless'], True)
 
 
+class UpdateRate(unittest.TestCase):
+    """capture.timeline.updates_hz has to reach Kit, which steps 1/60 s unless told otherwise."""
+
+    def set_rate(self, updates_hz, *, manual=True, takes_effect=True):
+        import types
+        from unittest import mock
+        steps = [1.0 / 60.0]
+        loop = types.SimpleNamespace(set_manual_step_size=lambda dt: steps.append(dt) if takes_effect else None,
+                                     get_manual_step_size=lambda: steps[-1], get_manual_mode=lambda: manual)
+        module = types.ModuleType('omni.kit.loop')
+        module._loop = types.SimpleNamespace(acquire_loop_interface=lambda: loop)
+        with mock.patch.dict('sys.modules', {'omni': types.ModuleType('omni'), 'omni.kit': types.ModuleType('omni.kit'),
+                                             'omni.kit.loop': module}):
+            runtime.set_update_rate(updates_hz)
+        return steps[-1]
+
+    def test_the_configured_rate_becomes_the_step_of_one_update(self):
+        self.assertAlmostEqual(self.set_rate(30.0), 1.0 / 30.0, places=12)
+
+    def test_a_rate_kit_did_not_take_is_an_error(self):
+        """Otherwise the pass would be planned at one rate and stepped at another."""
+        for case in (dict(takes_effect=False), dict(manual=False)):
+            with self.subTest(case), self.assertRaisesRegex(RuntimeError, 'did not take the update step'):
+                self.set_rate(30.0, **case)
+
+
 class SimulationClock(unittest.TestCase):
     """sim_now() is PhysX's clock, the one RTX stamps samples on, never the timeline's.
 

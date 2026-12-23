@@ -101,9 +101,9 @@ class MissionPhase:
         # that knows how to undo itself (sim/liveview/physics_lifecycle.py). The scene itself, and with it
         # the physics rate, was authored before the first play() and is not touched here.
         ctx = s.ctx_for_robot()
-        substeps = robot['physics']['substeps_per_update']
         self.physics.enter()
         physics_dt = s.physics_dt
+        substeps = round(s.plan.dt / physics_dt)
         self.configured_substeps = substeps
 
         # The route, from the same occupancy map the physics collides with. Without it the robot walks

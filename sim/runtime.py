@@ -58,6 +58,22 @@ def update(app, count: int) -> None:
         app.update()
 
 
+def set_update_rate(updates_hz: float) -> None:
+    """Make every app.update() advance the simulation by 1/updates_hz s (capture.timeline.updates_hz).
+
+    Kit steps 1/60 s unless told otherwise, so both sessions call this before they author the PhysicsScene. The loop
+    module is imported from its package: `import omni.kit.loop._loop` raises ModuleNotFoundError. The value is read
+    back, because a rate that did not take effect would record a pass whose plan and clock disagree.
+    """
+    from omni.kit.loop import _loop
+    loop = _loop.acquire_loop_interface()
+    dt = 1.0 / updates_hz
+    loop.set_manual_step_size(dt)
+    if not loop.get_manual_mode() or abs(loop.get_manual_step_size() - dt) > 1e-9:
+        raise RuntimeError(f'Kit did not take the update step of {dt} s (capture.timeline.updates_hz {updates_hz:g}): '
+                           f'manual mode {loop.get_manual_mode()}, step {loop.get_manual_step_size()} s')
+
+
 def sim_now() -> float:
     """Now on the simulation clock, in seconds: PhysX's own time (`SimulationManager.get_simulation_time`).
 

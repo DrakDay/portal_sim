@@ -262,6 +262,7 @@ class CaptureSession:
         from sim.scene_builder.robot.physics_stage import build_physics_scene
         docked_robot = DockedRobotHold(stage, paths.robot)
         docked_robot.hold()
+        sim_runtime.set_update_rate(plan.updates_hz)
         # The session's one PhysicsScene, before drive_pass plays: it sets the rate of the physics clock
         # every RTX sample is stamped on, and SimulationManager would otherwise create one of its own.
         self.physics_dt = build_physics_scene(stage, self.cfg, paths)

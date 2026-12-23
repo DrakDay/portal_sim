@@ -212,6 +212,7 @@ class LiveSession:
         from sim.scene_builder.robot.physics_stage import build_physics_scene
         self.docked_robot = DockedRobotHold(stage, cap.paths.robot)
         self.docked_robot.hold()
+        sim_runtime.set_update_rate(self.plan.updates_hz)
         # The session's one PhysicsScene, before the first play(). Nothing touches it later, a robot dispatch included
         # (sim/liveview/physics_lifecycle.py). It sets the rate of the physics clock every event time is read on
         # (sim/runtime.py sim_now).

@@ -26,7 +26,7 @@ Interval = Annotated[tuple[float, float], 'increasing']
 Yaw = Annotated[float, Bounds(-180.0, 180.0)]
 
 # Physics rate the bundled Spot policy was trained at: assets/robot/spot_policies/physx_env.yaml `dt: 0.002`
-# (read 2026-12-17). It does not divide the 60 Hz project timeline, so the configured rate is necessarily
+# (read 2026-12-17). It is not a multiple of the 60 Hz update rate, so the configured rate is necessarily
 # approximate and validation bounds how far it may stray. Replacing the policy artefact means re-reading this.
 POLICY_TRAINED_HZ = 500.0
 
@@ -123,10 +123,9 @@ class PhysicsConfig:
 
     enabled: bool = True
     # The bundled policy was trained with physics dt = 0.002 s (500 Hz) and decimation 10, so it is evaluated at
-    # 50 Hz (physx_env.yaml, read 2026-12-17). 500 Hz does not divide the 60 Hz timeline (8.333 substeps), so the
-    # user chose 8 substeps = 480 Hz. The physics step is 4 % longer than in training. FUSION_STATE records how the
-    # gait behaves at that rate.
-    substeps_per_update: PositiveInt = 8
+    # 50 Hz (physx_env.yaml, read 2026-12-17). 500 Hz is not a multiple of the 60 Hz update rate, so the user chose
+    # 480 Hz. The physics step is 4 % longer than in training. Must be a whole multiple of capture.timeline.updates_hz.
+    rate_hz: Positive = 480.0
     policy: str = 'assets/platforms/spot/policies/physx_policy.onnx'
     # The policy's evaluation period (physics dt x decimation, 50 Hz for the bundled artefact) is read by the
     # runner that queries the network; it arrives with that runner in R5 rather than sitting here unconsumed.

@@ -27,7 +27,12 @@ pass:
     step_m: 0.1              # steps: jump size; hold = step_m / speed_mps (same mean speed and window)
 
 timeline:
-  updates_hz: 60             # 每次 app.update() 推进 1/60 s。更新前在会话层显式设置下一步的小车位姿
+  # 每仿真秒更新多少次，启动时传给 Isaac（sim/runtime.py set_update_rate）。更新前在会话层显式设置下一步的小车位姿。
+  # 调低可以加快仿真。[MEASURED 2026-12-22] 机器狗任务每仿真秒：60 Hz 用 6.63 s，30 Hz 用 5.10 s（RTX 5080，各一趟）。
+  # 不能低于 30（PhysX 每次更新最多推进 1/30 s），并且要能整除 robot.physics.rate_hz（480）。
+  # 云台录像帧率（sensors.ptz.*.video.rate_hz，30）要能整除它，所以默认配置下可用 30、60、120、240、480。
+  # 门架相机的帧率不需要整除它：落在两次更新之间的帧，渲染器按时间戳插值小车位置（实测 2026-12-22）。
+  updates_hz: 60
   # [USER 2026-12-21] 仪器样本不减任何渲染延迟：物理时钟上 RTX 的时间戳就是画面所示状态的时间（实测 writer 路径
   # 0 次更新）。Isaac 升级后用 sim/capture.py --motion steps 录一趟，再跑 tools/check_render_latency.py 复核。
 

@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 import unittest
 
-from portal_core.config import load_config
+from portal_core.config import ConfigError, load_config
 from portal_core.config.schema.robot import POLICY_TRAINED_HZ
 from tests.fixtures.repository import ROOT
 
@@ -47,25 +47,25 @@ class PolicyArtefactTests(unittest.TestCase):
 
 
 class ConfiguredRateTests(unittest.TestCase):
-    def test_substeps_put_the_rate_within_the_validated_band(self):
-        cfg = load_config(environ={})
-        rate = cfg.capture.timeline.updates_hz * cfg.robot.physics.substeps_per_update
-        self.assertAlmostEqual(rate, 480.0, places=6)
-        self.assertLessEqual(abs(rate - POLICY_TRAINED_HZ) / POLICY_TRAINED_HZ, 0.10)
-
-    def test_the_rate_is_an_exact_multiple_of_the_timeline(self):
-        """Substeps are an integer, so the physics step divides the timeline step and physics never lands between two
-        timeline updates."""
-        cfg = load_config(environ={})
-        dt_timeline = 1.0 / cfg.capture.timeline.updates_hz
-        dt_physics = dt_timeline / cfg.robot.physics.substeps_per_update
-        self.assertAlmostEqual(dt_physics * cfg.robot.physics.substeps_per_update, dt_timeline, places=12)
-
-    def test_the_deviation_from_the_trained_rate_is_recorded_not_hidden(self):
-        """60 Hz cannot divide 500 Hz, so a deviation is unavoidable; it must be the known 4 %, not drift."""
-        cfg = load_config(environ={})
-        rate = cfg.capture.timeline.updates_hz * cfg.robot.physics.substeps_per_update
+    def test_the_rate_is_the_known_4_percent_below_the_trained_one(self):
+        """[USER 2026-12-17] 480 Hz: 500 is not a multiple of the 60 Hz update rate."""
+        rate = load_config(environ={}).robot.physics.rate_hz
+        self.assertEqual(rate, 480.0)
         self.assertAlmostEqual((rate - POLICY_TRAINED_HZ) / POLICY_TRAINED_HZ, -0.04, places=6)
+
+    def test_the_rate_does_not_change_with_the_update_rate(self):
+        """The gait depends on the physics rate, so a faster simulation must not change it."""
+        cfg = load_config(environ={}, overrides={'capture': {'timeline': {'updates_hz': 30}}})
+        self.assertEqual(cfg.robot.physics.rate_hz, 480.0)
+
+    def test_a_rate_far_from_the_trained_one_is_refused(self):
+        with self.assertRaisesRegex(ConfigError, 'robot.physics.rate_hz: 360 Hz deviates more than 10 %'):
+            load_config(environ={}, overrides={'robot': {'physics': {'rate_hz': 360}}})
+
+    def test_the_rate_must_be_a_whole_multiple_of_the_update_rate(self):
+        """Otherwise physics would land between two updates."""
+        with self.assertRaisesRegex(ConfigError, 'robot.physics.rate_hz: must be a whole multiple'):
+            load_config(environ={}, overrides={'robot': {'physics': {'rate_hz': 500}}})
 
 
 if __name__ == '__main__':

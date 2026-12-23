@@ -92,7 +92,7 @@ class RgbCapture:
             raise ValueError('RgbCapture needs at least one rgb instrument (construct it only when one is configured)')
         # Multi-tick renders each camera at the profile fps instead of every timeline update (the same
         # D7 contract as thermal). Requires the renderer gates in sim/runtime.MULTITICK_ARGS and a
-        # playing timeline; the fps must divide the timeline rate, which the config validation enforces.
+        # playing timeline; a tick between two updates shows the scene interpolated to its stamp.
         self.render_mode = sensors['rgb'].get('render_mode', 'every_update')
         self.profile_name = profile_name
         self.io = config['capture']['rgb_io']

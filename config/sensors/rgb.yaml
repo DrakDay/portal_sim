@@ -48,8 +48,9 @@ profiles:
   dataset: {resolution: [2448, 2048], fps: 20}  # [USER 2026-12-14] full sensor resolution
 # [USER 2026-12-19, D7] RTX multi-tick: each camera renders at its profile fps instead of every
 # timeline update. Measured on the real stage: 61.74 -> 41.95 ms/step for the three cameras, frames
-# fps/updates_hz of the updates, reference_time on the 1/fps grid. Requires an fps that divides
-# capture.timeline.updates_hz (validated at load) and the renderer settings in sim/runtime.MULTITICK_ARGS.
+# fps/updates_hz of the updates, reference_time on the 1/fps grid. The fps does not have
+# to divide capture.timeline.updates_hz: between two updates the renderer interpolates the scene to the stamped time
+# (measured 2026-12-22, 20 Hz at 30 updates and 23 Hz at 60). Needs the renderer settings in sim/runtime.MULTITICK_ARGS.
 # every_update = render on every timeline update.
 render_mode: rtx_multitick
 camera_overrides: {}      # [CHOICE] 按相机、按 profile 覆盖 resolution / fps，未列出的沿用 profiles。示例：

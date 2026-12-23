@@ -154,7 +154,7 @@ class PhysicsSceneTests(unittest.TestCase):
         if load_physx_schema() is None:
             raise unittest.SkipTest('PhysxSchema unavailable')
 
-    def test_substep_rate_divides_the_timeline_step(self):
+    def test_the_scene_runs_at_the_configured_rate(self):
         # Call the fixture here too: pxr's submodule search path is cached at first import, so the PhysX schema
         # has to be wired up before build_physics_scene does its own `from pxr import PhysxSchema`.
         self.assertIsNotNone(load_physx_schema())
@@ -168,9 +168,8 @@ class PhysicsSceneTests(unittest.TestCase):
         UsdGeom.Xform.Define(stage, paths.world)
 
         dt = build_physics_scene(stage, resolved, paths)
-        updates_hz = resolved['capture']['timeline']['updates_hz']
-        substeps = resolved['robot']['physics']['substeps_per_update']
-        self.assertAlmostEqual(dt * substeps, 1.0 / updates_hz, places=12)
+        rate_hz = resolved['robot']['physics']['rate_hz']
+        self.assertAlmostEqual(dt, 1.0 / rate_hz, places=12)
         scene = UsdPhysics.Scene(stage.GetPrimAtPath(paths.physics_scene))
         self.assertTrue(scene)
         self.assertAlmostEqual(scene.GetGravityMagnitudeAttr().Get(),
@@ -178,7 +177,7 @@ class PhysicsSceneTests(unittest.TestCase):
         self.assertEqual(tuple(scene.GetGravityDirectionAttr().Get()), (0.0, 0.0, -1.0))
         from pxr import PhysxSchema
         physx = PhysxSchema.PhysxSceneAPI(scene.GetPrim())
-        self.assertAlmostEqual(physx.GetTimeStepsPerSecondAttr().Get(), updates_hz * substeps, places=6)
+        self.assertAlmostEqual(physx.GetTimeStepsPerSecondAttr().Get(), rate_hz, places=6)
 
     def test_one_scene_on_the_session_layer_and_never_a_second(self):
         """Every PhysicsScene on a stage advances the one physics clock: with two, the clock ran 16x fast

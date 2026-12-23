@@ -16,6 +16,9 @@ from portal_core.config.validators.common import require_known_group_meshes, req
 from portal_core.sensors.rgb import RGB_PROFILES, check_rgb_resolution, rgb_sensor_size_mm
 from portal_core.sensors.thermal import thermal_intrinsics
 
+# Lowest update rate at which physics keeps up with the timeline (PhysX minFrameRate).
+MIN_UPDATES_HZ = 30.0
+
 
 def validate_rgb(cfg: Config) -> None:
     """RGB sensor, lens image circle, per-camera overrides and acquisition profiles."""
@@ -53,15 +56,6 @@ def validate_rgb(cfg: Config) -> None:
                 raise ConfigError(f'{key}.resolution: {exc}') from exc
             require(fps <= sensor.max_fps, f'{key}.fps', f'must not exceed sensors.rgb.sensor.max_fps ({sensor.max_fps})')
             require(s.rgb.exposure_s <= 1.0 / fps, 'sensors.rgb.exposure_s', f'must not exceed the {key} frame period')
-            if s.rgb.render_mode == 'rtx_multitick':
-                # A multi-tick camera renders every updates_hz/fps updates. A non-integer ratio stamps
-                # its frames off the update grid (measured 2026-12-19: 23 Hz on a 60 Hz timeline), at
-                # times the stage never held a state for. Caught here rather than in the recording.
-                hz = cfg.capture.timeline.updates_hz
-                require(abs(hz / fps - round(hz / fps)) < 1e-9, f'{key}.fps',
-                        f'with sensors.rgb.render_mode: rtx_multitick it must divide '
-                        f'capture.timeline.updates_hz ({hz:g}) evenly; {fps:g} Hz gives {hz / fps:.4f} '
-                        f'updates per frame. Use a divisor (e.g. 20 or 30) or render_mode: every_update')
 
 
 def validate_lidar_hardware(cfg: Config) -> None:
@@ -178,8 +172,12 @@ def validate_acoustic(cfg: Config) -> None:
 
 
 def validate_pass_timing(cfg: Config) -> None:
-    """Travel direction and step size of the pass."""
+    """Update rate, travel direction and step size of the pass."""
     c = cfg.capture
+    # PhysX advances at most 1/30 s per update (its minFrameRate). At 20 Hz each update moved physics by 0.0333 s
+    # and not 0.05 s, so the pass ran behind its own plan (measured 2026-12-22, Isaac 6.3).
+    require(c.timeline.updates_hz >= MIN_UPDATES_HZ, 'capture.timeline.updates_hz',
+            f'must be at least {MIN_UPDATES_HZ:g} Hz: PhysX advances at most 1/{MIN_UPDATES_HZ:g} s per update')
     require(c.pass_.x_start != c.pass_.x_end, 'capture.pass.x_end', 'must differ from x_start (travel direction = sign)')
     require(c.pass_.motion.step_m <= abs(c.pass_.x_end - c.pass_.x_start), 'capture.pass.motion.step_m', 'larger than the travel')
 

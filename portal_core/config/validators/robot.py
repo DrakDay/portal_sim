@@ -47,15 +47,16 @@ def validate_ptz(cfg: Config) -> None:
     require(not inside, 'sensors.ptz.mount_xyz_m',
             f'({mx}, {my}, {mz}) lies inside the measured trunk (robot.trunk_bounds_m: '
             f'x {t.x}, y {t.y}, z {t.z}): the camera would render the inside of the robot shell')
-    # Each payload video samples whole timeline updates, so a rate above the timeline's own cannot be delivered.
-    # It would record at updates_hz while the manifest claimed the higher rate.
+    # A payload video takes one frame every whole number of updates. Any other rate would be written into the MP4 as the
+    # configured one while the frames came at another, so the video would play too fast or too slow.
     updates_hz = cfg.capture.timeline.updates_hz
     for channel in ('rgb', 'thermal'):
-        rate = getattr(ptz, channel).video.rate_hz
-        if rate is not None:
-            require(rate <= updates_hz, f'sensors.ptz.{channel}.video.rate_hz',
-                    f'cannot exceed capture.timeline.updates_hz ({updates_hz:g} Hz): the video samples '
-                    'whole timeline updates')
+        video = getattr(ptz, channel).video
+        if video.enabled and video.rate_hz is not None:
+            every = updates_hz / video.rate_hz
+            require(every >= 1.0 and abs(every - round(every)) < 1e-9, f'sensors.ptz.{channel}.video.rate_hz',
+                    f'{video.rate_hz:g} Hz must divide capture.timeline.updates_hz ({updates_hz:g} Hz) evenly: the video '
+                    'takes one frame every whole number of updates')
     require(ptz.thermal.preview.rate_hz <= updates_hz, 'sensors.ptz.thermal.preview.rate_hz',
             f'cannot exceed capture.timeline.updates_hz ({updates_hz:g} Hz)')
     require(ptz.preview.live_rate_hz <= updates_hz, 'sensors.ptz.preview.live_rate_hz',
@@ -156,16 +157,15 @@ def validate_robot(cfg: Config) -> None:
             'robot.mission.mission_wall_timeout_s',
             'must be at least mission_timeout_s: the simulation runs slower than real time, so a '
             'tighter wall budget ends missions that are progressing normally')
-    # The bundled policy was trained at 500 Hz (physx_env.yaml dt = 0.002, measured 2026-12-17). 500 does not divide the
-    # 60 Hz timeline, so the rate can only be close: keep it within 10 % of the trained one.
-    rate = cfg.capture.timeline.updates_hz * r.physics.substeps_per_update
-    require(not r.physics.enabled or rate >= 200.0, 'robot.physics.substeps_per_update',
-            f'{cfg.capture.timeline.updates_hz} Hz x {r.physics.substeps_per_update} = {rate} Hz is below the '
-            '200 Hz an RL quadruped gait needs')
+    # The bundled policy was trained at 500 Hz (physx_env.yaml dt = 0.002, measured 2026-12-17). 500 is not a multiple of
+    # the 60 Hz update rate, so the rate can only be close: keep it within 10 % of the trained one.
+    rate, updates_hz = r.physics.rate_hz, cfg.capture.timeline.updates_hz
+    require(abs(rate / updates_hz - round(rate / updates_hz)) < 1e-9, 'robot.physics.rate_hz',
+            f'must be a whole multiple of capture.timeline.updates_hz: {rate:g} / {updates_hz:g} Hz = '
+            f'{rate / updates_hz:.3f} physics steps per update')
     require(not r.physics.enabled or abs(rate - POLICY_TRAINED_HZ) / POLICY_TRAINED_HZ <= 0.10,
-            'robot.physics.substeps_per_update',
-            f'{cfg.capture.timeline.updates_hz} Hz x {r.physics.substeps_per_update} = {rate} Hz deviates more '
-            f'than 10 % from the {POLICY_TRAINED_HZ:.0f} Hz the bundled policy was trained at')
+            'robot.physics.rate_hz',
+            f'{rate:g} Hz deviates more than 10 % from the {POLICY_TRAINED_HZ:.0f} Hz the bundled policy was trained at')
     ob_ids = [o.id for o in r.scenario.obstacles]
     require(len(set(ob_ids)) == len(ob_ids), 'robot.scenario.obstacles', f'duplicate obstacle id in {ob_ids}')
     for obstacle in r.scenario.obstacles:

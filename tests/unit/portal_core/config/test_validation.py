@@ -273,20 +273,34 @@ class SensorConfigValidation(unittest.TestCase):
         ok = load_config(environ={}, overrides={'sensors': {'rgb': {'profiles': {'live': {'resolution': [612, 512]}}}}})
         self.assertEqual(ok.sensors.rgb.profiles.live.resolution, (612, 512))
 
-    def test_rgb_multitick_fps_must_divide_the_timeline(self):
-        """[USER 2026-12-19] 20 Hz, not the 23 fps sensor maximum: an fps that does not divide
-        capture.timeline.updates_hz puts multi-tick frames off the update grid. The loader refuses that
-        combination."""
+    def test_rgb_multitick_fps_need_not_divide_the_update_rate(self):
+        """Between two updates the renderer interpolates the scene to the frame's stamp (measured 2026-12-22, 23 Hz at 60
+        updates and 20 Hz at 30), so any fps up to the sensor maximum is a valid tick."""
         cfg = load_config(environ={})
         self.assertEqual((cfg.sensors.rgb.render_mode, cfg.sensors.rgb.profiles.live.fps,
                           cfg.sensors.rgb.profiles.dataset.fps), ('rtx_multitick', 20.0, 20.0))
-        with self.assertRaises(ConfigError) as ctx:   # 60 / 23 is not an integer
-            load_config(environ={}, overrides={'sensors': {'rgb': {'profiles': {'live': {'fps': 23}}}}})
-        self.assertIn('sensors.rgb.profiles.live.fps', str(ctx.exception))
-        # The same 23 is fine once each camera renders on every update again.
-        ok = load_config(environ={}, overrides={'sensors': {'rgb': {
-            'render_mode': 'every_update', 'profiles': {'live': {'fps': 23}}}}})
+        ok = load_config(environ={}, overrides={'sensors': {'rgb': {'profiles': {'live': {'fps': 23}}}}})
         self.assertEqual(ok.sensors.rgb.profiles.live.fps, 23.0)
+
+    def test_update_rate_choices(self):
+        """capture.timeline.updates_hz on its own: 30, 60 and 120 load with every other setting unchanged."""
+        def at(hz):
+            return load_config(environ={}, overrides={'capture': {'timeline': {'updates_hz': hz}}})
+        for hz in (30, 60, 120):
+            with self.subTest(hz):
+                self.assertEqual(at(hz).capture.timeline.updates_hz, float(hz))
+        for hz, key in ((25, 'sensors.thermal.fps'), (90, 'robot.physics.rate_hz'), (40, 'sensors.ptz.rgb.video.rate_hz')):
+            with self.subTest(hz), self.assertRaisesRegex(ConfigError, re.escape(key)):
+                at(hz)
+
+    def test_physics_cannot_follow_an_update_rate_below_30(self):
+        """PhysX advances at most 1/30 s per update (measured 2026-12-22), so a slower rate is refused even when every
+        camera would allow it."""
+        slow = {'capture': {'timeline': {'updates_hz': 24}},
+                'sensors': {'thermal': {'fps': 12, 'preview': {'rate_hz': 12}},
+                            'ptz': {ch: {'video': {'rate_hz': 12}} for ch in ('rgb', 'thermal')}}}
+        with self.assertRaisesRegex(ConfigError, 'capture.timeline.updates_hz: must be at least 30 Hz'):
+            load_config(environ={}, overrides=slow)
 
     def test_rgb_profiles_and_exposure_validation(self):
         cfg = load_config(environ={})
@@ -366,13 +380,13 @@ class PayloadVideoValidation(unittest.TestCase):
         self.assertTrue(CFG.sensors.ptz.rgb.video.enabled)
         self.assertTrue(CFG.sensors.ptz.thermal.video.enabled)
 
-    def test_the_rate_divides_the_timeline_exactly(self):
-        """The video samples whole timeline updates; a rate that does not divide 60 Hz would record an
-        uneven cadence while the manifest claimed a steady one."""
-        updates = CFG.capture.timeline.updates_hz
+    def test_a_rate_that_does_not_divide_the_update_rate_is_refused(self):
+        """The video takes one frame every whole number of updates, so 25 Hz at 60 updates would be written as 25 Hz and
+        sampled at 30: the video would play too slow."""
         for channel in ('rgb', 'thermal'):
-            with self.subTest(channel=channel):
-                self.assertAlmostEqual(updates % getattr(CFG.sensors.ptz, channel).video.rate_hz, 0.0)
+            with self.subTest(channel=channel), \
+                 self.assertRaisesRegex(ConfigError, f'sensors.ptz.{channel}.video.rate_hz'):
+                load_config(environ={}, overrides={'sensors': {'ptz': {channel: {'video': {'rate_hz': 25.0}}}}})
 
     def test_a_rate_above_the_timeline_is_refused(self):
         """It could only ever deliver updates_hz, so accepting it would make the manifest lie."""
