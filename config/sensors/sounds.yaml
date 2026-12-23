@@ -1,4 +1,4 @@
-# Rail cart inspection portal — sound sources for the acoustic synthesis (synth/acoustic.py)
+# Rail cart inspection portal: sound sources for the acoustic synthesis (synth/acoustic.py)
 # Schema: portal_core/config/schema/sounds.py. Loaded as the section `sounds`.
 # 生成侧真值：fusion/ 与 backend/ 不读本文件（tests/architecture/test_truth_isolation.py）。
 #

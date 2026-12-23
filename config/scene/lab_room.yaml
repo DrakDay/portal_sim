@@ -1,4 +1,4 @@
-# Lab room (NuRec / 3DGS of the real test bed) — measurements, registration and edit parameters
+# Lab room (NuRec / 3DGS of the real test bed): measurements, registration and edit parameters
 # 坐标：本文件里的 room_* 数值都在 splat 房间坐标系（Z 上，米，地面 z≈0，轨道沿 X）。
 # 来源标记：
 #   [SPLAT]  从 gs.usdc 的 splat 中心点测量（测量用的探索脚本和中间数据已于 2026-12-11 删除）
@@ -21,11 +21,11 @@ measured:                     # [SPLAT]
   gauge_center_to_center: 0.807
   track_center_y: -1.543
   usable_rail_x: [-1.22, 1.16]   # 两根轨道共同覆盖段，长 2.38 m
-  # [MEASURED 2026-12-18] 轨道结构（轨道 + 枕木 + 道砟 + 旧传感器支架）在**门架坐标**下沿 x 的占据范围。
-  # 按机器狗身高带（地面 +0.03 … +0.70 m）逐 0.3 m 切片实测：x −1.5 … +1.5 的切片里中线 y=0 上有几何，
-  # 这个区间之外（如 x = −2.4、−2.7、−3.0 以及 +1.8 … +3.3）中线上**一个三角形都没有**，是空地。
-  # 为什么需要这个值：巡检点的站立空间规则原来只按 |y| 一刀切，隐含假设轨道铺满整个房间——实际不是。
-  # 轨道两端之外狗可以站在中线上（实测 wp_2 (−2.367, −0.078) 机身覆盖范围内 0 个障碍，最近几何 0.972 m）。
+  # [MEASURED 2026-12-18] 轨道结构（轨道 + 枕木 + 道砟 + 旧传感器支架）在门架坐标下沿 x 的占据范围。
+  # 按机器狗身高带（地面 +0.03 … +0.70 m）逐 0.3 m 切片：x −1.5 … +1.5 的切片里中线 y=0 上有几何，
+  # 这个区间之外（如 x = −2.4、−2.7、−3.0 以及 +1.8 … +3.3）中线上没有三角形，是空地。
+  # 巡检点的站立空间规则用这个值：轨道两端之外狗可以站在中线上
+  # （(−2.367, −0.078) 处机身覆盖范围内 0 个障碍，最近几何 0.972 m）。
   track_bed_x: [-1.5, 1.5]
   portal:
     x: 0.008
@@ -63,30 +63,24 @@ hollow_cart:                  # [CHOICE] 挖空小车用的包围盒（房间坐
 
 # Reproducible removal of replaced scanned rig only. Original/hollow/reference preserved.
 
-# 房间统一 mesh（[USER 2026-12-18] 全面迁移）。
-# 取代 2026-12-11 起用的 lidar_room_proxy：那一版由清理后的 GS 程序化重建（密度体素化 -> 高斯平滑 ->
-# surface nets 等值面 -> 去小连通块 -> 六面兜底外壳），和另一份参数不同的碰撞 mesh 并存。现在改用
-# 同事在 Blender 里手工建的一份 mesh，同时承担三个角色：
+# 房间统一 mesh（[USER 2026-12-18]）。同事在 Blender 里手工建的一份 mesh，承担三个角色：
 #   - LiDAR 反射面（capture.yaml replace_static_roots；房间回波由 gs_returns: replace 重求交得到）。
-#     仍然需要 mesh 而不是直接打 GS：GS 对 RTX LiDAR 可见，但回波深度逐圈随机跳动（静止场景 |dr|
+#     不直接打 GS，因为 GS 对 RTX LiDAR 可见，但回波深度逐圈随机跳动（静止场景 |dr|
 #     中位 3.3 cm、p90 54 cm），且无法只对 LiDAR 隐藏（非视觉材质对粒子场无效，已实测）。
-#   - LiDAR 反射面（capture.yaml replace_static_roots；房间回波由 gs_returns: replace 重求交得到）
 #   - 机器狗物理碰撞体（robot.physics；PhysX 静态碰撞 API 在建场景时逐网格施加）
 #   - 间隙检查几何（门架构件参与 sim/scene_builder/checks.py 的净空表）
 # 对相机隐藏（scene.yaml camera_hidden_paths）；画面仍由 3DGS 提供。
 #
-# 资产来自 assets/environments/projectroom/collision/（simple.usdc 1 092 面 / detailed.usdc 293 453 面，同事在 Blender 手工建，
-# Blender 工程不在库里，见 scan/README.md），坐标是**房间坐标系**，挂载时由 registration 变换到门架坐标系。
+# 资产来自 assets/environments/projectroom/collision/（simple.usdc 1 092 面 / detailed.usdc 293 453 面，
+# Blender 工程不在库里，见 scan/README.md），坐标是房间坐标系，挂载时由 registration 变换到门架坐标系。
 # 纹理必须与资产同级放在 assets/environments/projectroom/textures/（资产内写死 ./textures/）。
 #
-# [MEASURED 2026-12-18] 实测特性，迁移前逐项验证过：
-#   - 21 个网格、293 453 三角面（原 LiDAR 代理 735 568 面、碰撞 mesh 9 105 面）
-#   - 机器狗通道（y 1.3…2.6）地面是**单一平面** z = -0.3101，峰峰起伏 0.0 mm；
+# [MEASURED 2026-12-18]
+#   - 21 个网格、293 453 三角面
+#   - 机器狗通道（y 1.3…2.6）地面是单一平面 z = -0.3101，峰峰起伏 0.0 mm；
 #     与 portal.ground_z = -0.317 差 6.9 mm，[USER 2026-12-18] 接受该偏差不作补偿
-#   - 巡检点净空 wp_1 0.758 m / wp_2 0.760 m（判据 0.773 m，原碰撞 mesh 为 0.655 / 0.662 m，本资产更宽松）
-#   - **没有天花板**：[USER 2026-12-18] 故意删除。后果是仰角 +16° 以上的射线打空
-#     （OS0 4096 线实测：左 82.8 % 命中、右 74.7 %，原代理因有兜底外壳为 100 %）。
-#     房顶不是观测对象，用户确认接受。
+#   - 没有天花板：[USER 2026-12-18] 故意删除。仰角 +16° 以上的射线打空
+#     （OS0 4096 线实测：左 82.8 % 命中、右 74.7 %）。房顶不是观测对象，用户确认接受。
 room_unified:
   # 当前生效的那一份。候选来自 collision/：simple.usdc（1 092 面）与 detailed.usdc（293 453 面），
   # 都是同事在 Blender 手工建的（工程文件不在库里），换哪一份就把它复制成这个文件。

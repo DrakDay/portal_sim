@@ -1,32 +1,26 @@
-# Rail cart inspection portal — the inspection robot's PTZ payload (R4, 2026-12-18)
+# Rail cart inspection portal: the inspection robot's PTZ payload. Loaded as sensors.ptz.
 #
-# 2026-12-19 从 config/platforms/robot.yaml 的 `ptz` 块迁出。放在 config/sensors/ 是因为它**是一台
-# 观测设备**，不是底盘属性；robot.yaml 只保留 `payload: ptz` 指向这里。载入后是 sensors.ptz。
+# 它是一台观测设备，所以放在 config/sensors/；robot.yaml 只有 `payload: ptz` 指向这里。
 #
-# 机器狗自己的巡检相机，**不是**门架九路仪器之一：九路是固定安装、每遍过车连续采集；这一对只在机器狗
+# 机器狗自己的巡检相机，不是门架九路仪器之一。九路固定安装、每遍过车连续采集；这一对在机器狗
 # 站定于巡检点时各拍一帧（无损），并在整个任务期间连续录 MP4。
 #
-# [USER 2026-12-17] 要求「各拍一组 4K RGB + 512 线热像」。两者都按该要求配置，与门架仪器的
-# 选型（Basler 2448×2048 / FLIR A70 640×480）**不同是故意的**——那是另一类设备。此前这台设备的视频
-# 分辨率、热像合成参数、调色板与预览质量全都静默借用门架 `sensors.rgb` / `sensors.thermal` /
-# `presentation`，结果 ptz_rgb.mp4 被压成 1224×1024。现在每一项都在本文件里显式给出。
+# [USER 2026-12-17] 要求各拍一组 RGB + 512 线热像，规格与门架仪器
+# （Basler 2448×2048 / FLIR A70 640×480）不同，因为是另一类设备。视频分辨率、热像合成参数、调色板与
+# 预览质量都在本文件里显式给出，不借用门架的 `sensors.rgb` / `sensors.thermal`。
 #
-# 云台不建几何实体（[USER 2026-12-18] 选择）：相机 prim 直接挂在机身上，pan/tilt 作为它相对机身的
-# 旋转，zoom 改焦距。够用于成像验证，且不必先确定一个目前无实测数据的云台外形。
-# 代价：云台不出现在 LiDAR 回波与碰撞里。真机换装时这里要重做。
+# [USER 2026-12-18] 云台不建几何实体：相机 prim 直接挂在机身上，pan/tilt 作为它相对机身的旋转，
+# zoom 改焦距。云台因此不出现在 LiDAR 回波与碰撞里。真机换装时这里要重做。
 enabled: true
 
 # 相机在机身坐标系下的安装点（x 前 / y 左 / z 上，相对关节体原点）。
 #
-# [MEASURED 2026-12-18 wip/explore/measure_spot.py] Spot 躯干实测包围盒：
+# [MEASURED 2026-12-18 wip/explore/measure_spot.py] Spot 躯干包围盒：
 #   x −0.429 … +0.444（长 0.873）、y ±0.122（宽 0.244）、z −0.105 … +0.095（高 0.200）
-# 注意这与 robot.yaml `body_size_xyz_m: [1.10, 0.50, 0.70]` **差很多**——后者是净空检查用的保守近似，
-# 不是实际外形，**不能拿来定安装点**。
+# robot.yaml 的 `body_size_xyz_m: [1.10, 0.50, 0.70]` 是净空检查用的保守近似，不能拿来定安装点。
 #
-# 最初填的 [PLACEHOLDER] (0.25, 0, 0.17) 在躯干**内部**（前缘在 +0.444，它在后面 0.19 m），
-# 近裁剪又只有 0.01 m，于是相机渲染的是外壳内表面——一片均匀浅色，看起来像拍到了白墙。
-#
-# 现值：装在躯干**前缘之外 6 cm、顶面之上 7 cm**，避开外壳也避开迈腿时的大腿。
+# 装在躯干前缘之外 6 cm、顶面之上 7 cm，避开外壳也避开迈腿时的大腿。安装点若在躯干内部，
+# 相机渲染的是外壳内表面，画面像一堵白墙。
 mount_xyz_m: [0.50, 0.0, 0.17]
 
 # USD Camera 的通用参数（焦距由 FOV 反算）。与门架 sensors.camera_defaults 分开：那是装在门架上的
@@ -41,10 +35,9 @@ rgb:
   # 该趟测试被中止）。采样率保持 30 Hz 不变，只降分辨率。航点静态照片同样按此分辨率写出。
   resolution: [1920, 1080]
   hfov_deg: 69.0             # [PLACEHOLDER] 1× 变焦时的水平视场；zoom 按此除
-  # [USER 2026-12-18] 全程录 MP4：机器狗一路上看到了什么，不只是两个巡检点。巡检点那张无损 RGB
-  # 不受影响（触发证据，见 docs/PROJECT_SPEC.md「相机数据的两条流」）。
-  # 编码参数取 sensors.yaml `video_encoding` 公共预设；resolution null = 按本机 1920×1080 原样录
-  # （**不是** sensors.rgb.video 的 1224×1024，那是门架 Basler 的 2×2 合并尺寸）。
+  # [USER 2026-12-18] 全程录 MP4，不只是两个巡检点。巡检点的无损 RGB 是触发证据，另外保存
+  # （见 docs/PROJECT_SPEC.md「相机数据的两条流」）。
+  # 编码参数取 sensors.yaml `video_encoding` 公共预设；resolution null = 按本机 1920×1080 原样录。
   video:
     enabled: true
     resolution: null
@@ -77,7 +70,7 @@ thermal:
   palettes:
     iron: [[0.00, 0, 0, 10], [0.15, 32, 8, 76], [0.32, 106, 13, 131], [0.50, 184, 36, 107], [0.68, 232, 93, 34],
            [0.85, 252, 180, 34], [1.00, 255, 253, 232]]   # [CHOICE M3 T5] FLIR-style ironbow
-  # resolution null = 按本机 640×512 原样录（**不是** 1224×1024）。
+  # resolution null = 按本机 640×512 原样录。
   video:
     enabled: true
     resolution: null
@@ -86,8 +79,7 @@ thermal:
 # zoom 的含义：hfov_eff = rgb.hfov_deg / zoom。robot.yaml waypoints 里每个点各自配 zoom。
 zoom_range: [1.0, 8.0]       # [PLACEHOLDER] 允许的变焦范围，校验用
 
-# 查看器里云台预览图的宽度与 JPEG 质量：航点照片的缩略图，以及机器狗出动期间的实时画面。2026-12-19 从 presentation.live.robot_preview_width
-# 与 presentation.jpeg_quality 迁来：那是**演示相机**的配置，这是云台的，两者没有关系。
+# 查看器里云台预览图的宽度与 JPEG 质量：航点照片的缩略图，以及机器狗出动期间的实时画面。
 preview:
   width: 640
   jpeg_quality: 80

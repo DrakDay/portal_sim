@@ -1,6 +1,5 @@
-# Scene build (sim/scene.py) — USD stage composition, prim path conventions, display colours and render defaults.
+# Scene build (sim/scene.py): USD stage composition, prim path conventions, display colours and render defaults.
 # 坐标系见 config/scene/portal.yaml。几何尺寸在 portal.yaml / sensors.yaml / cart_model.yaml，这里只放场景组装参数。
-# 2026-12-12 P2：由 portal.yaml 的 scene 段拆出（审计 B2/B4/B9/B12）。
 
 output: assets/portal_scene.usd   # sim/scene.py 输出（旁边写同名 .json 记录配置哈希和版本）
 room_splat: true
@@ -10,21 +9,20 @@ max_duration_s: 3600.0    # 写进 endTimeCode。没有时间范围时时间轴�
 # 这些 mesh 只给 LiDAR、遮挡与间隙检查用，对相机隐藏（primvars:hideForCamera，逐个 Gprim 写入）；
 # 画面里的钢轨和门架来自 GS。2026-12-11 实测 Isaac Sim 6.2：hideForCamera 的墙相机不可见，OS0 RTX LiDAR 仍有回波。
 # 相机隐藏不移除语义标签；语义输出仍需独立检查。
-# /World/RoomUnified：房间统一 mesh（lab_room.yaml room_unified）——墙、立柱、地面、钢轨、门架一份几何，
-# 同时作 LiDAR 反射面与机器狗碰撞体（2026-12-18 迁移，取代原 /World/Rails、/World/Portal/frame、
-# /World/LidarProxy、/World/Collision 四棵子树）。
+# /World/RoomUnified：房间统一 mesh（lab_room.yaml room_unified），墙、立柱、地面、钢轨、门架一份几何，
+# 同时作 LiDAR 反射面与机器狗碰撞体。
 camera_hidden_paths: [/World/Portal/sensors, /World/RoomUnified]
 # 从场景灯光（DomeLight / DistantLight）的 USD collection:shadowLink 中排除这些代理子树（2026-12-12 实测 Isaac Sim 6.2）：
 # - 仅设 primvars:hideForCamera 只隐藏主相机光线，封闭的代理外壳仍挡住无穷远穹顶光与太阳光，导致小车与 3DGS 全暗且近灰度；
 # - primvars:doNotCastShadows 会把网格从 RTX LiDAR 移除（直接 RTX 命中降为 0，丢 ~1–2.5 % 射线）；
-#   注意：room_unified 资产自带该 primvar（来自 Blender 导出），但本项目的房间回波走 gs_returns: replace
-#   的 warp 重求交（sim/acquisition/lidar/raycast.py 只看 USD visibility），所以不受影响。2026-12-18 实测 21/21 网格全部收集到。
+#   room_unified 资产自带该 primvar（来自 Blender 导出），但本项目的房间回波走 gs_returns: replace
+#   的 warp 重求交（sim/acquisition/lidar/raycast.py 只看 USD visibility），所以不受影响（2026-12-18 实测 21/21 网格收集到）。
 # - primvars:invisibleToSecondaryRays 会破坏 hideForCamera，让隐藏代理重新对相机可见；
 # - 灯光侧 shadowLink 排除代理阴影的同时保持 RTX LiDAR BVH 与每类回波计数不变。
 shadow_excluded_paths: [/World/Portal/sensors, /World/RoomUnified]
-# 注意：这条排除的是「房间挡住本项目灯光」，管不到房间资产**自带**的灯。room_unified.usdc 里带着一盏
-# SphereLight（强度 318，高处点光源 → 硬投影）和一盏贴近黑 #0C0C0C 的 DomeLight（压暗背光面），
-# 2026-12-18 实跑时在 GUI 里看出来，由 room_unified.deactivate_asset_lights() 在构建时置为 inactive。
+# 这条排除的是房间挡住本项目灯光，不管房间资产自带的灯。room_unified.usdc 里带着一盏
+# SphereLight（强度 318，硬投影）和一盏近黑 #0C0C0C 的 DomeLight（压暗背光面），
+# 由 room_unified.deactivate_asset_lights() 在构建时置为 inactive。
 # 2026-12-11 实验室为室内顶灯柔光，GS 辐射与视角无关。旧值 dome 300 / sun 1200 使 mesh 背光面过暗：
 # 17 个对比视角的 GS/mesh 亮度比离散度（log std）铝板 0.30、车轮 0.48；600/300 降到 0.14 / 0.25。
 # 750/0（纯穹顶）铝板 0.11、车轮 0.26，但失去方向感，未采用。改灯光后需按对比结果重标 cart 反照率。
@@ -54,8 +52,7 @@ display_colors:
   red: [0.70, 0.08, 0.08]
   steel: [0.35, 0.35, 0.37]
   green: [0.15, 0.60, 0.20]
-  # 2026-12-18 统一 mesh 迁移：frame / rail / floor 三色随 track.py、portal/frame.py 一并删除——
-  # 钢轨、门架与地面现在都来自 room_unified 资产，由资产自己的材质着色。white/red/steel/green 仍写入冻结小车。
+  # 钢轨、门架与地面来自 room_unified 资产，由资产自己的材质着色。white/red/steel/green 写入冻结小车。
   sensor:                               # 按传感器类型（sensors.yaml types）
     rgb: [1.0, 0.85, 0.1]
     thermal: [0.95, 0.25, 0.15]

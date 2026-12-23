@@ -1,7 +1,7 @@
 """Running online fusion over a recorded pass in this process, and writing its output directory.
 
 portal_core/runs/replay.py merges and paces the recorded streams. This module does the part that needs fusion, which
-portal_core may not import. tools/run_fusion.py and evaluation/thermal_accuracy.py call replay_pass and get the fusion
+portal_core may not import. evaluation/thermal_accuracy.py calls replay_pass and gets the fusion
 result back as a value.
 """
 from __future__ import annotations

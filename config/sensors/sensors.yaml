@@ -1,13 +1,13 @@
-# Rail cart inspection portal — sensors: the shared registry
-# 来源标记同 config/scene/portal.yaml：[SPLAT] / [SPEC]（厂商规格）/ [DOC]（架构文档，经 CLAUDE.md 转录）/ [PLACEHOLDER] / [DERIVED] / [CHOICE]
+# Rail cart inspection portal: sensors, the shared registry
+# 来源标记同 config/scene/portal.yaml：[SPLAT] / [SPEC]（厂商规格）/ [DOC]（架构文档，转录）/ [PLACEHOLDER] / [DERIVED] / [CHOICE]
 #
-# 2026-12-19 拆分：本文件只放**所有设备共用**的东西（frame 约定、USD Camera 默认值、侧柱安装、仪器清单、
-# 公共视频编码预设）。每类硬件的规格各自独立成文件，由 config/sensors/ 目录自动发现：
+# 本文件只放所有设备共用的东西（frame 约定、USD Camera 默认值、侧柱安装、仪器清单、
+# 公共视频编码预设）。每类硬件的规格各自一个文件，由 config/sensors/ 目录自动发现：
 #   rgb.yaml  thermal.yaml  lidar.yaml  acoustic.yaml   门架九路仪器
-#   ptz.yaml                                            机器狗云台载荷（**不是**九路之一，另一类设备）
-# 载入后仍是 sensors.<stem>，所以 cfg.sensors.rgb 等读法不变。
+#   ptz.yaml                                            机器狗云台载荷（不是九路之一，另一类设备）
+# 载入后是 sensors.<stem>，例如 cfg.sensors.rgb。
 #
-# 决策（2026-12-11，用户）：新传感器装在实验室门架上旧传感器的位置；RGB 用 C 口直接装在横梁上。
+# [USER 2026-12-11] 新传感器装在实验室门架上旧传感器的位置；RGB 用 C 口直接装在横梁上。
 #   旧设备（用户确认，每根立柱从上到下）：Intel RealSense -> FLIR AX8 -> miniDSP UMA-16。
 #   按模态替换：OS0 LiDAR <- RealSense 位置，A70 热像 <- AX8 位置，64 通道声学阵列 <- UMA-16 位置。
 #   高度从 splat 渲染近景 + 高度刻度读出（读数用的探索脚本和截图已删除），±2–3 cm。
@@ -50,16 +50,15 @@ instances:
   - {id: acoustic_right, type: acoustic, mount: post_inner_face, side: right, frame: portal/acoustic_right}
 
 
-# 公共 H.264 编码预设（2026-12-19 从 sensors.rgb.video 迁出）。每台相机的 video 块只写它**自己**的
-# enabled / resolution / rate_hz，缺省的编码参数从这里取——通过 portal_core.config.video
-# resolve_video_config() 显式传入，绝不由某一台设备的配置块被别的设备静默读走（此前门架热像与机器狗
-# 云台都在读 sensors.rgb.video，把 1224×1024 这个 Basler 专属的 2×2 合并分辨率套到了别的相机上）。
+# 公共 H.264 编码预设。每台相机的 video 块只写它自己的 enabled / resolution / rate_hz，
+# 缺省的编码参数从这里取，由 portal_core.config.video resolve_video_config() 显式传入。
+# 任何设备都不读另一台设备的 video 块。
 #
 # 编码器用操作系统自带的，不需要安装任何东西；每个平台用哪一个见 portal_core/sensors/video_stream.py
 # PLATFORM_ENCODERS（目前只有 Windows）。这里只写与平台无关的设置。
 #
 # [MEASURED 2026-12-22，RTX 5080，1224x1024，quality 70] 显卡 2.7 ms/帧，CPU 2.8 ms/帧；7 路同时录时
-# 显卡 4.0 ms、CPU 9.5 ms。与此前 ffmpeg h264_nvenc cq 26 画质相当（36.6 对 37.1 dB，20.3 对 18.7 kB/帧）。
+# 显卡 4.0 ms、CPU 9.5 ms。与 ffmpeg h264_nvenc cq 26 画质相当（36.6 对 37.1 dB，20.3 对 18.7 kB/帧）。
 video_encoding:
   hardware: true            # [USER 2026-12-18] 有显卡编码器就用显卡；没有的机器照常用 CPU 录
   quality: 70               # [CHOICE] 恒定画质 0–100，越大越清晰、文件越大

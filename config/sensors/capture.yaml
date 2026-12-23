@@ -71,24 +71,22 @@ lidar:
   # 3DGS 回波：replace = 沿原光线对 LiDAR 可见 mesh（房间代理、钢轨、门架、外壳、小车）重新求交（sim/acquisition/lidar/raycast.py）；
   # keep = 保留 RTX 的 3DGS 回波（逐圈抖动大，见 lab_room.yaml lidar_room_proxy）
   gs_returns: replace
-  # 2026-12-18：统一 mesh 迁移。房间、钢轨、门架现在都在 /World/RoomUnified 一棵子树里，
+  # 房间、钢轨、门架都在 /World/RoomUnified 一棵子树里，
   # /World/Portal 仍需列出（传感器外壳 /World/Portal/sensors 要参与求交）。
-  # [USER 2026-12-18] 机器狗要能被**所有**传感器看到。三台 RGB 与两台热像本来就看得到
-  # （/World/Robot 不在 scene.camera_hidden_paths 里，模型自 2026-12-18 起常驻场景）。
-  # LiDAR 这一路**不能靠把 /World/Robot 列进本表解决**：实测 collect() 从它下面取到 0 个三角形——
-  # Spot 的网格挂在 USD 不枚举的 `over` 原型下（R3 为碰撞体踩过的同一个坑）。
-  # 现在由 sim/acquisition/session.py 读资产 layer 取出 13 条视觉网格路径，按路径交给求交器
-  # （physics_stage.robot_visual_paths），实测 13/13 composed、49 999 三角形。
-  # 所以本表只列枚举得到的子树；机器狗是单独按路径加进去的。
+  # [USER 2026-12-18] 机器狗要能被所有传感器看到。RGB 与热像直接看得到，
+  # 因为 /World/Robot 不在 scene.camera_hidden_paths 里。
+  # LiDAR 不能靠把 /World/Robot 列进本表解决：实测 collect() 从它下面取到 0 个三角形，
+  # 因为 Spot 的网格挂在 USD 不枚举的 `over` 原型下。
+  # sim/acquisition/session.py 从资产 layer 读出 13 条视觉网格路径，按路径交给求交器
+  # （physics_stage.robot_visual_paths），共 49 999 三角形。本表只列枚举得到的子树。
   replace_static_roots: [/World/RoomUnified, /World/Portal]
   replaced_intensity: 0.5    # 替换点强度 = 此值 × |cos 入射角|（RTX 强度模型未知，仅作占位；融合不使用强度）
   validation_scans: 10       # 前若干圈把 RTX 的 mesh 回波也重算一遍，记录 |Δr| 以验证求交与 RTX 一致
   validation_rays: 2000      # 上述验证每圈抽样约这么多条 mesh 光线（等间隔）；P3 前为代码常量，取值不变
   # 每圈回波处理步骤（sim/acquisition/lidar/returns.py），按此顺序执行；解码在最前、转 LIDAR_DTYPE 并按时间排序在最后，固定。
   # gs_returns = 上面的 3DGS 回波处理；lidar_bodies = 上面的 LiDAR 外壳可见性（all_lidar_bodies 时不做事）；
-  # range_noise = sensors.yaml lidar.range_noise（每个 LiDAR 独立随机种子）。gs_returns、lidar_bodies 必须有；相对顺序固定为
+  # range_noise = lidar.yaml range_noise（每个 LiDAR 独立随机种子）。gs_returns、lidar_bodies 必须有；相对顺序固定为
   # gs_returns → lidar_bodies → range_noise（机身求交比较的是加噪前的真值距离，配置层强制）。
-  # 2026-12-12 P3（审计 A5）由 capture.py finalize() 拆出，顺序与随机数消耗与之前一致；A9 加入 lidar_bodies，不改变随机数消耗。
   return_processing: [gs_returns, lidar_bodies, range_noise]
   # [CHOICE 2026-12-14, sim speed] 0 = process each scan inside its writer callback (on the simulation loop);
   # N = one worker thread in arrival order (same points, paths and random numbers), at most N scans waiting (then the loop waits).

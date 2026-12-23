@@ -1,11 +1,10 @@
-# Inspection robot (quadruped) — dock, inspection waypoints, PTZ payload, physics and scenarios.
+# Inspection robot (quadruped): dock, inspection waypoints, PTZ payload, physics and scenarios.
 # Schema: portal_core/config/schema/robot.py. Coordinates are the portal frame (config/scene/portal.yaml): +X along the
 # track, +Y left, +Z up, metres, z = 0 at the rail top. Floor is z = portal.ground_z = -0.317.
 #
-# 2026-12-17 用户决定：告警后机器狗离开 dock、走到各巡检点、各拍一组 RGB + 512 线热像、回 dock。
-# （RGB 原为 4K，2026-12-20 用户决定降到 1080p：4K 云台按 multi-tick 渲染使 live mission 墙钟不可接受。
-#   分辨率现在写在 config/sensors/ptz.yaml。）
-# 巡检点位置可配置（见 waypoints），后期按仿真结果调整。
+# [USER 2026-12-17] 告警后机器狗离开 dock、走到各巡检点、各拍一组 RGB + 512 线热像、回 dock。
+# RGB 分辨率写在 config/sensors/ptz.yaml（[USER 2026-12-20] 从 4K 降到 1080p，因为 4K 渲染太慢）。
+# 巡检点位置可配置（见 waypoints），按仿真结果调整。
 
 # [USER 2026-12-18] 默认开启：机器狗每次都在场景里。模型一直在台上（九路仪器本来就该看得见它），
 # 整个会话只有一个 PhysicsScene，开播前建好；派出时才加房间碰撞体、放开机器狗，回坞后撤掉碰撞体、
@@ -25,33 +24,30 @@ trunk_bounds_m:
   z: [-0.105, 0.095]
 
 # 充电桩：任务的起点与终点。放在 +Y 侧、车厢走廊外。
-# 走廊裁剪范围 |y| <= 0.507 m（fusion corridor），dock 远在其外，所以狗不会被当成小车点。
-# [USER 2026-12-18] dock 移到 +X 侧远角 (1.378, 3.562)。注意：小车停在 x_end = −0.8（−X 侧），
-# 所以从 dock 到巡检点的路线现在**要穿过门架**（门架在 x ≈ 0）——见文件末 allow_portal_transit。
+# 走廊裁剪范围 |y| <= 0.507 m（fusion corridor），dock 在其外，所以狗不会被当成小车点。
+# [USER 2026-12-18] dock 在 +X 侧远角 (1.378, 3.562)，小车停在 −X 侧（x_end = −0.8）。
+# 路线从轨道尽头绕过去，不穿门架，见下面的寻路。
 dock:
   # [USER 2026-12-18 wip/explore/waypoint_picker.html] 用户在实测平面图上点的位置。
   # 远离轨道与巡检路线，机身覆盖范围内 0 个障碍，最近几何 0.829 m。
   position_xyz_m: [1.378, 3.562, -0.317]
   yaw_deg: -90.0
-  # [MEASURED 2026-12-17] 机器人在地面以上这个高度**生成**（腿悬空），再自行落到地面站稳——
-  # 策略自己的 env config 就是这么做的（`init_state.pos.z = 0.5`）。
-  # 若按机身贴地生成，腿会插到地面以下，机器人永远站不起来（实测在 dock 上坐了 20 s 没走动）。
+  # [MEASURED 2026-12-17] 机器人在地面以上这个高度生成（腿悬空），再落到地面站稳，
+  # 和策略自己的 env config 一样（`init_state.pos.z = 0.5`）。
+  # 若按机身贴地生成，腿会插到地面以下，机器人站不起来。
   spawn_height_m: 0.5
 
-# 巡检点。位置可配置，用户明确说后期要按仿真结果调。
+# 巡检点。位置可配置。
 #
-# 侧视点在 +Y 侧：[USER 2026-12-17 确认] 草图里画在小车「下方」指的是**不靠墙**的那一侧。
-# 实测 −Y 侧离墙仅约 2 cm（靠墙侧），+Y 侧才开阔（地面延伸到 y ≈ 6.35 m），所以「下方」= +Y。
+# [USER 2026-12-17 确认] 侧视点在 +Y 侧，即不靠墙的一侧。
+# 实测 −Y 侧离墙约 2 cm，+Y 侧地面延伸到 y ≈ 6.35 m。
 #
-# [USER 2026-12-18 wip/explore/waypoint_picker.html] 用户在实测平面图上点选，取代 2026-12-17 的坐标。
-# 旧坐标 (−0.707, 1.80) 与 (−0.507, 1.80) 相距仅 0.20 m，**小于步态落点误差 0.35 m**——2026-12-18 实跑
-# 实测机器狗站在同一处（两次到达位置相距 0.017 m）就同时满足两点判定，等于同一机位拍两次。现在相距 2.774 m。
+# 两点的间距要大于步态落点误差 0.35 m，否则站在一处就同时满足两点（2026-12-18 实测）。现在相距 2.774 m。
 #
-# [USER 2026-12-21] 要求调整两个点，让四个轴承都能复检。旧机位（wp_1 (−0.818, 2.223) zoom 2.0，
-# wp_2 (−2.675, −0.025) 正视）只有左前轴承同时有 RGB 和热像。
+# [USER 2026-12-21] 让四个轴承都能复检。
 # [COMPUTED 2026-12-21 wip/explore/waypoint_search.py] 对小车网格 + 房间 mesh 逐射线求可见比例，
 # 在机身膨胀后的空地里搜索，并对站位误差（偏航 0/−13/±20°、位置 ±0.15 m）取最差值。
-# 设定 1× 视场时要按**热像**算：它的水平视场 45°，窄于 RGB 的 69°，RGB 入画不等于热像入画。
+# 设定 1× 视场时要按热像算：它的水平视场 45°，窄于 RGB 的 69°，RGB 入画不等于热像入画。
 #
 #   wp_1 左侧：两个左轴承、两个左轮、左侧架，RGB 与热像都入画
 #   wp_2 右后斜视：两个右轴承与右前轮，RGB 与热像都入画；两个前轮同时在 RGB 里（[USER 2026-12-18] 的要求）
@@ -100,31 +96,27 @@ mission:
   return_to_dock: true
   trigger: on_alert         # on_alert = 过车告警后自动派出；agent = 语言模型决定，失败时由规则回答（见 inspection.agent_*，文字会外发）；manual = 只从界面触发；off = 不派出
 
-  # 寻路（2026-12-18 新增，portal_core/robot/navigation.py）。
-  # 此前任务直奔目标——`command_for` 朝目标转然后往前走，当时 dock 与两个巡检点在同一片开阔地上，
-  # 够用。[USER 2026-12-18] 在实测平面图上点的新位置不再如此：dock 在 +X 远角、wp_2 在轨道尽头外，
-  # 直线会直接穿过道床。现在按房间占据栅格做 A*，路径拐点作为 TRANSIT 阶段插进任务。
+  # 寻路（portal_core/robot/navigation.py）。按房间占据栅格做 A*，路径拐点作为 TRANSIT 阶段插进任务。
+  # dock 在 +X 远角、wp_2 在轨道尽头外，走直线会穿过道床。
   #
-  # 障碍膨胀半径 = 机身半宽 + 步态落点误差，这样"规划出来有路"就等于"机器狗真能走过去"。
-  # [MEASURED 2026-12-18] 按 0.25 + 0.35 = 0.60 m 膨胀后 70% 的格子被封，但三段路线**全部可达**：
+  # 障碍膨胀半径 = 机身半宽 + 步态落点误差，这样规划出来的路机器狗能走过去。
+  # [MEASURED 2026-12-18] 按 0.25 + 0.35 = 0.60 m 膨胀后 70% 的格子被封，三段路线都可达：
   # dock→wp_1 2.20 m（无绕行）、wp_1→wp_2 3.80 m（绕行 +3%）、wp_2→dock 5.97 m（+6%），共 11.97 m（2026-12-21 新机位）。
-  # 路线从轨道**尽头**（x ≈ −1.9）绕过去，根本不穿门架——原先那条"穿门架风险"的判断因此不成立。
+  # 路线从轨道尽头（x ≈ −1.9）绕过去，不穿门架。
   route_planning: true
   route_cell_m: 0.05        # 占据栅格分辨率；实测全房间 155 × 133 格
   # 指定位置本身可能落在膨胀后的禁区里（巡检点故意靠近小车），从它附近找最近的可站格。
   route_snap_radius_m: 0.8
 
-# PTZ 载荷（R4，2026-12-18）。机器狗自己的巡检相机，**不是**门架九路仪器之一。
-# [2026-12-19] 整块迁到 config/sensors/ptz.yaml：它是一台观测设备，和底盘/步态/路线不是一回事，
-# 而且揉在这里正是它静默借用门架 sensors.rgb.video 的由来。这里只写机器狗装的是哪个载荷。
+# PTZ 载荷：机器狗自己的巡检相机，不是门架九路仪器之一。规格在 config/sensors/ptz.yaml，
+# 这里只写机器狗装的是哪个载荷。
 payload: ptz                   # config/sensors/<payload>.yaml
 
 physics:
   enabled: true             # [USER 2026-12-17] 必须跑物理：要验证路径可行性与真实拍照位姿
-  # [MEASURED 2026-12-17] 策略 env config（physx_env.yaml）实测要求 dt = 0.002 s（500 Hz）、decimation 10，
+  # [MEASURED 2026-12-17] 策略 env config（physx_env.yaml）要求 dt = 0.002 s（500 Hz）、decimation 10，
   # 即策略本身 50 Hz。500 Hz 除不尽 60 Hz 时间轴（需 8.333 子步）。
-  # [USER 2026-12-17 选择] 取 8 子步 = 480 Hz：时间轴与九路仪器全部不动，物理步长比训练时长 4%。
-  # 4% 偏差下步态是否稳定要实跑验证，不能假设——结论见 FUSION_STATE。
+  # [USER 2026-12-17] 取 8 子步 = 480 Hz：时间轴与九路仪器不动，物理步长比训练时长 4%。
   substeps_per_update: 8
   # 策略评估周期（dt × decimation = 50 Hz）由查询网络的 runner 读取，随 R5 一起加，不在这里空放。
   gravity_m_s2: 9.81        # 放这里而不是 portal.yaml：这是仿真属性，不是实测门架几何

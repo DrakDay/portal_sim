@@ -1,5 +1,4 @@
-# Rail cart inspection portal — acoustic cameras (acoustic_left, acoustic_right)
-# Split out of config/sensors/sensors.yaml on 2026-12-19.
+# Rail cart inspection portal: acoustic cameras (acoustic_left, acoustic_right)
 # Schema: portal_core/config/schema/sensors_acoustic.py. Loaded as sensors.acoustic.
 
 # 被动麦克风阵列（声学相机），型号待定

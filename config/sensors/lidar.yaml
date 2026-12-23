@@ -1,5 +1,4 @@
-# Rail cart inspection portal — LiDAR (lidar_left, lidar_right)
-# Split out of config/sensors/sensors.yaml on 2026-12-19.
+# Rail cart inspection portal: LiDAR (lidar_left, lidar_right)
 # Schema: portal_core/config/schema/sensors_lidar.py. Loaded as sensors.lidar.
 
 # Ouster OS0-64

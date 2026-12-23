@@ -1,6 +1,5 @@
-# Rail cart inspection portal — portal thermal cameras (thermal_left, thermal_right)
-# Split out of config/sensors/sensors.yaml on 2026-12-19. The ROBOT payload thermal head is a
-# different device and lives in config/sensors/ptz.yaml; nothing here is read on its behalf.
+# Rail cart inspection portal: portal thermal cameras (thermal_left, thermal_right)
+# The robot payload's thermal head is a different device, in config/sensors/ptz.yaml.
 # Schema: portal_core/config/schema/sensors_thermal.py. Loaded as sensors.thermal.
 
 # FLIR A70 Image Streaming, 95° lens
@@ -28,13 +27,11 @@ recording:                # [USER 2026-12-14, D3] lossless 16-bit PNG, raw = rou
 preview:                  # [USER 2026-12-14, D6] live display only (recorded frames are radiometric PNG)
   rate_hz: 15
   palette: iron
-  # [USER 2026-12-20] 15..85 deg C. Display only: the recorded PNG16 is raw kelvin, and fusion's
-  # hotspot thresholds read temperatures, never this range -- widening the top end only changes where
-  # a hot bearing sits on the colour bar (70.8 deg C measured, previously 93 % of the way up the
-  # scale and close to saturated). Read by this camera's own colour-mapped streams only: the live
-  # preview JPEG and the portal's thermal_*.mp4 (sim/acquisition/thermal.py). The robot's
-  # ptz_thermal.mp4 has its own range in config/sensors/ptz.yaml -- a different device (2026-12-19;
-  # before the split it borrowed this block).
+  # [USER 2026-12-20] 15..85 deg C. Display only: the recorded PNG16 is raw kelvin, and fusion's hotspot
+  # thresholds read temperatures, never this range. A hot bearing (70.8 deg C measured) stays clear of the
+  # top of the colour bar. Read by this camera's own colour-mapped streams: the live preview JPEG and the
+  # portal's thermal_*.mp4 (sim/acquisition/thermal.py). The robot's ptz_thermal.mp4 has its own range in
+  # config/sensors/ptz.yaml.
   range_c: [15.0, 85.0]
   jpeg_quality: 80
   grid: [160, 120]        # [CHOICE] radiometric float16 grid sent with each preview frame (cursor deg C readout)
@@ -46,12 +43,9 @@ palettes:
 synthesis:
   psf_sigma_px: 0.5       # [CHOICE] Gaussian blur; spec IFOV 2.9 mrad vs 2.59 mrad per pixel (95 deg / 640 px)
   bolometer_tau_s: 0.0    # [USER 2026-12-14, D5] detector lag not modelled for now
-# The palette MP4 beside the radiometric PNG16: a VIEWING stream, never the measurement
-# (PROJECT_SPEC「相机数据的两条流」). Its own block since 2026-12-19 -- until then this camera read
-# sensors.rgb.video, so switching the portal RGB video off silently switched the thermal video off too
-# and the 1224x1024 Basler binning was applied to a 640x480 frame. Encoding parameters come from the
-# shared sensors.yaml `video_encoding` preset; resolution null = record at this camera's own 640x480,
-# which is small enough that binning would cost detail for nothing.
+# The palette MP4 beside the radiometric PNG16: a viewing stream, never the measurement
+# (PROJECT_SPEC「相机数据的两条流」). Encoding parameters come from the shared sensors.yaml
+# `video_encoding` preset; resolution null = record at this camera's own 640x480.
 video:
   enabled: true
   resolution: null

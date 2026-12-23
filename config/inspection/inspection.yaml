@@ -1,4 +1,4 @@
-# Inspection orchestration -- the limits the orchestrator enforces whoever sits in the decision seat.
+# Inspection orchestration: the limits the orchestrator enforces whoever sits in the decision seat.
 # Schema: portal_core/config/schema/inspection.py. Read by orchestration/ through the backend.
 # AMIP system design §8 (budget, authorisation), §14 (a failed re-inspection goes back to Decision).
 # The seat itself is chosen by robot.mission.trigger: on_alert = the rule policy, agent = a language model

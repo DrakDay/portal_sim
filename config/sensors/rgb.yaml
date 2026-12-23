@@ -1,6 +1,5 @@
-# Rail cart inspection portal — RGB cameras (rgb_top, rgb_left, rgb_right)
-# Split out of config/sensors/sensors.yaml on 2026-12-19: one file per hardware type, so a camera
-# change touches one file. Source tags and the shared mounting conventions: sensors.yaml.
+# Rail cart inspection portal: RGB cameras (rgb_top, rgb_left, rgb_right)
+# Source tags and the shared mounting conventions: sensors.yaml.
 # Schema: portal_core/config/schema/sensors_rgb.py. Loaded by directory discovery as sensors.rgb.
 
 # Shared type parameters: rgb_top, rgb_left, rgb_right
@@ -49,19 +48,19 @@ profiles:
   dataset: {resolution: [2448, 2048], fps: 20}  # [USER 2026-12-14] full sensor resolution
 # [USER 2026-12-19, D7] RTX multi-tick: each camera renders at its profile fps instead of every
 # timeline update. Measured on the real stage: 61.74 -> 41.95 ms/step for the three cameras, frames
-# exactly fps/updates_hz of updates, reference_time on the 1/fps grid. Requires an fps that divides
-# capture.timeline.updates_hz (validated at load) and the renderer gates in sim/runtime.MULTITICK_ARGS.
-# every_update = fallback, the behaviour before this.
+# fps/updates_hz of the updates, reference_time on the 1/fps grid. Requires an fps that divides
+# capture.timeline.updates_hz (validated at load) and the renderer settings in sim/runtime.MULTITICK_ARGS.
+# every_update = render on every timeline update.
 render_mode: rtx_multitick
 camera_overrides: {}      # [CHOICE] 按相机、按 profile 覆盖 resolution / fps，未列出的沿用 profiles。示例：
 #   camera_overrides:
 #     rgb_top: {live: {resolution: [2448, 2048]}}
 
-# [USER 2026-12-18] 主存储流：连续录制的 H.264 视频，**全程**（过车 + 机器狗任务直到结束）。
-# 无损 PNG 抓拍不受影响，仍然只在过车窗口内按计划写——两条流各司其职，见
-# docs/PROJECT_SPEC.md「相机数据的两条流」。视频是给人看与回放的，**不进融合、不做精度评估**。
+# [USER 2026-12-18] 主存储流：连续录制的 H.264 视频，全程（过车 + 机器狗任务直到结束）。
+# 无损 PNG 抓拍只在过车窗口内按计划写，见 docs/PROJECT_SPEC.md「相机数据的两条流」。
+# 视频是给人看与回放的，不进融合、不做精度评估。
 # 编码参数（hardware / quality / max_queue）在 sensors.yaml `video_encoding` 公共预设里；
-# 这里只写**这三台 Basler 自己**的东西。null = 按采集分辨率原样录。
+# 这里只写这三台 Basler 自己的东西。null = 按采集分辨率原样录。
 video:
   enabled: true
   # [USER 2026-12-18] 视频用 2×2 合并分辨率录（视场不变、像素 1/4），编码开销再降 3 倍。

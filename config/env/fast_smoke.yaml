@@ -3,28 +3,25 @@
 #   $env:PORTAL_SIM_ENV = 'fast_smoke'
 #   & "$env:ISAAC_SIM_DIR\python.bat" tools/sim_probe.py --mode short-pass
 #
-# PURPOSE: make a pass or a mission finish in 1-2 minutes of wall clock so a subsystem can be checked
-# without the ~20 minute full run that every simulation-side question used to require.
+# Makes a pass or a mission finish in 1-2 minutes of wall clock, so that one subsystem can be checked
+# without the ~20 minute full run.
 #
-# WHAT THIS MAY CHANGE: how FAR the cart travels, how FAST it travels, how LONG things wait, and WHICH
-# waypoints a mission visits. Nothing else.
+# It may change how far and how fast the cart travels, how long things wait, and which waypoints a
+# mission visits. Nothing else.
 #
-# WHAT THIS MUST NEVER CHANGE (docs/ENGINEERING_STANDARDS.md; the plan's red line): any measured geometry
-# or sensor calibration. No resolution, no field of view, no distortion, no pose, no mount, no rail
-# gauge, no room measurement, no instrument instance, no tolerance that came from a measurement. A probe
-# that changed those would be testing a configuration the project does not have, and its numbers would
-# not transfer to a real run. tests/unit/portal_core/config/test_fast_smoke_env.py enforces this by
-# comparing every such field against the default configuration, field by field.
+# It must never change measured geometry or sensor calibration: no resolution, field of view, distortion,
+# pose, mount, rail gauge, room measurement, instrument instance, or tolerance that came from a
+# measurement. tests/unit/portal_core/config/test_fast_smoke_env.py compares every such field against the
+# default configuration.
 #
-# A probe is therefore valid evidence about rendering, frame delivery, resolutions, PhysX and the Kit
-# log; it is NOT evidence about throughput over a full pass (the travel is shorter) and never about
-# geometry (which it does not touch).
+# A probe is therefore evidence about rendering, frame delivery, resolutions, PhysX and the Kit log. It is
+# not evidence about the throughput of a full pass (the travel is shorter) or about geometry.
 
 capture:
   pass:
-    # 0.25 m each way instead of 0.8: the cart still enters and leaves the portal, crossing the measured
-    # corridor, so every instrument sees it -- it is in frame for less of the run. Direction is kept
-    # (sign(x_end - x_start) < 0, the -X travel of the 2026-12-16 decision).
+    # 0.25 m each way instead of 0.8: the cart still enters and leaves the portal, so every instrument sees
+    # it, for less of the run. Direction is kept (sign(x_end - x_start) < 0, the -X travel of the 2026-12-16
+    # decision).
     x_start: 0.25
     x_end: -0.25
     # 0.5 m/s instead of 0.25: half a metre of travel in ~1 s of simulated time. The cart's speed is a
@@ -40,9 +37,9 @@ robot:
     mission_wall_timeout_s: 600.0   # must be >= mission_timeout_s (the simulation runs below real time)
     settle_s: 0.3                   # the robot still stops before photographing, just briefly
     return_to_dock: false           # the walk back proves nothing a probe is asking about
-  # wp_1 only -- SELECTED from the shipped waypoints, not moved. Its position, yaw and PTZ pan/tilt/zoom
-  # are exactly the shipped measured values (robot.yaml wp_1); wp_2 is simply not visited, because it is
-  # the far view past the end of the track at x = -2.50 and walking there is most of a mission's wall clock.
+  # wp_1 only, selected from the shipped waypoints with its position, yaw and PTZ pan/tilt/zoom unchanged
+  # (robot.yaml wp_1). wp_2 is not visited, because walking to it, past the end of the track, is most of a
+  # mission's wall clock.
   # `covers` is left out: it holds for the shipped parking spot (x_end = -0.8), and this overlay parks elsewhere.
   waypoints:
     - id: wp_1
