@@ -21,7 +21,7 @@
 | 场景 | 数值 | 来源 |
 |---|---|---|
 | 整遍过车 | RTF 0.110，步长 p50 164 ms、p95 216 ms | 2026-12-19，`wip/data/profiles/20261219_154525` |
-| 机器狗任务，不保存 | 每仿真秒 6.57 s | 2026-12-22，一趟 |
+| 机器狗任务，不保存 | 每仿真秒 6.6 s（`updates_hz: 60`）；5.1 s（`updates_hz: 30`） | 2026-12-22，各一趟 |
 | 机器狗任务，保存并录视频 | 每仿真秒 8.16 s | 2026-12-22，一趟 |
 
 - 过车时 `app_update`（渲染、PhysX、RTX LiDAR）占大部分墙钟。LiDAR 回波处理约 96 ms 一圈，而两台 LiDAR 每 50 ms 产出一圈，所以队列常满，会挡住仿真循环。加深队列没有用。加线程会改变随机数消耗顺序，单测不允许。
@@ -74,7 +74,9 @@ Isaac 侧模块没有行为测试。`tests/architecture/test_module_imports.py` 
 
 待办清单在 [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md)，目标是 AMIP 第 17 节的 MVP 验收。P1 从复检热像读温度，P2 把读数写进巡检结论，这两项等用户确认恢复复检闭环。P4 和 P6 不依赖它们，可以先做。
 
-正在做：让 `capture.timeline.updates_hz` 成为真正生效的设置。现在它只被本项目自己的代码读取，没有传给 Isaac。
+`capture.timeline.updates_hz` 从 2026-12-22 起真正传给 Isaac，默认仍是 60。改成 30 时机器狗任务快约 23%，是否改默认值等用户决定。
+
+界面重新设计有六个方案（A 到 F，稿子在 `wip/explore/ui/`），等用户选定后再实现。
 
 ## 常用命令（PowerShell，仓库根目录）
 

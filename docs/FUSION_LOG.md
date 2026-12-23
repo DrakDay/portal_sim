@@ -11,6 +11,17 @@ FUSION_STATE "待办".
 
 ## Session log
 
+- 2026-12-22（续五）— **更新率设置真正生效；修复录像编码器卡死；界面方案 D、E、F**。
+  - **更新率**：`capture.timeline.updates_hz` 由 `sim/runtime.set_update_rate` 传给 Kit 主循环并读回核对，两个会话和 `tools/sim_probe.py` 都在建 PhysicsScene 前调用。物理频率改为独立设置 `robot.physics.rate_hz`（480），取代 `substeps_per_update`，所以改更新率不改变步态。
+  - **加载时的规则**：不低于 30 Hz（PhysX 每次更新最多推进 1/30 s，20 Hz 时实测只推进 0.0333 s）；`rate_hz` 是它的整数倍；云台录像帧率能整除它。**RGB 帧率不再要求整除它**（用户指出）：帧落在两次更新之间时，渲染器按时间戳插值小车位置，实测画面位移 37%，按时间戳算应为 37.5%，没有重影。热像只测过 30 Hz，每帧都落在更新上。
+  - **任务用时**（不保存，各一趟，两个点都拍到）：每仿真秒 60 Hz 6.63 s，30 Hz 5.10 s，30 Hz 且门架相机不渲染 3.28 s（最后一项只是实验，没有改）。
+  - **用正式设置实跑**（注入轴承过热 1 左，dataset 配置）：`updates_hz` 60 与 30 各录一趟，更新数 465 与 234，每路帧数相同（RGB 134、热像 201、LiDAR 68），小车都停在 -0.800 m，告警都是 TP 1、FP 0、FN 0。录制用时 56.1 s 与 54.4 s，当时机器上还有别的程序在跑，不作速度依据。没有注入异响。
+  - **30 Hz 派狗**：`sim_probe --mode mission-short --after-pass --updates 1100`，15/16 通过，两个点都是 captured。没过的一项要求只跑一个点（`fast_smoke`），与本改动无关。
+  - **编码器卡死**：第一次录制停在打开编码器，整个进程不再推进。原因是几个线程同时打开显卡编码器。单独复现时 25 轮有 3 轮出错，改为逐个打开后 100 轮都正常（`ab52570`）。
+  - **界面**：D 地图、E 时间轨道、F 逐条复核，稿子 `wip/explore/ui/v3/mockups_v3.html`。只是设计稿，正式界面没有改。
+  - **数据**：`wip/data/rate_check/`、`wip/data/multitick_div/`。
+  - **下一步**：等用户选界面方案，以及决定默认更新率是否改为 30。
+
 - 2026-12-22（续四）— **清理注释和文档的措辞**（用户要求；只改文字，不改行为）。
   - **注释**：八个提交 `ef18ca1` `95f8526` `bc95597` `5f4ffa9` `7a15de2` `176dedc` `c4d801b` `2f701fb`，覆盖 portal_core、sim、fusion、backend、decision、orchestration、frontend、evaluation、tools、experiments、config、tests。`synth/` 看过，没有要改的。
   - **文档**：AGENTS、README、ENGINEERING_STANDARDS、PROJECT_STRUCTURE、DEVELOPER_GUIDE、PROJECT_SPEC、SENSOR_FUSION 逐段改写有问题的段落。FUSION_STATE 整页重写，从 27 KB 减到 11 KB，去掉已经记在本日志里的重构经过和修复经过。IMPLEMENTATION_PLAN 看过，没有要改的。
