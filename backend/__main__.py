@@ -22,6 +22,7 @@ from backend.app import Gateway
 from backend.claude_cli import ClaudeCli
 from backend.client_config import build_client_config
 from backend.fusion_worker import FusionWorker
+from backend.inspection_history import InspectionHistory
 from backend.inspection_host import InspectionHost
 from backend.inspection_host import capabilities as inspection_capabilities
 from backend.profile_history import ProfileHistory
@@ -219,7 +220,7 @@ def main(argv=None) -> int:
     gateway.attach_inspections(InspectionHost(
         limits=app_cfg.inspection, policy=decision_seat(app_cfg),
         capabilities=inspection_capabilities(app_cfg.robot),
-        output_root=app_cfg.resources.writable(app_cfg.resources.runs / app_cfg.inspection.output_dir),
+        output_root=app_cfg.resources.writable(app_cfg.resources.output / app_cfg.inspection.output_dir),
         control=lambda *a: gateway.source.control(*a), publish=gateway.publish_event,
         lidar_streams=lambda: {s: d.nominal_period_s for s, d in gateway.state.devices.items() if d.kind == 'lidar'},
         source=source_kind))
@@ -233,6 +234,8 @@ def main(argv=None) -> int:
     gateway.set_run_lister(lambda: discover_runs(app_cfg.resources.runs))
     gateway.profile_history = ProfileHistory(app_cfg.resources.writable(app_cfg.runtime.profiling.output_dir),
                                              current_session=recording_session)
+    gateway.inspection_history = InspectionHistory([app_cfg.resources.output, app_cfg.resources.runs],
+                                                   app_cfg.inspection.output_dir)
     on_message, on_connection = gateway.bound_callbacks()
     source, client_config = make_source(source_kind, a.replay, on_message, on_connection)
     gateway.client_config, gateway.replay_pass = client_config, a.replay

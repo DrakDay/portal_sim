@@ -33,6 +33,6 @@ agent_model: null
 # fault (docs/SENSOR_FUSION.md, Timing robustness); weaker faults are untested, so it is not a detection guarantee.
 max_thermal_missing_share: 0.3
 
-# One directory per inspection under runtime.runs_root: report.json and decisions.jsonl. Small (JSON only), and
+# One directory per inspection under runtime.output_root: report.json and decisions.jsonl. Small (JSON only), and
 # written whether or not the pass itself is saved: the report is the inspection's conclusion, not its recording.
 output_dir: inspections

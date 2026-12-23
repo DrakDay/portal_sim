@@ -10,7 +10,9 @@
   POST /api/source            {"kind": "live"} | {"kind": "replay", "pass": ...}: switch the data source
   GET  /api/sim, POST /api/sim  live simulator process: launch options, status; {"action": "start"|"stop"}
   GET  /api/profiles[/detail|/compare|/trace]  saved profiler sessions (性能 page history; read-only)
-There is no route to the simulator's python_server or to any recorded file other than through the observation reader.
+  GET  /api/inspections[/detail|/photo]        archived inspections and the robot's photos (read-only)
+There is no route to the simulator's python_server or to any recorded file other than through the observation reader
+and the photos an inspection report names.
 
 One route is one method of ViewerHandler, listed in GET_ROUTES / POST_ROUTES; what a handler needs is on the
 server (ViewerServer), not in a closure.
@@ -46,18 +48,20 @@ class ViewerHandler(BaseHTTPRequestHandler):
     GET_ROUTES = {'/api/config': 'get_config', '/api/sim': 'get_sim', '/api/runs': 'get_runs',
                   '/api/snapshot': 'get_snapshot', '/api/events': 'get_events',
                   '/api/profiles': 'get_profiles', '/api/profiles/detail': 'get_profile_detail',
-                  '/api/profiles/compare': 'get_profile_compare', '/api/profiles/trace': 'get_profile_trace'}
+                  '/api/profiles/compare': 'get_profile_compare', '/api/profiles/trace': 'get_profile_trace',
+                  '/api/inspections': 'get_inspections', '/api/inspections/detail': 'get_inspection_detail',
+                  '/api/inspections/photo': 'get_inspection_photo'}
     POST_ROUTES = {'/api/control': 'control', '/api/display': 'set_display_options',
                    '/api/source': 'switch_source', '/api/sim': 'sim_action'}
     # What a domain error from a handler becomes: a missing saved session is a 404, a malformed query or an
     # unknown session id a 400. Nothing else is caught here, so a real fault stays a 500 with a traceback in the log.
     ERROR_STATUS = ((FileNotFoundError, 404), ((KeyError, ValueError), 400))
-    # Routes answered from the saved profiles on disk and the request's own query string, where a
+    # Routes answered from saved profiles or inspections on disk and the request's own query string, where a
     # KeyError or a ValueError means the request was wrong rather than the gateway. Elsewhere those are
-    # bugs and must stay a 500: /api/snapshot raising KeyError is a fault here, not a bad request. These
-    # are the four the previous `get_profiles` wrapped in the same two excepts.
+    # bugs and must stay a 500: /api/snapshot raising KeyError is a fault here, not a bad request.
     QUERY_ROUTES = frozenset({'/api/profiles', '/api/profiles/detail', '/api/profiles/compare',
-                              '/api/profiles/trace'})
+                              '/api/profiles/trace', '/api/inspections', '/api/inspections/detail',
+                              '/api/inspections/photo'})
 
     @property
     def gateway(self):
@@ -84,6 +88,9 @@ class ViewerHandler(BaseHTTPRequestHandler):
         if not path.is_file() or not path.is_relative_to(root):
             self.send_json(404, NOT_FOUND)
             return
+        self.send_file(path)
+
+    def send_file(self, path: Path) -> None:
         data = path.read_bytes()
         ctype = mimetypes.guess_type(path.name)[0] or 'application/octet-stream'
         if ctype.startswith('text/') or ctype in ('application/javascript',):
@@ -201,6 +208,29 @@ class ViewerHandler(BaseHTTPRequestHandler):
             name = f"{q['session']}{'_' + q['pass'] if q.get('pass') else ''}.trace.json"
             self.send_json(200, hist.trace(q['session'], q.get('pass') or None),
                            headers={'Content-Disposition': f'attachment; filename="{name}"'})
+
+    # ---- archived inspections (backend/inspection_history.py); read-only -------------------------------------------
+    def inspection_history(self):
+        hist = getattr(self.gateway, 'inspection_history', None)
+        if hist is None:
+            self.send_json(404, dict(error='inspection history is not available in this gateway'))
+        return hist
+
+    def get_inspections(self) -> None:
+        hist = self.inspection_history()
+        if hist is not None:
+            self.send_json(200, hist.list())
+
+    def get_inspection_detail(self) -> None:
+        hist = self.inspection_history()
+        if hist is not None:
+            self.send_json(200, hist.detail(self.query()['id']))
+
+    def get_inspection_photo(self) -> None:
+        hist = self.inspection_history()
+        if hist is not None:
+            q = self.query()
+            self.send_file(hist.photo(q['id'], int(q['mission']), q['waypoint'], q['kind']))
 
     # ---------------------------------------------------------------- event stream
     def get_events(self) -> None:

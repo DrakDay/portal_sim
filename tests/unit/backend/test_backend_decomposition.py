@@ -143,11 +143,12 @@ class ProfileRouteTable(unittest.TestCase):
     def test_an_unknown_profiles_path_is_still_not_found(self):
         self.assertNotIn('/api/profiles/nonsense', ViewerHandler.GET_ROUTES)
 
-    def test_the_mapping_applies_to_the_profiles_routes_and_nothing_else(self):
+    def test_the_mapping_applies_to_the_routes_that_read_disk_and_nothing_else(self):
         """A KeyError out of /api/snapshot is a gateway bug and must stay a 500, and /api/events has already
         sent its headers."""
         self.assertEqual(sorted(ViewerHandler.QUERY_ROUTES),
-                         ['/api/profiles', '/api/profiles/compare', '/api/profiles/detail',
+                         ['/api/inspections', '/api/inspections/detail', '/api/inspections/photo',
+                          '/api/profiles', '/api/profiles/compare', '/api/profiles/detail',
                           '/api/profiles/trace'])
         for route in ('/api/snapshot', '/api/config', '/api/runs', '/api/sim', '/api/events'):
             self.assertNotIn(route, ViewerHandler.QUERY_ROUTES, route)
@@ -159,10 +160,11 @@ class ProfileRouteTable(unittest.TestCase):
 class ReplayModalityTable(unittest.TestCase):
     """ReplaySource dispatches by modality through one table instead of two parallel if/elif chains."""
 
-    def source(self, thermal=(), rgb=(), acoustic=()):
+    def source(self, thermal=(), rgb=(), acoustic=(), view=()):
         from backend.sources.replay import ReplaySource
         src = ReplaySource.__new__(ReplaySource)
         src.thermal_preview = {s: ({}, []) for s in thermal}
+        src.view_streams = set(view)
         src.run = type('R', (), dict(rgb_streams=list(rgb), acoustic_streams=list(acoustic)))()
         return src
 
@@ -185,9 +187,9 @@ class ReplayModalityTable(unittest.TestCase):
             self.assertTrue(callable(getattr(ReplaySource, deliver, None)), f'{modality}: {deliver}')
 
     def test_every_modality_a_stream_can_resolve_to_has_an_entry(self):
-        from backend.sources.replay import ReplaySource
-        src = self.source(thermal=['t'], rgb=['r'], acoustic=['a'])
-        for stream in ('t', 'r', 'a', 'lidar_left'):
+        from backend.sources.replay import MISSION_ITEM, ReplaySource
+        src = self.source(thermal=['t'], rgb=['r'], acoustic=['a'], view=['presentation'])
+        for stream in ('t', 'r', 'a', 'presentation', MISSION_ITEM, 'lidar_left'):
             self.assertIn(src.modality_of(stream), ReplaySource.MODALITIES, stream)
 
 

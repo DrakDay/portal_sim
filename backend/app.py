@@ -61,6 +61,7 @@ class Gateway:
         self._switch_lock = threading.Lock()
         self.launcher = None                           # backend/sim_launcher.py SimLauncher (viewer.sim_launch)
         self.profile_history = None                    # backend/profile_history.py ProfileHistory (性能 page history)
+        self.inspection_history = None                 # backend/inspection_history.py InspectionHistory
         self.launch_schema: dict | None = None
         self.hub = BrowserHub(viewer_cfg.browser.queues)
         self.lock = threading.RLock()

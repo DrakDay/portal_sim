@@ -15,4 +15,4 @@ class InspectionConfig:
     agent_timeout_s: Positive              # wall s: one model call of the agent's seat, then the rule answers
     agent_model: str | None                # name for `claude --model`; None = the command's own default
     max_thermal_missing_share: Fraction    # per thermal camera: above this share of scans without a frame, a gap
-    output_dir: str                        # under runtime.runs_root: one directory per inspection
+    output_dir: str                        # under runtime.output_root: one directory per inspection
