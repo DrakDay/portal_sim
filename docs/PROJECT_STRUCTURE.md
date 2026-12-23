@@ -1,7 +1,7 @@
 # Rail Cart Inspection Portal | Repository structure
 
-2026-12-20 · Layout after the six-phase refactoring of 2026-12-20 (the 2026-12-17 restructure moved the
-directories; this round split the catch-all modules inside them). This file answers one question: **where does each piece of code live, and which code may depend on which.** The other documents and what each answers: [AGENTS.md](../AGENTS.md).
+This file answers one question: **where does each piece of code live, and which code may depend on which.** The other
+documents and what each answers: [AGENTS.md](../AGENTS.md).
 
 ## 1. Layers and dependency rules
 
@@ -46,13 +46,13 @@ Allowed imports between packages (everything else is a violation):
 | Parameters come from `config/` through the single typed loader (`portal_core/config/`). Code holds no geometry, rates or thresholds; prim paths come from `config/scene/scene.yaml` through `sim/scene_builder/authoring/prim_paths.py`. | Fail-fast schema validation, `tests/unit/portal_core/config/`, `tests/architecture/test_config_access.py`, `tests/architecture/test_usd_path_convention.py`; config hashes recorded in every manifest |
 | Replay works without Isaac Sim installed: `portal_core`, `fusion`, `evaluation`, `backend`, `frontend` run on recorded `runs/`. | Tests build synthetic runs with `RunWriter` and replay them (`tests/integration/test_recording_to_fusion.py`, `tests/unit/backend/sources/test_replay.py`); no tracked recorded-run fixture exists since the P0 safety net was removed (see §5) |
 | Every Isaac-only module of `sim/` and `tools/` still imports when `isaacsim`, `omni`, `carb`, `pxr` and `warp` are stubbed, so a moved or misspelled project import fails in the suite instead of in front of the GPU; every entry point answers `--help` without starting Isaac; no local variable shadows an imported module. It proves our own imports resolve, not that the Isaac API is used correctly. | `tests/architecture/test_module_imports.py` |
-| Every directory holding tests is a package (unittest skips one without `__init__.py` silently); tests live only in `test_*.py` under `architecture/`, `unit/`, `integration/`, `regression/`; test modules share code only through `tests/fixtures/`; `tests/unit/` has a directory only for a source directory that exists. | `tests/architecture/test_test_layout.py` |
-| Inside `frontend/`, no page calls into another page, no `render/` or `logic/` module reaches into a page, and `logic/` depends only on `logic/`. No file grows back into a catch-all. The viewer loads no external resource: it is served on loopback and must work with no network. | `tests/unit/frontend/test_page_wiring.py` (`ModuleBoundaries`) |
+| Every directory holding tests is a package (unittest skips one without `__init__.py` and does not say so); tests live only in `test_*.py` under `architecture/`, `unit/`, `integration/`, `regression/`; test modules share code only through `tests/fixtures/`; `tests/unit/` has a directory only for a source directory that exists. | `tests/architecture/test_test_layout.py` |
+| Inside `frontend/`, no page calls into another page, no `render/` or `logic/` module reaches into a page, and `logic/` depends only on `logic/`. No file is longer than 500 lines. The viewer loads no external resource: it is served on loopback and must work with no network. | `tests/unit/frontend/test_page_wiring.py` (`ModuleBoundaries`) |
 | One declaration of `--output-root`, and one builder of the override, for every entry point in any layer. | `tests/unit/portal_core/config/test_cli.py` |
 | The portal geometry handed to `fusion/` is built by `portal_core/config/views.py`, never assembled at a call site. The list of call sites is derived from the sources, not written down. | `tests/unit/portal_core/config/test_views.py` |
 | A device's video encoding settings never fall back to another device's, and a modality's stream list is discovered rather than hardcoded. | `tests/unit/portal_core/sensors/test_video_stream.py`, `tests/unit/portal_core/config/test_loader.py` |
 
-Names that did not change with the directories, because recorded data and configuration use them: the class `Gateway` (`backend/app.py`), the configuration key `runtime.gateway`, the file `config/ui/viewer.yaml`, the profiler process name `gateway`, the log directory `wip/data/gateway_logs`. The static route `/viewer/` is still served as an alias of `/frontend/`, for browser bookmarks. The `python -m gateway` alias existed from the rename until 2026-12-17, when the user had it removed; the command is `python -m backend`.
+Some names still say "gateway" or "viewer", because recorded data and configuration use them: the class `Gateway` (`backend/app.py`), the configuration key `runtime.gateway`, the file `config/ui/viewer.yaml`, the profiler process name `gateway`, the log directory `wip/data/gateway_logs`. The static route `/viewer/` is served as an alias of `/frontend/`, for browser bookmarks. The command is `python -m backend`.
 
 ## 2. Layout
 
@@ -116,8 +116,8 @@ portal_sim/
 │  │                                 subprocess evaluation/thermal_accuracy.py used to spawn)
 │  └─ projection.py  voxel_grid.py  decision.py
 │
-├─ decision/                         the decision seat (AMIP §8): policy.py -- Policy, and today's occupants
-│                                    RulePolicy (on_alert), OperatorPolicy (manual), OffPolicy (off); agent.py --
+├─ decision/                         the decision seat (AMIP §8): policy.py: Policy, and its occupants
+│                                    RulePolicy (on_alert), OperatorPolicy (manual), OffPolicy (off); agent.py:
 │                                    AgentPolicy (agent), a language model in the seat with the rule as fallback
 │                                    (asked through backend/claude_cli.py). Reads the inspection view only.
 │
@@ -183,16 +183,14 @@ file to one and a directory to the other (2026-12-18):
 `config/runtime.yaml` stays at the top level: it is the only one about how THIS machine runs (paths,
 seed, GPU, profiling), not about the system being simulated.
 
-Folders are **discovered**, not listed (2026-12-20). `portal_core/config/loader.py` `discover()` walks
-`config/`, and the file's stem is still the section name. A file whose stem does not name a section is a
+Folders are **discovered**, not listed. `portal_core/config/loader.py` `discover()` walks
+`config/`, and the file's stem is the section name. A file whose stem does not name a section is a
 **part** of the sibling section named after its folder, when that section declares a field of that stem:
-`config/sensors/rgb.yaml` becomes `sensors.rgb` because `SensorsConfig` has an `rgb` field. So a sensor
-type gets a file of its own by being added to the schema, and nothing has to learn about the folder. The
-hardcoded map this replaced listed fourteen section names and could not express a per-device file at all.
+`config/sensors/rgb.yaml` becomes `sensors.rgb` because `SensorsConfig` has an `rgb` field. A sensor
+type therefore gets a file of its own by being added to the schema.
 `env/` is excluded: its files are overlays selected by `PORTAL_SIM_ENV`, not sections. A section name that
 appears in two folders is an error, and a part may not duplicate a key of its parent
-(`tests/unit/portal_core/config/test_loader.py`). Every part is hashed into the manifest, not just the
-parent file.
+(`tests/unit/portal_core/config/test_loader.py`). Every part is hashed into the manifest.
 
 Inside an environment the subdirectories say how each file came to be, which is also how git treats it:
 `scan/` is captured once (Git LFS, never written to), `collision/` is modelled by hand (Git LFS),
@@ -203,12 +201,11 @@ intermediate files), and `assets/environments/projectroom_gs_*.usdc` (the derive
 
 **Git LFS** (`.gitattributes`) holds the large binaries nothing here can regenerate: the original scan
 `assets/environments/projectroom/scan/gs.usdc` (239 MB) and the collision proxies modelled from it.
-The Blender project those meshes were built in is NOT tracked: nothing reads it at build time and it is
-the modeller's working file, not an input (the user's decision, 2026-12-18). A clone needs `git lfs install` once; without them the scene cannot be built at all.
-The three splats derived from the scan (474 MB) are deliberately NOT stored: the user chose source and
-collision mesh only (2026-12-18), and `sim/scene_builder/environment/gaussians.py` `ensure_derived()`
-rebuilds them on the first scene build from the selection parameters and source sha256 in each
-`assets/environments/projectroom/derived/*.json` sidecar, which are tracked -- so the rebuild is verifiable rather than taken on trust.
+A clone needs `git lfs install` once; without these files the scene cannot be built.
+The Blender project those meshes were built in is not tracked, because nothing reads it at build time
+([USER 2026-12-18]). The three splats derived from the scan (474 MB) are not stored either ([USER 2026-12-18]):
+`sim/scene_builder/environment/gaussians.py` `ensure_derived()` rebuilds them on the first scene build from the
+selection parameters and source sha256 in each tracked `assets/environments/projectroom/derived/*.json` sidecar.
 
 ### Where new code goes
 
@@ -237,13 +234,13 @@ M (sensing) and V (viewer) stages interleave so each viewer stage has real recor
 | # | Stage | Builds | Depends on | Exit evidence (viewer stages: SENSOR_FUSION §10) |
 |---|---|---|---|---|
 | 1 | **M0** Scene audit | scene build and Isaac-side tools; frozen cart; depth-mask validation | — | Recorded in FUSION_STATE 2026-12-11. Open: GS-vs-mesh LiDAR duplicate returns, semantic labels of camera-hidden proxies |
-| 2 | **M1** Dual LiDAR — **done 2026-12-11** | `config/sensors/capture.yaml`, `config/fusion/fusion.yaml`; `sim/capture.py` (+ `--live`), `sim/scene_builder/environment/lidar_proxy.py`, `sim/acquisition/lidar/raycast.py`; `portal_core` (runs, LiDAR profile, live channel); `fusion/lidar/`, `fusion/online.py`; `evaluation/m1_lidar.py`; `tools/run_fusion.py`, `tools/pointcloud_view.py` | M0 | Empty and moving passes, per-ring hits, near-field coverage, monotonic float64 times, GS/proxy return classification; real-time online fusion (option A) |
-| 3 | **V0 / V1** Inventory, **live** Overview + Sensors — **done 2026-12-12** | `sim/live.py` + `sim/liveview/`; `backend/`; `frontend/`; live presentation frames; browser control | M1 | Browser-driven Isaac pass with acknowledged controls, measured RTF, fps, latency, drops, VRAM, reconnect without lost scans |
-| 3b | **V2a** Replay — partial (seek, prefetch 2026-12-15) | `backend/sources/replay.py`: run discovery, seek, prefetch | V1, M2 | Replay of one pass without Isaac; seek/pause; explicit gaps. Single-frame step not done |
-| 4 | **M2** Single Pass alignment — **done 2026-12-14** | RGB in the same capture (`sim/acquisition/rgb.py`); `fusion/rgb/` (RGB colouring of the fused cloud) | M1 | One run ID, RGB on LiDAR geometry, timing residuals |
+| 2 | **M1** Dual LiDAR, **done 2026-12-11** | `config/sensors/capture.yaml`, `config/fusion/fusion.yaml`; `sim/capture.py` (+ `--live`), `sim/scene_builder/environment/room_unified.py`, `sim/acquisition/lidar/raycast.py`; `portal_core` (runs, LiDAR profile, live channel); `fusion/lidar/`, `fusion/online.py`; `evaluation/m1_lidar.py`; `tools/run_fusion.py`, `tools/pointcloud_view.py` | M0 | Empty and moving passes, per-ring hits, near-field coverage, monotonic float64 times, GS/proxy return classification; real-time online fusion (option A) |
+| 3 | **V0 / V1** Inventory, **live** Overview + Sensors, **done 2026-12-12** | `sim/live.py` + `sim/liveview/`; `backend/`; `frontend/`; live presentation frames; browser control | M1 | Browser-driven Isaac pass with acknowledged controls, measured RTF, fps, latency, drops, VRAM, reconnect without lost scans |
+| 3b | **V2a** Replay, partial (seek, prefetch 2026-12-15) | `backend/sources/replay.py`: run discovery, seek, prefetch | V1, M2 | Replay of one pass without Isaac; seek/pause; explicit gaps. Single-frame step not done |
+| 4 | **M2** Single Pass alignment, **done 2026-12-14** | RGB in the same capture (`sim/acquisition/rgb.py`); `fusion/rgb/` (RGB colouring of the fused cloud) | M1 | One run ID, RGB on LiDAR geometry, timing residuals |
 | 5 | **V2** Fusion Lab | A/B jobs, saved `experiments/<id>/selection.json`, layer vs input semantics | M1–M2 runs | Left/right/dual comparison reproducible after reload |
-| 6 | **M3** Thermal + acoustic — thermal **done 2026-12-14** (placeholder temperatures); acoustic **done 2026-12-21** (placeholder sound levels) | `config/sensors/{temperatures,sounds}.yaml`; `synth/{thermal*,acoustic}.py`, `sim/acquisition/{thermal,acoustic}.py`, `fusion/{thermal,acoustic}/` | M2 | Healthy + single-fault runs per side, validated independently |
-| 7 | **M4** Nine-stream fusion — thermal decision slice 2026-12-15 | `fusion/decision.py`, Alert JSON; `evaluation/alert_accuracy.py` | M3 | Correct axle/side, missing/conflicting streams, truth isolation test |
+| 6 | **M3** Thermal + acoustic: thermal **done 2026-12-14** (placeholder temperatures), acoustic **done 2026-12-21** (placeholder sound levels) | `config/sensors/{temperatures,sounds}.yaml`; `synth/{thermal*,acoustic}.py`, `sim/acquisition/{thermal,acoustic}.py`, `fusion/{thermal,acoustic}/` | M2 | Healthy + single-fault runs per side, validated independently |
+| 7 | **M4** Nine-stream fusion: thermal decision slice 2026-12-15 | `fusion/decision.py`, Alert JSON; `evaluation/alert_accuracy.py` | M3 | Correct axle/side, missing/conflicting streams, truth isolation test |
 | 8 | **V3** Multi-modal analysis | Viewer workspaces 3D Reconstruction, Tracking, Calibration, Defect Analysis | M4 | Linked evidence drill-down, unavailable states |
 | 9 | **M5 / V4** Robustness, experiments | `experiments/` sweeps; live control under full sensor load; benchmark of both profiles (no benchmark script or workload-profile config exists yet) | M4, V3 | Seeded sweeps, live/replay badges, measured rates, VRAM, p95 latency |
 

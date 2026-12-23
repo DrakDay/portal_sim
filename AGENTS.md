@@ -6,18 +6,18 @@ Paths are relative to the repository root.
 
 ## Start a task
 
-0. [AMIP_System_Design_v1.md](docs/AMIP_System_Design_v1.md) — the frozen system-level design the code evolves
-   toward: seven modules, the inspection flow, lifecycle, failure handling. The platform mainly serves a
+0. [AMIP_System_Design_v1.md](docs/AMIP_System_Design_v1.md): the frozen system-level design the code evolves
+   toward (seven modules, the inspection flow, lifecycle, failure handling). The platform mainly serves a
    re-inspection Agent workflow. For system boundaries and module duties it wins over the documents below; for
    measured values PROJECT_SPEC wins.
-1. [PROJECT_SPEC.md](docs/PROJECT_SPEC.md) — scope, measured geometry, hardware decisions, environment.
-2. [FUSION_STATE.md](docs/FUSION_STATE.md) — what is verified, what is blocked, what comes next. Open
+1. [PROJECT_SPEC.md](docs/PROJECT_SPEC.md): scope, measured geometry, hardware decisions, environment.
+2. [FUSION_STATE.md](docs/FUSION_STATE.md): what is verified, what is blocked, what comes next. Open
    [FUSION_LOG.md](docs/FUSION_LOG.md) only for the history of one specific item.
-3. [SENSOR_FUSION.md](docs/SENSOR_FUSION.md) — the relevant sections for design, interfaces and acceptance.
+3. [SENSOR_FUSION.md](docs/SENSOR_FUSION.md): the relevant sections for design, interfaces and acceptance.
    Read all three before changing code across modules.
-4. [PROJECT_STRUCTURE.md](docs/PROJECT_STRUCTURE.md) — before adding code or directories: where each piece lives,
-   which layer may import Isaac Sim or read truth.
-5. [ENGINEERING_STANDARDS.md](docs/ENGINEERING_STANDARDS.md) — hardcoding, configuration, errors, logging, tests.
+4. [PROJECT_STRUCTURE.md](docs/PROJECT_STRUCTURE.md): read before adding code or directories. It says where each
+   piece of code lives and which layer may import Isaac Sim or read truth.
+5. [ENGINEERING_STANDARDS.md](docs/ENGINEERING_STANDARDS.md): hardcoding, configuration, errors, logging, tests.
 6. Inspect the working tree, YAML, scripts and assets. Reconcile the handoff with the actual files, and preserve
    unrelated changes. A plan, a previous model's summary or a preview is not evidence that a feature works.
 
@@ -55,15 +55,15 @@ of 3–5 when the task is to understand the system rather than to change a known
 Update only the documents a change affects. After development, refresh FUSION_STATE.md (status table, blockers,
 latest handoff) and append the dated details to FUSION_LOG.md with changed paths, observed results and one concrete
 next step. Recheck the current FUSION_STATE.md first and preserve newer entries. For read-only tasks, report
-findings without editing. Record an unresolved conflict rather than silently changing a measurement or promoting a
-plan to completed work.
+findings without editing. Record an unresolved conflict. Do not change a measurement to hide it, and do not promote
+a plan to completed work.
 
 All agents work from the same current files. Separate clones or branches must carry the code, configuration and
 documentation changes together; private chat memory is not a record.
 
 ## Review policy
 
-- Review the git diff, the modules it touches and their dependencies — not the whole repository, unless asked.
+- Review the git diff, the modules it touches and their dependencies. Do not review the whole repository unless asked.
 - Prefer deterministic automated tests to LLM verification.
 - Do not repeat a review another agent already completed, unless material changes invalidate it.
 - One independent reviewer per standard task; several models only for high-risk architecture, security or a

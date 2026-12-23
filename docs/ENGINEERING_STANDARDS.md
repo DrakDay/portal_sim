@@ -22,22 +22,20 @@ Code is configuration-driven: it discovers hardware and scene properties from `c
   schedules, presentation presets, hosts, ports, paths, compute targets.
 
 Never hardcode a sensor count, a literal sensor ID list (`["lidar_left", "lidar_right"]`) or a device constant
-inside logic — the viewer, backend, fusion and evaluation all discover instruments from configuration or run
+inside logic. The viewer, backend, fusion and evaluation all discover instruments from configuration or run
 metadata. A modality's stream list is derived from what the configuration declares, never from a literal list of
 file names.
 
 **No cross-device or cross-modality leakage.** A device's settings are that device's. `resolve_video_config`
 (`portal_core/config/video.py`) is the only way a stream's own encoding settings and the shared defaults are
-combined, and it never accepts or falls back to another device's `StreamVideoConfig`: before 2026-12-20 the PTZ
-head silently inherited the portal cameras' bitrate and the thermal head the RGB resolution. The same rule holds
-for fusion: a modality stage reads its own layer, and the projection helpers are shared code rather than four
-copies that drifted.
+combined, and it never falls back to another device's `StreamVideoConfig`. The same rule holds for fusion: a
+modality stage reads its own layer, and the projection helpers are shared code, not copies.
 
 **Allowed in code:** mathematical and documented physical constants; unit conversions; file-format and schema key
 names, `dtype` definitions (`LIDAR_DTYPE`), enum values and allowlist key sets (`OBSERVATION_MANIFEST_KEYS`);
 deterministic inputs, fixtures and tolerances inside `tests/`.
 
-When adding a parameter to `config/*.yaml`, give it a comment naming its source — lab measurement, hardware
+When adding a parameter to `config/*.yaml`, give it a comment naming its source: lab measurement, hardware
 datasheet, user decision, or provisional placeholder. When in doubt about a value, put it in `config/`.
 
 ## 2. Configuration
@@ -46,30 +44,30 @@ One typed loader: `portal_core/config/loader.py` `load_config`, schema in `porta
 per YAML file), cross-file rules in `portal_core/config/validation.py`. `yaml.safe_load` plus raw dict indexing
 anywhere else is prohibited (`tests/architecture/test_config_access.py`).
 
-- **The directory is discovered, not listed** (2026-12-20). `discover()` walks `config/`; a file whose stem names
-  a section is that section, and a file whose stem does not is a **part** of the sibling section named after its
-  folder, when that section declares a field of that stem (`config/sensors/rgb.yaml` -> `sensors.rgb`). Adding a
-  per-device file is therefore a schema edit and nothing else: never add a name to a map in the loader. A section
-  name appearing in two folders is an error; a part may not duplicate a key of its parent; **every part is hashed
-  into the manifest**, so splitting a file cannot quietly drop it out of a recording's provenance.
+- **The directory is discovered, not listed.** `discover()` walks `config/`. A file whose stem names a section is
+  that section. A file whose stem does not is a **part** of the sibling section named after its folder, when that
+  section declares a field of that stem (`config/sensors/rgb.yaml` -> `sensors.rgb`). Adding a per-device file is
+  therefore a schema edit only; never add a name to a map in the loader. A section name appearing in two folders is
+  an error, and a part may not duplicate a key of its parent. **Every part is hashed into the manifest**, so a
+  recording's provenance covers all of them.
 
 - **Fail fast.** Unknown or misspelled keys, missing required keys, wrong types and out-of-range values are
   rejected at load time, with the full dotted key path and the file or environment variable they came from. No
   `.get("key", magic_default)`, no `try/except` default that masks malformed configuration.
-- **Precedence**, lowest to highest: schema defaults (only where a genuine default is valid) → `config/*.yaml` →
-  the overlay `config/env/<name>.yaml` selected by `PORTAL_SIM_ENV` → `PORTAL_SIM_*` environment variables →
-  explicit CLI arguments. Environment variables carry **runtime keys only** (machine-specific paths, host/port
-  bindings, log level, switches); they never override measured rig geometry or calibration.
+- **Precedence**, lowest to highest: schema defaults (only where a default is valid), `config/*.yaml`, the overlay
+  `config/env/<name>.yaml` selected by `PORTAL_SIM_ENV`, `PORTAL_SIM_*` environment variables, explicit CLI
+  arguments. Environment variables carry **runtime keys only** (machine-specific paths, host/port bindings, log
+  level, switches); they never override measured rig geometry or calibration.
 - **Reprocessing.** When replaying a recording, calibration, mounting poses and device profiles come from that
   run's `manifest.json` through the observation allowlist, not from the current working tree. Every manifest
   records the configuration hashes.
-- **Machine-specific paths** — runs root, output root, asset root, source root — are runtime keys, supplied
+- **Machine-specific paths** (runs root, output root, asset root, source root) are runtime keys, supplied
   through `config/env/<name>.yaml` or `PORTAL_SIM_*`, and both go through the loader's validation. `ISAAC_SIM_DIR`
   is only the shell variable that launches Isaac Sim's Python, never a bypass for application paths. No absolute
   machine path in code (`E:\work\portal_sim`, `E:\App\isaacsim`, a home directory); always `pathlib.Path`, never a
   hardcoded separator.
 - **Output isolation.** A recorded pass is a read-only input once capture closes it, like `assets/environments/projectroom/scan/`.
-  Derived outputs — evaluation reports, fusion results, background caches, experiment results — go under the
+  Derived outputs (evaluation reports, fusion results, background caches, experiment results) go under the
   configured output root. `ResourceRoots` separates `runs_root` from `output_root`; both default to `runs/` in a
   plain checkout, so pass `--output-root` or `PORTAL_SIM_OUTPUT_ROOT` whenever the recordings are shared.
 
@@ -82,11 +80,11 @@ anywhere else is prohibited (`tests/architecture/test_config_access.py`).
   `pass_id` in the record when working on a run. A CLI entry point may write its requested output or a structured
   summary to stdout; progress, warnings and errors go through `logging`.
 - **UTF-8 everywhere.** Pass `encoding="utf-8"` on every text read and write, so a Windows codepage never corrupts
-  YAML, JSON, CSV or Markdown. Normalize line endings deliberately when hashing text.
+  YAML, JSON, CSV or Markdown. Normalize line endings before hashing text.
 - **Timestamps.** Normalized acquisition times (pass-relative stream and per-point times) are `float64` simulation
-  seconds, kept in structured arrays — never downcast to `float32`, never a homogeneous `float32` point matrix.
-  Raw device clocks (`ts_ns`, `frame_start_ns`, `frame_end_ns`, clock origins) and wall-clock UTC are preserved
-  alongside them ([SENSOR_FUSION §4](SENSOR_FUSION.md#4-recording-and-timing)).
+  seconds, kept in structured arrays. Never downcast them to `float32` and never put them in a homogeneous `float32`
+  point matrix. Raw device clocks (`ts_ns`, `frame_start_ns`, `frame_end_ns`, clock origins) and wall-clock UTC are
+  preserved alongside them ([SENSOR_FUSION §4](SENSOR_FUSION.md#4-recording-and-timing)).
 
 ## 4. Tests
 
@@ -96,22 +94,21 @@ L1 probe as a full demonstration.
 | Tier | Command | Cost | Proves |
 |---|---|---|---|
 | **L0** | `& "$env:ISAAC_SIM_DIR\python.bat" -m unittest discover -s tests` | ~2.5 min, no GPU | Every tracked non-Isaac behaviour: logic, contracts, configuration, the architecture rules. **The gate for every commit.** |
-| **L1** | `& "$env:ISAAC_SIM_DIR\python.bat" tools\sim_probe.py --mode <ptz-video\|render-load\|short-pass\|mission-short>` | 1–3 min, GPU | That Isaac actually renders, captures and moves: a handful of updates with the real stage. The check for a `sim/` or rendering change. |
+| **L1** | `& "$env:ISAAC_SIM_DIR\python.bat" tools\sim_probe.py --mode <ptz-video\|render-load\|short-pass\|mission-short>` | 1–3 min, GPU | That Isaac renders, captures and moves, over a few updates on the real stage. The check for a `sim/` or rendering change. |
 | **L2** | a full live mission through the viewer | ~20 min, GPU | End-to-end behaviour at milestone acceptance **only**. |
 
-L1 exists so a single-module Isaac change is not verified by a twenty-minute demonstration. It writes under its
-own `--out`, never into `runs/`, and `config/env/fast_smoke.yaml` shortens the schedule without touching one
-measured geometry or calibration value (`tests/unit/portal_core/config/test_fast_smoke_env.py`).
+L1 keeps a single-module Isaac change from needing a twenty-minute demonstration. It writes under its own `--out`,
+never into `runs/`, and `config/env/fast_smoke.yaml` shortens the schedule without touching any measured geometry or
+calibration value (`tests/unit/portal_core/config/test_fast_smoke_env.py`).
 
 Isaac Sim's bundled Python supplies numpy and unittest; `pytest` is not installed. Node.js is optional, for the
 frontend logic tests, which skip with a reason when `node` is absent.
 
 - **Cadence.** Run L0 in full before every commit and report the exact pass/fail counts. The current count lives
   in [FUSION_STATE.md](FUSION_STATE.md), nowhere else. Add the tests for a change in the same commit as the change.
-- **A guard must keep guarding.** A boundary test that names the files it checks goes stale the moment one is
-  moved, and then passes while checking nothing. Derive the list from the sources instead. Two such tests were
-  found asleep on 2026-12-20, one of which had been hiding a real defect; prove a new guard is not vacuous by
-  planting the violation it is meant to catch and watching it fail.
+- **A guard must keep guarding.** A boundary test that names the files it checks goes stale when one is moved, and
+  then passes while checking nothing. Derive the list from the sources instead. Prove a new guard by planting the
+  violation it is meant to catch and watching it fail.
 - **Keep logic testable.** Geometry, mathematics, time alignment, configuration validation and data contracts
   belong in pure, Isaac-free functions with unit tests.
 - **Deterministic by default.** No wall-clock performance assertion in the default suite: a timing budget fails
@@ -124,7 +121,7 @@ frontend logic tests, which skip with a reason when `node` is absent.
   `-m unittest discover -s tests/unit/fusion -t .` or `-m unittest tests.unit.fusion.lidar.test_motion`.
 - **Never weaken, skip or rewrite a test to silence a regression.** An expected value changes only for an
   intended, documented behaviour change, in the same commit that makes it.
-- **Isaac-dependent checks** — scene builds, capture runs, GPU benchmarks — may be run by the agent when
+- **Isaac-dependent checks** (scene builds, capture runs, GPU benchmarks) may be run by the agent when
   needed for Isaac-side changes or verification. Do not start Isaac Sim during documentation-only, review, or
   non-Isaac tasks; list the Isaac checks as unverified instead.
 
@@ -140,8 +137,8 @@ simulation runs, whose evidence goes in FUSION_STATE.
 - **Truthful evidence.** Distinguish synthetic fixtures, replay, simulation and hardware. A plan, a preview image
   or a previous model's summary is not proof that a feature works. Inspect actual renders for visual changes.
   Report unavailable or unrun checks as unverified.
-- **No silent mutation of the record.** Never quietly change a measured value, promote a planned item to completed
-  work, or resolve a recorded conflict alone. Record the conflict and raise it with the user.
+- **No unannounced change to the record.** Never change a measured value without saying so, promote a planned item to
+  completed work, or resolve a recorded conflict alone. Record the conflict and raise it with the user.
 - **Handoff.** Recheck `docs/FUSION_STATE.md` before editing it and preserve newer entries. Record date, scope or
   branch, changed paths, rationale, the exact commands run, observed numbers, artifact locations, limitations and
   one concrete next step. When several workers run at once, only the assigned owner edits FUSION_STATE.md; the

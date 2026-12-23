@@ -3,7 +3,7 @@
 A simulation of a trackside inspection portal for rail carts, with the multi-sensor fusion pipeline and the web
 viewer that will later run on the real rig. A cart passes once through an arch that carries nine instruments
 (2 LiDAR, 3 RGB cameras, 2 thermal cameras, 2 passive acoustic cameras). The pass is rendered in NVIDIA Isaac Sim
-6.2, recorded to disk, fused into a coloured, temperature-mapped 3D model of the cart, checked for overheated
+6.3, recorded to disk, fused into a coloured, temperature-mapped 3D model of the cart, checked for overheated
 bearings and wheels, and shown live or replayed in a browser.
 
 The simulator is the only part that needs Isaac Sim. Recording format, fusion, evaluation, backend and frontend
@@ -49,7 +49,7 @@ Details: [docs/PROJECT_STRUCTURE.md](docs/PROJECT_STRUCTURE.md) (layout and depe
 ## Requirements
 
 - Windows with PowerShell. Paths and commands below are written for it.
-- NVIDIA Isaac Sim 6.2 with an RTX GPU, and the environment variable `ISAAC_SIM_DIR` pointing to its directory.
+- NVIDIA Isaac Sim 6.3 with an RTX GPU, and the environment variable `ISAAC_SIM_DIR` pointing to its directory.
   Every command uses the Python bundled with Isaac Sim (`python.bat`, Python 3.12), which already has the
   packages the project needs (numpy, scipy, Pillow, OpenCV, PyYAML). There is nothing to install with pip;
   videos are recorded with the H.264 encoder that is part of Windows.
@@ -63,7 +63,7 @@ What a clone does and does not get:
 
 | | Where it comes from |
 |---|---|
-| The lab scan and the room collision meshes modelled from it | **Git LFS** (~270 MB) -- captured once / hand-made, nothing here can regenerate them. The Blender project itself is not tracked: nothing reads it. |
+| The lab scan and the room collision meshes modelled from it | **Git LFS** (~270 MB). Captured once or made by hand, so nothing here can regenerate them. The Blender project itself is not tracked, because nothing reads it. |
 | The three derived splats (`assets/environments/projectroom_gs_*.usdc`, 474 MB) | **Re-derived on the first scene build** by `ensure_derived()`, from the selection parameters and source sha256 in each `assets/environments/projectroom/derived/*.json` sidecar |
 | Recorded passes (`runs/`) | **Not in the repository.** Record one with the simulator, or copy one in; replay needs at least one |
 

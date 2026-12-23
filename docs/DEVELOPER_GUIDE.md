@@ -21,7 +21,7 @@ A rail cart rolls once through an arch portal that carries nine instruments: two
 Basler RGB cameras (top, left, right), two FLIR A70 thermal cameras and two passive acoustic cameras. From that single pass the system must report, for a downstream workflow, which part of the cart
 is defective, with evidence.
 
-Today everything upstream of the report is simulated in Isaac Sim 6.2 and everything downstream is real code:
+Today everything upstream of the report is simulated in Isaac Sim 6.3 and everything downstream is real code:
 
 | Step | Where | State |
 |---|---|---|
@@ -214,7 +214,7 @@ with `--help`.
 
 ## 6. Package tour
 
-### `portal_core/` — contracts
+### `portal_core/`: contracts
 
 No Isaac Sim, no dependency on any other package of the project. If two layers must agree on something, it is
 defined here.
@@ -229,29 +229,29 @@ defined here.
 | `profiling/` | Opt-in profiler: `recorder.py` (`Profiler`, sessions), `analysis.py`, `live_stats.py` | `recorder.py` |
 | `simulator_cli.py` | Options of `sim/capture.py` and `sim/live.py`, the `--defect` format, the launch options the browser may send | whole file |
 
-### `sim/` — Isaac Sim side
+### `sim/`: Isaac Sim side
 
 Entry points are thin; the work is in three packages. Modules whose docstring says "pure" import neither Isaac
 Sim nor USD and have unit tests (`plan.py`, `lidar/returns.py`, `scene_builder/portal/placement.py`,
 `scene_builder/context.py`, `scene_builder/cart/frozen_asset.py`, ...). The rest cannot be imported outside Isaac
 Sim and is checked by explicit simulation runs.
 
-### `synth/` — generation-side synthesis
+### `synth/`: generation-side synthesis
 
 `thermal.py` (`ThermalSynthesizer`) turns an instance image into a radiometric frame using the per-part
 temperature and emissivity of `thermal_parts.py`; `thermal_fault_batch.py` plans a seeded batch of faults. It may
 read generation data; nothing on the observation side imports it.
 
-### `fusion/` — inference
+### `fusion/`: inference
 
 Inputs are scans, frames and the manifest of a pass; outputs are plain dictionaries and arrays. It imports only
 `portal_core`. See section 8.
 
-### `evaluation/` — metrics
+### `evaluation/`: metrics
 
 The only package that may import `portal_core.runs.truth` or open `truth/`.
 
-### `backend/` — web backend
+### `backend/`: web backend
 
 `__main__.py` wires the pieces. `app.Gateway` owns one source (`sources/live.LiveLink` or
 `sources/replay.ReplaySource`), `state.GatewayState` (pure: messages in, browser events and device health out),
@@ -262,7 +262,7 @@ method of `ViewerHandler`, listed in its `GET_ROUTES` / `POST_ROUTES`. `client_c
 assembles what the browser needs before it draws; `sim_launcher.SimLauncher` starts and stops `sim/live.py`;
 `profile_history.py` serves saved profiler sessions. The backend relays and never computes a fusion quantity.
 
-### `frontend/` — browser
+### `frontend/`: browser
 
 Plain scripts loaded by `index.html` in dependency order into one global scope; no modules, no build step, no
 external resources. `logic/` holds pure functions that are also loaded by Node in the tests (projection with the
@@ -358,7 +358,7 @@ plus `scene_calibration.json` (expected sensor poses). The schema of each file i
 Parameters carry a comment naming their source (measurement, datasheet, user decision, placeholder). The bytes
 of the configuration files are hashed into every manifest, so even a comment change gives new hashes.
 
-Dependencies are those of the Python bundled with Isaac Sim 6.2 (3.12): numpy, scipy, Pillow, OpenCV, PyYAML,
+Dependencies are those of the Python bundled with Isaac Sim 6.3 (3.12): numpy, scipy, Pillow, OpenCV, PyYAML,
 and inside Isaac Sim `pxr`, `omni`, `isaacsim`, `warp`. There is no requirements file and no package build.
 Optional: Node.js for the frontend logic tests; NVIDIA Warp outside Isaac Sim for the GPU kernels; `kiss_icp`,
 `small_gicp`, matplotlib for `evaluation/icp_benchmark.py`; `psutil` for process samples of the profiler.
@@ -470,7 +470,7 @@ The current list with numbers is in FUSION_STATE "已知限制". In short:
   textures but a different `.usd` encoding, so `cart_asset_sha16` identifies a file and the drift signature in
   `portal_sim:cart_sources` identifies the content.
 - A colour or thermal evaluation of a recording made before 2026-12-17 needs a cart reference exported from the
-  asset of that day, because the recording carries the cart asset hash of the time (FUSION_STATE, blocker 5).
+  asset of that day, because the recording carries the cart asset hash of the time.
 
 ## 16. Glossary
 
@@ -490,5 +490,5 @@ The current list with numbers is in FUSION_STATE "已知限制". In short:
 | T0 ... T7 | Work packages of M3 thermal: contract (T0), synthesis (T1), capture and live (T2, T3), fusion (T4), viewer (T5), fault batch and evaluation (T6, T7) |
 | D1 ... D9 | User decisions for M3 thermal of 2026-12-14 (PROJECT_SPEC, section on the FLIR A70) |
 | P0 ... P5, A1 ..., B1 ... | Phases and audit findings of the 2026-12-12 refactoring. Historical: they appear only in code comments and FUSION_LOG |
-| Gateway | The class `backend.app.Gateway`, the configuration key `runtime.gateway` and the profiler process name: the backend package was called `gateway/` until 2026-12-17 |
+| Gateway | The class `backend.app.Gateway`, the configuration key `runtime.gateway` and the profiler process name; all of them mean the package `backend/` |
 | Viewer | The web frontend with the backend that serves it |
