@@ -4,8 +4,11 @@ from __future__ import annotations
 import struct
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
@@ -58,6 +61,29 @@ class ColourPlanes(unittest.TestCase):
         nv12 = mf._nv12(rgb)
         self.assertEqual(nv12.shape, (6, 8))
         self.assertTrue((nv12[4:, 0::2] < 128).all() and (nv12[4:, 1::2] > 200).all())
+
+
+@unittest.skipUnless(sys.platform == 'win32' and mf.available()[0], 'needs Windows Media Foundation')
+class OpeningTogether(unittest.TestCase):
+    def test_encoders_open_one_at_a_time(self):
+        """Seven streams of a pass start on the same frame, each on its own thread. The GPU encoder crashed or hung when
+        two of them opened at once (measured 2026-12-22)."""
+        inside, most = [], []
+
+        def slow_open(writer, *_):
+            inside.append(writer)
+            most.append(len(inside))
+            time.sleep(0.01)
+            inside.remove(writer)
+
+        with mock.patch.object(mf.Mp4Writer, '_open', slow_open):
+            threads = [threading.Thread(target=mf.Mp4Writer, args=(Path('unused.mp4'), (320, 240), 20.0),
+                                        kwargs=dict(quality=70, hardware=True)) for _ in range(7)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+        self.assertEqual(most, [1] * 7)
 
 
 if __name__ == '__main__':

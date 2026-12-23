@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import ctypes
 import sys
+import threading
 import uuid
 from ctypes import POINTER, byref, c_int64, c_long, c_uint32, c_uint64, c_void_p, c_wchar_p
 from pathlib import Path
@@ -23,6 +24,11 @@ _MF_VERSION = 0x00020070
 _COINIT_MULTITHREADED = 0
 _RPC_E_CHANGED_MODE = -2147417850       # this thread already runs COM in the other mode, which works as well
 _SECOND = 10_000_000                    # Media Foundation counts time in 100 ns
+
+# One encoder opens at a time in this process. The GPU encoder is not safe to open from two threads at once: with five
+# streams starting together, 3 of 25 runs got an access violation in SetInputMediaType, and one capture hung in it
+# (measured 2026-12-22, RTX 5080). Encoding itself runs in parallel.
+_OPENING = threading.Lock()
 
 
 class _GUID(ctypes.Structure):
@@ -128,7 +134,8 @@ class Mp4Writer:
         self._writer: _Com | None = None
         self._com = self._started = False
         try:
-            self._open(Path(path), quality, hardware)
+            with _OPENING:
+                self._open(Path(path), quality, hardware)
         except Exception:
             self._shutdown()
             raise
