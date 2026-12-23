@@ -24,18 +24,19 @@ $('tl-range').addEventListener('input', e => { scrub = +e.target.value; renderTi
 $('tl-range').addEventListener('change', e => { const t = +e.target.value; scrub = null; seekTo(t); });
 
 // [{t, text, title, photo}]: alerts and photographs on the pass clock. A replayed pass that has a report shows when the
-// evidence of each finding starts; a running one shows when the alert first appeared.
+// evidence of each finding starts; a running one shows when each alert that still holds first appeared.
 function timeMarks(end) {
-  const report = isReplay() ? openReport() : null;
+  const report = isReplay() ? openReport() : null, holding = new Set(Findings.fromFusion(S.fusion).map(f => f.key));
   const alerts = report
     ? report.report.findings.final.map(Findings.fromReport).filter(f => known(f.t0)).map(f => ({ t: f.t0, type: f.type, location: f.location, why: '开始有证据' }))
-    : Object.values(S.alertOnsets).map(a => ({ ...a, why: '首次告警' }));
+    : Object.entries(S.alertOnsets).filter(([key]) => holding.has(key)).map(([, a]) => ({ ...a, why: '首次告警' }));
   const order = waypointOrder();
   return [
     ...alerts.map(a => ({ t: a.t, text: Labels.DEFECT_LABEL[a.type] || a.type, title: `${Labels.locationLabel(a.location)} ${a.why}，${seconds(a.t)}` })),
     ...Timeline.photos(S.phases, end).map(p => ({ t: p.t, text: `照片 ${order.indexOf(p.waypoint) + 1 || ''}`, title: `${Timeline.pointLabel(p.waypoint, order)}，${seconds(p.t)}`, photo: true })),
   ];
 }
+const MARK_CHAR_PX = 13;                                     // widest character of a mark's text (.ev in style.css)
 const PLAY_ICON = { play: 'M2 0l11 7-11 7z', pause: 'M1 0h4v14h-4zM9 0h4v14h-4z' };
 function renderTimebar() {
   const end = passEnd(), t = scrub ?? simT(), a = playAction(), play = $('btn-play');
@@ -51,8 +52,14 @@ function renderTimebar() {
   });
   const pct = v => (end ? Math.min(100, (v / end) * 100) : 0);
   $('tl-knob').style.left = `${pct(t || 0)}%`;
-  put($('tl-marks'), timeMarks(end).sort((p, q) => p.t - q.t).map(m =>
-    `<button class="ev ${m.photo ? 'shot' : ''}" style="left:${pct(m.t).toFixed(2)}%" title="${esc(m.title)}" data-act="seek:${m.t}">${esc(m.text)}</button>`).join(''));
+  // A mark keeps its text only where the one before it leaves room.
+  const width = $('tl-marks').clientWidth;
+  let free = -Infinity;
+  put($('tl-marks'), timeMarks(end).sort((p, q) => p.t - q.t).map(m => {
+    const x = (pct(m.t) / 100) * width, room = x >= free;
+    if (room) free = x + MARK_CHAR_PX * (m.text.length + 1);
+    return `<button class="ev ${m.photo ? 'shot' : ''}" style="left:${pct(m.t).toFixed(2)}%" title="${esc(m.title)}" data-act="seek:${m.t}">${room ? esc(m.text) : ''}</button>`;
+  }).join(''));
   const range = $('tl-range');
   range.max = end || 1; range.disabled = !isReplay() || !S.conn || !end;
   range.title = isReplay() ? '' : '实时仿真不能跳转';

@@ -28,7 +28,7 @@ function coverHtml(i) {
 function historyCard(x) {
   const i = x.inspection, stamp = passStamp(x.pass_id), open = isReplay() && S.cfg.replay_pass === x.pass_id;
   const found = !i ? '' : i.findings.map(f => `${Labels.DEFECT_LABEL[f.type] || f.type} ${fmt(f.value, 1)} ${Labels.unitLabel(f.unit)}`).join('，')
-    || (i.state === 'archived' ? '没有异常' : '');
+    || (i.state === 'archived' ? '没有异常' : '没有检查完');
   const took = i && known(i.archived_wall) && known(i.started_wall) ? `用时 ${fmt((i.archived_wall - i.started_wall) / 60, 1)} 分钟` : '';
   const replay = `<button data-act="${open ? 'go:live' : `replay:${esc(x.pass_id)}`}" ${x.recorded && !S.pending ? '' : 'disabled'}>${!x.recorded ? '没有录制' : open ? '正在回放' : '回放'}</button>`;
   return `<article>${coverHtml(i)}<div><b title="${esc(x.pass_id)}">${stamp ? `${stamp.slice(9, 11)}:${stamp.slice(11, 13)}` : esc(x.pass_id)}</b><span class="dim r">${took}</span></div>` +

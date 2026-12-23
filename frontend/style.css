@@ -82,7 +82,7 @@ svg .d { fill: var(--dim); }
 #app { height: 100%; display: grid; grid-template-columns: 212px minmax(0, 1fr); }
 .rail { display: flex; flex-direction: column; padding: 20px 12px 14px 16px; min-height: 0; overflow: auto; scrollbar-width: none; }
 .rail h1 { font-size: 18px; font-weight: 600; padding: 0 8px 14px; }
-.rail .cta + .cta { margin-top: 8px; }
+.rail .cta:not([hidden]) + .cta { margin-top: 8px; }
 .gp { padding: 18px 8px 6px; color: var(--dim); font-size: 13px; }
 .rail nav, .flow { display: grid; gap: 2px; }
 .rail nav a { display: flex; gap: 12px; align-items: flex-start; padding: 7px 8px; border-radius: 10px; font-weight: 600; }

@@ -9,6 +9,8 @@ const ACTION_LABEL = { dispatch: '派出机器狗', conclude: '结束巡检' };
 const resultInspection = () => (S.inspections || []).find(i => i.inspection_id === S.resultId) || openInspection();
 const unresolvedOf = conclusion => (conclusion && conclusion.unresolved) || [];
 function resultTitle(report) {
+  // An inspection that was cut off has not looked at everything, so finding nothing means nothing.
+  if (report.state === 'aborted') return report.findings.final.length ? `巡检中断，已发现 ${report.findings.final.length} 处异常` : '巡检中断，没有检查完';
   const list = report.findings.final, open = list.filter(f => unresolvedOf(report.conclusion).some(line => line.startsWith(`${f.id} `))).length;
   if (!list.length) return '没有发现异常';
   const rest = !open ? '' : open < list.length ? `，${open} 处还没有确认` : open > 1 ? '，都还没有确认' : '，还没有确认';

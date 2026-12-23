@@ -32,19 +32,20 @@ ACTIONS.main = key => {
 
 // The three steps of an inspection: [class, text under the name].
 function railSteps() {
-  const t = simT(), st = simState(), n = Object.keys(S.alertOnsets).length;
+  const t = simT(), st = simState(), n = Findings.fromFusion(S.fusion).length;
   const done = openInspection(), found = done ? done.findings.length : n;
-  if (!hasPass() || t === null || st === 'idle') return { live: ['wait', '等待'], robot: ['wait', '等待'], result: done ? ['ok', `${found} 处异常`] : ['wait', '等待'] };
+  const verdict = done && (done.state === 'aborted' ? ['wait', '中断'] : ['ok', found ? `${found} 处异常` : '没有异常']);
+  if (!hasPass() || t === null || st === 'idle') return { live: ['wait', '等待'], robot: ['wait', '等待'], result: verdict || ['wait', '等待'] };
   const phases = S.phases, start = phases.length ? phases[0].t : null, end = passEnd();
   const inPass = start === null ? t < (S.status.pass_sim_s || end) - 1e-3 && st !== 'completed' : t < start;
   const live = inPass ? ['cur', `${seconds(t)}，${n} 处异常`] : ['ok', `${found} 处异常`];
   let robot = ['wait', '等待'];
   if (start !== null && t >= start) {
     const back = phases[phases.length - 1].phase === null && t >= phases[phases.length - 1].t - 1e-3;
-    robot = back ? ['ok', `拍了 ${Timeline.photos(phases, end + 1).length} 个点`]
+    robot = back ? ['ok', `拍了 ${Timeline.photos(phases, end).length} 个点`]
       : ['cur', Timeline.sentence({ phases, order: waypointOrder(), t, end, state: st })];
   } else if (start === null && (done || st === 'completed')) robot = ['wait', isReplay() && done && done.missions ? '没有录制' : '没有派出'];
-  const result = done ? ['ok', found ? `${found} 处异常` : '没有异常'] : S.inspection && !inPass ? ['cur', '正在整理'] : ['wait', '等待'];
+  const result = verdict || (S.inspection && !inPass && robot[0] !== 'cur' ? ['cur', '正在整理'] : ['wait', '等待']);
   return { live, robot, result };
 }
 function renderRail() {

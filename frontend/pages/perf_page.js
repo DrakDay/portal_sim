@@ -129,7 +129,7 @@ function renderPerf() {
   if (!d) { put($('page-perf').querySelector('.empty'), `<h2>${v.sel ? '' : '没有性能数据'}</h2><p>${esc(now.text)}</p>`); return; }
   put($('perf-legend'), `每次仿真更新的耗时（ms）${legendHtml()}`);
   const span = d.x[1] - d.x[0];
-  drawStackChart(d.series, d.x[0], d.x[1], { dim: now.stale, emptyText: isReplay() && !v.sel ? '回放时没有仿真更新。在右上角选一次以前的记录。' : '这段时间没有仿真更新', ticks: 10,
+  drawStackChart(d.series, d.x[0], d.x[1], { dim: now.stale, emptyText: isReplay() && !v.sel ? '回放时没有仿真更新。在右上角选一次以前的记录。' : '这段时间没有仿真更新', ticks: v.sel ? 10 : 5,
     tickLabel: t => (v.sel ? `${fmt(t, span < 3 ? 1 : 0)} 秒` : t > -1e-9 ? '现在' : `${fmt(-t, 0)} 秒前`) });
   put($('perf-kpis'), perfKpis(d));
   put($('perf-tabs'), segHtml('perftab', [...PERF_TABS, ...(v.compareSel ? [['cmp', '对比']] : [])], v.tab));

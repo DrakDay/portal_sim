@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import unittest
 
 from tests.fixtures.node import run_node
@@ -32,6 +33,13 @@ class TimelineSteps(unittest.TestCase):
         got = js('timeline.js', 'console.log(JSON.stringify([M.photos(A, 30), M.photos(A.slice(0, 4), 12.5)]));', PHASES)
         self.assertEqual(got[0], [dict(t=13.0, waypoint='wp_1'), dict(t=20.0, waypoint='wp_2')])
         self.assertEqual(got[1], [], 'the robot is still at the point')
+
+    def test_the_step_that_is_going_on_has_no_end_yet(self):
+        """Live, the last time known is now. Read as an end, it made the page say the robot was home while it stood at a point."""
+        body = """
+const now = 12.5, sofar = A.slice(0, 4), say = p => M.sentence({ phases: p, order: ['wp_1'], t: p[p.length - 1].t, end: p[p.length - 1].t, state: 'mission' });
+console.log(JSON.stringify([M.at(M.steps(sofar, now), now).kind, say(sofar), say(A.slice(0, 2)), say(A)]));"""
+        self.assertEqual(js('timeline.js', body, PHASES), ['shoot', '在 1 号点拍照', '机器狗去 1 号点', '机器狗已回到坞站'])
 
     def test_the_sentence_says_what_is_going_on(self):
         body = """
@@ -95,6 +103,16 @@ class LabelNames(unittest.TestCase):
         from orchestration.inspection import LIMITATIONS
         out = js('labels.js', 'console.log(JSON.stringify(A.map(M.limitLabel)));', list(LIMITATIONS))
         self.assertTrue(all(zh != en for zh, en in zip(out, LIMITATIONS)), out)
+
+
+    def test_every_reason_an_inspection_ends_for_is_translated(self):
+        """Reasons are written where an inspection ends. A new or reworded one fails here until the viewer has a name for it."""
+        sources = [(ROOT / p).read_text(encoding='utf-8') for p in ('orchestration/inspection.py', 'backend/inspection_host.py')]
+        found = re.findall(r"(?:_archive\(\w+, |\.abort\()f?(['\"])(.+?)\1", '\n'.join(sources))
+        reasons = [text.replace('{', '').replace('}', '') for _, text in found]
+        self.assertGreaterEqual(len(reasons), 6)
+        out = js('labels.js', 'console.log(JSON.stringify(A.map(M.endReasonLabel)));', reasons)
+        self.assertEqual([r for r, zh in zip(reasons, out) if r == zh], [])
 
 
 class ChartSeries(unittest.TestCase):

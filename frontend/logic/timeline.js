@@ -25,7 +25,8 @@ const Timeline = (() => {
   }
 
   // phases: [{t, phase, waypoint}], phase null once the robot is home. end: the last time known on the pass clock.
-  // Returns [{t0, t1, kind, waypoint}], kinds pass | walk | shoot | home | other, without gaps from 0.
+  // Returns [{t0, t1, kind, waypoint, open}], kinds pass | walk | shoot | home | other, without gaps from 0. open: the robot
+  // is still at it, so it goes on past t1.
   function steps(phases, end) {
     const list = phases || [];
     if (!(end > 0)) return [];
@@ -33,16 +34,16 @@ const Timeline = (() => {
     list.forEach((p, i) => {
       const step = robotStep(list, i);
       if (!step) return;
-      const t1 = i + 1 < list.length ? list[i + 1].t : Math.max(end, p.t);
+      const open = i + 1 === list.length, t1 = open ? Math.max(end, p.t) : list[i + 1].t;
       const last = out[out.length - 1];
-      if (last.kind === step.kind && last.waypoint === step.waypoint) last.t1 = t1;
-      else out.push({ t0: p.t, t1, ...step });
+      if (last.kind === step.kind && last.waypoint === step.waypoint) Object.assign(last, { t1, open });
+      else out.push({ t0: p.t, t1, ...step, open });
     });
-    return out.filter(s => s.t1 > s.t0);
+    return out.filter(s => s.open || s.t1 > s.t0);
   }
-  const at = (list, t) => list.find(s => t >= s.t0 && t < s.t1) || null;
+  const at = (list, t) => list.find(s => t >= s.t0 && (s.open || t < s.t1)) || null;
   // A point has been photographed when the robot leaves it.
-  const photos = (phases, end) => steps(phases, end).filter(s => s.kind === 'shoot' && s.t1 < end)
+  const photos = (phases, end) => steps(phases, end).filter(s => s.kind === 'shoot' && !s.open)
     .map(s => ({ t: s.t1, waypoint: s.waypoint }));
 
   // "1 号点": points are numbered in the order they are configured.

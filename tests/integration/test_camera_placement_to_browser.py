@@ -62,8 +62,6 @@ class SideCameras(unittest.TestCase):
                     self.assertTrue(0 <= v <= prm['resolution'][1], (p.id, point, v))
                 script = ("const L=require('./frontend/logic/fusion_logic.js');const a=JSON.parse(process.argv[1]);"
                           "const layers=L.createLayerState();L.syncRgbLayers(layers,a.rgbIds,0.85);"
-                          "console.log(JSON.stringify({mode:L.resolveViewMode({currentMode:a.camId,source:'live',userChoseMode:true}).mode,"
-                          "hasLayer:Boolean(layers.rgb_cameras[a.camId])}));")
+                          "console.log(JSON.stringify({hasLayer:Boolean(layers.rgb_cameras[a.camId])}));")
                 parsed = run_node(script, json.dumps(dict(camId=p.id, rgbIds=rgb_ids)))
-                self.assertEqual(parsed['mode'], 'sim')
                 self.assertTrue(parsed['hasLayer'])

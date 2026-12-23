@@ -45,7 +45,7 @@ function pointState(w, photo, taken) {
 }
 // One inspection point: when it was photographed, how the robot stood, how the camera was set.
 function pointCard(w) {
-  const photo = Timeline.photos(S.phases, passEnd() + 1).find(p => p.waypoint === w.id), taken = photo && (simT() ?? -1) >= photo.t;
+  const photo = Timeline.photos(S.phases, passEnd()).find(p => p.waypoint === w.id), taken = photo && (simT() ?? -1) >= photo.t;
   const report = openReport(), kept = report && taken && report.photos.find(p => p.waypoint === w.id), aim = kept && kept.pose && kept.pose.aim;
   return `<button data-act="shot:${photo ? photo.t : ''}" ${photo && isReplay() ? '' : 'disabled'}><b>${Timeline.pointLabel(w.id, waypointOrder())}</b>` +
     `<span>${esc(pointState(w, photo, taken))}</span><span class="dim">${aim ? `停下时偏了 ${fmt(aim.yaw_error_deg, 1)}°，云台已转正` : `朝向 ${fmt(w.yaw_deg, 0)}°`}</span>` +

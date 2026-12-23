@@ -15,7 +15,11 @@ const Labels = (() => {
   };
   const END_REASON = [
     [/^the decision seat concluded$/, '决策者结束了巡检'],
-    [/budget/, '用完了派出次数'],
+    [/^the decision seat did not answer in time$/, '决策者没有按时回答'],
+    [/^decision rounds exhausted/, '用完了决策次数'],
+    [/^the simulator disconnected/, '仿真断开了'],
+    [/^the gateway switched its source/, '打开了别的录制'],
+    [/^the pass ended before the inspection did/, '过车先结束了'],
   ];
   // The limits every report states (orchestration/inspection.py), by how they begin.
   const LIMITS = [
