@@ -32,7 +32,7 @@ Today everything upstream of the report is simulated in Isaac Sim 6.3 and everyt
 | Abnormal sound per axle end | `fusion/acoustic/` | done (sound levels are placeholder values) |
 | Alert: defect type, component, location, evidence | `fusion/decision.py` | thermal and sound rules |
 | Metrics against truth | `evaluation/` | done for the above |
-| Live and replay viewer in the browser | `backend/`, `frontend/` | two pages plus a performance page |
+| Live and replay viewer in the browser | `backend/`, `frontend/` | eight pages, light and dark |
 
 The real rig is being procured. The code is arranged so that a recorder for the real sensors replaces `sim/` and
 nothing else changes (section 14).
@@ -260,15 +260,19 @@ lose a scan) and `api/hub.BrowserHub` (one bounded queue per browser and event k
 serves the frontend files, the JSON API and the event stream with the standard library: one route is one
 method of `ViewerHandler`, listed in its `GET_ROUTES` / `POST_ROUTES`. `client_config.py`
 assembles what the browser needs before it draws; `sim_launcher.SimLauncher` starts and stops `sim/live.py`;
-`profile_history.py` serves saved profiler sessions. The backend relays and never computes a fusion quantity.
+`profile_history.py` serves saved profiler sessions and `inspection_history.py` archived inspections. The backend relays and never computes a fusion quantity.
 
 ### `frontend/`: browser
 
 Plain scripts loaded by `index.html` in dependency order into one global scope; no modules, no build step, no
 external resources. `logic/` holds pure functions that are also loaded by Node in the tests (projection with the
-same camera model as `portal_core/calibration/pinhole.py`, layer state, acquisition identity, performance page
-layout). `shell/` holds shared state and navigation, `render/` the canvas renderers, `pages/` one script per
-page, `app.js` the event wiring.
+same camera model as `portal_core/calibration/pinhole.py`, layer state, the steps of an inspection, names in Chinese,
+performance page layout). `shell/` holds shared state, navigation, the time bar and the simulator controls, `render/`
+the drawing, `pages/` one script per page, `app.js` the event wiring.
+
+A page is registered in three places: its `<main id="page-...">` in `index.html`, its entry in `PAGES`
+(`shell/state.js`) and its render function in `pages/`. A button names what it does in `data-act="name:argument"`, which
+runs `ACTIONS.name`. `tests/unit/frontend/test_page_wiring.py` compares these lists.
 
 ### `tools/` and `tests/`
 
@@ -300,7 +304,8 @@ pass). The backend and the frontend drop anything that does not belong to the cu
 frame of the previous pass never appears in the new one.
 
 **Backend API** (`backend/api/server.py`): `GET /` and `/frontend/...` (static files; `/viewer/...` is an alias),
-`GET /api/config`, `/api/snapshot`, `/api/runs`, `/api/sim`, `/api/profiles[...]`, `GET /api/events` (server-sent
+`GET /api/config`, `/api/snapshot`, `/api/runs`, `/api/sim`, `/api/profiles[...]`,
+`/api/inspections[...]`, `GET /api/events` (server-sent
 events: `snapshot, meta, status, health, scan, frame, fusion, fusion_cloud, connection, source, ack, profile`),
 `POST /api/control`, `/api/display`, `/api/source`, `/api/sim`. Details: SENSOR_FUSION §9.
 

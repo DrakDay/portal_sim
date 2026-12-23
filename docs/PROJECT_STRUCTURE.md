@@ -95,7 +95,8 @@ portal_sim/
 │  ├─ runs/                          reader.py (allowlisted), writer.py (the only truth writer), truth.py,
 │  │                                 replay.py (merging and pacing a pass's streams; Run.iter_scans is this)
 │  ├─ sensors/                       lidar.py, rgb.py, thermal.py, image_stream.py, instruments.py
-│  │                                 video_stream.py (recording), media_foundation.py (its encoder on Windows)
+│  │                                 video_stream.py (recording), media_foundation.py (its encoder on Windows),
+│  │                                 view_recording.py (what the viewer was shown, for replay)
 │  ├─ calibration/                   pinhole.py, presentation.py, scene_baseline.py
 │  ├─ live/                          channel.py, control.py, metrics.py
 │  ├─ profiling/                     recorder.py, analysis.py, live_stats.py
@@ -136,6 +137,7 @@ portal_sim/
 ├─ backend/                          web backend (python -m backend): loopback HTTP + SSE; no Isaac, no truth
 │  ├─ __main__.py                    start-up wiring only
 │  ├─ app.py  state.py  client_config.py  fusion_worker.py  sim_launcher.py  profile_history.py
+│  ├─ inspection_history.py          archived inspections, their photos and gantry pictures, for the viewer
 │  ├─ inspection_host.py             hosts orchestration/: simulator lifecycle and fusion results in, the
 │  │                                 seat asked, the robot sent, runs/inspections/<id>/ written
 │  ├─ api/                           server.py (routes, static files, SSE), hub.py (per-browser queues)
@@ -143,13 +145,15 @@ portal_sim/
 │
 ├─ frontend/                         static web frontend, classic scripts in one global scope (no bundler)
 │  ├─ index.html  style.css  app.js
-│  ├─ logic/                         pure modules, also loaded by Node in tests: layers, projection,
-│  │                                 display_config, thermal, fusion_logic, acquisition, perf_logic
-│  ├─ shell/                         state.js, controls.js, navigation.js, sim_launch.js
-│  ├─ render/                        primitives.js, gl_cloud.js, pointcloud_view.js, stage3d.js,
-│  │                                 stage_overlays.js, stage_input.js, stack_chart.js
-│  └─ pages/                         fusion_page.js, sensors_page.js, sensor_renderers.js, robot_page.js,
-│                                    perf_page.js, perf_tables.js
+│  ├─ logic/                         pure modules, also loaded by Node in tests: layers, projection, display_config,
+│  │                                 thermal, fusion_logic, acquisition, perf_logic, labels, findings, timeline, series,
+│  │                                 subscriptions
+│  ├─ shell/                         state shared by the pages: state, navigation, controls, timebar, samples,
+│  │                                 inspections, finding_view, launch, sim_process
+│  ├─ render/                        theme, charts, stack_chart, primitives, gl_cloud, pointcloud_view, stage3d,
+│  │                                 stage_overlays, stage_input, room_map, feeds
+│  └─ pages/                         one file per page: live, robot, result, fusion, sensors, history, perf, new
+│                                    (`*_page.js`), and perf_tables.js
 │
 ├─ tools/                            operator and diagnostic scripts (run_fusion, pointcloud_view, bench_fusion, profile_report,
 │                                    thermal_batch, check_render_latency, export_colour_reference; Isaac-side: audit_scene,

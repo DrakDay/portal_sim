@@ -11,6 +11,19 @@ FUSION_STATE "待办".
 
 ## Session log
 
+- 2026-12-22（续六）— **查看器换成方案二，八个页面**。分支 `feat/viewer-redesign`，全部页面验证后一次并入本地 `main`，未推送。
+  - **用户决定**：补齐三个后端缺口（结果和历史接口、录下仿真画面、机器狗那段也能回放）；保存录制默认关；做完一次替换；仿真随时可以跑。
+  - **后端**：`backend/inspection_history.py`（`/api/inspections`、`detail`、`photo`、`gantry`）；`portal_core/runs/view_recording.py` 与 `backend/sources/replay.py`（录制和回放查看器看到的画面，一趟 62 MB）；`backend/profile_history.py` 的列表按记录缓存一行，第二次读从约 15 s 降到 0.23 s，第一次仍约 14 s。
+  - **前端**：`frontend/` 重写。旧的两种视图模式、没人用的图层函数、`display.alignment_warn_s` 与 `display.thermal.preview_in_sim_default` 删除。`test_page_wiring.py` 新增三项检查：页面登记的三处一致、脚本查找的元素都存在、按钮写的动作都有定义。
+  - **修正采集时间**：过车写完之后才派狗时，扫描和图像的时间从 0 重新计，却仍属于同一次巡检，所以查看器的曲线和告警标记会错位。`sim/liveview/mission_coordinator.py` 改为沿用这次过车的零点。实跑核对：机器狗在 1 号点时融合时间 12.10 s，仿真时间 12.16 s；改前是 13.2 s 对 21.2 s。
+  - **实跑**（`wip/explore/live1.json`、`live2.json`，从页面启动）：`pass_20261222_215638` 保存，注入轴承过热 1 左与轴承异响 2 右，两处都报告，两个点都拍到。第二趟不保存，注入轴承过热 1 左。暂停、换视角、再过一次车、中途停止都试过。
+  - **回放检查**：八个页面在 1366×768、1440×900、1920×1080，浅色与深色，截图 `wip/explore/shots/`，没有脚本错误。
+  - **中断的巡检**：中途停止仿真后，报告没有异常，但小车没有检查完。左栏、历史和结果页现在写「中断」或「没有检查完」，不写「没有异常」。
+  - **测试**：完整跑一次 1450 项，8 项跳过，2 项报错是原有的（`test_docked_robot`、`test_physics_stage`），1 项失败是 `test_camera_placement_to_browser.py` 还在调用已删除的视图模式函数。删掉那条断言后单独重跑通过，没有再跑完整测试。
+  - **没有检查**：用鼠标点选车轮、热像的光标读数。
+  - **发现，未改**：派狗晚于过车写完时，门架仪器在复检期间另录一份，保存的录制从 1.4 GB 变成 3.6 GB。记入计划的小项。
+  - **下一步**：等用户决定默认更新率是否改为 30，以及 P1 和 P2 是否开始。
+
 - 2026-12-22（续五）— **更新率设置真正生效；修复录像编码器卡死；界面方案 D、E、F**。
   - **更新率**：`capture.timeline.updates_hz` 由 `sim/runtime.set_update_rate` 传给 Kit 主循环并读回核对，两个会话和 `tools/sim_probe.py` 都在建 PhysicsScene 前调用。物理频率改为独立设置 `robot.physics.rate_hz`（480），取代 `substeps_per_update`，所以改更新率不改变步态。
   - **加载时的规则**：不低于 30 Hz（PhysX 每次更新最多推进 1/30 s，20 Hz 时实测只推进 0.0333 s）；`rate_hz` 是它的整数倍；云台录像帧率能整除它。**RGB 帧率不再要求整除它**（用户指出）：帧落在两次更新之间时，渲染器按时间戳插值小车位置，实测画面位移 37%，按时间戳算应为 37.5%，没有重影。热像只测过 30 Hz，每帧都落在更新上。
