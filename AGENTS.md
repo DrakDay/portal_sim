@@ -50,6 +50,7 @@ of 3–5 when the task is to understand the system rather than to change a known
 | Current status, evidence, blockers, next action (one page, rewritten in place) | docs/FUSION_STATE.md |
 | The one to-do list: work items in order, their checks, decisions the user owes | docs/IMPLEMENTATION_PLAN.md |
 | Dated session details: commands, numbers (append only) | docs/FUSION_LOG.md |
+| What each file is and how it works (generated: after adding, removing or redescribing a file run `tools/file_reference.py`) | docs/FILE_REFERENCE.md |
 | Shared workflow and document routing | AGENTS.md |
 
 Update only the documents a change affects. After development, refresh FUSION_STATE.md (status table, blockers,
