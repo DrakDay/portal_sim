@@ -16,7 +16,7 @@ const DisplayConfig = (() => {
       return { ok: false, missing: ['display'], error: '配置缺失：/api/config 缺少 viewer.display，已禁用叠加层' };
     }
     const missing = [];
-    for (const k of ['alignment_warn_s', 'max_background_points', 'fusion_bbox_fill_alpha']) {
+    for (const k of ['max_background_points', 'fusion_bbox_fill_alpha']) {
       if (typeof disp[k] !== 'number' || !Number.isFinite(disp[k])) missing.push(`display.${k}`);
     }
     for (const k of ['range_color_m', 'intensity_color_range', 'acoustic_range_db']) {
@@ -110,7 +110,7 @@ const DisplayConfig = (() => {
           !Number.isInteger(th.preview_grid[1]) || th.preview_grid[1] <= 0) {
         missing.push('display.thermal.preview_grid');
       }
-      for (const k of ['cloud_layer_default', 'hotspots_default', 'preview_in_sim_default',
+      for (const k of ['cloud_layer_default', 'hotspots_default',
                        'frustum_outlines_default', 'placeholder_temperatures']) {
         if (typeof th[k] !== 'boolean') missing.push(`display.thermal.${k}`);
       }

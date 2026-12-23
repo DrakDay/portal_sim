@@ -12,16 +12,9 @@ const PerfLogic = (() => {
   }
 
   // One bar per update: it ends at its end time and is as wide as the wall time the update took, so the chart reads as
-  // a timeline; segments stack the parts in `keys` order from the bottom. Live: ages (right edge = now).
-  // series: { age_s: [], ms: [], sim_t: [], stack: { key: [] } }; returns [{ i, x, w, h, segs: [{ key, y, h }] }].
+  // a timeline; segments stack the parts in `keys` order from the bottom. o: x0, x1 (s), width, height, yMax.
+  // series: { t_s: [] end times, ms: [], stack: { key: [] } }; returns [{ i, x, w, h, segs: [{ key, y, h }] }].
   function stackBars(series, keys, o) {
-    if (!series || !series.ms || !series.ms.length) return [];
-    const t_s = series.age_s.map(a => -a);
-    return stackBarsRange({ ...series, t_s }, keys, { x0: -o.windowS, x1: 0, width: o.width, height: o.height, yMax: o.yMax });
-  }
-
-  // Same layout over an explicit time range [x0, x1] (s): series.t_s are the update end times (history view).
-  function stackBarsRange(series, keys, o) {
     if (!series || !series.ms || !series.ms.length || !(o.x1 > o.x0)) return [];
     const { x0: r0, x1: r1, width, height, yMax } = o;
     const sx = width / (r1 - r0), sy = height / yMax;
@@ -100,6 +93,6 @@ const PerfLogic = (() => {
     return out;
   }
 
-  return { niceCeil, stackBars, stackBarsRange, hitBar, level, freshness, shares, zoomRange, panRange, ticks };
+  return { niceCeil, stackBars, hitBar, level, freshness, shares, zoomRange, panRange, ticks };
 })();
 if (typeof module !== 'undefined') module.exports = PerfLogic;

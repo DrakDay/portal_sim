@@ -19,7 +19,6 @@ class DisplayConfig(unittest.TestCase):
         cc = build_client_config(CFG, source_kind='live', bg_pass='pass_0004', replay_pass=None)
         self.assertEqual(len(cc['instruments']), len(CFG.sensors.instances))
         self.assertIn('display', cc)
-        self.assertEqual(cc['display']['alignment_warn_s'], CFG.viewer.display.alignment_warn_s)
         self.assertEqual(cc['display']['intensity_color_range'], list(CFG.viewer.display.intensity_color_range))
         self.assertEqual(cc['display']['fusion_bbox_fill_alpha'], CFG.viewer.display.fusion_bbox_fill_alpha)
         self.assertEqual(cc['display']['sensor_fov']['rgb_depth_m'], CFG.viewer.display.sensor_fov.rgb_depth_m)
@@ -93,7 +92,6 @@ class DisplayConfig(unittest.TestCase):
         self.assertEqual(td['preview_grid'], list(CFG.sensors.thermal.preview.grid))
         self.assertFalse(td['cloud_layer_default'])
         self.assertTrue(td['hotspots_default'])
-        self.assertTrue(td['preview_in_sim_default'])
         self.assertFalse(td['frustum_outlines_default'])
         self.assertTrue(td['placeholder_temperatures'])
 
@@ -122,13 +120,12 @@ class DisplayConfig(unittest.TestCase):
         # Config overrides propagate cleanly into client config
         custom = load_config(environ={}, overrides={'viewer': {'display': {'thermal': {
             'cloud_layer_default': True, 'hotspots_default': False,
-            'preview_in_sim_default': False, 'frustum_outlines_default': True,
+            'frustum_outlines_default': True,
             'placeholder_temperatures': False,
         }}}})
         cc_custom = build_client_config(custom, source_kind='live', bg_pass=None, replay_pass=None)
         self.assertTrue(cc_custom['display']['thermal']['cloud_layer_default'])
         self.assertFalse(cc_custom['display']['thermal']['hotspots_default'])
-        self.assertFalse(cc_custom['display']['thermal']['preview_in_sim_default'])
         self.assertTrue(cc_custom['display']['thermal']['frustum_outlines_default'])
         self.assertFalse(cc_custom['display']['thermal']['placeholder_temperatures'])
 

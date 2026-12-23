@@ -50,10 +50,9 @@ class PointCloudView {
     const W = this.c.width, H = this.c.height, ctx = this.ctx;
     if (!W || !H) return;
     const img = ctx.createImageData(W, H), d = img.data;
-    for (let i = 0; i < d.length; i += 4) { d[i] = 7; d[i + 1] = 9; d[i + 2] = 13; d[i + 3] = 255; }
-    // The same orbit camera the 3D stage uses: same yaw / pitch convention, same basis, same 0.9*H
-    // focal. Verified against the basis-vector code this replaces over 400 random cameras x 40 points:
-    // 15,297 projections, max difference 2.5e-10 px, and the same points behind the camera.
+    const [br, bg, bb] = Projection.hexToRgb(themeColour('--well')), [gr, gg, gb] = Projection.hexToRgb(themeColour('--grid'));
+    for (let i = 0; i < d.length; i += 4) { d[i] = br; d[i + 1] = bg; d[i + 2] = bb; d[i + 3] = 255; }
+    // The orbit camera of the 3D stage: same yaw and pitch, same focal of 0.9 * H.
     const cam = Projection.makeOrbitCamera(
       { yaw: this.yaw, pitch: this.pitch, dist: this.dist, target: this.target }, W, H);
     const rect = { x: 0, y: 0, w: W, h: H };
@@ -67,7 +66,7 @@ class PointCloudView {
     };
     const ext = this.gridExtent, step = this.gridStep, fine = step / 10;
     for (let g = -ext; g <= ext + 1e-6; g += step) {
-      for (let t = -ext; t <= ext + 1e-6; t += fine) { plot(g, t, 0, 32, 39, 50); plot(t, g, 0, 32, 39, 50); }
+      for (let t = -ext; t <= ext + 1e-6; t += fine) { plot(g, t, 0, gr, gg, gb); plot(t, g, 0, gr, gg, gb); }
     }
     const axLen = Math.min(0.45, ext * 0.45);
     for (let t = 0; t < axLen; t += 0.01) {

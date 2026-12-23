@@ -14,28 +14,24 @@ function drawGround(ctx, cam, rect) {
   const project = (x, y, z) => Projection.projectToCanvas([x, y, z], cam, rect);
   const pg = S.cfg && S.cfg.portal;
   const z0 = (pg && pg.rail_top_z) || 0;
-  const [gr, gg, gb] = S.disp ? Projection.hexToRgb(S.disp.colors.ref_grid) : [148, 163, 184];
+  const [gr, gg, gb] = Projection.hexToRgb(S.disp.colors.ref_grid);
   const line = (a, b, style, w = 1) => { if (a && b) { ctx.strokeStyle = style; ctx.lineWidth = w; ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke(); } };
   ctx.save();
   for (let i = -6; i <= 6; i++) {
-    const v = i * 0.25, style = `rgba(${gr},${gg},${gb},${i === 0 ? 0.22 : 0.08})`;
+    const v = i * 0.25, style = `rgba(${gr},${gg},${gb},${i === 0 ? 0.4 : 0.16})`;
     line(project(-1.5, v, z0), project(1.5, v, z0), style);
     line(project(v, -1.5, z0), project(v, 1.5, z0), style);
   }
   if (pg) {
     const [x0, x1] = pg.usable_rail_x;
-    for (const y of [pg.rail_gauge / 2, -pg.rail_gauge / 2]) line(project(x0, y, z0), project(x1, y, z0), 'rgba(148,163,184,.55)', 2);
+    for (const y of [pg.rail_gauge / 2, -pg.rail_gauge / 2]) line(project(x0, y, z0), project(x1, y, z0), themeColour('--dim'), 2.5);
     const yl = pg.post_inner_y.left, yr = pg.post_inner_y.right, zb = pg.beam_underside_z, zg = pg.ground_z;
     const pts = [project(0, yl, zg), project(0, yl, zb), project(0, yr, zb), project(0, yr, zg)];
     if (pts.every(Boolean)) {
-      ctx.strokeStyle = 'rgba(203,213,225,.45)'; ctx.lineWidth = 2.2; ctx.beginPath();
+      ctx.strokeStyle = themeColour('--dim'); ctx.lineWidth = 4; ctx.beginPath();
       ctx.moveTo(...pts[0]); for (const p of pts.slice(1)) ctx.lineTo(...p); ctx.stroke();
     }
   }
-  const o = project(0, 0, z0);
-  for (const [v, c] of [[[0.3, 0, 0], '#ef4444'], [[0, 0.3, 0], '#22c55e'], [[0, 0, 0.3], '#3b82f6']]) line(o, project(v[0], v[1], z0 + v[2]), c, 2);
-  const tip = project(0.62, 0, z0);
-  if (o && tip) label(ctx, tip[0] + 4, tip[1], '+X', { fg: '#fca5a5' });
   ctx.restore();
 }
 
@@ -48,7 +44,7 @@ function drawFrustum(ctx, project, inst, opacity) {
   const corners = Projection.sensorFrustumCorners(origin, rpy, hfov, vfov, inst.type === 'rgb' ? sf.rgb_depth_m : sf.side_depth_m);
   const o = project(...origin), ps = corners && corners.map(c => project(...c));
   if (!o || !ps || ps.some(p => !p)) return;
-  const notCap = devState(inst.id)[0] === 'off';
+  const notCap = sensorStateText(inst.id)[0] === 'off';
   ctx.save();
   ctx.strokeStyle = deviceHex(inst.id); ctx.lineWidth = 1.1; ctx.setLineDash(notCap ? [4, 4] : []);
   ctx.globalAlpha = opacity * (notCap ? 0.5 : 0.8);
@@ -74,7 +70,7 @@ function drawCoverage(ctx, project) {
     ctx.fillStyle = `rgba(${cr},${cg},${cb},${cov.fill_alpha})`; ctx.fill();
     ctx.strokeStyle = `rgba(${cr},${cg},${cb},.85)`; ctx.setLineDash([5, 4]); ctx.stroke(); ctx.setLineDash([]);
     const c = project(origin[0], origin[1], pg.ground_z);
-    if (c && g.lowerRadiusM !== null) label(ctx, c[0] - 60, c[1], `${inst.id} 盲区 r=${g.lowerRadiusM.toFixed(2)} m`, { fg: S.disp.colors.coverage });
+    if (c && g.lowerRadiusM !== null) label(ctx, c[0] - 60, c[1], `${Labels.instrumentLabel(inst)} 盲区半径 ${g.lowerRadiusM.toFixed(2)} m`);
   }
   ctx.restore();
 }
@@ -127,14 +123,25 @@ function drawRgbPlanes(ctx, cam, rect) {
       }
     }
     ctx.globalAlpha = 1;
-    ctx.strokeStyle = img ? disp.colors.rgb : 'rgba(248,113,113,.8)'; ctx.lineWidth = 1.4; ctx.setLineDash(img ? [] : [5, 4]);
+    ctx.strokeStyle = img ? disp.colors.rgb : themeColour('--bad'); ctx.lineWidth = 1.4; ctx.setLineDash(img ? [] : [5, 4]);
     ctx.beginPath(); ctx.moveTo(...perim[0]); for (const p of perim.slice(1)) ctx.lineTo(...p); ctx.closePath(); ctx.stroke();
     if (eye) for (const k of [0, n, n * cols + n, n * cols]) { ctx.beginPath(); ctx.moveTo(...eye); ctx.lineTo(...pv[k]); ctx.stroke(); }
     ctx.setLineDash([]);
     const top = pv[Math.floor(n / 2)];
-    if (top) label(ctx, top[0] - 40, top[1] - 12, img ? inst.id : `${inst.id} 无画面`, { fg: img ? '#e0e7ff' : '#fca5a5' });
+    if (top) label(ctx, top[0] - 40, top[1] - 12, `${Labels.instrumentLabel(inst)}${img ? '' : '，没有画面'}`);
     ctx.restore();
   }
+}
+
+// Static points the background step removed, thin and pale.
+function drawRemovedBackground(ctx, project) {
+  ctx.save(); ctx.globalAlpha = 0.4; ctx.fillStyle = S.disp.colors.removed_bg;
+  for (const [stream, bg] of Object.entries(S.removedBg)) {
+    if (!bg || !bg.xyz_b64) continue;
+    const p = decodedBg(stream, bg).xyz;
+    for (let i = 0; i < p.length; i += 3) { const q = project(p[i], p[i + 1], p[i + 2]); if (q) ctx.fillRect(q[0] - 1, q[1] - 1, 2, 2); }
+  }
+  ctx.restore();
 }
 
 function drawCloud(ctx, cam, rect, W, H, dpr, dx, project) {
@@ -207,9 +214,9 @@ function drawTracks(ctx, project, tracks) {
     if (!top) continue;
     // The id and how fast it is going, which is what separates it from the cart in the first place.
     const vx = (t.vx === null || t.vx === undefined) ? null : t.vx;
-    const text = `#${t.track_id ?? '?'}` + (vx === null ? '' : `  ${fmt(vx, 2)} m/s`);
+    const text = `#${t.track_id ?? '?'}` + (vx === null ? '' : `  ${fmt(Math.abs(vx), 2)} m/s`);
     ctx.setLineDash([]);
-    label(ctx, top[0] - 34, top[1] - 8, text, { fg: col, border: col });
+    label(ctx, top[0] - 34, top[1] - 8, text, { border: col });
     ctx.setLineDash([4, 3]);
   }
   ctx.restore();
@@ -230,7 +237,7 @@ function drawBBox(ctx, project, b) {
     }
   }
   const top = project(b.center[0], b.center[1], z1 + 0.06);
-  if (top) label(ctx, top[0] - 50, top[1] - 8, `${fmt(b.v_est, 3)} m/s`, { fg: col, border: col, bold: true });
+  if (top) label(ctx, top[0] - 50, top[1] - 8, `${fmt(Math.abs(b.v_est), 2)} m/s`, { border: col, bold: true });
   ctx.restore();
 }
 
@@ -241,12 +248,12 @@ function drawMarkers(ctx, project) {
     if (!origin) continue;
     const p = project(...origin);
     if (!p) continue;
-    const [cls, stLabel] = devState(inst.id);
+    const [cls, stLabel] = sensorStateText(inst.id);
     const col = deviceHex(inst.id);
     ctx.beginPath(); ctx.arc(p[0], p[1], 4.5, 0, Math.PI * 2);
-    ctx.fillStyle = cls === 'off' ? '#10151d' : col; ctx.fill();
+    ctx.fillStyle = cls === 'off' ? themeColour('--pap') : col; ctx.fill();
     ctx.strokeStyle = col; ctx.lineWidth = 1.6; ctx.stroke();
-    S.hits.push({ x: p[0], y: p[1], r: 12, tip: `${inst.id} · ${KIND_LABEL[inst.type] || inst.type}\n${inst.model || ''}\n状态：${stLabel}\n点击查看传感器详情`, act: () => openSensor(inst.id) });
+    S.hits.push({ x: p[0], y: p[1], r: 12, tip: `${Labels.instrumentLabel(inst)}\n${inst.model || ''}\n${stLabel}，点一下打开`, act: () => openSensor(inst.id) });
   }
   ctx.restore();
 }
@@ -260,11 +267,11 @@ function drawHotspots(ctx, project, dx) {
     if (!q) continue;
     const focused = S.focus && S.focus.part === h.part;
     ctx.beginPath(); ctx.arc(q[0], q[1], focused ? 15 : 10, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(244,63,94,.18)'; ctx.fill(); ctx.strokeStyle = col; ctx.lineWidth = focused ? 3 : 2; ctx.stroke();
-    ctx.beginPath(); ctx.arc(q[0], q[1], 3, 0, Math.PI * 2); ctx.fillStyle = '#fff'; ctx.fill();
-    label(ctx, q[0] + 16, q[1] - 14, `${partLabel(h.part)} ${fmt(h.t_peak_c, 1)}°C`, { fg: '#fecdd3', bg: 'rgba(30,10,16,.92)', border: col, bold: true });
-    S.hits.push({ x: q[0], y: q[1], r: 18, tip: `热点 #${h.id} · ${partLabel(h.part)}\n峰值 ${fmt(h.t_peak_c, 1)} °C，比车体参考高 ${fmt(h.delta_c, 1)} °C\n${h.n_voxels} 体素 · 证据 ${(h.evidence && h.evidence.streams || []).join(', ')}`,
-      act: () => focusHotspot(h, null) });
+    ctx.strokeStyle = col; ctx.lineWidth = focused ? 3 : 2; ctx.stroke();
+    ctx.beginPath(); ctx.arc(q[0], q[1], 3, 0, Math.PI * 2); ctx.fillStyle = col; ctx.fill();
+    label(ctx, q[0] + 16, q[1] - 14, `${Labels.partLabel(h.part)} ${fmt(h.t_peak_c, 1)} °C`, { border: col, bold: true });
+    S.hits.push({ x: q[0], y: q[1], r: 18, tip: `${Labels.partLabel(h.part)}\n最高 ${fmt(h.t_peak_c, 1)} °C，比车体高 ${fmt(h.delta_c, 1)} °C\n${h.n_voxels} 个体素`,
+      act: () => focusFinding(h.part) });
   }
   ctx.restore();
 }
@@ -283,14 +290,14 @@ function drawSounds(ctx, project, dx) {
     ctx.beginPath(); ctx.arc(q[0], q[1], r, 0, Math.PI * 2);
     ctx.setLineDash([7, 5]); ctx.strokeStyle = col; ctx.lineWidth = focused ? 3 : 2; ctx.stroke(); ctx.setLineDash([]);
     // Below the ring: a hotspot of the same axle end puts its label above.
-    label(ctx, q[0] - 40, q[1] + r + 14, `异响 · ${locationLabel(v.name)} ${fmt(v.level_db, 1)} dB`, { fg: '#ddd6fe', bg: 'rgba(18,12,34,.92)', border: col, bold: true });
-    S.hits.push({ x: q[0], y: q[1] + r, r: 16, tip: `异响 · ${locationLabel(v.name)}\n1 m 处 ${fmt(v.level_db, 1)} dB，轴承或车轮（阵列分不开）\n虚线圈位置来自部件表，不是声音测出的\n点击查看声源图`,
+    label(ctx, q[0] - 40, q[1] + r + 14, `${Labels.locationLabel(v.name)}异响 ${fmt(v.level_db, 1)} dB`, { border: col, bold: true });
+    S.hits.push({ x: q[0], y: q[1] + r, r: 16, tip: `${Labels.locationLabel(v.name)}异响\n换算到 1 m 处 ${fmt(v.level_db, 1)} dB，轴承或车轮\n圈的位置来自部件表，不是声音测出的`,
       act: () => openSensor(v.stream) });
   }
   ctx.restore();
 }
 
 if (typeof module !== 'undefined') module.exports = {
-  drawGround, drawFrustum, drawCoverage, drawRgbPlanes, drawCloud, drawScans, drawTracks, drawBBox,
+  drawGround, drawFrustum, drawCoverage, drawRgbPlanes, drawRemovedBackground, drawCloud, drawScans, drawTracks, drawBBox,
   drawMarkers, drawHotspots, drawSounds,
 };

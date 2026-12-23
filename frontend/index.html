@@ -1,320 +1,169 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>轨道小车检测门架</title>
+  <title>检测门架</title>
   <link rel="stylesheet" href="/frontend/style.css">
 </head>
 <body>
 <div id="app">
-  <!-- ============================ top bar ============================ -->
-  <header class="topbar">
-    <div class="brand">
-      <span id="src-badge" class="src-badge">—</span>
-      <div class="brand-text">
-        <span class="brand-title">轨道小车检测门架</span>
-        <span class="brand-pass mono" id="pass-label">—</span>
+  <aside class="rail">
+    <h1>检测门架</h1>
+    <button class="cta" id="btn-new" data-act="go:new">新建巡检</button>
+    <button class="cta halt" id="btn-stop" data-act="stopSim" hidden>停止仿真</button>
+    <p class="gp" id="rail-pass"></p>
+    <nav aria-label="页面">
+      <div class="flow">
+        <a href="#live" data-page="live"><i></i><span>过车<small id="rail-live"></small></span></a>
+        <a href="#robot" data-page="robot"><i></i><span>复检<small id="rail-robot"></small></span></a>
+        <a href="#result" data-page="result"><i></i><span>结果<small id="rail-result"></small></span></a>
       </div>
-      <select id="source-select" class="btn-select source-select" title="数据来源：实时仿真或某一遍录制"></select>
-      <button id="btn-sim" class="btn sim-btn" hidden title="实时仿真进程：配置、启动、停止"><span class="dot" id="sim-dot"></span><span id="sim-btn-text">仿真</span></button>
-      <button id="btn-sim-stop" class="btn danger" hidden title="关闭由查看器启动的 Isaac 仿真进程（正在进行的一遍按 shutdown 写入 runs/）">■ 停止仿真</button>
-    </div>
-
-    <nav class="tabs" aria-label="页面">
-      <a href="#fusion" data-page="fusion" class="tab active">融合视图</a>
-      <a href="#sensors" data-page="sensors" class="tab">传感器</a>
-      <a href="#robot" data-page="robot" class="tab">巡检机器狗</a>
-      <a href="#perf" data-page="perf" class="tab">性能</a>
+      <p class="gp">检查</p>
+      <a href="#fusion" data-page="fusion"><span>融合<small>点云和证据</small></span></a>
+      <a href="#sensors" data-page="sensors"><span>传感器<small id="rail-sensors"></small></span></a>
+      <a href="#history" data-page="history"><span>历史巡检<small id="rail-history"></small></span></a>
+      <a href="#perf" data-page="perf"><span>性能<small>仿真和网关耗时</small></span></a>
     </nav>
+    <div class="ft"><span><i class="dot" id="conn-dot"></i> <span id="conn-text">正在连接</span></span><button id="btn-theme" data-act="theme"></button></div>
+  </aside>
 
-    <div class="transport">
-      <button id="btn-play" class="btn primary" title="空格键">▶ 开始</button>
-      <button id="btn-reset" class="btn" title="回到起点">⟲ 重置</button>
-      <!-- Saving is a choice, not the default: an unsaved pass is still fused, still published and
-           still carries a pass_id, so the viewer behaves identically; only the disk writes are
-           skipped. The box has to be ticked BEFORE starting, because a pass writes incrementally. -->
-      <label class="chk" id="save-pass-label" title="勾选后本次过车（含机器狗任务）写入 runs/；不勾只看不写盘">
-        <input type="checkbox" id="save-pass"> 保存本次</label>
-      <label class="speed">速度
-        <select id="speed"></select>
-      </label>
-      <span id="ack" class="ack" hidden></span>
-    </div>
-
-    <div class="clock">
-      <span class="clock-t mono" id="clock-t">—</span>
-      <span class="clock-sub" id="clock-sub">—</span>
-    </div>
-
-    <div class="conn" id="conn"><span class="dot"></span><span id="conn-text">连接中…</span></div>
-  </header>
-
-  <!-- ============================ fusion page ============================ -->
-  <main id="page-fusion" class="page fusion-page">
-    <section class="stage" id="stage">
-      <canvas id="stage-canvas"></canvas>
-      <img id="sim-frame" alt="" hidden>
-
-      <div class="toolbar">
-        <div class="seg" id="view-mode" hidden>
-          <button data-mode="fusion" class="active">3D 融合</button>
-          <button data-mode="sim">仿真画面全屏</button>
-        </div>
-        <div class="seg" id="colour-mode" title="融合点云着色">
-          <button data-cmode="rgb" class="active">彩色</button>
-          <button data-cmode="thermal">温度</button>
-          <button data-cmode="device">按 LiDAR</button>
-          <button data-cmode="range">距离</button>
-        </div>
-        <div class="seg" id="cam-presets" title="3D 视角"></div>
-        <select id="sim-presets" class="btn-select" hidden title="演示相机视角（实时仿真）"></select>
-        <div class="menu-wrap">
-          <button class="btn" id="btn-layers">图层 ▾</button>
-          <div class="menu" id="layer-menu" hidden></div>
-        </div>
-      </div>
-
-      <div class="pip" id="pip" hidden>
-        <div class="pip-head"><span>Isaac 演示画面 · 非仪器</span><button id="pip-expand" title="全屏显示演示画面">⤢</button><button id="pip-close" title="隐藏小窗（图层菜单可再打开）">×</button></div>
-        <div class="pip-body"><img id="pip-img" alt=""><div class="pip-msg" id="pip-msg">等待画面…</div></div>
-      </div>
-
-      <div class="sim-panel" id="sim-panel" hidden>
-        <header><h2>实时仿真</h2><span class="sub" id="sim-state">—</span><button class="x" id="sim-panel-close" title="收起">×</button></header>
-        <div class="sim-body">
-          <div class="form-row"><label>小车</label>
-            <div class="seg" id="opt-cart"><button data-v="cart" class="active">有车过门</button><button data-v="empty">空轨（背景基准）</button></div></div>
-          <div class="form-row"><label for="opt-speed">车速</label>
-            <div><input type="number" id="opt-speed" step="0.05" min="0.05"> m/s <span class="hint" id="opt-speed-hint"></span></div></div>
-          <div class="form-row"><label>RGB 相机</label>
-            <div class="seg" id="opt-rgb"><button data-v="on" class="active">开</button><button data-v="off">关（只有 LiDAR + 热像）</button></div></div>
-          <div class="form-row"><label>性能记录</label>
-            <div><div class="seg" id="opt-profile"><button data-v="off" class="active">关</button><button data-v="on">开（「性能」页实时查看）</button></div>
-              <span class="hint" id="opt-profile-hint"></span></div></div>
-          <div class="form-row top"><label>故障注入</label>
-            <div class="defects"><div id="opt-defects"></div><button class="btn small" id="opt-add-defect">+ 添加故障</button>
-              <div class="hint">温升为真实温升；热像看到的表观温升要乘以发射率。温度表为占位值。</div></div></div>
-          <div class="form-row top"><label>异响注入</label>
-            <div class="defects"><div id="opt-sound-defects"></div><button class="btn small" id="opt-add-sound-defect">+ 添加异响</button>
-              <div class="hint">声级为 1 m 处声压级。声音是合成的，声级表为占位值。</div></div></div>
-          <div class="form-row top"><label>命令</label><code class="cmd" id="opt-cmd">—</code></div>
-          <div class="sim-log" id="sim-log" hidden></div>
-          <div class="sim-error" id="sim-error" hidden></div>
-        </div>
-        <footer>
-          <span class="hint" id="sim-foot-hint">场景加载约 1–2 分钟；每次「▶ 开始」跑一遍过车并写入 runs/。</span>
-          <button class="btn" id="sim-stop" hidden>■ 停止仿真</button>
-          <button class="btn primary big" id="sim-start">启动实时仿真</button>
-        </footer>
-      </div>
-
-      <div class="stage-note" id="stage-note" hidden></div>
-      <div class="stage-empty" id="stage-empty" hidden></div>
-
-      <div class="kpis" id="kpis">
-        <div class="kpi"><span>速度</span><b id="kpi-v" class="mono">—</b></div>
-        <div class="kpi"><span>尺寸 长×宽×高</span><b id="kpi-dims" class="mono">—</b></div>
-        <div class="kpi"><span>融合体素</span><b id="kpi-vox" class="mono">—</b></div>
-        <div class="kpi"><span id="kpi-cov-label">着色覆盖</span><b id="kpi-cov" class="mono">—</b></div>
-        <div class="kpi"><span>每圈耗时 / 预算</span><b id="kpi-proc" class="mono">—</b></div>
-      </div>
-
-      <div class="legend" id="legend" hidden></div>
-      <div class="tooltip" id="tooltip" hidden></div>
-    </section>
-
-    <aside class="side">
-      <section class="panel" id="alerts-panel">
-        <header class="panel-head">
-          <h2>告警</h2>
-          <span class="count" id="alert-count">0</span>
-          <span class="tag warn" id="placeholder-tag" hidden title="config/sensors/temperatures.yaml 中的温度均为占位值，待确认">温度为占位值</span>
-        </header>
-        <div id="alert-list" class="alert-list"></div>
-        <details class="hotspots" id="hotspot-box" hidden>
-          <summary>候选热点 <span id="hotspot-count">0</span></summary>
-          <div id="hotspot-list"></div>
-        </details>
-      </section>
-
-      <section class="panel">
-        <header class="panel-head"><h2>传感器</h2><span class="sub" id="sensor-summary">—</span></header>
-        <div class="sensor-mini" id="sensor-mini"></div>
-      </section>
-
-      <section class="panel grow">
-        <header class="panel-head"><h2>过车信息</h2></header>
-        <table class="kv mono" id="pass-info"></table>
-      </section>
+  <main class="pg live" id="page-live" hidden>
+    <header class="ph"><h2 id="live-title"></h2><button class="gb r" id="btn-data" data-act="data">打开数据</button></header>
+    <div class="slot" data-slot="stage"></div>
+    <div class="tns" id="live-thumbs"></div>
+    <aside class="data sc" id="live-data">
+      <div class="dh"><b>数据</b><button class="r dim" data-act="data">收起</button></div>
+      <div id="live-findings"></div>
+      <div id="live-charts"></div>
     </aside>
+    <div class="slot-time" data-slot="time"></div>
+    <div class="empty"></div>
   </main>
 
-  <!-- ============================ sensors page ============================ -->
-  <main id="page-sensors" class="page sensors-page" hidden>
-    <section class="sensor-main">
-      <div class="focus-bar" id="focus-bar" hidden>
-        <button class="btn" id="focus-back" title="Esc">← 全部传感器</button>
-        <div class="focus-chips" id="focus-chips"></div>
-      </div>
-      <div class="sensor-grid" id="sensor-grid"></div>
-      <div class="focus-view" id="focus-view" hidden>
-        <canvas id="focus-pc"></canvas>
-        <img id="focus-img" alt="">
-        <canvas id="focus-snd" hidden></canvas>
-        <div class="focus-msg" id="focus-msg" hidden></div>
-        <div class="focus-tools" id="focus-tools"></div>
-        <div class="crosshair" id="focus-cross" hidden></div>
-        <span class="readout" id="focus-readout" hidden></span>
-        <div class="focus-bar-legend" id="focus-legend" hidden></div>
-      </div>
-    </section>
-    <aside class="side prop-panel" id="prop-panel"></aside>
+  <main class="pg robot" id="page-robot" hidden>
+    <header class="ph"><h2 id="robot-title"></h2>
+      <label class="chk r" id="mission-save-label"><input type="checkbox" id="mission-save"> 保存这次复检</label>
+      <button class="gb last" id="btn-mission" data-act="dispatch">派出机器狗</button></header>
+    <div class="slot" data-slot="stage"></div>
+    <div class="rs" id="robot-views"></div>
+    <div class="wps" id="robot-mission"></div>
+    <div class="slot-time" data-slot="time"></div>
+    <div class="empty"></div>
   </main>
 
-  <!-- ============================ inspection robot page ============================ -->
-  <!-- A page of its own: the robot reacts to an alert, walks, photographs and returns, while the nine
-       instruments of the sensors page record every pass. -->
-  <main id="page-robot" class="page robot-page" hidden>
-    <section class="robot-main">
-      <div class="panel-head"><span>任务平面图</span>
-        <button id="btn-mission" class="btn">派出机器狗</button>
-        <label class="chk"><input type="checkbox" id="mission-save"> 保存本次</label>
-        <span class="hint" id="robot-plan-hint"></span></div>
-      <canvas id="robot-map"></canvas>
-    </section>
-    <aside class="side robot-side">
-      <section class="panel">
-        <div class="panel-head"><span>云台视图</span><span class="hint">出动时有实时画面，每个拍照点各一张照片</span></div>
-        <div class="robot-views" id="robot-views"></div>
-      </section>
-      <section class="panel">
-        <div class="panel-head"><span>任务状态</span></div>
-        <table class="kv mono" id="robot-mission"></table>
-      </section>
-      <section class="panel">
-        <div class="panel-head"><span>载荷</span></div>
-        <table class="kv mono" id="robot-payload"></table>
-      </section>
-    </aside>
+  <main class="pg result" id="page-result" hidden>
+    <header class="ph"><h2 id="result-title"></h2><span class="dim" id="result-time"></span></header>
+    <div class="tabs" id="result-tabs"></div>
+    <div class="stage" id="result-picture"></div>
+    <div class="tns" id="result-evidence"></div>
+    <aside class="data sc" id="result-panel"></aside>
+    <div class="empty"></div>
   </main>
 
-  <!-- ============================ performance page ============================ -->
-  <main id="page-perf" class="page perf-page" hidden>
-    <div class="perf-head">
-      <div class="seg" id="perf-mode"><button data-m="live" class="active">实时</button><button data-m="history">历史记录</button></div>
-      <span class="perf-state" id="perf-state">—</span>
-      <span class="hint" id="perf-age"></span>
-      <code class="perf-cmd" id="perf-cmd" hidden></code>
-    </div>
-    <div class="perf-history" id="perf-history" hidden>
-      <aside class="panel perf-sessions">
-        <header class="panel-head"><h2>已保存的记录</h2><button class="btn small" id="hist-refresh" title="重新读取 wip/data/profiles">刷新</button></header>
-        <div class="hint" id="hist-root"></div>
-        <div id="hist-list" class="hist-list"></div>
-      </aside>
-      <section class="perf-hist-main">
-        <div class="perf-empty" id="hist-empty">在左侧选一遍过车（或一次记录）查看。</div>
-        <div class="perf-body" id="hist-body" hidden>
-          <div class="hist-head">
-            <h2 id="hist-title">—</h2>
-            <span class="hint" id="hist-sub"></span>
-            <label class="hint">对比 <select id="hist-compare" class="btn-select"></select></label>
-            <a class="btn small" id="hist-trace" download title="合并 trace，拖进 ui.perfetto.dev 或 edge://tracing 查看">下载 trace</a>
-          </div>
-          <div class="perf-kpis" id="hist-kpis"></div>
-          <section class="panel perf-chart-panel">
-            <header class="panel-head"><h2>每次仿真更新耗时（ms，按组成堆叠，宽度 = 墙钟时长；横轴为本遍开始后的秒数）</h2>
-              <span class="sub" id="hist-chart-sub"></span></header>
-            <div class="perf-chart-wrap" id="hist-chart-wrap">
-              <canvas id="hist-chart"></canvas>
-              <div class="perf-tip" id="hist-tip" hidden></div>
-              <div class="perf-chart-msg" id="hist-chart-msg" hidden></div>
-            </div>
-            <div class="perf-legend" id="hist-legend"></div>
-          </section>
-          <section class="panel" id="hist-compare-box" hidden><header class="panel-head"><h2>对比</h2><span class="sub" id="hist-compare-sub"></span></header>
-            <table class="perf-table mono" id="hist-compare-table"></table>
-            <div class="hist-more" id="hist-compare-more" hidden></div></section>
-          <div class="perf-grid">
-            <section class="panel"><header class="panel-head"><h2>每次更新的组成</h2><span class="sub" id="hist-stack-sub"></span></header>
-              <table class="perf-table mono" id="hist-stack"></table></section>
-            <section class="panel"><header class="panel-head"><h2>最慢的更新</h2><span class="sub">点击定位到图上</span></header>
-              <table class="perf-table mono clickable" id="hist-slowest"></table></section>
-            <section class="panel wide"><header class="panel-head"><h2>端到端延迟（分段）</h2><span class="sub">墙钟，同一台机器 · ms</span></header>
-              <div id="hist-latency"></div></section>
-            <section class="panel"><header class="panel-head"><h2>后台线程与网关</h2><span class="sub">每次调用</span></header>
-              <table class="perf-table mono" id="hist-spans"></table></section>
-          </div>
-        </div>
-      </section>
-    </div>
-    <div class="perf-empty" id="perf-empty" hidden></div>
-    <div class="perf-body" id="perf-body">
-      <div class="perf-kpis" id="perf-kpis"></div>
-      <section class="panel perf-chart-panel">
-        <header class="panel-head"><h2 id="perf-chart-title">每次更新耗时</h2><span class="sub" id="perf-chart-sub"></span></header>
-        <div class="perf-chart-wrap" id="perf-chart-wrap">
-          <canvas id="perf-chart"></canvas>
-          <div class="perf-tip" id="perf-tip" hidden></div>
-          <div class="perf-chart-msg" id="perf-chart-msg" hidden></div>
-        </div>
-        <div class="perf-legend" id="perf-legend"></div>
-      </section>
-      <div class="perf-grid">
-        <section class="panel"><header class="panel-head"><h2>每次更新的组成</h2><span class="sub" id="perf-stack-sub"></span></header>
-          <table class="perf-table mono" id="perf-stack"></table>
-          <div class="perf-slowest" id="perf-slowest"></div></section>
-        <section class="panel wide"><header class="panel-head"><h2>端到端延迟（分段）</h2><span class="sub">墙钟，同一台机器 · ms</span></header>
-          <div id="perf-latency"></div></section>
-        <section class="panel"><header class="panel-head"><h2>后台线程与网关</h2><span class="sub">每次调用</span></header>
-          <table class="perf-table mono" id="perf-spans"></table></section>
-      </div>
-    </div>
+  <main class="pg fusion" id="page-fusion" hidden>
+    <header class="ph"><h2>融合</h2><span class="r tools" id="fusion-modes"></span><span id="fusion-layers"></span></header>
+    <div class="slot" data-slot="stage"></div>
+    <aside class="data sc"><div id="fusion-evidence"></div><div id="fusion-ends"></div><div id="fusion-cart"></div></aside>
+    <section class="card charts" id="fusion-charts"></section>
+    <div class="slot-time" data-slot="time"></div>
+    <div class="empty"></div>
   </main>
 
-  <!-- ============================ timeline ============================ -->
-  <footer class="timeline">
-    <span class="tl-t mono" id="tl-start">0.00 s</span>
-    <div class="tl-track" id="tl-track" title="回放时点击或拖动可跳转">
-      <div class="tl-fill" id="tl-fill"></div>
-      <div class="tl-marks" id="tl-marks"></div>
-      <div class="tl-head" id="tl-head"></div>
-      <div class="tl-hover" id="tl-hover" hidden></div>
-    </div>
-    <span class="tl-t mono" id="tl-end">—</span>
-    <span class="tl-note" id="tl-note">—</span>
-  </footer>
+  <main class="pg sensors" id="page-sensors" hidden>
+    <header class="ph"><h2 id="sensor-title"></h2><span class="big" id="sensor-reading"></span></header>
+    <div class="slot" data-slot="stage"></div>
+    <div class="tns" id="sensor-thumbs"></div>
+    <aside class="data sc"><div id="sensor-chart"></div><div id="sensor-info"></div><div id="sensor-extra"></div><div id="sensor-budget"></div></aside>
+    <div class="slot-time" data-slot="time"></div>
+  </main>
+
+  <main class="pg history" id="page-history" hidden>
+    <header class="ph"><h2>历史巡检</h2><span id="history-filter"></span></header>
+    <div class="sc" id="history-list"></div>
+  </main>
+
+  <main class="pg perf" id="page-perf" hidden>
+    <header class="ph keep"><h2 id="perf-title">性能</h2><span class="dim" id="perf-state"></span><span class="r tools" id="perf-menus"></span></header>
+    <section class="card pc"><div class="legend" id="perf-legend"></div>
+      <div class="pchart"><canvas id="perf-chart"></canvas><span class="no" id="perf-chart-msg" hidden></span></div></section>
+    <div class="kp" id="perf-kpis"></div>
+    <section class="card pt"><div id="perf-tabs"></div><div class="sc" id="perf-table"></div></section>
+    <div class="empty"></div>
+  </main>
+
+  <main class="pg new" id="page-new" hidden>
+    <header class="ph"><h2 id="new-title">新建巡检</h2></header>
+    <section class="card" id="new-cart"></section>
+    <section class="card sc" id="new-faults"></section>
+    <section class="card options" id="new-options"></section>
+    <section class="card go" id="new-go"></section>
+  </main>
 </div>
 
-<!-- Classic scripts sharing one global scope, in dependency order: pure logic, renderers, shell, pages,
-     entry. No bundler and no external resource, because the viewer is served by the gateway on a loopback
-     port and must work without a network. A module's dependencies are the files above it: logic/ depends
-     only on its siblings, shell/state.js on logic/, a page on the shell. -->
-<script src="/frontend/logic/layers.js"></script>
+<!-- The large picture and the time bar exist once. shell/navigation.js moves them into the page on screen. -->
+<div hidden>
+  <div class="stage" id="stage">
+    <canvas id="stage-canvas"></canvas>
+    <div class="pic" id="stage-pic" hidden></div>
+    <div class="no" id="stage-none" hidden></div>
+    <div class="ttl"><b id="stage-name"></b><span id="stage-time"></span></div>
+    <div class="tools" id="stage-tools"></div>
+    <div class="lgd" id="legend" hidden></div>
+    <div class="readout" id="stage-readout" hidden></div>
+  </div>
+  <div class="time" id="timebar">
+    <button class="pl" id="btn-play" data-act="play"></button>
+    <div class="trk"><input type="range" id="tl-range" min="0" max="1" step="0.05" value="0" aria-label="时间">
+      <div class="sg" id="tl-steps"></div><div class="kn" id="tl-knob"></div><div id="tl-marks"></div></div>
+    <b id="tl-now"></b>
+    <details class="menu up" id="tl-rate"><summary class="gb">速度</summary><div class="pop" id="tl-rate-menu"></div></details>
+  </div>
+</div>
+<div id="tip" hidden></div>
+<div id="ack" class="ack" role="status" hidden></div>
+
 <script src="/frontend/logic/projection.js"></script>
 <script src="/frontend/logic/display_config.js"></script>
+<script src="/frontend/logic/layers.js"></script>
 <script src="/frontend/logic/thermal.js"></script>
 <script src="/frontend/logic/fusion_logic.js"></script>
-<script src="/frontend/logic/acquisition.js"></script>
 <script src="/frontend/logic/perf_logic.js"></script>
+<script src="/frontend/logic/acquisition.js"></script>
+<script src="/frontend/logic/labels.js"></script>
+<script src="/frontend/logic/timeline.js"></script>
+<script src="/frontend/logic/series.js"></script>
+<script src="/frontend/logic/findings.js"></script>
+<script src="/frontend/logic/subscriptions.js"></script>
+<script src="/frontend/render/theme.js"></script>
+<script src="/frontend/shell/state.js"></script>
+<script src="/frontend/shell/controls.js"></script>
 <script src="/frontend/render/primitives.js"></script>
 <script src="/frontend/render/gl_cloud.js"></script>
 <script src="/frontend/render/pointcloud_view.js"></script>
-<script src="/frontend/shell/state.js"></script>
-<script src="/frontend/shell/controls.js"></script>
-<script src="/frontend/shell/navigation.js"></script>
-<script src="/frontend/shell/sim_launch.js"></script>
-<script src="/frontend/pages/fusion_page.js"></script>
-<script src="/frontend/render/stage3d.js"></script>
 <script src="/frontend/render/stage_overlays.js"></script>
+<script src="/frontend/render/room_map.js"></script>
+<script src="/frontend/render/feeds.js"></script>
+<script src="/frontend/render/charts.js"></script>
+<script src="/frontend/render/stage3d.js"></script>
 <script src="/frontend/render/stage_input.js"></script>
-<script src="/frontend/pages/sensor_renderers.js"></script>
-<script src="/frontend/pages/sensors_page.js"></script>
-<script src="/frontend/pages/robot_page.js"></script>
-<script src="/frontend/pages/perf_tables.js"></script>
 <script src="/frontend/render/stack_chart.js"></script>
+<script src="/frontend/shell/samples.js"></script>
+<script src="/frontend/shell/inspections.js"></script>
+<script src="/frontend/shell/sim_process.js"></script>
+<script src="/frontend/shell/launch.js"></script>
+<script src="/frontend/shell/timebar.js"></script>
+<script src="/frontend/shell/finding_view.js"></script>
+<script src="/frontend/shell/navigation.js"></script>
+<script src="/frontend/pages/live_page.js"></script>
+<script src="/frontend/pages/robot_page.js"></script>
+<script src="/frontend/pages/result_page.js"></script>
+<script src="/frontend/pages/fusion_page.js"></script>
+<script src="/frontend/pages/sensors_page.js"></script>
+<script src="/frontend/pages/history_page.js"></script>
+<script src="/frontend/pages/perf_tables.js"></script>
 <script src="/frontend/pages/perf_page.js"></script>
+<script src="/frontend/pages/new_page.js"></script>
 <script src="/frontend/app.js"></script>
 </body>
 </html>

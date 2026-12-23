@@ -1,223 +1,83 @@
-// Fusion page: view and colour modes, camera presets, layer menu, side panel (alerts, sensors, pass information).
+// 融合: the fused cloud with its colour modes and layers, the evidence behind each alert, the level of every axle end and
+// how long fusion takes. Everything is relayed from fusion/ through the gateway.
 'use strict';
-// ---------------------------------------------------------------- toolbar, presets and layer menu
-$('pip-expand').addEventListener('click', () => { S.viewMode = 'sim'; syncSubscriptions(); schedule('top', 'stage', 'side'); });
-$('pip-close').addEventListener('click', () => { S.pipOn = false; syncSubscriptions(); schedule('stage'); });
-document.querySelector('.pip-body').addEventListener('click', () => $('pip-expand').click());
-$('view-mode').addEventListener('click', e => {
-  const b = e.target.closest('[data-mode]'); if (!b) return;
-  S.viewMode = b.dataset.mode;
-  syncSubscriptions();
-  schedule('top', 'stage', 'side');
-});
-$('colour-mode').addEventListener('click', e => {
-  const b = e.target.closest('[data-cmode]'); if (!b || b.disabled) return;
-  FusionLogic.setFusedColorMode(S.layers, b.dataset.cmode);
-  schedule('stage', 'side');
-});
-$('cam-presets').addEventListener('click', e => { const b = e.target.closest('[data-orbit]'); if (b) applyOrbitPreset(b.dataset.orbit); });
 
 const LAYER_ITEMS = [
-  ['lidar_accum', '融合点云', 'fusion_accum'],
-  ['lidar_scan', '当前扫描（原始）', null],
-  ['fusion_bbox', '跟踪框与速度', 'fusion_bbox'],
-  ['fusion_track', '其它目标（非小车）', 'fusion_track'],
-  ['thermal_hotspots', '热点标记', 'alerts'],
-  ['sound_markers', '异响标记', 'acoustic'],
-  ['sensor_markers', '传感器位置', null],
-  ['removed_bg', '被去除的静态背景', 'removed_bg'],
+  ['lidar_accum', '融合点云'], ['lidar_scan', '当前扫描'], ['fusion_bbox', '小车跟踪框'], ['fusion_track', '其他目标'],
+  ['thermal_hotspots', '过热标记'], ['sound_markers', '异响标记'], ['sensor_markers', '仪器位置'], ['removed_bg', '去掉的静态背景'],
+  ['lidar_fov', 'LiDAR 视场'], ['rgb_frustum_outlines', '相机视场'], ['thermal_frustum_outlines', '热像视场'], ['coverage', 'LiDAR 盲区'],
 ];
-const GEOM_ITEMS = [
-  ['lidar_fov', 'LiDAR 视场'], ['rgb_frustum_outlines', 'RGB 视场'], ['thermal_frustum_outlines', '热像视场'], ['coverage', 'LiDAR 垂直盲区'],
-];
-$('btn-layers').addEventListener('click', e => {
-  e.stopPropagation();
-  const m = $('layer-menu');
-  m.hidden = !m.hidden;
-  if (!m.hidden) renderLayerMenu();
-});
-document.addEventListener('click', e => { if (!e.target.closest('.menu-wrap')) $('layer-menu').hidden = true; });
-function layerAvailable(k) {
-  if (k === 'thermal_hotspots' || k === 'thermal_frustum_outlines') return S.thermalLive ? null : '本过车无热像';
-  if (k === 'sound_markers') return S.fusion && S.fusion.acoustic_coverage ? null : '本过车无声学数据';
-  if (k === 'removed_bg') return S.cfg && S.cfg.fusion && S.cfg.fusion.background_pass ? null : '未配置空轨基准';
+// Why a layer has nothing to draw in this pass, or null.
+function layerMissing(k) {
+  if (k === 'thermal_hotspots' || k === 'thermal_frustum_outlines') return S.thermalLive ? null : '没有热像';
+  if (k === 'sound_markers') return S.fusion && S.fusion.acoustic_coverage ? null : '没有声音';
+  if (k === 'removed_bg') return S.cfg.fusion && S.cfg.fusion.background_pass ? null : '没有配置空轨基准';
   return null;
 }
-function renderLayerMenu() {
+function layerMenuHtml() {
   const L = S.layers;
-  const row = (k, label, colour, on, why) =>
-    `<label class="${why ? 'disabled' : ''}" title="${esc(why || '')}"><input type="checkbox" data-layer="${k}" ${on ? 'checked' : ''} ${why ? 'disabled' : ''}>` +
-    `${colour ? `<span class="swatch" style="background:${colour}"></span>` : ''}${esc(label)}${why ? `<span class="hint">${esc(why)}</span>` : ''}</label>`;
-  let html = '<h3>显示内容</h3>';
-  for (const [k, label, ck] of LAYER_ITEMS) {
-    const why = layerAvailable(k);
-    html += row(k, label, ck && S.disp ? S.disp.colors[ck] : null, !why && L[k] && L[k].on, why);
-    if (k === 'lidar_scan' && L.lidar_scan.on) {
-      const m = L.lidar_scan.colorMode;
-      html += `<div class="sub-seg"><div class="seg">${[['device', '按设备'], ['range', '按距离'], ['intensity', '按强度']]
-        .map(([v, l]) => `<button data-scanmode="${v}" class="${m === v ? 'active' : ''}">${l}</button>`).join('')}</div></div>`;
-      // shell/controls.js: the same control the sensors page's LiDAR panel shows, writing the same
-      // setting. This page used to build the markup from budgetCfg() and bind it with
-      // bindBudgetControl(), both reached across into pages/sensors_page.js.
-      html += budgetSliderHtml();
-    }
+  const item = (act, name, on, why) => `<button data-act="${act}" class="${on ? 'on' : ''}" ${why ? 'disabled' : ''}>` +
+    `${esc(name)}${why ? `<span class="dim">，${why}</span>` : ''}</button>`;
+  return LAYER_ITEMS.map(([k, name]) => { const why = layerMissing(k); return item(`layer:${k}`, name, !why && L[k].on, why); }).join('') +
+    (L.lidar_scan.on ? `<hr><div class="in">${segHtml('scancolour', SCAN_MODES, L.lidar_scan.colorMode)}${budgetControlHtml()}</div>` : '') +
+    '<hr><p>相机画面贴到视锥上</p>' +
+    instruments('rgb').map(i => item(`plane:${i.id}`, Labels.instrumentLabel(i), L.rgb_cameras[i.id].on, null)).join('');
+}
+ACTIONS.layer = k => {
+  const on = !S.layers[k].on;
+  FusionLogic.setLayerEnabled(S.layers, k, on);
+  if (k === 'removed_bg') {
+    if (!on) { S.removedBg = {}; S.dec.bg = {}; }
+    postDisplay({ removed_bg: on });
   }
-  const rgb = instruments('rgb');
-  if (rgb.length) {
-    html += '<h3>相机画面贴到视锥（仅 3D 融合）</h3>';
-    for (const i of rgb) html += `<label><input type="checkbox" data-rgbcam="${esc(i.id)}" ${L.rgb_cameras[i.id] && L.rgb_cameras[i.id].on ? 'checked' : ''}>` +
-      `<span class="mono">${esc(i.id)}</span></label>`;
-  }
-  if (!isReplay()) html += '<h3>实时仿真</h3>' + `<label><input type="checkbox" data-pip ${S.pipOn ? 'checked' : ''}>Isaac 演示画面小窗</label>`;
-  html += '<h3>视场与盲区</h3>';
-  for (const [k, label] of GEOM_ITEMS) html += row(k, label, null, L[k] && L[k].on, layerAvailable(k));
-  html += '<p class="hint" style="padding:6px">图层只改变显示，不改变融合计算。</p>';
-  $('layer-menu').innerHTML = html;
-  bindBudgetControl($('layer-menu'));
-  $('layer-menu').querySelectorAll('[data-scanmode]').forEach(b => b.addEventListener('click', e => {
-    e.stopPropagation();
-    FusionLogic.setLidarColorMode(S.layers, b.dataset.scanmode);
-    renderLayerMenu(); schedule('stage');
-  }));
-}
-$('layer-menu').addEventListener('change', e => {
-  const t = e.target;
-  if (t.dataset.layer) {
-    FusionLogic.setLayerEnabled(S.layers, t.dataset.layer, t.checked);
-    if (t.dataset.layer === 'lidar_scan') renderLayerMenu();
-    if (t.dataset.layer === 'removed_bg') {
-      if (!t.checked) { S.removedBg = {}; S.dec.bg = {}; }
-      postDisplay({ removed_bg: t.checked });
-    }
-    syncSubscriptions();
-  } else if (t.dataset.pip !== undefined) {
-    S.pipOn = t.checked;
-    syncSubscriptions();
-  } else if (t.dataset.rgbcam) {
-    FusionLogic.setRgbLayerEnabled(S.layers, t.dataset.rgbcam, t.checked);
-    syncSubscriptions();
-  }
-  schedule('stage', 'side');
-});
+  syncSubscriptions(); schedule('stage', 'page');
+};
+ACTIONS.plane = id => {
+  FusionLogic.setRgbLayerEnabled(S.layers, id, !S.layers.rgb_cameras[id].on);
+  syncSubscriptions(); schedule('stage', 'page');
+};
+ACTIONS.scancolour = m => { FusionLogic.setLidarColorMode(S.layers, m); schedule('stage', 'page'); };
 
-// ---------------------------------------------------------------- side panel (alerts, sensors, pass info)
-function thermalInfo() {
-  const dec = S.cloud && S.cloud.xyz_b64 ? decodedCloud(S.cloud) : null;
-  return FusionLogic.fusedCloudThermalInfo(S.cloud, dec && dec.thermal);
+function evidenceCard(f) {
+  const n = f.note, what = Findings.isSound(f) ? `换算到 1 m 处${known(n.blocks) ? `，用了 ${n.blocks} 段声音` : ''}`
+    : `比车体高 ${fmt(n.rise, 1)} °C，${fmtInt(n.voxels)} 个体素`;
+  return `<div class="evc ${S.focus && S.focus.key === f.key ? 'on' : ''}">` +
+    `<button data-act="see:${esc(f.key)}" title="在点云里看"><span class="dim">${esc(findingName(f))}</span>${measureHtml(f)}</button>` +
+    `${gaugeHtml(f)}<p>${what}</p><p class="dim">可能的部件：${esc(candidatesText(f))}</p>` +
+    `<p class="dim">分数 ${fmt(f.score, 2)}，是超过阈值的程度，不是概率</p>${streamChips(f.streams)}</div>`;
 }
-function hotspotForDefect(d) {
-  const m = /^axle_(\d+)_(left|right)$/.exec(d.location || '');
-  const part = m ? `${d.component}_${m[1]}_${m[2]}` : null;
-  return hotspotsNow().filter(h => h.part === part).sort((a, b) => b.t_peak_c - a.t_peak_c)[0] || null;
+function evidenceHtml() {
+  const list = Findings.fromFusion(S.fusion);
+  return `<div class="dh"><b>异常</b><span class="r dim">${list.length} 处</span></div>` +
+    (list.map(evidenceCard).join('') || `<p class="dim nf">${noFindingText()}</p>`);
 }
-// What was measured behind one alert, in its own unit.
-function alertMeasure(d) {
-  if (d.type === 'abnormal_sound') {
-    const v = soundAlertsNow().find(e => e.name === d.location);
-    return v ? `1 m 处 ${fmt(v.level_db, 1)} dB · 轴承或车轮（阵列分不开）` : '对应声级不在当前结果中';
-  }
-  const h = hotspotForDefect(d);
-  return h ? `峰值 ${fmt(h.t_peak_c, 1)} °C · 比车体参考高 ${fmt(h.delta_c, 1)} °C · ${h.n_voxels} 体素` : '对应热点不在当前显示中';
+function axleEndsHtml() {
+  // Fusion reports a quieter end as the lowest level it measures, which is the lower end of the display range.
+  const lo = S.disp.acoustic_range_db[0], level = v => (!known(v) ? '没听到' : v <= lo ? `低于 ${lo}` : `${fmt(v, 1)} dB`);
+  const ends = Findings.axleEnds(S.fusion), limit = limitOf('abnormal_sound'), at = v => Findings.percent(v, S.disp.acoustic_range_db).toFixed(1);
+  if (!ends.length) return '<div class="dh"><b>轴端声级</b></div><p class="dim">还没有听到</p>';
+  const row = e => `<div class="en"><span>${esc(Labels.locationLabel(e.name))}</span><span class="br">` +
+    `<i class="${known(limit) && e.level > limit ? 'bad' : ''}" style="width:${known(e.level) ? at(e.level) : 0}%"></i>` +
+    `${known(limit) ? `<em style="left:${at(limit)}%"></em>` : ''}</span><b>${level(e.level)}</b></div>`;
+  return `<div class="dh"><b>轴端声级</b><span class="r dim">听到 ${ends.filter(e => known(e.level)).length} / ${ends.length} 个</span></div>` +
+    ends.map(row).join('') + (known(limit) ? `<p class="dim">竖线是阈值 ${fmt(limit, 1)} dB</p>` : '');
 }
-// How many axle ends were listened to; silence is only health where somebody listened.
-function soundCoverage() {
-  const all = Object.values((S.fusion && S.fusion.acoustic_coverage) || {});
-  const n = all.reduce((k, c) => k + c.measured.length, 0), of = n + all.reduce((k, c) => k + c.unmeasured.length, 0);
-  return of ? `已听 ${n} / ${of} 个轴端` : '无声学数据';
+function cartHtml() {
+  const f = S.fusion, d = (S.cloud && S.cloud.dimensions) || (f && f.bbox_portal);
+  return '<div class="dh"><b>小车</b></div>' + kvHtml([
+    ['长 × 宽 × 高', d && known(d.length_m) ? `${fmt(d.length_m, 2)} × ${fmt(d.width_m, 2)} × ${fmt(d.height_m, 2)} m` : '—'],
+    ['其他目标', f && f.tracks ? `${f.tracks.filter(t => !t.is_cart).length} 个` : '—'],
+    ['空轨基准', esc((S.cfg.fusion && S.cfg.fusion.background_pass) || '没有配置')]]);
 }
-function renderSide() {
-  const f = S.fusion;
-  const alert = f && f.alert;
-  const defects = (alert && alert.defects) || [];
-  const cnt = $('alert-count');
-  cnt.textContent = String(defects.length);
-  cnt.className = 'count' + (defects.length ? ' hot' : '');
-  $('placeholder-tag').hidden = !FusionLogic.isThermalPlaceholder(S.cfg, S.meta);
-  const list = $('alert-list');
-  if (!S.cfg || (S.cfg.fusion && !S.cfg.fusion.enabled)) {
-    list.innerHTML = '<div class="alert-empty">网关未运行融合，无法给出告警。</div>';
-  } else if (!f) {
-    list.innerHTML = `<div class="alert-empty">${simState() === 'idle' ? '尚未开始过车。' : '等待融合结果…'}</div>`;
-  } else if (!alert) {
-    list.innerHTML = '<div class="alert-empty">融合决策层未启用（config/fusion/fusion.yaml decision.enabled）。</div>';
-  } else if (!defects.length) {
-    const ti = thermalInfo();
-    list.innerHTML = S.thermalLive
-      ? `<div class="alert-empty ok">✓ 未发现异常${ti.state === 'ok' ? `（已测温 ${(100 * ti.coverage).toFixed(0)}% 体素，${soundCoverage()}）` : `（${soundCoverage()}）`}</div>`
-      : `<div class="alert-empty">无告警。本过车没有热像数据，无法判断过热；${soundCoverage()}。</div>`;
-  } else {
-    list.innerHTML = defects.map((d, i) => {
-      const key = `${d.type}@${d.location}`;
-      const pct = Math.round(100 * Math.max(0, Math.min(1, d.confidence)));
-      return `<button class="alert-card ${S.focus && S.focus.key === key ? 'focus' : ''}" data-alert="${i}">` +
-        `<div class="alert-title"><span>${esc(DEFECT_LABEL[d.type] || d.type)}</span><span class="alert-loc">${esc(locationLabel(d.location))}</span></div>` +
-        `<div class="alert-meta">${esc(alertMeasure(d))}</div>` +
-        `<div class="score" title="分数 = 实测温度或声级超出阈值的幅度 / 满分幅度，截断到 0–1。不是概率。"><span>分数</span><span class="track"><span class="fill" style="width:${pct}%"></span></span><span class="mono">${d.confidence.toFixed(2)}</span></div>` +
-        `<div class="chips">${d.evidence.map(s => `<span class="chip">${esc(s)}</span>`).join('')}</div></button>`;
-    }).join('');
-    list.querySelectorAll('[data-alert]').forEach(b => b.addEventListener('click', () => {
-      const d = defects[+b.dataset.alert];
-      const sound = d.type === 'abnormal_sound' && soundAlertsNow().find(v => v.name === d.location);
-      if (sound) focusSound(sound);
-      else focusHotspot(hotspotForDefect(d), `${d.type}@${d.location}`);
-    }));
-  }
-  const hs = hotspotsNow();
-  $('hotspot-box').hidden = !hs.length;
-  $('hotspot-count').textContent = String(hs.length);
-  $('hotspot-list').innerHTML = hs.map(h =>
-    `<div class="hotspot-row">#${h.id} ${esc(partLabel(h.part))} · ${fmt(h.t_peak_c, 1)} °C · Δ${fmt(h.delta_c, 1)} · ${h.n_voxels} 体素` +
-    `${(h.part_candidates || []).length ? `<br>&nbsp;&nbsp;也可能：${esc(h.part_candidates.map(c => c.name).join(', '))}` : ''}</div>`).join('');
-
-  // sensor mini grid
-  const insts = instruments();
-  const okCount = insts.filter(i => ['ok', 'idle'].includes(devState(i.id)[0])).length;
-  $('sensor-summary').textContent = `${okCount} / ${insts.length} 路有数据`;
-  $('sensor-mini').innerHTML = insts.map(i => {
-    const [cls, label] = devState(i.id);
-    const h = health(i.id);
-    const extra = h && h.state === 'ok' && h.rate_hz ? ` · ${h.rate_hz.toFixed(1)} Hz` : '';
-    return `<button class="mini" data-dev="${esc(i.id)}" title="${esc(h && h.reason || i.model || '')}">` +
-      `<span class="mini-top"><span class="dot ${cls}"></span><span class="mini-id">${esc(i.id)}</span></span>` +
-      `<span class="mini-state">${esc(label + extra)}</span></button>`;
-  }).join('');
-  $('sensor-mini').querySelectorAll('[data-dev]').forEach(b => b.addEventListener('click', () => openSensor(b.dataset.dev)));
-
-  // pass info
-  const ci = FusionLogic.fusedCloudColourInfo(S.cloud);
-  const ti = thermalInfo();
-  const rows = [
-    ['过车', S.pass_id || '—'],
-    ['数据来源', isReplay() ? `回放录制 ${S.cfg.replay_pass || ''}` : '实时仿真'],
-    ['小车编号', alert ? alert.cart_id : '—'],
-    ['空轨背景基准', (S.cfg && S.cfg.fusion && S.cfg.fusion.background_pass) || '未配置（不去背景）'],
-    ['RGB 着色覆盖', ci.state === 'ok' ? `${(100 * ci.coverage).toFixed(1)}%（${fmtInt(ci.coloured)} / ${fmtInt(ci.voxels)}）` : (ci.state === 'no_rgb' ? '无 RGB 数据' : '—')],
-    ['热像测温覆盖', ti.state === 'ok' ? `${(100 * ti.coverage).toFixed(1)}%` : (S.thermalLive ? '等待' : '无热像数据')],
-    ['声学覆盖', soundCoverage()],
-    ['融合延迟', f ? `${fmt(f.latency_ms, 0)} ms` : '—'],
-  ];
-  $('pass-info').innerHTML = rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join('');
-
-  // colour mode buttons
-  document.querySelectorAll('#colour-mode button').forEach(b => {
-    b.classList.toggle('active', b.dataset.cmode === S.layers.lidar_accum.colorMode);
-    b.disabled = b.dataset.cmode === 'thermal' && !S.thermalLive;
-    b.title = b.disabled ? '本过车无热像数据' : '';
-  });
-  document.querySelectorAll('#cam-presets button').forEach(b => b.classList.toggle('active', b.dataset.orbit === S.preset));
-  renderKpis();
-}
-
-function renderKpis() {
-  const f = S.fusion;
-  const d = (f && f.bbox_portal) || (S.cloud && S.cloud.dimensions);
-  const set = (id, txt, na) => { const el = $(id); el.textContent = txt; el.className = 'mono' + (na ? ' na' : ''); };
-  set('kpi-v', f && f.v_est !== null && f.v_est !== undefined ? `${f.v_est.toFixed(3)} m/s` : '—', !(f && f.v_est !== null));
-  set('kpi-dims', d && d.length_m ? `${fmt(d.length_m, 2)}×${fmt(d.width_m, 2)}×${fmt(d.height_m, 2)} m` : '—', !(d && d.length_m));
-  set('kpi-vox', f ? fmtInt(f.accumulated) : '—', !f);
-  const thermalMode = S.layers.lidar_accum.colorMode === 'thermal';
-  $('kpi-cov-label').textContent = thermalMode ? '测温覆盖' : '着色覆盖';
-  const info = thermalMode ? thermalInfo() : FusionLogic.fusedCloudColourInfo(S.cloud);
-  set('kpi-cov', info.state === 'ok' ? `${(100 * info.coverage).toFixed(1)}%` : '—', info.state !== 'ok');
-  set('kpi-proc', f ? `${fmt(f.proc_ms, 0)} / ${fmt(f.budget_ms, 0)} ms` : '—', !f);
+function renderFusion() {
+  if (renderNoPass()) return;
+  put($('fusion-modes'), segHtml('mode', CLOUD_MODES, S.layers.lidar_accum.colorMode) + segHtml('orbit', orbitChoices(), S.preset));
+  const menu = $('fusion-layers');
+  putMenus(menu, menuHtml('layers', '图层', layerMenuHtml()));
+  if (menu.bound !== menu.shownHtml) { menu.bound = menu.shownHtml; bindBudgetControl(menu); }
+  put($('fusion-evidence'), evidenceHtml());
+  put($('fusion-ends'), axleEndsHtml());
+  put($('fusion-cart'), cartHtml());
+  put($('fusion-charts'), ['proc', 'latency', 'voxels', 'speed'].map(chartHtml).join(''));
+  renderCharts($('fusion-charts'));
 }

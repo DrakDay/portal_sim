@@ -14,7 +14,7 @@ const ThermalLogic = (() => {
   // classic script is NOT a property of globalThis, so the browser branch tests the bare name with
   // typeof; under Node the module is required from beside this one.
   const shared = (typeof Layers !== 'undefined') ? Layers : require('./layers.js');
-  const { FUSED_COLOR_MODES, COLOURED_POINT_SIZE_PX } = shared;
+  const { COLOURED_POINT_SIZE_PX } = shared;
 
   function hasThermalData(opts) {
     if (!opts) return false;
@@ -67,21 +67,6 @@ const ThermalLogic = (() => {
     return layers.thermal;
   }
 
-  function setThermalCloudEnabled(layers, on, fallbackMode = 'rgb') {
-    if (!layers || !layers.thermal || layers.thermal.planned) return layers;
-    const enabled = Boolean(on);
-    layers.thermal.on = enabled;
-    if (layers.lidar_accum) {
-      if (enabled) {
-        layers.lidar_accum.colorMode = 'thermal';
-      } else if (layers.lidar_accum.colorMode === 'thermal') {
-        layers.lidar_accum.colorMode = (FUSED_COLOR_MODES.includes(fallbackMode) && fallbackMode !== 'thermal')
-          ? fallbackMode : 'rgb';
-      }
-    }
-    return layers;
-  }
-
   // True while config/sensors/temperatures.yaml values are still placeholders (config flag or device synthesis metadata).
   function isThermalPlaceholder(cfg, meta) {
     if (cfg && cfg.display && cfg.display.thermal && cfg.display.thermal.placeholder_temperatures === true) {
@@ -131,35 +116,6 @@ const ThermalLogic = (() => {
     if (fusion && Array.isArray(fusion.thermal_hotspots)) return fusion.thermal_hotspots;
     if (cloud && cloud.thermal && Array.isArray(cloud.thermal.hotspots)) return cloud.thermal.hotspots;
     return [];
-  }
-
-  function formatHotspotLabel(h) {
-    if (!h || typeof h !== 'object') return null;
-    const isPartAssigned = Boolean(h.part);
-    const partLabel = isPartAssigned ? String(h.part) : `unassigned (${h.side || '?'})`;
-    const hasMean = typeof h.t_mean_c === 'number' && Number.isFinite(h.t_mean_c);
-    const peakStr = Number.isFinite(Number(h.t_peak_c)) ? `${Number(h.t_peak_c).toFixed(1)}°C` : '—';
-    const statLabel = hasMean ? 'mean' : 'stat';
-    const statVal = hasMean ? h.t_mean_c : h.t_stat_c;
-    const statStr = Number.isFinite(Number(statVal)) ? `${Number(statVal).toFixed(1)}°C` : '—';
-    const deltaStr = Number.isFinite(Number(h.delta_c)) ? `Δ+${Number(h.delta_c).toFixed(1)}°C` : '';
-    const refStr = Number.isFinite(Number(h.t_reference_c)) ? `ref ${Number(h.t_reference_c).toFixed(1)}°C` : '';
-    const stateLabel = String(h.state || 'candidate').toUpperCase();
-    // Additive contract field (2026-12-14): other nominal parts whose volume also contains the centroid (fusion decides
-    // the primary part; the viewer only lists the alternatives).
-    const candidates = Array.isArray(h.part_candidates)
-      ? h.part_candidates.map(c => (c && typeof c.name === 'string') ? c.name : null).filter(Boolean) : [];
-    const candidatesLabel = candidates.length ? `alt: ${candidates.join(', ')}` : '';
-    return {
-      partLabel,
-      isPartAssigned,
-      stateLabel,
-      candidates,
-      candidatesLabel,
-      title: `${partLabel} · ${stateLabel}`,
-      statsLine: `max ${peakStr} · ${statLabel} ${statStr}${deltaStr ? ' · ' + deltaStr : ''}`,
-      detailLine: `${h.n_voxels ?? '—'} vox${refStr ? ' · ' + refStr : ''}${candidatesLabel ? ' · ' + candidatesLabel : ''}`,
-    };
   }
 
   function fusedCloudThermalInfo(cloud, decodedThermal) {
@@ -243,8 +199,8 @@ const ThermalLogic = (() => {
   }
 
   return {
-    hasThermalData, syncThermalLayerAvailability, setThermalCloudEnabled, isThermalPlaceholder,
-    resolveThermalPointStyle, resolveThermalRange, activeThermalHotspots, formatHotspotLabel,
+    hasThermalData, syncThermalLayerAvailability, isThermalPlaceholder,
+    resolveThermalPointStyle, resolveThermalRange, activeThermalHotspots,
     fusedCloudThermalInfo, decodeRadiometricGrid, sampleRadiometricGrid,
   };
 })();

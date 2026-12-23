@@ -222,7 +222,6 @@ def _display_config(app_cfg) -> dict:
     th_prev = app_cfg.sensors.thermal.preview
     br = app_cfg.viewer.browser
     return dict(
-        alignment_warn_s=float(disp.alignment_warn_s),
         max_background_points=int(disp.max_background_points),
         range_color_m=list(disp.range_color_m),
         intensity_color_range=list(disp.intensity_color_range),
@@ -274,7 +273,6 @@ def _display_config(app_cfg) -> dict:
             preview_grid=[int(th_prev.grid[0]), int(th_prev.grid[1])],
             cloud_layer_default=bool(th_cfg.cloud_layer_default),
             hotspots_default=bool(th_cfg.hotspots_default),
-            preview_in_sim_default=bool(th_cfg.preview_in_sim_default),
             frustum_outlines_default=bool(th_cfg.frustum_outlines_default),
             default_opacity=float(th_cfg.default_opacity),
             unobserved_color=th_cfg.unobserved_color,

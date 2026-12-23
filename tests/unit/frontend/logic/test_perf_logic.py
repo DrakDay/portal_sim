@@ -17,9 +17,9 @@ class ViewerPerfLogic(unittest.TestCase):
     def test_layout_and_classification(self):
         out = self.run_js(r"""
 const keys = ['render', 'pose', 'other'];
-const series = { age_s: [1.0, 0.1, 9.0], ms: [100, 50, 10], sim_t: [0.1, 0.2, 0.0],
+const series = { t_s: [-1.0, -0.1, -9.0], ms: [100, 50, 10], sim_t: [0.1, 0.2, 0.0],
                  stack: { render: [80, 40, 10], pose: [10, 0, 0], other: [10, 10, 0] } };
-const bars = P.stackBars(series, keys, { windowS: 5, width: 500, height: 100, yMax: 200 });
+const bars = P.stackBars(series, keys, { x0: -5, x1: 0, width: 500, height: 100, yMax: 200 });
 console.log(JSON.stringify({
   bars, hit: P.hitBar(bars, 395), miss: P.hitBar(bars, 10),
   nice: [P.niceCeil(0), P.niceCeil(87), P.niceCeil(250), P.niceCeil(260), P.niceCeil(1.2)],
@@ -51,7 +51,7 @@ class ViewerHistoryLogic(unittest.TestCase):
 const P = require(process.argv[1]);
 const s = { t_s: [1.0, 2.0, 10.0], ms: [100, 500, 50], sim_t: [0, 0, 0], stack: { render: [100, 500, 50] } };
 console.log(JSON.stringify({
-  bars: P.stackBarsRange(s, ['render'], { x0: 0, x1: 5, width: 500, height: 100, yMax: 1000 }),
+  bars: P.stackBars(s, ['render'], { x0: 0, x1: 5, width: 500, height: 100, yMax: 1000 }),
   zin: P.zoomRange([0, 10], 0.5, 0.5, 0, 10, 0.2), zmin: P.zoomRange([4, 6], 0.5, 0.01, 0, 10, 0.2),
   zout: P.zoomRange([2, 4], 0.0, 100, 0, 10, 0.2), edge: P.zoomRange([0, 10], 1.0, 0.5, 0, 10, 0.2),
   pan: P.panRange([2, 4], 100, 0, 10), panl: P.panRange([2, 4], -1, 0, 10),

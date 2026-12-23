@@ -1,7 +1,7 @@
 // Pointing at the 3D stage: both of its cameras, and what a click lands on.
 //
 // The stage has two cameras and one set of pointer handlers. The gesture is the same and its effect
-// differs, so the handlers branch on S.viewMode once:
+// differs, so the handlers branch on what the stage shows:
 //
 //   * 3D fusion view: the orbit camera is in the browser (S.orbit), so a drag redraws immediately.
 //   * Simulator view, live: the Isaac presentation camera is in the simulator, so each gesture sends a
@@ -17,7 +17,7 @@
 
 const FC = { inFlight: false, wanted: null, wheelTimer: null };
 const freeCamLimits = () => S.cfg && S.cfg.presentation && S.cfg.presentation.free_camera;
-const canFreeCam = () => S.viewMode === 'sim' && !isReplay() && S.conn && Boolean(freeCamLimits());
+const canFreeCam = () => mainKey() === 'sim' && !isReplay() && S.conn && Boolean(freeCamLimits());
 const clampTo = (v, [lo, hi]) => Math.max(lo, Math.min(hi, v));
 function ensureFreeCam() {
   if (S.freeCam) return S.freeCam;
@@ -45,10 +45,9 @@ async function flushFreeCam() {
   if (!args) return;
   FC.wanted = null; FC.inFlight = true; schedule('stage');
   try {
-    const a = await (await fetch('/api/control', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-                                                     body: JSON.stringify({ cmd: 'camera', args }) })).json();
-    if (!a.ok) showAck(`✗ 视角：${a.error || '被拒绝'}`, true);
-  } catch (err) { showAck(`✗ 视角：${err}`, true); }
+    const a = await post('/api/control', { cmd: 'camera', args });
+    if (!a.ok) showAck(`视角没有改：${a.error || '被拒绝'}`, true);
+  } catch (err) { showAck(`视角没有改：${err}`, true); }
   FC.inFlight = false;
   if (FC.wanted) flushFreeCam(); else schedule('stage');
 }
@@ -56,14 +55,14 @@ async function flushFreeCam() {
 // orbit / pan / zoom and click targets
 let drag = null;
 canvas.addEventListener('mousedown', e => {
-  if (S.viewMode === 'sim') {
+  if (mainKey() === 'sim') {
     if (!canFreeCam() || !ensureFreeCam()) return;
     e.preventDefault();
     drag = { x: e.clientX, y: e.clientY, pan: e.button !== 0 || e.shiftKey, moved: false, sim: true };
     canvas.classList.add('dragging');
     return;
   }
-  if (S.viewMode !== 'fusion' || !S.orbit) return;
+  if (mainKey() !== 'cloud' || !S.orbit) return;
   drag = { x: e.clientX, y: e.clientY, pan: e.button !== 0 || e.shiftKey, moved: false };
   canvas.classList.add('dragging');
 });
@@ -73,7 +72,7 @@ window.addEventListener('mouseup', () => {
   drag = null; canvas.classList.remove('dragging');
 });
 canvas.addEventListener('dblclick', () => {
-  if (S.viewMode !== 'sim' || !canFreeCam()) return;
+  if (mainKey() !== 'sim' || !canFreeCam()) return;
   S.freeCam = null;
   send('view', { preset: S.lastPreset || S.cfg.default_preset });
 });
@@ -105,18 +104,14 @@ canvas.addEventListener('mousemove', e => {
       o.yaw -= dx * 0.008; o.pitch = Math.max(-1.45, Math.min(1.45, o.pitch + dy * 0.008));
     }
     S.preset = null;
-    schedule('stage', 'side');
+    schedule('stage');
     return;
   }
   const hit = S.hits.find(t => Math.hypot(mx - t.x, my - t.y) <= t.r);
-  tooltip.hidden = !hit;
-  if (hit) {
-    tooltip.textContent = hit.tip;
-    tooltip.style.left = `${Math.min(r.width - 330, mx + 14)}px`; tooltip.style.top = `${Math.max(8, my - 10)}px`;
-  }
+  showTip(e, hit ? esc(hit.tip).replace(/\n+/g, '<br>') : '');
   canvas.style.cursor = hit ? 'pointer' : '';
 });
-canvas.addEventListener('mouseleave', () => { tooltip.hidden = true; });
+canvas.addEventListener('mouseleave', e => showTip(e, ''));
 canvas.addEventListener('click', e => {
   if (drag && drag.moved) return;
   const r = canvas.getBoundingClientRect();
@@ -124,7 +119,7 @@ canvas.addEventListener('click', e => {
   if (hit) hit.act();
 });
 canvas.addEventListener('wheel', e => {
-  if (S.viewMode === 'sim') {
+  if (mainKey() === 'sim') {
     if (!canFreeCam() || !ensureFreeCam()) return;
     e.preventDefault();
     S.freeCam.dist *= Math.exp(e.deltaY * 0.001);
@@ -133,12 +128,22 @@ canvas.addEventListener('wheel', e => {
     FC.wheelTimer = setTimeout(() => { if (S.freeCam) pushFreeCam(true); }, 300);
     return;
   }
-  if (S.viewMode !== 'fusion' || !S.orbit) return;
+  if (mainKey() !== 'cloud' || !S.orbit) return;
   e.preventDefault();
   S.orbit.dist = Math.max(0.5, Math.min(12, S.orbit.dist * Math.exp(e.deltaY * 0.001)));
   S.preset = null;
-  schedule('stage', 'side');
+  schedule('stage');
 }, { passive: false });
-window.addEventListener('resize', () => schedule('stage', 'sensors'));
+window.addEventListener('resize', () => schedule('stage', 'feeds', 'page'));
+
+// The temperature under the pointer while a thermal camera is the large picture.
+$('stage-pic').addEventListener('mousemove', e => {
+  const key = mainKey(), f = feedKind(key) === 'thermal' ? currentFrame(key) : null, r = $('stage-pic').getBoundingClientRect();
+  const x = e.clientX - r.left, y = e.clientY - r.top;
+  const hit = f && FusionLogic.imageCursorToNorm(x, y, r.width, r.height, f.width, f.height);
+  S.cursor = hit ? { ...hit, x, y } : null;
+  renderReadout();
+});
+$('stage-pic').addEventListener('mouseleave', () => { S.cursor = null; renderReadout(); });
 
 if (typeof module !== 'undefined') module.exports = { canFreeCam, ensureFreeCam, pushFreeCam, freeCamEye };

@@ -145,7 +145,6 @@ class ViewerThermalDisplay:
 
     cloud_layer_default: bool
     hotspots_default: bool
-    preview_in_sim_default: bool
     frustum_outlines_default: bool
     default_opacity: Fraction
     unobserved_color: HexColor
@@ -159,7 +158,6 @@ class ViewerThermalDisplay:
 class ViewerDisplay:
     """Tunable display thresholds and layer defaults for the unified Fusion View."""
 
-    alignment_warn_s: Positive
     max_background_points: PositiveInt
     range_color_m: Annotated[tuple[Nonnegative, Positive], 'increasing']
     intensity_color_range: Annotated[tuple[Nonnegative, Positive], 'increasing']

@@ -23,28 +23,6 @@ function strokeBoxEdges(ctx, project, min, max) {
   return true;
 }
 
-// Stroke a closed polyline through already-projected points. Returns false if any is behind the camera.
-function strokeClosedPath(ctx, pts) {
-  if (!pts.length || pts.some(p => !p)) return false;
-  ctx.beginPath();
-  ctx.moveTo(...pts[0]);
-  for (const p of pts.slice(1)) ctx.lineTo(...p);
-  ctx.closePath();
-  ctx.stroke();
-  return true;
-}
-
-// Fill and stroke a closed polyline in one go (a coverage ring, a blind-zone disc).
-function fillClosedPath(ctx, pts) {
-  if (!pts.length || pts.some(p => !p)) return false;
-  ctx.beginPath();
-  ctx.moveTo(...pts[0]);
-  for (const p of pts.slice(1)) ctx.lineTo(...p);
-  ctx.closePath();
-  ctx.fill();
-  return true;
-}
-
 // An arrowhead at `to`, pointing away from `from`. Used for a velocity arrow and a heading.
 function fillArrowHead(ctx, from, to, len = 9, spread = 0.4) {
   const a = Math.atan2(to[1] - from[1], to[0] - from[0]);
@@ -56,14 +34,13 @@ function fillArrowHead(ctx, from, to, len = 9, spread = 0.4) {
   ctx.fill();
 }
 
-// A boxed caption at (x, y), returning its width. Used for the markers on the 3D stage and on the robot
-// page's floor map.
-function label(ctx, x, y, text, { fg = '#e2e8f0', bg = 'rgba(11,14,19,.86)', border = 'rgba(65,82,108,.8)', bold = false } = {}) {
-  ctx.font = `${bold ? 700 : 600} 11px "JetBrains Mono", Consolas, monospace`;
-  const w = ctx.measureText(text).width + 10;
-  ctx.fillStyle = bg; ctx.strokeStyle = border; ctx.lineWidth = 1;
-  ctx.beginPath(); ctx.roundRect(x, y - 9, w, 18, 4); ctx.fill(); ctx.stroke();
-  ctx.fillStyle = fg; ctx.fillText(text, x + 5, y + 4);
+// A boxed caption at (x, y), returning its width. The border carries the colour of what is named; the text is ink.
+function label(ctx, x, y, text, { border = themeColour('--dim'), bold = false } = {}) {
+  ctx.font = `${bold ? 600 : 400} 13px ${themeColour('--font')}`;
+  const w = ctx.measureText(text).width + 14;
+  ctx.fillStyle = themeColour('--pap'); ctx.strokeStyle = border; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.roundRect(x, y - 12, w, 24, 7); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = themeColour('--ink'); ctx.fillText(text, x + 7, y + 4.5);
   return w;
 }
 
@@ -79,5 +56,5 @@ function fitCanvas(canvas, dpr = window.devicePixelRatio || 1) {
 }
 
 if (typeof module !== 'undefined') module.exports = {
-  boxCorners, BOX_EDGES, strokeBoxEdges, strokeClosedPath, fillClosedPath, fillArrowHead, label, fitCanvas,
+  boxCorners, BOX_EDGES, strokeBoxEdges, fillArrowHead, label, fitCanvas,
 };

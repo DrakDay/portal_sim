@@ -1,165 +1,80 @@
-// Application frame shared by all pages: top bar, data-source switch (live or a recorded pass), timeline with
-// seek, page switching.
+// The rail on the left and page switching. The large picture and the time bar exist once and move into the page on screen.
 'use strict';
-// ---------------------------------------------------------------- top bar
-function renderTop() {
-  const src = S.cfg ? S.cfg.source : null;
-  const st = simState();
-  const badge = $('src-badge');
-  badge.textContent = src === 'live' ? '实时' : src === 'replay' ? '回放' : '—';
-  badge.className = `src-badge ${src || ''} ${st}`;
-  badge.title = src === 'live' ? 'Isaac Sim 实时仿真（仿真可慢于墙钟，见实测 RTF）' : '回放已录制的过车，不是实时数据';
-  $('pass-label').textContent = S.pass_id || (S.cfg && S.cfg.replay_pass) || '无过车';
 
-  const a = playAction();
-  const play = $('btn-play');
-  play.textContent = seeking() ? '跳转中…' : (a ? a[1] : '▶ 开始');
-  play.disabled = !a || S.pending || !S.conn;
-  $('btn-reset').disabled = S.pending || !S.conn || !['idle', 'running', 'paused', 'completed'].includes(st);
-  // The save choice is settled before a pass starts and cannot change once it is writing, so the box is
-  // offered only where 'start' is, and shows what the running pass actually decided.
-  const saveBox = $('save-pass');
-  if (saveBox) {
-    const live = S.cfg && S.cfg.source === 'live';
-    const startable = !!a && a[0] === 'start';
-    saveBox.disabled = S.pending || !S.conn || !live || !startable;
-    const label = $('save-pass-label');
-    if (label) {
-      if (!live) label.title = '回放不写盘';
-      else if (!startable) label.title = '保存与否在过车开始前决定；本次已在进行中';
-      else label.title = '勾选后本次过车（含机器狗任务）写入 runs/；不勾只看不写盘';
-    }
-    if (!startable && S.status && typeof S.status.saving === 'boolean'
-        && document.activeElement !== saveBox) saveBox.checked = S.status.saving;
-  }
-  const sp = $('speed');
-  sp.disabled = S.pending || !S.conn;
-  const rate = S.status ? S.status.requested_rate : undefined;
-  if (rate !== undefined && document.activeElement !== sp) sp.value = rate === null ? 'max' : String(rate);
+const FULL_PAGES = ['live', 'robot', 'fusion'];              // pages that only make sense with a pass open
 
-  const s = S.status || {};
-  const dur = s.pass_sim_s;
-  $('clock-t').textContent = `${s.sim_t === null || s.sim_t === undefined ? '—' : s.sim_t.toFixed(2)} / ${dur ? (+dur).toFixed(2) : '—'} s`;
-  const rtf = s.rtf_measured === null || s.rtf_measured === undefined ? '' : ` · 实测 ${s.rtf_measured.toFixed(2)}× 实时`;
-  $('clock-sub').textContent = (seeking() ? '跳转中' : (SIM_STATE_LABEL[st] || st)) + rtf;
-
-  const conn = $('conn');
-  const dot = conn.querySelector('.dot');
-  if (!S.conn) { dot.className = 'dot err'; $('conn-text').textContent = src === 'live' ? '仿真未连接' : '网关断开'; }
-  else { dot.className = 'dot ok'; $('conn-text').textContent = src === 'live' ? '仿真已连接' : '回放就绪'; }
-
-  // live presentation presets (sim view only)
-  const simSel = $('sim-presets');
-  simSel.hidden = src !== 'live';
-  if (S.status && S.status.preset && document.activeElement !== simSel) simSel.value = S.status.preset;
-  if (S.status && S.status.preset && S.status.preset !== 'free') {
-    S.lastPreset = S.status.preset;                      // double click returns here
-    if (!drag && !FC.inFlight && !FC.wanted) S.freeCam = null;   // a preset was chosen: next drag starts from it
-  }
-  $('view-mode').hidden = !(src === 'live' || hasPresentation());
-  renderSourceSelect();
-  document.querySelectorAll('#view-mode button').forEach(b => b.classList.toggle('active', b.dataset.mode === S.viewMode));
-}
-
-// ---------------------------------------------------------------- data source (live simulation or a recorded pass)
-async function loadRuns() {
-  try { S.runs = await (await fetch('/api/runs')).json(); } catch (_) { S.runs = null; }
-  renderSourceSelect(true);
-}
-function runLabel(r) {
-  const k = r.streams || {};
-  const parts = [['lidar', 'LiDAR'], ['rgb', 'RGB'], ['thermal', '热像'], ['acoustic', '声学']].filter(([key]) => k[key]).map(([key, n]) => `${k[key]}${n}`);
-  const bg = S.cfg && S.cfg.fusion && S.cfg.fusion.background_pass === r.pass_id ? ' · 空轨基准' : '';
-  return `回放 ${r.pass_id} · ${parts.join(' ')}${r.completed ? '' : ' · 不完整'}${bg}`;
-}
-function renderSourceSelect(force = false) {
-  const sel = $('source-select');
-  if (!S.runs || (!force && document.activeElement === sel)) return;
-  const cur = isReplay() ? `replay:${S.cfg.replay_pass}` : 'live';
-  const sig = JSON.stringify([S.runs.runs.map(r => r.pass_id + r.completed), cur]);
-  if (sel.dataset.sig !== sig) {
-    sel.dataset.sig = sig;
-    sel.innerHTML = '<option value="live">实时仿真（Isaac Sim）</option>' +
-      S.runs.runs.map(r => `<option value="replay:${esc(r.pass_id)}">${esc(runLabel(r))}</option>`).join('');
-  }
-  sel.value = cur;
-  sel.disabled = !S.runs.switchable || S.pending;
-}
-$('source-select').addEventListener('focus', loadRuns);
-$('source-select').addEventListener('change', async e => {
-  const v = e.target.value;
-  const body = v === 'live' ? { kind: 'live' } : { kind: 'replay', pass: v.slice('replay:'.length) };
-  S.pending = true; schedule('top');
-  try {
-    const r = await (await fetch('/api/source', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
-    if (r.ok) { location.reload(); return; }
-    showAck(`✗ 切换失败：${r.error}`, true);
-  } catch (err) { showAck(`✗ ${err}`, true); }
-  S.pending = false; renderSourceSelect(true); schedule('top');
-});
-
-// ---------------------------------------------------------------- timeline (replay: click / drag to seek)
-const tlTrack = $('tl-track');
-let tlDrag = null;
-function tlTime(clientX) {
-  const r = tlTrack.getBoundingClientRect();
-  const dur = S.status && S.status.pass_sim_s;
-  if (!dur) return null;
-  return Math.max(0, Math.min(dur, ((clientX - r.left) / r.width) * dur));
-}
-tlTrack.addEventListener('mousedown', e => {
-  if (!isReplay() || !S.conn) return;
-  tlDrag = tlTime(e.clientX);
-  e.preventDefault();
-});
-window.addEventListener('mousemove', e => {
-  const hov = $('tl-hover');
-  const inside = e.target === tlTrack || tlTrack.contains(e.target);
-  if ((inside || tlDrag !== null) && isReplay()) {
-    const t = tlTime(e.clientX);
-    if (t === null) return;
-    if (tlDrag !== null) tlDrag = t;
-    const r = tlTrack.getBoundingClientRect();
-    hov.hidden = false; hov.textContent = `${t.toFixed(2)} s`;
-    hov.style.left = `${Math.max(0, Math.min(r.width, e.clientX - r.left))}px`;
-  } else hov.hidden = true;
-});
-window.addEventListener('mouseup', () => {
-  if (tlDrag === null) return;
-  const t = tlDrag; tlDrag = null;
-  $('tl-hover').hidden = true;
-  send('seek', { t: Math.round(t * 1000) / 1000 });
-});
-
-function renderTimeline() {
-  const s = S.status || {};
-  const dur = s.pass_sim_s || null;
-  const t = s.sim_t;
-  const pct = dur && t !== null && t !== undefined ? Math.max(0, Math.min(100, (t / dur) * 100)) : 0;
-  $('tl-fill').style.width = `${pct}%`;
-  $('tl-head').style.left = `${pct}%`;
-  $('tl-end').textContent = dur ? `${(+dur).toFixed(2)} s` : '—';
-  tlTrack.classList.toggle('seekable', isReplay());
-  tlTrack.title = isReplay() ? '点击或拖动跳转（融合从过车起点重算到该时刻）' : '实时仿真不能跳转';
-  const marks = Object.entries(S.alertOnsets);
-  $('tl-marks').innerHTML = dur ? marks.map(([k, ts]) =>
-    `<span class="tl-mark" style="left:${Math.min(100, (ts / dur) * 100)}%" title="${esc(k)} 首次告警 @ ${ts.toFixed(2)} s"></span>`).join('') : '';
-  const f = S.fusion;
-  $('tl-note').textContent = seeking() ? `跳转到 ${(+s.seeking).toFixed(2)} s…`
-    : (f ? `已融合 ${f.processed} 圈${f.backlog ? ` · 积压 ${f.backlog}` : ''}` : (S.cfg && S.cfg.fusion && !S.cfg.fusion.enabled ? '融合未启用' : '等待数据'));
-}
-
-// ---------------------------------------------------------------- page switching
 function showPage() {
-  const hash = (location.hash || '#fusion').slice(1);
-  S.page = ['sensors', 'robot', 'perf'].includes(hash) ? hash : 'fusion';
-  $('page-fusion').hidden = S.page !== 'fusion';
-  $('page-sensors').hidden = S.page !== 'sensors';
-  $('page-robot').hidden = S.page !== 'robot';
-  $('page-perf').hidden = S.page !== 'perf';
-  document.querySelectorAll('.tab').forEach(a => a.classList.toggle('active', a.dataset.page === S.page));
+  const hash = location.hash.slice(1);
+  S.page = hash in PAGES ? hash : 'live';
+  for (const name of Object.keys(PAGES)) $(`page-${name}`).hidden = S.page !== name;
+  document.querySelectorAll('.rail [data-page]').forEach(a => a.classList.toggle('on', a.dataset.page === S.page));
+  const page = $(`page-${S.page}`);
+  for (const [slot, id] of [['stage', 'stage'], ['time', 'timebar']]) {
+    const host = page.querySelector(`[data-slot="${slot}"]`);
+    if (host) host.append($(id));
+  }
+  S.cursor = null;
   syncSubscriptions();
   scheduleAll();
 }
 window.addEventListener('hashchange', showPage);
-function openSensor(id) { focusSensor(id); }
+const goTo = page => { if (location.hash === `#${page}`) showPage(); else location.hash = `#${page}`; };
+function openSensor(id) { S.sensor = id; goTo('sensors'); }
+ACTIONS.go = goTo;
+ACTIONS.sensor = openSensor;
+ACTIONS.theme = () => { toggleTheme(); scheduleAll(); };
+// Show another picture large. On a page without the choice, the pass page opens with it.
+ACTIONS.main = key => {
+  if (!(S.page in S.mains)) { S.mains.live = key; goTo('live'); return; }
+  S.mains[S.page] = key; S.cursor = null;
+  syncSubscriptions(); schedule('stage', 'feeds', 'page');
+};
+
+// The three steps of an inspection: [class, text under the name].
+function railSteps() {
+  const t = simT(), st = simState(), n = Object.keys(S.alertOnsets).length;
+  const done = openInspection(), found = done ? done.findings.length : n;
+  if (!hasPass() || t === null || st === 'idle') return { live: ['wait', '等待'], robot: ['wait', '等待'], result: done ? ['ok', `${found} 处异常`] : ['wait', '等待'] };
+  const phases = S.phases, start = phases.length ? phases[0].t : null, end = passEnd();
+  const inPass = start === null ? t < (S.status.pass_sim_s || end) - 1e-3 && st !== 'completed' : t < start;
+  const live = inPass ? ['cur', `${seconds(t)}，${n} 处异常`] : ['ok', `${found} 处异常`];
+  let robot = ['wait', '等待'];
+  if (start !== null && t >= start) {
+    const back = phases[phases.length - 1].phase === null && t >= phases[phases.length - 1].t - 1e-3;
+    robot = back ? ['ok', `拍了 ${Timeline.photos(phases, end + 1).length} 个点`]
+      : ['cur', Timeline.sentence({ phases, order: waypointOrder(), t, end, state: st })];
+  } else if (start === null && (done || st === 'completed')) robot = ['wait', isReplay() && done && done.missions ? '没有录制' : '没有派出'];
+  const result = done ? ['ok', found ? `${found} 处异常` : '没有异常'] : S.inspection && !inPass ? ['cur', '正在整理'] : ['wait', '等待'];
+  return { live, robot, result };
+}
+function renderRail() {
+  const steps = railSteps();
+  for (const [k, [cls, text]] of Object.entries(steps)) {
+    const a = $(`rail-${k}`).closest('a');
+    a.classList.remove('wait', 'cur', 'ok'); a.classList.add(cls);
+    $(`rail-${k}`).textContent = text;
+  }
+  const busy = !isReplay() && S.conn && ['running', 'paused', 'mission'].includes(simState());
+  $('rail-pass').textContent = isReplay() ? passTime(S.cfg.replay_pass) : busy ? '正在巡检' : S.conn ? '仿真已就绪'
+    : procActive() ? `仿真${PROC_LABEL[procState()]}` : '没有打开的巡检';
+  $('btn-new').hidden = busy;
+  $('btn-stop').hidden = !procActive();
+  $('btn-stop').disabled = procState() === 'stopping';
+  $('btn-stop').textContent = procState() === 'stopping' ? '正在停止' : '停止仿真';
+  $('rail-sensors').textContent = `${instruments().length} 个仪器`;
+  $('rail-history').textContent = S.inspections ? `${S.inspections.length} 次` : '';
+  $('conn-dot').className = `dot ${S.conn ? 'ok' : 'off'}`;
+  $('conn-text').textContent = !S.linked ? '网关断开' : isReplay() ? '回放' : S.conn ? '仿真已连接' : '仿真未连接';
+  $('btn-theme').textContent = currentTheme() === 'dark' ? '浅色' : '深色';
+}
+// Pages that show a pass say what to do when there is none.
+function renderNoPass() {
+  const none = FULL_PAGES.includes(S.page) && !hasPass();
+  const page = $(`page-${S.page}`);
+  page.classList.toggle('none', none);
+  const box = page.querySelector('.empty');
+  if (none) put(box, procActive() ? '<h2>仿真正在启动</h2><p>场景加载约 1 到 2 分钟。</p><div><button class="cta" data-act="go:new">看进度</button></div>'
+    : '<h2>没有在运行的巡检</h2><p>新建一次，在本机 Isaac Sim 里跑。或者打开以前的一次，拖动时间看每一秒。</p>' +
+      '<div><button class="cta" data-act="go:new">新建巡检</button><button class="gb" data-act="go:history">打开历史巡检</button></div>');
+  return none;
+}

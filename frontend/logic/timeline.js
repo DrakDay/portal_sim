@@ -1,0 +1,75 @@
+// One inspection as a row of steps on the pass clock: the cart passes, the robot walks to each point and photographs it,
+// the robot returns. Built from the times the gateway reports (`phases`, lifecycle.cart_stopped_t). Nothing is guessed:
+// a step that has not been reported is not drawn.
+'use strict';
+
+const Timeline = (() => {
+  // Robot step (portal_core/robot/mission.py PhaseKind) -> the step the time bar shows.
+  const WALKING = new Set(['undock', 'transit', 'approach', 'refine']);
+  const SHOOTING = new Set(['settle', 'capture']);
+  const RETURNING = new Set(['return', 'dock']);
+
+  // What the robot is doing between phases[i] and phases[i + 1]. A walk belongs to the next point it reaches, and to the
+  // way home when there is none.
+  function robotStep(phases, i) {
+    const p = phases[i];
+    if (!p.phase) return null;
+    if (SHOOTING.has(p.phase)) return { kind: 'shoot', waypoint: p.waypoint };
+    if (RETURNING.has(p.phase)) return { kind: 'home', waypoint: null };
+    if (!WALKING.has(p.phase)) return { kind: 'other', waypoint: p.waypoint || null };
+    for (let k = i; k < phases.length && phases[k].phase; k++) {
+      if (RETURNING.has(phases[k].phase)) break;
+      if (phases[k].waypoint) return { kind: 'walk', waypoint: phases[k].waypoint };
+    }
+    return { kind: 'home', waypoint: null };
+  }
+
+  // phases: [{t, phase, waypoint}], phase null once the robot is home. end: the last time known on the pass clock.
+  // Returns [{t0, t1, kind, waypoint}], kinds pass | walk | shoot | home | other, without gaps from 0.
+  function steps(phases, end) {
+    const list = phases || [];
+    if (!(end > 0)) return [];
+    const out = [{ t0: 0, t1: list.length ? list[0].t : end, kind: 'pass', waypoint: null }];
+    list.forEach((p, i) => {
+      const step = robotStep(list, i);
+      if (!step) return;
+      const t1 = i + 1 < list.length ? list[i + 1].t : Math.max(end, p.t);
+      const last = out[out.length - 1];
+      if (last.kind === step.kind && last.waypoint === step.waypoint) last.t1 = t1;
+      else out.push({ t0: p.t, t1, ...step });
+    });
+    return out.filter(s => s.t1 > s.t0);
+  }
+  const at = (list, t) => list.find(s => t >= s.t0 && t < s.t1) || null;
+  // A point has been photographed when the robot leaves it.
+  const photos = (phases, end) => steps(phases, end).filter(s => s.kind === 'shoot' && s.t1 < end)
+    .map(s => ({ t: s.t1, waypoint: s.waypoint }));
+
+  // "1 号点": points are numbered in the order they are configured.
+  function pointLabel(waypoint, order) {
+    const i = (order || []).indexOf(waypoint);
+    return i < 0 ? (waypoint || '') : `${i + 1} 号点`;
+  }
+  function stepLabel(step, order) {
+    if (step.kind === 'pass') return '过车';
+    if (step.kind === 'walk') return `去 ${pointLabel(step.waypoint, order)}`;
+    if (step.kind === 'shoot') return '拍照';
+    return step.kind === 'home' ? '返回' : '机器狗';
+  }
+  // What is going on at time t, as one sentence.
+  function sentence(o) {
+    const { phases, order, t, end, state, cartStoppedT } = o;
+    if (t === null || t === undefined || state === 'idle') return '等小车出发';
+    const step = at(steps(phases, end), t);
+    if (!step) return (phases || []).length ? '机器狗已回到坞站' : '过车结束';
+    if (step.kind === 'walk') return `机器狗去 ${pointLabel(step.waypoint, order)}`;
+    if (step.kind === 'shoot') return `在 ${pointLabel(step.waypoint, order)}拍照`;
+    if (step.kind === 'home') return '机器狗返回';
+    if (step.kind === 'other') return '机器狗在执行任务';
+    return cartStoppedT !== null && cartStoppedT !== undefined && t >= cartStoppedT ? '小车已停' : '正在过车';
+  }
+
+  return { steps, at, photos, pointLabel, stepLabel, sentence };
+})();
+
+if (typeof module !== 'undefined') module.exports = Timeline;

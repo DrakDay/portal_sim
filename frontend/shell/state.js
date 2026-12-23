@@ -1,53 +1,39 @@
-// Shared state of the viewer (S), labels, configuration helpers, render scheduling, decoded payload caches,
-// stream subscriptions and control requests. Loaded first: every other script reads S and calls schedule().
+// Shared state of the viewer (S), configuration helpers, render scheduling, decoded payload caches, stream subscriptions
+// and control requests. Loaded before every page: the other scripts read S and call schedule().
 'use strict';
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const fmt = (v, d = 2, u = '') => (v === null || v === undefined || Number.isNaN(+v)) ? '—' : `${(+v).toFixed(d)}${u}`;
-const fmtInt = v => (v === null || v === undefined) ? '—' : Number(v).toLocaleString();
-
-// Display labels of contract enum values (unknown values are shown as they are).
-const KIND_LABEL = { lidar: 'LiDAR', rgb: 'RGB 相机', thermal: '热像仪', acoustic: '声学相机', presentation: '演示相机' };
-const DEFECT_LABEL = { bearing_overheat: '轴承过热', wheel_overheat: '车轮过热', abnormal_sound: '异响' };
-const COMPONENT_LABEL = { bearing: '轴承', wheel: '车轮', axle: '车轴', body: '车体' };
-const SIM_STATE_LABEL = { idle: '空闲', running: '运行中', paused: '已暂停', completed: '已完成', stopped: '已停止' };
-const DEV_STATE = {
-  ok: ['ok', '正常'], completed: ['ok', '已完成'], paused: ['idle', '已暂停'], idle: ['idle', '空闲'],
-  stale: ['warn', '过期'], 'no data': ['err', '无数据'], 'not captured': ['off', '未采集'],
-};
-const sideLabel = s => (s === 'left' ? '左侧' : s === 'right' ? '右侧' : s);
-function locationLabel(loc) {
-  const m = /^axle_(\d+)_(left|right)$/.exec(loc || '');
-  return m ? `第 ${m[1]} 轴 · ${sideLabel(m[2])}` : (loc || '—');
-}
-function partLabel(part) {
-  const m = /^([a-z]+)_(\d+)_(left|right)$/.exec(part || '');
-  return m ? `${COMPONENT_LABEL[m[1]] || m[1]} · 第 ${m[2]} 轴 · ${sideLabel(m[3])}` : (part || '未关联部件');
-}
+const known = v => v !== null && v !== undefined && !Number.isNaN(+v);
+// A value that rounds to zero has no sign: "-0.00" would read as moving backwards.
+const fmt = (v, d = 2, u = '') => (known(v) ? `${(+v).toFixed(d).replace(/^-(0(\.0*)?)$/, '$1')}${u}` : '—');
+const fmtInt = v => (known(v) ? Number(v).toLocaleString() : '—');
+const seconds = (t, d = 1) => (known(t) ? `${(+t).toFixed(d)} 秒` : '—');
+// Write HTML only when it changed: pages render on every event, and rewriting equal HTML would drop focus and scroll.
+function put(el, html) { if (el.shownHtml !== html) { el.shownHtml = html; el.innerHTML = html; } }
 
 const S = {
   cfg: null, disp: null, clientId: null, lastSubSig: null,
   acqKey: null, epoch: null, generation: null, pass_id: null,
-  status: null, meta: null, health: null, fusion: null, cloud: null, frame: null,
+  status: null, meta: null, health: null, fusion: null, cloud: null, frame: null, phases: [],
   acoustic: {},                                                   // array id -> fusion's latest sound map
   instrumentFrames: {}, scans: {}, removedBg: {}, browser: null,
-  // Latest payload frame per robot camera (ptz_rgb / ptz_thermal). Kept apart from
-  // instrumentFrames: the robot is an actuator, not one of the nine.
+  // Latest payload frame per robot camera. Apart from instrumentFrames: the robot is not one of the nine.
   robotFrames: {},
   conn: false, pending: false,
-  page: 'fusion', viewMode: 'fusion',
+  page: 'live', mains: { live: 'sim', robot: 'sim' }, sensor: null, dataOpen: true,
   layers: FusionLogic.createLayerState(),
+  simLayers: new Set(['marks']),                                  // what is drawn over the simulator picture
   thermalLive: false,
-  orbit: null, followCart: true, preset: null, pipOn: true, runs: null,
-  sensorFocus: false, focusScanMode: 'device', scanPointBudget: null, sim: null, simPanelOpen: false, simDraft: null,
-  hits: [], focus: null,
-  alertOnsets: {},
-  selected: null, cursor: null,
+  orbit: null, followCart: true, preset: null, runs: null,
+  scanMode: 'device', scanPointBudget: null, sim: null,
+  hits: [], focus: null, cursor: null,
+  // Kept for the pass that is open (samples.js): a replay that is played again or moved keeps them.
+  passKey: null, alertOnsets: {}, series: Series.create(), track: [],
+  inspection: null,                                               // the running inspection, as the gateway reports it
+  inspections: null, details: {}, resultId: null, finding: 0, evidence: 0,
   dec: { scans: {}, bg: {}, cloud: null, grids: {} },
   images: {},
-  profile: null, profileAt: 0,                                    // 性能 page: last 'profile' event, as received
-  perfMode: 'live',                                               // 性能 page: 实时 | 历史记录
-  hist: { list: null, loading: false, error: null, sel: null, detail: null, range: null, compare: null, compareKey: '' },
+  profile: null, profileAt: 0,                                    // last 'profile' event, as received
 };
 
 // ---------------------------------------------------------------- config helpers
@@ -59,30 +45,23 @@ function lidarIds() {
   return [...ids].sort();
 }
 function lidarHex(id) {
-  const pal = S.disp ? S.disp.colors.lidar_palette : ['#38bdf8'];
+  const pal = S.disp.colors.lidar_palette;
   return pal[Math.max(0, lidarIds().indexOf(id)) % pal.length];
 }
 function deviceHex(id) {
   const inst = instrument(id);
   const kind = inst ? inst.type : (S.health && S.health.devices[id] && S.health.devices[id].kind);
-  if (!S.disp) return '#94a3b8';
   if (kind === 'lidar') return lidarHex(id);
   return S.disp.colors[kind] || S.disp.colors.presentation;
 }
 const health = id => (S.health && S.health.devices && S.health.devices[id]) || null;
-function devState(id) {
-  const h = health(id);
-  if (!h) return ['off', '无状态'];
-  return DEV_STATE[h.state] || ['idle', h.state];
-}
-// One instrument's state as the viewer shows it: [css class, Chinese label]. A disconnected simulator
-// and a stream this source never captured are distinguished from a device that IS reporting, because
-// "no data" and "not captured" mean different things to whoever is looking (docs/DEVELOPER_GUIDE.md).
+// One instrument's state: [class, name]. "仿真未连接", "没有录制" and "无数据" are different things to whoever is looking.
 function sensorStateText(id) {
   const h = health(id);
   if (!isReplay() && !S.conn) return ['off', '仿真未连接'];
-  if (h && h.state === 'not captured') return ['off', '未采集'];
-  return devState(id);
+  if (!h) return ['off', '无状态'];
+  if (h.state === 'not captured') return ['off', isReplay() ? '没有录制' : '未采集'];
+  return Labels.DEVICE_STATE[h.state] || ['idle', h.state];
 }
 // The latest frame of one instrument, or null when it belongs to an earlier acquisition. A frame of a
 // finished pass is never shown under a new one.
@@ -95,37 +74,55 @@ function currentFrame(id) {
   return f && Acq.isCurrent(S, f) ? f : null;
 }
 // viewer.profile_panel as /api/config carries it, or null from a gateway that predates it. Read by the
-// 性能 page and by render/stack_chart.js, so it is shell state rather than one page's helper.
+// perf page and by render/stack_chart.js.
 const pp = () => (S.cfg && S.cfg.profile_panel) || null;
-const hasPresentation = () => Boolean(S.meta && S.meta.streams && S.meta.streams.presentation);
 const isReplay = () => Boolean(S.cfg && S.cfg.source === 'replay');
 const simState = () => (S.status && S.status.state) || 'idle';
-const seeking = () => S.status && S.status.seeking !== null && S.status.seeking !== undefined;
+const seeking = () => Boolean(S.status && known(S.status.seeking));
+const simT = () => (S.status && known(S.status.sim_t) ? S.status.sim_t : null);
+// The last time known on the pass clock: the pass, and the robot's part once it is under way.
+const passEnd = () => Math.max(0, (S.status && S.status.pass_sim_s) || 0, simT() || 0, ...S.phases.map(p => p.t));
+const waypointOrder = () => ((S.cfg && S.cfg.robot && S.cfg.robot.waypoints) || []).map(w => w.id);
+// Whether there is a pass to look at: a replay always has one, a live source while a simulator is connected.
+const hasPass = () => isReplay() || S.conn;
+// What the large picture shows: 'sim', 'cloud', 'map', an instrument id or one of the robot's camera streams.
+function mainKey() {
+  if (S.page === 'fusion') return 'cloud';
+  if (S.page === 'sensors') return S.sensor;
+  return S.mains[S.page] || null;
+}
 
 // ---------------------------------------------------------------- render scheduling
+// Parts: 'rail', 'time' (the time bar), 'stage' (the large picture), 'feeds' (the small pictures), 'page' (the rest).
 const dirty = new Set();
 let raf = 0;
 function schedule(...parts) {
   for (const p of parts) dirty.add(p);
   if (!raf) raf = requestAnimationFrame(flush);
 }
+const PAGES = {
+  live: () => renderLive(), robot: () => renderRobot(), result: () => renderResult(), fusion: () => renderFusion(),
+  sensors: () => renderSensors(), history: () => renderHistory(), perf: () => renderPerf(), new: () => renderNew(),
+};
 function flush() {
   raf = 0;
   const d = new Set(dirty); dirty.clear();
-  if (d.has('top')) renderTop();
-  if (d.has('timeline')) renderTimeline();
-  if (S.page === 'fusion') {
-    if (d.has('side')) renderSide();
-    if (d.has('stage')) renderStage();
-  } else if (S.page === 'perf') {
-    if (d.has('perf')) renderPerf();
-  } else if (S.page === 'robot') {
-    if (d.has('robot')) renderRobot();
-  } else if (d.has('sensors')) {
-    renderSensors();
-  }
+  if (d.has('rail')) renderRail();
+  if (d.has('page')) PAGES[S.page]();
+  if (d.has('time')) renderTimebar();
+  if (d.has('stage') && mainKey()) renderStage();
+  if (d.has('feeds')) paintFeeds();
 }
-const scheduleAll = () => schedule('top', 'timeline', 'side', 'stage', 'sensors', 'perf', 'robot');
+const scheduleAll = () => schedule('rail', 'time', 'stage', 'feeds', 'page');
+
+// Clicks: an element with data-act="name:argument" calls ACTIONS.name(argument, element).
+const ACTIONS = {};
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-act]');
+  if (!el || el.disabled) return;
+  const [, name, arg] = /^([^:]*):?(.*)$/.exec(el.dataset.act);
+  ACTIONS[name](arg, el);
+});
 
 // ---------------------------------------------------------------- decoded payload caches
 function b64ToU8(b64) {
@@ -181,16 +178,14 @@ const displacement = () => (S.fusion && S.fusion.displacement !== null && S.fusi
   ? S.fusion.displacement : ((S.cloud && S.cloud.displacement) ?? 0);
 
 // ---- the 3D stage's orbit camera, and what it looks at -----------------------------------------------
-// State, not a page: render/stage3d.js reads S.orbit every frame and calls applyOrbitPreset when there
-// is none yet, and the fusion page's preset buttons set it. It lived in pages/fusion_page.js until
-// Commit 5.2 (2026-12-20), so the renderer depended on a page having been parsed first.
+// render/stage3d.js reads S.orbit every frame; the fusion page's buttons and a click on a finding set it.
 function applyOrbitPreset(name) {
   const p = (S.disp && S.disp.orbit_presets || []).find(o => o.name === name);
   if (!p) return;
   const d2r = Math.PI / 180;
   S.orbit = { yaw: p.yaw_deg * d2r, pitch: p.pitch_deg * d2r, dist: p.dist_m, target: cartCentre() };
   S.preset = name; S.followCart = true; S.focus = null;
-  schedule('stage', 'side');
+  schedule('stage', 'page');
 }
 // Where the cart is, from fusion's bounding box; without one, the middle of the rig at cart height.
 // Measured geometry only: when the configuration has no position, none is invented.
@@ -200,23 +195,19 @@ function cartCentre() {
   const h = (S.cfg && S.cfg.portal && S.cfg.portal.cart_height) || 0;
   return b && b.center ? [...b.center] : [0, 0, railZ + h / 2];
 }
-// Point the orbit camera at a point of the cart frame. Sets the same S.orbit as applyOrbitPreset, so it belongs
-// beside it: the alert panel calls it from a click on a defect, and the stage's hotspot overlay
-// registers it as the action of the marker it draws.
-function focusCartPoint(p, key, part) {
-  if (!Array.isArray(p)) return;
-  const c = [p[0] + displacement(), p[1], p[2]];
-  const side = c[1] >= 0 ? 1 : -1;
-  S.orbit = { yaw: side * 1.25, pitch: 0.32, dist: 1.25, target: c };
-  S.followCart = false; S.preset = null; S.focus = { key, part };
-  schedule('stage', 'side');
+// Point the orbit camera at a finding, named by its part (bearing_1_left) or axle end (axle_2_right). The side of the
+// track it is on decides which side it is seen from.
+function focusFinding(part) {
+  const f = Findings.fromFusion(S.fusion).find(x => x.part === part || x.location === part), p = f && findingPoint(f);
+  if (!p) { showAck('现在的点云里还没有这一处'); return; }
+  const side = p[1] >= 0 ? 1 : -1;
+  S.orbit = { yaw: side * 1.25, pitch: 0.32, dist: 1.25, target: p };
+  S.followCart = false; S.preset = null; S.focus = { key: f.key, part: f.part };
+  schedule('stage', 'page');
 }
-function focusHotspot(h, key) { if (h) focusCartPoint(h.centroid_cart_m, key, h.part); }
 // The abnormal sounds of the current alert with the level fusion measured at each axle end.
 function soundAlertsNow() { return FusionLogic.soundAlerts(S.fusion); }
-function focusSound(v) { focusCartPoint(v.nominal_cart_m, `abnormal_sound@${v.name}`, v.name); }
-// The hotspots of the current result, relayed from fusion/. Both the alert panel and the stage's
-// hotspot overlay draw them.
+// The hotspots of the current result, relayed from fusion/.
 function hotspotsNow() { return FusionLogic.activeThermalHotspots(S.fusion, S.cloud); }
 
 // Per-point colours of a decoded scan for a colour mode, or null when the mode has no per-point field
@@ -242,22 +233,18 @@ function frameImage(stream) {
   const c = S.images[stream];
   if (c && c.frame === f) return c.img.complete && c.img.naturalWidth ? c.img : null;
   const img = new Image();
-  img.onload = () => { if (S.images[stream] && S.images[stream].img === img) schedule('stage', 'sensors'); };
+  img.onload = () => { if (S.images[stream] && S.images[stream].img === img) schedule('stage'); };
   img.src = 'data:image/jpeg;base64,' + f.jpeg_b64;
   S.images[stream] = { frame: f, img };
   return null;
 }
 
 // ---------------------------------------------------------------- per-browser stream subscriptions
-// What this browser asks the gateway to send it, decided per page by FusionLogic.pageSubscriptions
-// (pure, and unit-tested under Node). Display only: fusion, recording and device health are computed
-// from every sample whatever a browser subscribes to (backend/subscriptions.py).
 function subscriptions() {
-  return FusionLogic.pageSubscriptions({
-    page: S.page, viewMode: S.viewMode, pipOn: S.pipOn, isReplay: isReplay(),
-    selectedDevice: S.selected, layers: S.layers,
-    rgbIds: instruments('rgb').map(i => i.id),
-    thermalIds: instruments('thermal').map(i => i.id),
+  return Subscriptions.forPage({
+    page: S.page, main: mainKey(), scanLayer: S.layers.lidar_scan.on, simScans: S.simLayers.has('lidar_scan'),
+    rgbPlanes: Object.entries(S.layers.rgb_cameras).filter(([, l]) => l.on).map(([id]) => id),
+    lidarIds: lidarIds(), rgbIds: instruments('rgb').map(i => i.id), thermalIds: instruments('thermal').map(i => i.id),
   });
 }
 async function postDisplay(patch) {
@@ -283,11 +270,7 @@ async function refreshLatest() {
     if (!Acq.isCurrent(S, s)) return;
     for (const f of Object.values(s.frames || {})) {
       if (!Acq.isCurrent(S, f)) continue;
-      // `robot` first, as the gateway's own classifier tests it (backend/subscriptions.py classify_frame):
-      // a payload frame carries instrument: true on the replay path, so an instrument-first test would
-      // file it under instrumentFrames and the robot page would still find nothing. It was not merged
-      // here at all until 2026-12-20, so switching to the robot page mid-dispatch showed empty tiles
-      // until the NEXT inspection point published a frame.
+      // `robot` first: a payload frame carries instrument: true as well on the replay path.
       if (isRobotFrame(f)) {
         const stream = robotStreamOf(f);
         if (stream && f.jpeg_b64) S.robotFrames[stream] = f;
@@ -310,36 +293,21 @@ function showAck(text, isErr = false) {
   clearTimeout(ackTimer);
   ackTimer = setTimeout(() => { el.hidden = true; }, isErr ? 8000 : 2500);
 }
+async function post(path, body) {
+  const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  return r.json();
+}
 async function send(cmd, args = {}) {
-  if (S.pending) return;
-  S.pending = true; schedule('top');
+  if (S.pending) return false;
+  S.pending = true; schedule('rail', 'time', 'page');
   try {
-    const r = await fetch('/api/control', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cmd, args }) });
-    const a = await r.json();
-    if (a.ok) { if (a.state && S.status) S.status.state = a.state; showAck('✓ 已确认'); }
-    else showAck(`✗ ${a.error || '被拒绝'}`, true);
+    const a = await post('/api/control', { cmd, args });
+    if (a.ok) { if (a.state && S.status) S.status.state = a.state; return true; }
+    showAck(a.error || '命令被拒绝', true);
   } catch (e) {
-    showAck(`✗ ${e}`, true);
+    showAck(String(e), true);
   } finally {
-    S.pending = false; schedule('top', 'timeline');
+    S.pending = false; schedule('rail', 'time', 'page');
   }
+  return false;
 }
-function playAction() {
-  const st = simState();
-  if (seeking()) return null;
-  if (st === 'running') return ['pause', '⏸ 暂停'];
-  if (st === 'paused') return ['resume', '▶ 继续'];
-  if (st === 'idle' || st === 'completed') return ['start', st === 'completed' ? '▶ 重新开始' : '▶ 开始'];
-  return null;
-}
-// Saving is decided before the pass starts, because a pass writes incrementally (a .npy per scan, a
-// PNG per frame). Only 'start' carries it; pause/resume take no arguments.
-$('btn-play').addEventListener('click', () => {
-  const a = playAction();
-  if (!a) return;
-  const save = a[0] === 'start' && !!($('save-pass') && $('save-pass').checked);
-  send(a[0], a[0] === 'start' ? { save } : {});
-});
-$('btn-reset').addEventListener('click', () => send('reset'));
-$('speed').addEventListener('change', e => send('speed', { rate: e.target.value === 'max' ? null : +e.target.value }));
-$('sim-presets').addEventListener('change', e => send('view', { preset: e.target.value }));

@@ -52,7 +52,7 @@ const stub = new Proxy(function () {}, {
   apply: () => stub, construct: () => stub, set: () => true,
 });
 const sandbox = {
-  document: stub, navigator: stub, localStorage: stub, performance: { now: () => 0 }, console,
+  document: stub, navigator: stub, localStorage: stub, sessionStorage: stub, matchMedia: stub, getComputedStyle: stub, performance: { now: () => 0 }, console,
   location: { hash: '', reload() {} }, devicePixelRatio: 1, innerWidth: 1600, innerHeight: 1000,
   addEventListener() {}, removeEventListener() {}, requestAnimationFrame: () => 0, cancelAnimationFrame() {},
   setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {},
@@ -73,7 +73,7 @@ for (const f of files) {
 }
 if (!out.error) {
   out.renderers = vm.runInContext(
-    "['renderTop','renderTimeline','renderSide','renderStage','renderSensors','renderPerf','renderRobot'].filter(n => typeof globalThis[n] !== 'function')", ctx);
+    "['renderRail','renderTimebar','renderStage','paintFeeds',...Object.keys(PAGES).map(p => 'render' + p[0].toUpperCase() + p.slice(1))].filter(n => typeof globalThis[n] !== 'function')", ctx);
   out.state = vm.runInContext("typeof S === 'object' && typeof schedule === 'function'", ctx);
 }
 console.log(JSON.stringify(out));
@@ -96,27 +96,43 @@ class ScriptsLoadInOrder(unittest.TestCase):
         self.assertTrue(result['state'])
 
 
-class RobotPageWiring(unittest.TestCase):
-    """The robot page has to be wired in four places at once, and a half-registered page is silent.
+class EveryPageIsWired(unittest.TestCase):
+    """A page is wired in three places: its link, its container, its render function. A half-registered page shows an empty
+    screen and no error, so the three are compared here."""
 
-    A tab with no container, or a container with no render target, shows an empty screen rather than an
-    error, so the pieces are pinned together here.
-    """
-
-    def test_tab_container_script_and_render_target_all_exist(self):
+    def test_links_containers_and_render_functions_agree(self):
         html = (FRONTEND / 'index.html').read_text(encoding='utf-8')
-        for needle in ('data-page="robot"', 'id="page-robot"', 'id="robot-map"', 'id="robot-views"',
-                       'id="robot-mission"', 'id="robot-payload"', '/frontend/pages/robot_page.js'):
-            self.assertIn(needle, html)
-        nav = (FRONTEND / 'shell' / 'navigation.js').read_text(encoding='utf-8')
-        self.assertIn("$('page-robot').hidden", nav, 'the page is never shown or hidden')
-        self.assertIn("'robot'", nav, 'the hash never selects the page')
         state = (FRONTEND / 'shell' / 'state.js').read_text(encoding='utf-8')
-        self.assertIn('renderRobot()', state, 'the page is never rendered')
-        self.assertIn("'robot'", state, 'the page is never scheduled for render')
-        page = (FRONTEND / 'pages' / 'robot_page.js').read_text(encoding='utf-8')
-        self.assertIn('function renderRobot()', page)
+        containers = re.findall(r'<main class="pg[^"]*" id="page-(\w+)"', html)
+        table = re.search(r'const PAGES = \{(.*?)\};', state, re.S).group(1)
+        rendered = dict(re.findall(r'(?:^|[\s,{])(\w+): (?:\(\) => )?(render\w+)', table))
+        self.assertEqual(sorted(containers), sorted(rendered))
+        links = re.findall(r'<a href="#(\w+)" data-page="(\w+)"', html)
+        self.assertTrue(all(a == b for a, b in links), links)
+        self.assertEqual(sorted([a for a, _ in links] + ['new']), sorted(containers))     # 新建巡检 is a button
+        for page, function in rendered.items():
+            self.assertIn(f'function {function}()', (FRONTEND / 'pages' / f'{page}_page.js').read_text(encoding='utf-8'))
 
+    def test_every_element_a_script_looks_up_exists(self):
+        """$('id') of an element that is not in index.html is null, and the page stops at that line."""
+        html = (FRONTEND / 'index.html').read_text(encoding='utf-8')
+        ids = set(re.findall(r'\bid="([\w-]+)"', html))
+        for path in sorted(FRONTEND.rglob('*.js')):
+            text = path.read_text(encoding='utf-8')
+            made = set(re.findall(r'\bid="([\w-]+)"', text))
+            self.assertEqual(set(re.findall(r"\$\('([\w-]+)'\)", text)) - ids - made, set(), path.name)
+
+    def test_every_action_a_button_names_exists(self):
+        """data-act="name:argument" runs ACTIONS.name (shell/state.js); one that is missing does nothing when clicked."""
+        sources = [p.read_text(encoding='utf-8') for p in sorted(FRONTEND.rglob('*.js'))]
+        text = (FRONTEND / 'index.html').read_text(encoding='utf-8') + ''.join(re.sub(r'(?m)^\s*//.*$', '', t) for t in sources)
+        named = set(re.findall(r'data-act="(\w+)', text)) | set(re.findall(r"(?:segHtml|choicesHtml)\('(\w+)'", text))
+        defined = set(re.findall(r'ACTIONS\.(\w+) = ', text))
+        self.assertTrue(named)
+        self.assertEqual(named - defined, set())
+
+
+class RobotPageWiring(unittest.TestCase):
     def test_the_dispatch_control_is_wired_to_the_mission_command(self):
         """Dispatch is manual by design: the simulator's alerts go to the operator's AI agent, and the
         agent decides whether to send the robot, so the simulator never dispatches on its own alert."""
@@ -137,24 +153,17 @@ class RobotPageWiring(unittest.TestCase):
         self.assertNotIn('ptz_thermal', sensors)
 
 
-class ViewerPageWiring(unittest.TestCase):
-    def test_page_and_option_exist(self):
-        html = (ROOT / 'frontend' / 'index.html').read_text(encoding='utf-8')
-        for needle in ('data-page="perf"', 'id="page-perf"', 'id="perf-chart"', 'id="opt-profile"',
-                       '/frontend/logic/perf_logic.js', '/frontend/pages/perf_page.js',
-                       'id="perf-mode"', 'id="hist-list"', 'id="hist-chart"', 'id="hist-compare"', 'id="hist-trace"'):
-            self.assertIn(needle, html)
-        self.assertIn("on('profile'", (ROOT / 'frontend' / 'app.js').read_text(encoding='utf-8'))   # the event is wired
-        # The labels moved to pages/perf_tables.js with Commit 5.2 (2026-12-20); both display modes of
-        # the page render the same tables from them, so they are read together here.
-        js = ''.join((ROOT / 'frontend' / p).read_text(encoding='utf-8')
-                     for p in ('pages/perf_page.js', 'pages/perf_tables.js', 'render/stack_chart.js'))
-        css = (ROOT / 'frontend' / 'style.css').read_text(encoding='utf-8')
-        # both charts must be sized by their wrapper: a canvas sized by its device-pixel backing store grows on every
-        # redraw on a scaled display (user report 2026-12-16, history chart covering the tables)
-        self.assertRegex(css, r'#perf-chart,\s*#hist-chart\s*\{[^}]*position:\s*absolute[^}]*width:\s*100%[^}]*height:\s*100%')
-        for key in pl.STACK_KEYS:                      # every part has a display label
-            self.assertIn(f"'{key}'" if '.' in key else f'{key}:', js)
+class PerformancePage(unittest.TestCase):
+    def test_the_profile_event_is_wired_and_every_part_has_a_name(self):
+        self.assertIn("on('profile'", (FRONTEND / 'app.js').read_text(encoding='utf-8'))
+        tables = (FRONTEND / 'pages' / 'perf_tables.js').read_text(encoding='utf-8')
+        for key in pl.STACK_KEYS:
+            self.assertIn(f"'{key}'" if '.' in key else f'{key}:', tables)
+
+    def test_the_chart_is_sized_by_its_wrapper(self):
+        """A canvas sized by its own backing store grows on every redraw on a scaled display (2026-12-16)."""
+        css = (FRONTEND / 'style.css').read_text(encoding='utf-8')
+        self.assertRegex(css, r'#perf-chart\s*\{[^}]*position:\s*absolute[^}]*width:\s*100%[^}]*height:\s*100%')
 
 
 class Commit51Fixes(unittest.TestCase):
@@ -186,7 +195,7 @@ class Commit51Fixes(unittest.TestCase):
     def test_no_renderer_parses_a_css_colour_back_into_numbers(self):
         """Projection answers with the [r, g, b] triple (rangeToRgb / intensityToRgb). Building the CSS
         string and re-parsing it with a regular expression cost a match per point of every scan."""
-        for parts in (('render', 'stage3d.js'), ('pages', 'sensors_page.js'), ('render', 'pointcloud_view.js')):
+        for parts in (('render', 'stage3d.js'), ('render', 'feeds.js'), ('render', 'pointcloud_view.js')):
             text = self.code(*parts)
             self.assertNotRegex(text, r'colorBy\w+\([^)]*\)\s*\.match', '/'.join(parts))
             self.assertNotIn(r'.match(/\d+/g)', text, '/'.join(parts))
@@ -207,14 +216,11 @@ class Commit51Fixes(unittest.TestCase):
         self.assertIn('r.ptz.streams', page)
         self.assertNotIn("'ptz_rgb'", page, 'the stream names are configuration, not literals here')
         self.assertNotIn("'ptz_thermal'", page)
-        # The payload tiles are built once and updated in place: rebuilding the <img> made it blink.
-        self.assertIn('createElement', page)
-        self.assertNotRegex(page, r"\$\('robot-views'\)[\s\S]{0,400}innerHTML\s*=\s*ptzStreams")
 
-    def test_the_robot_page_invents_no_measured_geometry(self):
-        """The usable rail span and the cart width are measured values /api/config carries; the page used
+    def test_the_map_invents_no_measured_geometry(self):
+        """The usable rail span and the cart width are measured values /api/config carries; the map used
         to fall back to [-1.3, 1.3] and 0.914, which draw a plausible-looking map from a guess."""
-        page = self.code('pages', 'robot_page.js')
+        page = self.code('render', 'room_map.js')
         self.assertNotIn('1.3]', page, 'the usable rail span is measured; /api/config carries it')
         self.assertNotIn('0.914', page, 'the cart width is measured; /api/config carries it')
         self.assertIn('portalGeometry()', page)
@@ -232,7 +238,7 @@ class Commit51Fixes(unittest.TestCase):
         self.assertEqual(missing, [], 'the frontend names config files that do not exist')
 
     def test_every_page_has_a_keyboard_shortcut_in_tab_order(self):
-        """The robot page had none. [USER 2026-12-20]: the keys follow the order of the tabs."""
+        """[USER 2026-12-20]: the keys follow the order of the links."""
         html = (FRONTEND / 'index.html').read_text(encoding='utf-8')
         tabs = re.findall(r'<a href="#(\w+)" data-page="\w+"', html)
         app = (FRONTEND / 'app.js').read_text(encoding='utf-8')
@@ -291,7 +297,7 @@ class ModuleBoundaries(unittest.TestCase):
     def test_no_page_calls_into_another_page(self):
         """A page may use its own helper module; it may not reach into a sibling page."""
         defined = self.defined_in()
-        pages = {'fusion_page.js', 'sensors_page.js', 'robot_page.js', 'perf_page.js'}
+        pages = {p.name for p in (FRONTEND / 'pages').glob('*_page.js')}
         offences = []
         for path in self.scripts():
             if not path.startswith('pages/'):
@@ -339,13 +345,13 @@ class ModuleBoundaries(unittest.TestCase):
                     if len(p.read_text(encoding='utf-8').splitlines()) > self.LINE_CAP}
         self.assertEqual(too_long, {})
 
-    def test_the_files_commit_5_2_split_stayed_split(self):
+    def test_files_that_were_split_stay_split(self):
         """Each of these was carved out of a file that did several unrelated jobs; a later change that
         folds one back in should fail here rather than quietly rebuild the catch-all."""
         for path in ('render/primitives.js', 'render/gl_cloud.js', 'render/stage_overlays.js',
                      'render/stage_input.js', 'render/stack_chart.js', 'logic/display_config.js',
                      'logic/thermal.js', 'logic/layers.js', 'pages/perf_tables.js',
-                     'pages/sensor_renderers.js', 'shell/controls.js'):
+                     'render/feeds.js', 'render/charts.js', 'render/room_map.js', 'shell/controls.js', 'shell/launch.js'):
             self.assertTrue((FRONTEND / path).is_file(), path)
             self.assertIn(f'/frontend/{path}', (FRONTEND / 'index.html').read_text(encoding='utf-8'), path)
 

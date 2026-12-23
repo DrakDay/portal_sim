@@ -47,20 +47,21 @@ profile_panel:
   step_warn_p95_ms: 250.0    # [CHOICE] 每次更新 p95 超过此值高亮（临时值，按需调整）
   latency_warn_p95_ms: 200.0 # [CHOICE] 端到端延迟 p95 超过此值高亮（临时值，按需调整）
   max_series_points: 600     # [CHOICE] 每个快照最多带的更新数（曲线用，保留最新）
-  stack_colors:              # [CHOICE] 每次更新的组成（portal_core/profiling/live_stats.py STACK_KEYS），堆叠图颜色
-    render: '#38bdf8'        # 渲染与引擎 = app_update 减去写入回调
-    lidar.callback: '#fb923c'
-    rgb.callback: '#818cf8'
-    thermal.callback: '#e879f9'
-    capture_check: '#2dd4bf'
-    pose: '#facc15'
-    presentation.grab: '#f59e0b'
-    other: '#64748b'         # 每步中没有 span 覆盖的时间
+  stack_colors:              # [CHOICE] 每次更新的组成（portal_core/profiling/live_stats.py STACK_KEYS），堆叠图颜色。
+                             # 相邻两色在浅色底和深色底上都分得开（2026-12-22 用 dataviz 的配色检查算过，含色弱）
+    render: '#2f84e6'        # 渲染与引擎 = app_update 减去写入回调
+    lidar.callback: '#ec6a2a'
+    rgb.callback: '#00ae8e'
+    thermal.callback: '#d28e05'
+    capture_check: '#e24d8b'
+    pose: '#0a9a1e'
+    presentation.grab: '#8570ec'
+    other: '#8a9691'         # 每步中没有 span 覆盖的时间
   segment_colors:            # [USER 2026-12-16] 端到端延迟分段显示（profile_live.SEGMENT_KEYS）
-    sim: '#fb923c'           # 仿真内（编码 / 预览）
-    transport: '#38bdf8'     # 传输（仿真 → 网关）
-    gateway: '#2dd4bf'       # 网关内（排队、融合、处理）
-    push: '#c084fc'          # 推送（网关 → 浏览器连接）
+    sim: '#ec6a2a'           # 仿真内（编码 / 预览）
+    transport: '#2f84e6'     # 传输（仿真 → 网关）
+    gateway: '#00ae8e'       # 网关内（排队、融合、处理）
+    push: '#8570ec'          # 推送（网关 → 浏览器连接）
 
 fusion:
   enabled: true              # 网关内运行在线双 LiDAR 融合（fusion/online.py，参数见 fusion.yaml）
@@ -70,8 +71,7 @@ fusion:
   cloud_max_hz: 1.0          # [CHOICE] 浏览器融合彩色点云刷新速率上限（Hz，仅显示节流；融合计算每圈照常全量执行）
 
 display:
-  # 融合视图显示层参数（[CHOICE]，仅影响前端渲染与时间对齐告警，不改变融合计算）
-  alignment_warn_s: 0.15     # [CHOICE] 帧与最近扫描仿真时间偏移超过此值（秒）标示对齐警告
+  # 融合视图显示层参数（[CHOICE]，仅影响前端渲染，不改变融合计算）
   max_background_points: 4000  # [CHOICE] 发给浏览器的“已去除背景点”图层抽稀上限（全分辨率用于融合）
   range_color_m: [0.2, 3.5]  # [CHOICE] 按距离着色色带范围（米，覆盖门架工作视野）
   intensity_color_range: [0.0, 0.5]  # [CHOICE] 按强度着色色带范围（仿真占位强度范围）
@@ -113,26 +113,25 @@ display:
   thermal:                   # [CHOICE] M3 热像显示层默认配置（仅显示，不改变融合计算；调色板与固定温区取自 sensors.thermal.preview）
     cloud_layer_default: false       # [CHOICE] 融合点云是否默认切换为热像温度着色（false = 保持 RGB 默认，有热像数据时可切换）
     hotspots_default: true           # [CHOICE] 融合视图热点 3D 标注默认开关（有热点数据时绘制）
-    preview_in_sim_default: true     # [CHOICE] 仿真视图热像预览面板默认开关（仅在存在热像流时激活显示）
     frustum_outlines_default: false  # [CHOICE] 热像相机 3D 视锥线框默认开关（默认关闭，同其他投影线框）
     default_opacity: 0.90            # [CHOICE] 热像图层默认不透明度
     unobserved_color: '#475569'      # [CHOICE] 热像模式下未测温体素（not measured）显示颜色（冷灰，与 iron 色带区分）
     unobserved_opacity: 0.45         # [CHOICE] 未测温体素相对不透明度倍率
     unobserved_point_size_px: 2.0    # [CHOICE] 未测温体素像素尺寸
-    hotspot_color: '#f43f5e'         # [CHOICE] 热像热点 3D 框与标记强调色
-    placeholder_temperatures: true   # [PLACEHOLDER, to be confirmed by user] temperatures.yaml 数值尚为占位值，界面显示 PLACEHOLDER 徽标；用户确认真实温度表后置为 false
-  colors:                    # [CHOICE] 色盲友好传感器调色板（Okabe-Ito 适配深色监控主题）
-    lidar_palette: ['#38bdf8', '#fb923c', '#2dd4bf', '#c084fc']
+    hotspot_color: '#e0452b'         # [CHOICE] 热像热点 3D 框与标记强调色
+    placeholder_temperatures: true   # [PLACEHOLDER, to be confirmed by user] temperatures.yaml 数值尚为占位值，界面注明温度是占位值；用户确认真实温度表后置为 false
+  colors:                    # [CHOICE 2026-12-22] 传感器颜色，浅色和深色主题共用，所以取中等亮度
+    lidar_palette: ['#2f84e6', '#00a98a', '#ec6a2a', '#8570ec']
     fusion_accum: '#2dd4bf'
-    fusion_bbox: '#facc15'
+    fusion_bbox: '#c98a00'
     # [CHOICE] 非小车目标（fusion/lidar/segmentation.py 分出的其余簇）的框色。
     # 与 fusion_bbox 明显区分：一眼要能看出哪个是小车、哪个是走进来的别的东西。
-    fusion_track: '#94a3b8'
-    rgb: '#818cf8'
-    thermal: '#e879f9'
-    acoustic: '#a78bfa'
+    fusion_track: '#7d8b96'
+    rgb: '#6f7de8'
+    thermal: '#c95fd8'
+    acoustic: '#8570ec'
     removed_bg: '#64748b'
-    alerts: '#f43f5e'
-    presentation: '#f59e0b'
-    coverage: '#f472b6'
-    ref_grid: '#94a3b8'
+    alerts: '#e0452b'
+    presentation: '#d28e05'
+    coverage: '#e24d8b'
+    ref_grid: '#7d8b96'
