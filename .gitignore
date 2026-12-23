@@ -32,3 +32,6 @@ __pycache__/
 
 # NVIDIA CUDA microcode dropped in the repo root by Isaac Sim / PhysX runs
 ucode.elf
+
+# Personal study notes, not project documentation (user 2026-12-23)
+/docs/learning/
