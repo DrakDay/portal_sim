@@ -153,14 +153,11 @@ def _portal_geometry(app_cfg) -> dict:
 def _robot_config(app_cfg) -> dict | None:
     """The inspection robot's configured layout, for the viewer's robot page. None when it is disabled.
 
-    Static configuration only: where the dock and the inspection points are, what the payload is, what the
-    mission tolerances are. The robot's live pose and its captured images are not here -- they travel on
-    the live channel, and the mission is not yet an acquisition epoch (R5\'s remaining item), so the page
-    draws the plan and says plainly that the rest is not connected yet.
+    Static configuration only: where the dock and the inspection points are, what the payload is, and the mission
+    tolerances. The robot's live pose and its captured images travel on the live channel.
 
-    The robot is an actuator, not a tenth instrument: it reacts to an alert, walks, photographs and
-    returns. Keeping it out of the instrument list is deliberate -- a reader should not take it for a
-    fixed sensor that records every pass.
+    The robot is kept out of the instrument list, because it is not a fixed sensor that records every pass. It reacts to an
+    alert, walks, photographs and returns.
     """
     r = app_cfg.robot
     if not r.enabled:
@@ -196,12 +193,10 @@ def _robot_config(app_cfg) -> dict | None:
 def _ptz_streams(ptz) -> list[dict]:
     """The payload heads the robot page should draw a tile for, in configuration order.
 
-    Added with Commit 4.1 (2026-12-20) alongside the gateway's dynamic registration, so the page can
-    render from this list instead of naming ptz_rgb and ptz_thermal in its markup (Phase 5). The `rgb`
-    and `thermal` blocks above are untouched: /api/config is a published interface and the viewer reads
-    `robot.ptz.rgb.resolution` today. Each entry carries only what a tile needs -- the live-channel
-    stream name, the channel it belongs to, its kind and the frame size to size the element by.
-    `live_stream` is where the head's pictures between inspection points arrive, None when they are off.
+    Each entry carries what a tile needs: the live-channel stream name, the channel it belongs to, its kind and the frame size
+    to size the element by. `live_stream` is where the head's pictures between inspection points arrive, None when they are
+    off. The `rgb` and `thermal` blocks above stay as they are: /api/config is a published interface and the viewer reads
+    `robot.ptz.rgb.resolution`.
     """
     live = live_payload_streams(ptz)
     out = []

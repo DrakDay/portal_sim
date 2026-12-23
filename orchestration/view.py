@@ -55,8 +55,7 @@ def gaps(*, alert: dict | None, sidecar: dict | None, caught_up: bool, through_t
          max_thermal_missing_share: float = 0.0, acoustic: dict | None = None) -> list[dict]:
     """What the seat should know is missing, each with a kind and a sentence. Empty when nothing is.
 
-    A missing piece is stated, never silently read as "nothing found" (AMIP §14: a failed check is not a
-    normal result).
+    A missing piece is stated and never read as "nothing found" (AMIP §14: a failed check is not a normal result).
 
     thermal: per thermal camera {scans, with_frame, newest_t}, fusion's own count. A camera whose share of scans
     without a frame exceeds max_thermal_missing_share, or that scans still waited for, leaves its side's

@@ -1,14 +1,13 @@
 """The agent's seat: one question to a language model per view, one decision back.
 
-The model judges; this module keeps the facts. It answers a small JSON object (ANSWER_KEYS), and the decision
-document is assembled here: every finding and every gap of the view is listed as unresolved whatever the model wrote,
-because nothing after the gantry changes a finding yet. The orchestrator then checks the request like any other
-seat's (budget, robot, waypoints, targets).
+The model answers a small JSON object (ANSWER_KEYS) and the decision document is assembled here. Every finding and every
+gap of the view is listed as unresolved whatever the model wrote, because nothing after the gantry changes a finding yet.
+The orchestrator then checks the request like any other seat's (budget, robot, waypoints, targets).
 
 When the model fails, takes longer than `timeout_s`, answers something unusable, or has had MAX_REFUSED requests refused,
 the rule answers instead and the rationale says so, starting with FALLBACK.
 
-No model client lives here: `ask(system, prompt) -> str` is handed in, so this module does no network I/O.
+No model client is here: `ask(system, prompt) -> str` is handed in, so this module does no network I/O.
 """
 from __future__ import annotations
 

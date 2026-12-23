@@ -1,27 +1,16 @@
 """What one browser asked to be sent: which streams, and what to backfill when it changes its mind.
 
-Display-only, always. A subscription decides what travels down one browser's SSE connection and nothing
-else: fusion, recording and device health are computed from every sample regardless of who is watching
-(backend/app.py `_on_message` feeds fusion before consulting the hub at all). A browser that
-unsubscribes from everything changes what it sees, never what the gateway knows.
+Display only. A subscription decides what travels down one browser's SSE connection. Fusion, recording and device health
+are computed from every sample regardless of who is watching (backend/app.py `_on_message` feeds fusion before consulting
+the hub).
 
-Split out of backend/api/hub.py and backend/app.py on 2026-12-20 (Commit 4.1). Both halves of the
-decision were written twice before that, and the two copies had drifted:
-
-  * `BrowserClient.wants()` classified a frame as robot / instrument / presentation, and `push()`
-    classified it again inline -- but the second copy had no robot branch. A robot PTZ frame therefore
-    passed `wants()` (so the simulator was asked for it) and was then dropped by `push()` whenever the
-    browser had the presentation stream off, which is exactly how the robot page is configured. The
-    robot page received no payload frames at all.
-  * `BrowserHub.any_wants_frame()` built its probe without the `robot` flag, so a robot frame was
-    tested against the presentation subscription there too.
-
-`classify_frame` is now the single answer to "what kind of frame is this", and `wants_frame` the single
-answer to "does this subscription want it".
+`classify_frame` says what kind of frame this is (robot, instrument, presentation), and `wants_frame` says whether a
+subscription wants it. Use these two everywhere: a second copy of the test without the robot case kept every payload frame
+from the robot page.
 """
 from __future__ import annotations
 
-# A frame belongs to exactly one of these, and each has its own subscription key.
+# A frame belongs to one of these, and each has its own subscription key.
 PRESENTATION, INSTRUMENT_RGB, INSTRUMENT_THERMAL, ROBOT = 'presentation', 'rgb', 'thermal', 'robot'
 
 # Subscription keys a browser may set (POST /api/display). Unchanged by the split.
@@ -97,8 +86,7 @@ def frame_probe(stream: str, instrument: bool, kind: str | None = None, *, robot
 def validate_subscription_request(sub) -> str | None:
     """Why this `subscriptions` object cannot be applied, or None when it can.
 
-    Validation only -- returns the message backend/app.py puts in its 400, so the wording of the API's
-    errors is unchanged by the split.
+    Returns the message backend/app.py puts in its 400.
     """
     if not isinstance(sub, dict) or not sub:
         return 'subscriptions must be a non-empty JSON object'

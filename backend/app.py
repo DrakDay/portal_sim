@@ -2,8 +2,8 @@
 source.
 
 One lock (self.lock) serialises every state mutation together with the broadcast of its events, and subscribe() takes a
-browser's snapshot and registers its queue under the same lock. A browser therefore receives exactly the events that
-happened after its snapshot: none twice (a replayed old meta would wipe valid cached samples), none missed.
+browser's snapshot and registers its queue under the same lock. A browser therefore receives every event that happened
+after its snapshot once: none twice (a replayed old meta would wipe valid cached samples), none missed.
 Hub pushes never block (bounded per-browser queues), so holding the lock while broadcasting is cheap.
 """
 from __future__ import annotations
@@ -190,7 +190,7 @@ class Gateway:
 
     # ---- browser ---------------------------------------------------------------------------------------------------
     def subscribe(self):
-        """(snapshot, client) taken atomically: the client's queue holds exactly the events after the snapshot."""
+        """(snapshot, client) taken atomically: the client's queue holds only the events after the snapshot."""
         with self.lock:
             client = self.hub.connect()
             snap = self.state.snapshot()

@@ -1,13 +1,10 @@
-"""Reading a recorded device's calibration and optics out of a pass manifest, once.
+"""Reading a recorded device's calibration and optics out of a pass manifest.
 
-`GatewayState._device_meta` (every stream the manifest announces) and `client_config._replay_instrument`
-(the nine configured instruments) both answered the same three questions about a recorded device --
-where it sits, how it is turned, and what vertical span its rings cover -- and both answered them with
-their own copy of the arithmetic. Commit 4.1 (2026-12-20) left one copy.
+Where the device sits, how it is turned, and what vertical span its rings cover. Used by `GatewayState._device_meta`
+(every stream the manifest announces) and `client_config._replay_instrument` (the nine configured instruments).
 
-Nothing here computes anything the manifest does not already hold: a pose present in the manifest is
-passed through untouched, and only a missing one is derived from `sensor_to_portal`. A manifest that
-records neither says so by returning None, which the viewer shows as unknown.
+A pose present in the manifest is passed through untouched; a missing one is derived from `sensor_to_portal`. When the
+manifest records neither, the result is None, which the viewer shows as unknown.
 """
 from __future__ import annotations
 

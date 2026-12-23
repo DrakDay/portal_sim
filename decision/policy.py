@@ -1,8 +1,8 @@
-"""The decision seat and its three occupants today: the rule, the operator, and a seat that never dispatches.
+"""The decision seat and three of its occupants: the rule, the operator, and a seat that never dispatches.
 
 `decide(view)` returns a decision document (portal_core/inspection), or None when the answer will come later
-from outside -- the operator pressing the button, later an agent working asynchronously. The host then waits
-for it up to inspection.decision_timeout_s.
+from outside, such as the operator pressing the button. The host then waits for it up to
+inspection.decision_timeout_s.
 """
 from __future__ import annotations
 

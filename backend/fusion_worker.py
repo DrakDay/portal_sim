@@ -69,13 +69,10 @@ class FusionWorker:
     def submit_frame(self, frame: dict, acq: dict) -> None:
         """Instrument RGB frame of the current acquisition (entry with sim_t and recorded camera, JPEG bytes).
 
-        A frame marked `recorded: False` is DROPPED here, not queued. Those are the viewer-only previews
-        the gantry cameras keep streaming while the recording is sealed or the cart is outside its window
-        ([USER 2026-12-20], sim/acquisition/rgb.py `_publish_live`): no PNG exists beside them, no
-        manifest accounts for them, and they carry no acquisition sequence number. Letting one through
-        would have fusion decode it and colour cart voxels from a frame that is not a sample -- during a
-        dispatch, from a camera pointed at a cart that is no longer there. Dropped at the door rather
-        than inside `_run`, so it costs neither a queue slot nor a JPEG decode. The thermal path removes
+        A frame marked `recorded: False` is dropped here. Those are the viewer-only previews the gantry cameras keep streaming
+        while the recording is sealed or the cart is outside its window ([USER 2026-12-20], sim/acquisition/rgb.py
+        `_publish_live`). They have no PNG, no manifest entry and no acquisition sequence number, so fusion must not colour cart
+        voxels from them. Dropping them before the queue costs neither a queue slot nor a JPEG decode. The thermal path removes
         its `radiometric` grid for the same reason (sim/acquisition/thermal.py `_publish_live`).
         """
         if frame.get('entry', {}).get('recorded') is False:
@@ -227,19 +224,15 @@ class FusionWorker:
                 return None
             if len(rows) != len(c) or not np.array_equal(rows[:, :3], c[:, :3]):
                 raise ValueError('thermal cloud rows differ from the displayed cart cloud')
-            # Fusion's own per-voxel arrays, strided and re-encoded for the display cloud. Until Commit
-            # 4.1 (2026-12-20) this decoded `thermal['layer']` -- base64 that fusion had just encoded
-            # from these very arrays -- to get back what the result already carries beside it. Same
-            # numbers, same contract keys, one encode instead of an encode, a decode and an encode.
+            # Fusion's own per-voxel arrays, strided and re-encoded for the display cloud. They are beside
+            # `thermal['layer']` in the result, so the base64 layer is not decoded for this.
             src = thermal['layer']
             out = encode_thermal_layer(thermal['temperature'][::k], thermal['p90'][::k],
                                        thermal['observed'][::k], thermal['observations'][::k],
                                        range_c=src['range_c'], hotspots=src['hotspots'], streams=src['streams'])
-            # Forward fusion's own thermal summary (frames received/decoded, scans mapped, coverage,
-            # per-camera points, decode errors). Without it a live run that maps no thermal data looks
-            # exactly like one with nothing hot in front of it, and the difference cannot be told from
-            # the browser or an API snapshot -- which is what made the 2026-12-18 live/replay
-            # discrepancy undiagnosable. Diagnostics only; the layer itself is unchanged.
+            # Forward fusion's own thermal summary (frames received/decoded, scans mapped, coverage, per-camera
+            # points, decode errors). Without it a live run that maps no thermal data looks the same as one with
+            # nothing hot in front of it. Diagnostics only.
             summary = thermal.get('summary')
             if summary is not None:
                 out['summary'] = summary
@@ -301,10 +294,9 @@ class FusionWorker:
                       processed=self.processed, backlog=self.backlog(), background=self.background is not None)
         if 'thermal_hotspots' in r:
             result['thermal_hotspots'] = r['thermal_hotspots']
-        # Every object the scan was segmented into, the cart included (`is_cart` marks it). The
-        # single-object fields above still describe the cart alone, so nothing that reads them changes;
-        # this is what lets the viewer show that a robot walking through the corridor was told apart
-        # from the cart rather than fused into it. Geometry only -- small enough to send per scan.
+        # Every object the scan was segmented into, the cart included (`is_cart` marks it). The single-object
+        # fields above describe the cart alone. The viewer uses this to show a robot in the corridor as an object
+        # of its own. Geometry only, small enough to send per scan.
         if r.get('tracks'):
             result['tracks'] = [dict(t) for t in r['tracks']]
         self._last_out = dict(result, removed_bg=None)

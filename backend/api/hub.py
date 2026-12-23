@@ -76,9 +76,7 @@ class BrowserClient:
         else:
             key = event
         with self.cv:
-            # The same question `wants()` answers, asked once rather than re-derived here. The inline
-            # copy this replaces had no robot branch, so a robot PTZ frame reached a browser only when
-            # it also had the presentation stream on -- which the robot page does not (2026-12-20).
+            # `wants()` decides, so that a robot PTZ frame is not tested against the presentation subscription.
             if not wants_event(self._subs, event, payload):
                 return
             header = dict(type=kind if kind in self.q.limits else 'other', event=event)

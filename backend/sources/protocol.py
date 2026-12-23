@@ -1,10 +1,8 @@
 """What the gateway requires of a message source, and the messages both sources put on the wire.
 
-A source is live (`backend/sources/live.py`) or a recorded pass (`backend/sources/replay.py`). The
-gateway holds exactly one and never asks which it is: it calls `start`, `control` and `close`, and
-receives messages through the callback it passed in. Commit 4.1 (2026-12-20) wrote the contract down,
-and moved the message builders here so the two sources cannot drift in the shape of what they send --
-the replay path built frame and scan messages inline in `_run` with a branch per modality.
+A source is live (`backend/sources/live.py`) or a recorded pass (`backend/sources/replay.py`). The gateway holds one and
+never asks which it is: it calls `start`, `control` and `close`, and receives messages through the callback it passed in.
+Both sources build their messages with the functions here, so the shape of what they send is the same.
 
 Message types, all carrying `received_wall` and the acquisition identity they were produced under:
   meta    a new acquisition: the manifest, generation and epoch

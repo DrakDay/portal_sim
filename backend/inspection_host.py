@@ -1,13 +1,10 @@
 """Hosting the inspection orchestrator in the gateway: events in, actions carried out.
 
-The gateway is the one process that sees both what the simulator reports (status, with the pass's lifecycle) and
-what perception concludes (fusion results), so the orchestrator (orchestration/) runs here. This module owns no
-inspection logic: it turns the simulator's lifecycle level into events, decides when perception has caught up
-with the sealed window, asks the decision seat (decision/), sends the robot, and writes the record.
-
-It replaces backend/robot_dispatch.py (2026-12-21). That module dispatched on the first alert of every pass,
-while the cart was still passing; now the seat is asked once the window is sealed and perception has reached the
-seal time, and the orchestrator checks every request against the budget and the robot's limits (AMIP §8, §10).
+The orchestrator (orchestration/) runs here because the gateway is the one process that receives both the simulator's
+reports (status, with the pass's lifecycle) and the fusion results. This module has no inspection logic. It turns the
+simulator's lifecycle level into events, decides when perception has caught up with the sealed window, asks the decision
+seat (decision/), sends the robot, and writes the record. The orchestrator checks every request against the budget and the
+robot's limits (AMIP §8, §10).
 
 Written per inspection, under runtime.runs_root / inspection.output_dir / <inspection_id>/:
     decisions.jsonl   every view put to the seat and every round's decision and verdict, in order
@@ -15,8 +12,8 @@ Written per inspection, under runtime.runs_root / inspection.output_dir / <inspe
     images/           the robot's photographs, written by the simulator when the pass itself is not saved
 All are small and written whether or not the pass itself is saved (a saved pass keeps its photographs in robot/).
 
-Nothing here raises into the gateway: a failure is logged and, where it concerns the inspection, ends it with the
-reason (AMIP §14), because a gateway that dies on a robot command takes the demonstration with it.
+Nothing here raises into the gateway. A failure is logged and, where it concerns the inspection, ends it with the reason
+(AMIP §14).
 """
 from __future__ import annotations
 
@@ -180,12 +177,10 @@ class InspectionHost:
         cur = self.current
         if cur is None or cur.state != AWAITING_PERCEPTION:
             return
-        # Caught up = every LiDAR's fused results reach its last scan boundary at or before the seal. Not the
-        # seal itself: the scan in flight at the seal ends one period later, after the pass has stopped
-        # delivering, so waiting for it ran out the whole timeout on every pass (insp_20261221_065228:
-        # fused to 7.7 s, sealed at 7.77 s, 10 Hz LiDAR).
-        # The boundary is computed, not approximated as seal - period: a seal exactly on a boundary needs that
-        # boundary's scan too (Codex review 2026-12-21).
+        # Caught up = every LiDAR's fused results reach its last scan boundary at or before the seal. Waiting for the
+        # seal itself ran out the whole timeout on every pass, because the scan in flight at the seal ends one period
+        # later, after the pass has stopped delivering (insp_20261221_065228: fused to 7.7 s, sealed at 7.77 s, 10 Hz
+        # LiDAR). Compute the boundary and do not use seal - period: a seal on a boundary needs that boundary's scan too.
         # And no scan may still wait for a thermal frame: one held back until after the stop belongs to this
         # window (AMIP §17), and so does a sound block. A dead camera or array is waited for until the timeout,
         # then named in the gaps.

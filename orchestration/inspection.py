@@ -8,9 +8,9 @@ them out. Nothing here waits, writes, sends or reads a clock, so each path of AM
     awaiting_decision --answer: conclude, or rounds exhausted, or timeout--> archived
     any open state --abort--> aborted
 
-The decision seat says what it wants; this object decides whether it may be done (AMIP §8): the budget, the
-cart being parked, the source being live, the robot and the waypoints existing. A refused request goes back to
-the seat with the reason, and the number of rounds is bounded, so every inspection reaches exactly one end.
+The decision seat asks; this object decides whether it may be done (AMIP §8): the budget, the cart being parked, the
+source being live, the robot and the waypoints existing. A refused request goes back to the seat with the reason. The
+number of rounds is bounded, so every inspection ends.
 
 Actions (tuples, first element the kind):
     ('ask', view)                 put this view to the decision seat
@@ -64,7 +64,7 @@ class Inspection:
         self.calls = 0                       # views put to the seat
         self.missions: list[dict] = []       # one entry per dispatch the orchestrator allowed
         self.rejections: list[dict] = []     # requests the orchestrator refused, with the reason
-        self.rounds: list[dict] = []         # round, decision, verdict -- the report's record of each decision
+        self.rounds: list[dict] = []         # round, decision and verdict of each decision, for the report
         self.pending: dict | None = None     # the view awaiting an answer
         self.end_reason: str | None = None
         self.conclusion: dict | None = None

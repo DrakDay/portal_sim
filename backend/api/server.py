@@ -49,9 +49,8 @@ class ViewerHandler(BaseHTTPRequestHandler):
                   '/api/profiles/compare': 'get_profile_compare', '/api/profiles/trace': 'get_profile_trace'}
     POST_ROUTES = {'/api/control': 'control', '/api/display': 'set_display_options',
                    '/api/source': 'switch_source', '/api/sim': 'sim_action'}
-    # What a domain error from a handler becomes. A missing saved session is a 404, a malformed query or
-    # an unknown session id a 400; nothing else is caught here -- a real fault must stay a 500 and a
-    # traceback in the log rather than be reported to the browser as a bad request.
+    # What a domain error from a handler becomes: a missing saved session is a 404, a malformed query or an
+    # unknown session id a 400. Nothing else is caught here, so a real fault stays a 500 with a traceback in the log.
     ERROR_STATUS = ((FileNotFoundError, 404), ((KeyError, ValueError), 400))
     # Routes answered from the saved profiles on disk and the request's own query string, where a
     # KeyError or a ValueError means the request was wrong rather than the gateway. Elsewhere those are
@@ -205,7 +204,7 @@ class ViewerHandler(BaseHTTPRequestHandler):
 
     # ---------------------------------------------------------------- event stream
     def get_events(self) -> None:
-        # Snapshot and queue registration are atomic (Gateway.subscribe): the queue holds exactly the later events.
+        # Snapshot and queue registration are atomic (Gateway.subscribe): the queue holds only the later events.
         snapshot, client = self.gateway.subscribe()
         try:
             self.send_response(200)

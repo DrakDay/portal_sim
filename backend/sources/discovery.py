@@ -1,8 +1,7 @@
 """Which recorded passes can be replayed: reading runs_root, without opening a replay.
 
-Lived in `backend/sources/replay.py` until Commit 4.1 (2026-12-20). It never belonged to ReplaySource:
-`/api/runs` lists passes while the gateway is live and has no replay at all, and this reads only the
-manifest -- a pass that fails to open is skipped, not raised over.
+`/api/runs` lists passes while the gateway is live and has no replay. Only the manifest is read, and a pass that fails to
+open is skipped.
 
 Observation keys only. A manifest also records the plan, the defect labels and the truth poses; none of
 that reaches a browser (tests/architecture/test_truth_isolation.py).

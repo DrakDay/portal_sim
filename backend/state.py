@@ -173,10 +173,9 @@ class GatewayState:
             rate = pres.get('frames_per_sim_s')
             self.devices['presentation'] = DeviceHealth('presentation', 'presentation', w, instrument=False,
                                                         nominal_period_s=1.0 / rate if rate else None)
-        # The inspection robot's payload cameras (2026-12-18). Registered from `self.robot_streams`
-        # rather than from meta: they are not instruments and not part of a pass, so no stream of theirs
-        # appears there. A mission takes one frame per camera per inspection point, so there is no
-        # nominal rate to hold them to -- a gap between dispatches is not a dropped frame.
+        # The inspection robot's payload cameras. Registered from `self.robot_streams` and not from meta, because
+        # they are not instruments and meta has no stream of theirs. They have no nominal rate, so a gap between
+        # dispatches is not a dropped frame.
         for stream in self.robot_streams:
             self.devices.setdefault(stream, DeviceHealth(stream, 'robot', w, instrument=False))
 
