@@ -1,10 +1,9 @@
 """Acoustic arrays of one pass: blocks of synthesised microphone pressure, recorded and published. No Isaac imports.
 
-The sound does not come from the renderer: it is computed from the planned cart motion and the arrays' mounted poses
-(synth/acoustic.py). The loop only says how far simulated time has come (`advance`); every block that is complete by
-then is synthesised on one worker thread, written, and published. The queue is bounded and the loop waits when it is
-full, so a block is never dropped here. The arrays record the cart's pass window and nothing after it: the parked cart
-is silent, and what follows is the robot's to record.
+The sound is computed from the planned cart motion and the arrays' mounted poses (synth/acoustic.py), not by the
+renderer. The loop reports how far simulated time has come (`advance`). Every block complete by then is synthesised on
+one worker thread, written, and published. The queue is bounded and the loop waits when it is full, so no block is
+dropped here. The arrays record the cart's pass window only, because the parked cart is silent.
 """
 from __future__ import annotations
 

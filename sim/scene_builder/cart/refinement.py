@@ -1,7 +1,6 @@
 """Cart refinement: structural openings, wheel profiles and GS-derived appearance. Needs pxr.
 
-The work moved into three focused modules on 2026-12-20 and this one re-exports them, so
-sim/scene_builder/cart/build.py and anything else that imports `refine` is unchanged:
+Re-exports the modules that do the work, so sim/scene_builder/cart/build.py imports `refine` from one place:
 
     geometry_refine.py  the structural refinement (truss arms, wheels, fasteners, box -> mesh conversion)
     materials.py        material categories and the GS-derived appearance bake

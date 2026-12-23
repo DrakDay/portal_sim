@@ -1,14 +1,10 @@
 """Writing one LiDAR scan to a run, and the counters a pass reports about its scans.
 
-Kit-free on purpose. `sim/acquisition/session.py` cannot be imported without Isaac Sim (it imports
-omni.replicator at module level), so logic that lives there can only be checked by running Isaac. This
-module holds the part that is pure data handling, so the thing most likely to corrupt a recording --
-how a scan reaches disk -- is covered by ordinary tests.
+Kit-free, so ordinary tests can check how a scan reaches disk. `sim/acquisition/session.py` cannot be imported without
+Isaac Sim.
 
-Two callers, one implementation: a pass written scan-by-scan while it runs (the live session, so that a
-long recording does not pay minutes of writing after the robot is already home) and one written in a
-block at the end (the offline recorder). They must produce identical files and identical manifest
-numbers, which is why neither has a copy of this.
+Two callers share it: the live session writes scan by scan while it runs, and the offline recorder writes in one block
+at the end. Both must produce identical files and identical manifest numbers.
 """
 from __future__ import annotations
 
@@ -50,8 +46,7 @@ def write_scan(writer, stream: str, sc: dict, points: np.ndarray, paths, *, peri
                acc: dict, hit_table: dict) -> None:
     """Write one scan's points and its truth hits, and fold it into `acc`.
 
-    `points` must already carry LIDAR_DTYPE: a scan reaches disk exactly as fusion and replay will read
-    it, never re-derived here.
+    `points` must already carry LIDAR_DTYPE, as fusion and replay will read it.
     """
     if points.dtype != LIDAR_DTYPE:
         raise TypeError(f'{stream}: points dtype {points.dtype}, expected LIDAR_DTYPE')

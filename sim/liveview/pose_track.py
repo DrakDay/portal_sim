@@ -1,13 +1,10 @@
 """Where the walking robot was, at any time a sensor asks. Pure NumPy: no Isaac, USD or warp.
 
-The mission reads the robot's articulation once per timeline update. A LiDAR scan's rays are spread
-across a scan period and the robot keeps walking through it, so the LiDAR re-cast needs a pose per RAY,
-not per update -- hence the interpolation here. Taken out of `mission_phase.py` (which needs Isaac) so
-the convention and the interpolation can be checked against hand-computed answers: a wrong pose gives
-plausible ranges in the wrong place, and no smoke test catches that.
+The mission reads the robot's articulation once per timeline update. A LiDAR scan's rays are spread across a scan period
+while the robot walks, so the LiDAR re-cast needs a pose per ray, which is interpolated here. A wrong pose gives
+plausible ranges in the wrong place, so the tests compare it with hand-computed answers.
 
-Poses are read from the robot's own articulation, as a real one would report from odometry -- never from
-truth.
+Poses come from the robot's own articulation, as a real one would report from odometry, never from truth.
 """
 from __future__ import annotations
 
@@ -53,10 +50,8 @@ class PoseTrack:
     def pose_at(self, times: np.ndarray) -> np.ndarray:
         """World-from-body transforms at the given ray times, (N, 4, 4), for the LiDAR re-cast.
 
-        Linear in position and angle between the per-update samples: an update is 1/60 s and the gait
-        moves centimetres in that time, so interpolating is closer to the truth than holding the last
-        sample. Before the first sample, or after the last, the nearest one is held -- the robot was
-        standing at its dock, or has stopped.
+        Linear in position and angle between the per-update samples. Before the first sample and after the last, the nearest
+        one is held, because the robot was standing at its dock or has stopped.
 
         Row-vector convention, as USD writes transforms and as `rays_into_body` expects.
         """

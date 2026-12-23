@@ -71,7 +71,7 @@ def clearance_report(stage, ctx, sensors):
 
 
 def check_single_mesh_cart(stage, paths):
-    """The cart Xform holds exactly the component reference, and nothing under it is a Gaussian splat."""
+    """The cart Xform holds only the component reference, and nothing under it is a Gaussian splat."""
     children = [p.GetName() for p in stage.GetPrimAtPath(paths.cart).GetChildren()]
     if children != [paths.cart_component_name]:
         raise SceneCheckError(f"{paths.cart}: expected only child {paths.cart_component_name!r}, found {children}")

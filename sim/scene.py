@@ -1,6 +1,7 @@
 """Build the lab rail-cart inspection portal scene -> assets/portal_scene.usd (+ .json sidecar).
 
-World frame = portal frame: origin = portal section x track centreline, z = 0 rail top, +X along track (cart travel direction: capture.pass x_start -> x_end), +Y left.
+World frame = portal frame: origin = portal section x track centreline, z = 0 rail top, +X along track (cart travel
+direction: capture.pass x_start -> x_end), +Y left.
 Prim roots come from config/scene/scene.yaml `paths` (defaults shown):
 
   /World/Lights                      dome + sun
@@ -12,17 +13,16 @@ Prim roots come from config/scene/scene.yaml `paths` (defaults shown):
                                      --rebuild-cart regenerates it from config/subjects/cart_model.yaml + scene_builder/cart/
   /World/Environment                 lab-room splat with the cart hollowed out, moved into the portal frame
         room, ReferenceCameras       (the colleague's capture cameras, for validation renders)
-  /World/RoomUnified/room            the one room mesh (assets/environments/projectroom/room_unified.usdc): LiDAR reflector, robot
-                                     collider and clearance geometry, hidden from cameras. Since 2026-12-18 it
-                                     also carries the floor, the rails and the portal frame, which used to be
-                                     generated prims of their own; lab_room.room_unified.groups names them.
+  /World/RoomUnified/room            the one room mesh (assets/environments/projectroom/room_unified.usdc): LiDAR
+                                     reflector, robot collider and clearance geometry, hidden from cameras. It includes
+                                     the floor, the rails and the portal frame (lab_room.room_unified.groups).
   /World/Presentation/camera         audience camera for the live dashboard (config/ui/presentation.yaml), not a sensor
   Fixed single-pass composition; cart-only GS is an offline reference.
 
 Run:  & "$env:ISAAC_SIM_DIR\\python.bat" sim\\scene.py [--rebuild-gs] [--rebuild-cart] [--no-preview]
 The preview renders the fixed scene from RGB, thermal and presentation cameras to preview/final_scene/.
 These are static RGB/semantic checks, not temperature synthesis or nine-stream acquisition.
-Importing this file has no side effects; the build code lives in the sim/scene_builder/ package.
+Importing this file has no side effects; the build code is in the sim/scene_builder/ package.
 """
 from __future__ import annotations
 

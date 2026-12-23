@@ -1,18 +1,11 @@
 """The robot's PTZ inspection cameras: place them, aim them, and read what they see. Needs pxr.
 
-R4, 2026-12-18. Until now a CAPTURE phase recorded the pose the robot reached and produced no image:
-the PTZ pan/tilt/zoom travelled from config through the mission plan into mission.json with no consumer
-anywhere in the project. The end of the inspection chain was empty.
+These are the robot's own cameras, not portal instruments. They take one still each while the robot stands at an
+inspection point, after the pass that raised the alert.
 
-These are the robot's own cameras, not two more portal instruments. The nine are fixed to the gantry and
-record continuously through a pass; this pair takes one frame each while the robot stands still at an
-inspection point, after an alert, in a different time window from the pass that raised it.
-
-No gimbal geometry (the user chose this on 2026-12-18): a camera prim hangs off the robot body and
-pan/tilt are its rotation relative to that body, zoom divides the field of view. Enough to verify what
-the robot can see from a waypoint, without inventing an enclosure nobody has measured. The gimbal
-therefore appears in neither the LiDAR returns nor the colliders -- noted in config/platforms/robot.yaml, and the
-thing to redo when a real payload is chosen.
+No gimbal geometry ([USER 2026-12-18]): a camera prim follows the robot body, pan/tilt are its rotation relative to that
+body, and zoom divides the field of view. The gimbal therefore appears in neither the LiDAR returns nor the colliders
+(noted in config/platforms/robot.yaml). Redo this when a real payload is chosen.
 """
 from __future__ import annotations
 
@@ -27,12 +20,10 @@ THERMAL = 'ptz_thermal'
 
 
 def payload_root(ctx) -> str:
-    """Prim path of the payload mount.
+    """Prim path of the payload mount, a sibling of the robot and not a child.
 
-    A SIBLING of the robot, not a child. The articulation's pose lives in Fabric and is never written
-    back to the USD xform (measured 2026-12-17, R5), so `/World/Robot` keeps its spawn transform -- the
-    dock -- for the whole run. Anything parented under it inherits the dock and ignores where the robot
-    actually walked.
+    The articulation's pose is held in Fabric and never written back to the USD xform (measured 2026-12-17), so
+    `/World/Robot` keeps its spawn transform, the dock, for the whole run. A child prim would stay at the dock.
     """
     return f'{ctx.paths.robot}Payload'
 
@@ -67,15 +58,8 @@ def add_payload(stage, ctx) -> dict:
 def aim(stage, ctx, *, body_xyz, body_yaw_deg: float, pan_deg: float, tilt_deg: float, zoom: float) -> dict:
     """Point the payload as the waypoint asks. Returns where it ended up and what it was set to.
 
-    `body_xyz` and `body_yaw_deg` are the robot's measured pose in the portal frame -- read from its own
-    articulation, as a real robot would report from odometry, never from truth. They are used to REPORT
-    where the camera is, and to place it only when the robot root carries no pose of its own.
-
-    The payload hangs under the robot root, and `RobotPolicyRunner` authors that root's transform. So the
-    mount is written in the BODY frame and the root supplies the world pose. Writing a world transform
-    here instead applied the pose twice: measured 2026-12-18, the camera landed 2.3 m away at
-    (1.091, 2.764) instead of (-0.942, 1.753), looking into the room, which is why two runs of captures
-    came back as a flat pale wall after the aiming maths itself had been checked and was correct.
+    `body_xyz` and `body_yaw_deg` are the robot's measured pose in the portal frame, read from its own articulation as a real
+    robot would report from odometry, never from truth. The mount is placed in world space from that pose.
     """
     ptz = ctx.sensors['ptz']
     if not ptz['enabled']:
@@ -85,12 +69,8 @@ def aim(stage, ctx, *, body_xyz, body_yaw_deg: float, pan_deg: float, tilt_deg: 
     if not root:
         raise ValueError(f'{payload_root(ctx)} is not on the stage: call add_payload first')
 
-    # The payload is placed in WORLD space from the measured pose, and is deliberately a sibling of the
-    # robot rather than a child of it. Under PhysX's GPU pipeline the articulation's pose is written to
-    # Fabric and never back to the USD xform (measured 2026-12-17, R5), so `/World/Robot` keeps the
-    # transform it was spawned with -- the dock. A payload parented there would be dragged back to the
-    # dock every frame no matter where the robot walked, which is what a "body frame" version of this
-    # function did: the captures came back showing the far wall and a door.
+    # The payload is placed in world space from the measured pose. `/World/Robot` keeps the transform it was spawned
+    # with (see `payload_root`), so a mount written in the body frame would stay at the dock.
     yaw = math.radians(body_yaw_deg)
     c, s = math.cos(yaw), math.sin(yaw)
     world = (body_xyz[0] + mount[0] * c - mount[1] * s,

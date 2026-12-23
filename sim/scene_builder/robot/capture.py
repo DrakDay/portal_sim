@@ -1,29 +1,19 @@
 """Read one RGB and one thermal frame from the robot's PTZ payload. Needs Kit (Replicator).
 
-R4, 2026-12-18. This is what turns a CAPTURE phase from a recorded pose into an actual image.
+Driven by `app.update()`, never by `rep.orchestrator.step()`. `orchestrator.step()` takes over the frame loop, and with
+the timeline playing the physics stops stepping: the first capture froze the robot where it stood (measured 2026-12-18,
+16 570 timeline updates against 2 960 physics steps). `sim/scene_builder/preview.py` may use it, because it renders a
+static stage with the timeline stopped.
 
-**Driven by `app.update()`, never by `rep.orchestrator.step()`.** That distinction is the whole design.
-`orchestrator.step()` takes over the frame loop, and with the timeline playing it desynchronises the
-physics: measured 2026-12-18, the first capture froze the robot where it stood and the mission ran on to
-its timeout with 16 570 timeline updates against 2 960 physics steps, no policy error and no fall --
-physics simply stopped. The same mistake in a different disguise as R5's "the policy must advance from
-the physics callback". `sim/scene_builder/preview.py` does use `orchestrator.step()`, which is safe only
-because it renders a static stage with the timeline stopped.
+The render products are therefore created once and left attached, as for the nine portal instruments
+(`sim/acquisition/rgb.py`). The renderer fills their annotators during the mission loop's own `app.update()`, and a
+capture is a read. The cost is two extra cameras to render while the robot is out.
 
-So the render products are created once and left attached, exactly as the nine portal instruments do
-(`sim/acquisition/rgb.py`): the renderer fills their annotators during the ordinary `app.update()` that
-the mission loop already runs, and a capture is just a read. Between captures this costs the price of
-rendering two extra cameras per update, which is why the payload resolution is a one-shot cost worth
-watching -- but it keeps one frame loop, and one frame loop is what keeps the gait alive.
+The lossless stills are one frame per camera at each inspection point, while the robot stands still ([USER 2026-12-18]:
+every update would be gigabytes per mission).
 
-Unlike the nine, which stream continuously through a pass, the payload writes only at an inspection
-point: one frame each, while the robot stands still. The user chose that over continuous capture on
-2026-12-18 ("otherwise the data is too big") -- 4K every update would be gigabytes per mission.
-
-The thermal frame goes through the same `synth/thermal.py` the portal's A70 pair uses, so the physics is
-one implementation: the same part temperatures, the same emissivities, the same injected defects. A hot
-bearing looks hot to the robot because it looks hot to the gantry. Temperatures are still placeholders --
-that caveat belongs to both.
+The thermal frame goes through the same `synth/thermal.py` as the portal's A70 pair, with the same part temperatures,
+emissivities and injected defects. The temperatures are placeholders for both.
 """
 from __future__ import annotations
 
@@ -114,9 +104,8 @@ class PayloadCapture:
             if tick:
                 from isaacsim.sensors.experimental.rtx import CameraSensor, RtxCamera
                 camera = RtxCamera(payload.camera_path(ctx, which), tick_rate=tick)
-                # Annotators are attached below, to the wrapper's own render product, so `read()` keeps
-                # the plain Replicator pull it has always used -- CameraSensor.get_data() has a different
-                # signature and returns warp arrays, and the 4K stills path is verified as it stands.
+                # Annotators are attached below, to the wrapper's own render product, so `read()` uses the plain
+                # Replicator pull. CameraSensor.get_data() has a different signature and returns warp arrays.
                 sensor = CameraSensor(camera, resolution=(int(h), int(w)))
                 product = sensor.render_product
             else:
@@ -142,11 +131,10 @@ class PayloadCapture:
         return set_channels_rendering(self.channels, enabled, label='PTZ payload')
 
     def settle(self, app) -> None:
-        """Let the renderer catch up with a pose just written, without touching the frame loop.
+        """Let the renderer catch up with a pose just written.
 
-        A camera moved this update has not been rendered from its new pose yet; a few ordinary updates
-        put that right. These updates also advance physics, which is correct -- the robot is standing
-        still at a capture, and the alternative stepped the renderer behind physics' back.
+        A camera moved this update has not been rendered from its new pose yet, so run a few ordinary updates. They also advance
+        physics, which is safe because the robot is standing still at a capture.
         """
         for _ in range(self.settle_updates):
             app.update()
@@ -155,17 +143,13 @@ class PayloadCapture:
              synthesizer=None, seq: int = 0, write: bool = True) -> dict:
         """Read both cameras' current frames and write them under `out_dir`.
 
-        `pose` is `payload.aim()`'s return value: where the cameras were put and what they were set to.
-        It is recorded beside the images, because an image whose pose is unknown cannot be interpreted --
-        the mission already refuses to capture from an unverified heading for the same reason.
+        `pose` is `payload.aim()`'s return value: where the cameras were put and what they were set to. It is recorded beside the
+        images, because an image whose pose is unknown cannot be interpreted.
 
-        `synthesizer` is a `synth.thermal.ThermalSynthesizer`; without one the thermal camera's instance
-        image is still read but no radiometric frame is written, so a caller with no temperature model
-        does not silently get an image that looks radiometric and is not.
+        `synthesizer` is a `synth.thermal.ThermalSynthesizer`. Without one the thermal camera's instance image is still read and
+        no radiometric frame is written.
 
-        `write=False` keeps the frames in memory only -- a live dispatch the operator did not ask to save
-        still shows its photographs in the viewer. Each entry then carries `_image`, the array the caller
-        previews and pops; the full-resolution file is simply not written.
+        `write=False` keeps the frames in memory only. Each entry then carries `_image`, the array the caller previews and pops.
         """
         from PIL import Image
 
@@ -243,18 +227,13 @@ class PayloadCapture:
     def start_video(self, out_dir: Path, channel_cfg: dict, thermal_cfg: dict | None) -> dict:
         """Begin recording both payload cameras to MP4. Returns {which: path} for what was started.
 
-        The robot's own view of the inspection, continuously, for the whole dispatch -- the same rule the
-        portal cameras follow: high-bitrate video is the main storage stream, and the stills taken at a
-        waypoint stay lossless because they are the trigger evidence (the user's rule, 2026-12-18,
-        PROJECT_SPEC "相机数据的两条流"). The stills written by `read()` are untouched.
+        The robot's own view for the whole dispatch. The stills taken at a waypoint stay lossless, because they are the evidence
+        (PROJECT_SPEC "相机数据的两条流"), and `read()` writes them.
 
-        `channel_cfg` is {which: ResolvedVideoConfig-as-mapping}, one per camera: these are two different
-        cameras (1920x1080 and 640x512), and until 2026-12-19 they shared a single block taken from the
-        PORTAL's RGB trio, so both were written at the Basler 2x2 size. Each channel now carries its own
-        resolution and rate, resolved by portal_core/config/video.py against that camera's own frames.
+        `channel_cfg` is {which: ResolvedVideoConfig-as-mapping}, one per camera, each with its own resolution and rate
+        (1920x1080 and 640x512), resolved by portal_core/config/video.py against that camera's own frames.
 
-        `thermal_cfg` supplies the palette and range the thermal video is rendered with; without it only
-        the RGB camera records, because an 8-bit thermal video needs a palette to mean anything.
+        `thermal_cfg` supplies the palette and range of the thermal video. Without it only the RGB camera records.
         """
         from portal_core.sensors import video_stream
 
@@ -276,8 +255,7 @@ class PayloadCapture:
                 continue
             if which == payload.THERMAL and not thermal_cfg:
                 continue
-            # `which` is already 'ptz_rgb' / 'ptz_thermal' (payload.RGB / payload.THERMAL), so the
-            # name is used as it stands -- prefixing it again gave ptz_ptz_rgb.mp4 (measured 2026-12-18).
+            # `which` is already 'ptz_rgb' / 'ptz_thermal' (payload.RGB / payload.THERMAL), so no prefix is added.
             path = out_dir / f'{which}{video_stream.SUFFIX}'
             self.videos[which] = video_stream.VideoStream(
                 path, float(cfg['rate_hz']), quality=cfg['quality'], max_queue=cfg['max_queue'],
@@ -303,10 +281,8 @@ class PayloadCapture:
                 if paths:
                     self.video_id_to_path = paths
                 if not raw.size:
-                    # Counted, never silent: this is the drop that cost the 2026-12-19 mission 83 % of
-                    # its video. A frame cannot be invented here (the renderer has not produced one), so
-                    # the gap stays a gap -- but video_frames no longer advances past it and
-                    # video_diagnostics() reports it.
+                    # The renderer has not produced this frame, so the video has a gap here. It is counted,
+                    # video_frames does not advance past it, and video_diagnostics() reports it.
                     self.accounting.count(which, 'empty_buffer')
                     continue
                 # The synthesiser's sequence number is this camera's own recorded count, so a frame the
@@ -331,12 +307,10 @@ class PayloadCapture:
     def _video_rgb(self, which: str, raw: np.ndarray, *, seq: int | None = None):
         """One camera's frame as 8-bit RGB, or None when it cannot be rendered as a picture.
 
-        The thermal camera delivers an instance image, not temperatures; it is synthesised and
-        colourised with the configured palette, exactly as the portal's thermal video is. The radiometric
-        frame is NOT produced here -- that belongs to a waypoint capture, where it is written losslessly.
+        The thermal camera delivers an instance image, not temperatures. It is synthesised and colourised with the configured
+        palette, as the portal's thermal video is. The radiometric frame belongs to a waypoint capture and is not made here.
 
-        `seq` is the synthesiser's frame number; it defaults to the recorded count for callers that do
-        not track one per camera.
+        `seq` is the synthesiser's frame number; it defaults to the recorded count for callers that do not track one per camera.
         """
         from sim.scene_builder.robot import payload
         if which == payload.RGB:

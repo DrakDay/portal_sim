@@ -1,21 +1,11 @@
 """The inspection robot's mission as a phase of the live session. Needs Isaac Sim.
 
-R5's remaining item, done 2026-12-18. Until now the mission could only be driven by
-`wip/explore/run_mission.py`, a separate process whose images went straight to disk: the viewer never saw
-the robot, and nothing could dispatch it from the interface.
+A mission has no plan window and no cart motion, so it is not an acquisition epoch like a pass. It shares the session's
+timeline, stage and physics scene, so the robot walks through the same room the cart was just photographed in.
 
-Why a phase of the live session rather than an acquisition epoch of its own. A pass is nine instruments
-recording continuously against a plan window; a mission is a gait walking a route and taking two
-photographs, with no plan, no window and no instruments. Bending the pass abstraction around it would
-have bought nothing. Sharing the session instead keeps the one thing that matters -- one timeline, one
-stage, one physics scene -- so the robot walks through the same room the cart was just photographed in.
-
-The simulator never dispatches on its own alert, and that is the design rather than a shortcut: it sends
-its alerts out, and whoever acts on them decides whether to send the robot (the user's architecture,
-2026-12-18). A simulator that dispatched on its own alert would be deciding something that is not its to
-decide. The decision is taken in the gateway, which is where fusion runs and where an operator's AI agent
-would sit: the inspection orchestrator (backend/inspection_host.py) issues this command, with the waypoints
-the decision seat chose, once the gantry window is sealed; the interface's button is the operator's answer.
+The simulator never dispatches on its own alert ([USER 2026-12-18]). It sends its alerts out, and the gateway decides:
+the inspection orchestrator (backend/inspection_host.py) issues this command with the waypoints the decision seat chose,
+once the gantry window is sealed, or the operator presses the button.
 """
 from __future__ import annotations
 
@@ -67,8 +57,8 @@ class MissionPhase:
         self.pose_track = PoseTrack()
         self.started_wall = time.time()
         self.updates = 0
-        # What start() changed in the session's physics (colliders, the robot's release), so close() --
-        # also on a failed dispatch -- can take exactly that back.
+        # What start() changed in the session's physics (colliders, the robot's release), so that close() can undo it,
+        # also after a failed dispatch.
         self.physics = MissionPhysicsScope(session)
         self.callback_id = None
         self.configured_substeps = 0
@@ -79,9 +69,8 @@ class MissionPhase:
     def start(self) -> dict:
         """Spawn the robot, plan the route and begin. Returns what the ack reports.
 
-        Rolls back on failure. Everything this authors -- the room colliders, the robot's release, the
-        payload cameras -- has to come back off the stage if the dispatch does not complete, because the
-        session goes on serving passes after it.
+        Rolls back on failure: the room colliders, the robot's release and the payload cameras come off the stage again,
+        because the session goes on serving passes.
         """
         try:
             return self._start()
@@ -128,8 +117,8 @@ class MissionPhase:
             grid = occupancy.planning_grid(room, ctx)
         plan = plan_mission(robot_cfg, grid=grid)
 
-        # The policy runner authors the robot itself. Which runner, and the spawn-pose rule it has to
-        # obey, live in sim/liveview/robot_runners.py -- this phase does not name a vendor.
+        # The policy runner authors the robot itself. sim/liveview/robot_runners.py picks the runner and holds the
+        # spawn-pose rule it has to obey.
         self.runner = spawn_runner(robot['asset'], prim_path=s.cap.paths.robot, dock=robot['dock'])
 
         self.payload_info = payload.add_payload(s.stage, ctx)
@@ -148,10 +137,9 @@ class MissionPhase:
             view_synthesizer = None
             if ptz['thermal']:
                 from synth.thermal import ThermalSynthesizer
-                # The payload's OWN thermal block: its NETD, its PSF, its kelvin_per_lsb and its 640x512
-                # frame. It used to be given the portal FLIR heads' block (2026-12-19).
-                # fps explicitly: the payload has no acquisition rate of its own -- it is sampled on the
-                # mission's video grid, and that rate is what the bolometer time constant integrates over.
+                # The payload's own thermal block: its NETD, its PSF, its kelvin_per_lsb and its 640x512 frame.
+                # fps is given because the payload has no acquisition rate of its own. It is sampled on the mission's
+                # video grid, and the bolometer time constant integrates over that rate.
                 model = dict(
                     temperatures=d['temperatures'], scene_paths=d['scene']['paths'],
                     thermal=ptz['thermal'], seed=d['runtime']['seed'], stream='ptz_thermal',
@@ -177,12 +165,10 @@ class MissionPhase:
                     room_collider_faces=sum(self.physics.collider_faces.values()))
 
     def _start_payload_video(self, d: dict) -> None:
-        """Record the robot's own two cameras continuously for this dispatch (user's request, 2026-12-18).
+        """Record the robot's own two cameras continuously for this dispatch ([USER 2026-12-18]).
 
-        What the robot saw on the way, not only at the two waypoints: the same rule the portal cameras
-        follow -- video is the main storage stream, and the 4K stills at a waypoint stay lossless because
-        they are the trigger evidence. Only when the dispatch is being saved; an unsaved one has no
-        directory to write into.
+        The video shows what the robot saw on the way. The stills at a waypoint stay lossless because they are the evidence.
+        Only when the dispatch is being saved; an unsaved one has no directory to write into.
         """
         from sim.scene_builder.robot import payload
 
@@ -248,9 +234,9 @@ class MissionPhase:
         sim_t = self.updates / self.session.plan.updates_hz
         self.driver.observe(sim_t)
         position, yaw = self.driver.pose()
-        # Read from the robot's own articulation, as a real one would report from odometry -- never truth.
-        # Stamped on the acquisition clock (simulation time minus the capture's epoch origin), NOT on sim_t:
-        # the LiDAR's ray times are rebased to that origin, and the two zeros differ by up to a scan period.
+        # Read from the robot's own articulation, as a real one would report from odometry, never from truth.
+        # Stamped on the acquisition clock (simulation time minus the capture's epoch origin), not on sim_t: the
+        # LiDAR's ray times use that origin, and the two zeros differ by up to a scan period.
         self.pose_track.append(self._acq_t(), position, yaw)
 
         # The payload follows the robot every update, not only at a capture: a camera that snaps into
@@ -447,16 +433,11 @@ class MissionPhase:
     def _write_mission_record(self) -> Path | None:
         """Write runs/<pass_id>/robot/mission.json. Returns the path, or None when there is nothing to write.
 
-        [USER 2026-12-20] `portal_core.robot.trigger.write_mission` existed, was tested and was promised by
-        the comments here and in session.py, but nothing ever called it: pass_20261219_182725 finished with
-        waypoint stills, a PTZ video and no record of the mission that took them. The record is what ties
-        the images to the plan, the commanded-versus-achieved poses and the outcomes, so a saved dispatch
-        that does not write it has lost its only machine-readable account of itself.
+        The record ties the images to the plan, the commanded and achieved poses, and the outcomes.
 
-        `trigger.dispatched` is True because reaching close() means the robot went out. `configured` is the
-        configured policy, and `alert` is None: a live dispatch arrives as the `mission` command, which
-        carries no alert -- the gateway's inspection report holds the findings behind it
-        (runs/inspections/<id>/). Claiming an alert here would invent evidence the simulator never saw.
+        `trigger.dispatched` is True because reaching close() means the robot went out. `configured` is the configured policy.
+        `alert` is None, because a live dispatch arrives as the `mission` command, which carries no alert. The gateway's
+        inspection report (runs/inspections/<id>/) holds the findings behind it.
 
         Never raises: a missing record must not cost the session its teardown.
         """
@@ -481,16 +462,11 @@ class MissionPhase:
     def _remove_payload(self) -> None:
         """Take the payload cameras back off the stage, so the next dispatch starts from nothing.
 
-        close() used to leave them. A dispatch that threw after add_payload therefore left
-        /World/RobotPayload/ptz_rgb carrying the translate/rotateZ/rotateY ops payload.aim() writes, and
-        the next add_camera reused the first of them -- a translate -- to store a matrix:
+        A camera prim left behind keeps the translate/rotateZ/rotateY ops payload.aim() wrote. The next add_camera then tried to
+        store a matrix in the translate op, and every later dispatch of that process was rejected (measured 2026-12-20,
+        pass_20261220_131008):
 
             Type mismatch for </World/RobotPayload/ptz_rgb.xformOp:translate>: expected 'GfVec3d'
-
-        Every later dispatch of that process was then rejected, with an error naming a prim rather than
-        the fault that started it (measured 2026-12-20, pass_20261220_131008: the robot never left the
-        dock). add_camera no longer reuses an op it cannot write, and this removes the prims as well, so
-        neither half of that failure can come back.
         """
         if not self.payload_info:
             return
@@ -506,9 +482,8 @@ class MissionPhase:
     def close(self) -> dict:
         """Stop the robot and release what the dispatch created. Returns a summary for the ack.
 
-        Strips the room colliders and holds the robot at the dock again as well (MissionPhysicsScope.exit),
-        which leaves the session's physics exactly as a pass needs it. Safe to call on a half-built
-        dispatch: each step is guarded by the flag start() set when it did that piece.
+        Also strips the room colliders and holds the robot at the dock again (MissionPhysicsScope.exit), as a pass needs.
+        Safe to call on a half-built dispatch: each step is guarded by the flag start() set when it did that piece.
         """
         summary = self.status()
         if getattr(self, 'callback_id', None) is not None:

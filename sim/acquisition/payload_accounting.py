@@ -1,14 +1,8 @@
-"""What the robot payload's video actually recorded, and what it lost. Pure Python: no Isaac, USD or Kit.
+"""What the robot payload's video recorded, and what it lost. Pure Python: no Isaac, USD or Kit.
 
-Separated from the capture itself so the tally can be checked without a stage. It exists because a
-mission's video was once short and nobody could say why: before 2026-12-20 an empty annotator buffer was
-skipped with a bare `continue` while the frame counter advanced anyway, so 83 % of the 2026-12-19
-mission's frames vanished without a trace and the MP4 spliced what survived into visible hard cuts
-(wip/explore/FINDINGS_ptz_hardcuts.md).
-
-The rule that came out of it: a frame the renderer never produced is a GAP, counted and named, and the
-recorded count never advances past one. "Frames recorded" and "sampling updates attempted" are different
-numbers and are reported as different numbers.
+A frame the renderer never produced is a gap: it is counted under a reason, and the recorded count does not advance past
+it. "Frames recorded" and "sampling updates attempted" are reported as different numbers. Without this count, 83 % of
+the 2026-12-19 mission's frames were missing from the MP4 and nothing said so (wip/explore/FINDINGS_ptz_hardcuts.md).
 """
 from __future__ import annotations
 
@@ -54,11 +48,7 @@ class VideoAccounting:
 
     @property
     def frames(self) -> int:
-        """Frames recorded, taken over the cameras -- NOT sampling updates attempted.
-
-        Before 2026-12-20 this advanced even when every camera came back empty, which is exactly what
-        made the loss invisible.
-        """
+        """Frames recorded, taken over the cameras. Sampling updates that came back empty do not count."""
         if not self.counters:
             return 0
         return max(c['recorded'] for c in self.counters.values())

@@ -1,17 +1,12 @@
 """Build the robot's occupancy map from the unified room mesh. Needs pxr; no Kit.
 
-The map is the room seen from above at the robot's own body height: a cell is blocked when any triangle
-of the room stands between the floor and the top of the body there. It is what
-`portal_core/robot/navigation.py` plans on, and it is derived from the same asset the physics collides
-with, so a route that the planner calls clear is clear to PhysX as well.
+The map is the room seen from above at the robot's body height: a cell is blocked when any triangle of the room stands
+between the floor and the top of the body there. `portal_core/robot/navigation.py` plans on it. It comes from the same
+asset the physics collides with, so a route the planner calls clear is clear to PhysX as well.
 
-Triangles are rasterised, not vertices. Measured 2026-12-18: the lab floor is one box of eight vertices
-and six quads spanning the whole room, so marking vertices alone marks eight cells and leaves the map
-empty; the walls are the same. Each triangle therefore fills its own 2D bounding box, which is exact for
-the axis-aligned boxes that make up the room and conservative for the scanned detail -- erring towards
-"blocked", which is the safe direction for a robot. The triangulation itself is
-`sim/scene_builder/authoring/mesh_extract.py`, shared with the LiDAR re-cast, which needs the same
-triangles of the same assets.
+Each triangle fills its own 2D bounding box. That is exact for the axis-aligned boxes that make up the room, and it errs
+towards "blocked" for the scanned detail. `sim/scene_builder/authoring/mesh_extract.py` does the triangulation and says
+why vertices alone are not enough.
 """
 from __future__ import annotations
 

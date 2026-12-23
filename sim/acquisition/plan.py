@@ -126,10 +126,10 @@ def drive_pass(plan: PassPlan, timeline, update: Callable[[], None], set_cart_x:
                wall_clock: Callable[[], float] = time.perf_counter) -> PassRun:
     """Play the timeline through the plan: before every update set the cart to its planned x at the next step.
 
-    timeline: play() / stop() (omni.timeline interface) -- it starts and stops the simulation and is never read
-    as a time. sim_now(): now on the simulation clock (sim/runtime.py), the clock the RTX samples are stamped on;
-    the cart is set to plan.cart_x(sim_now() + dt) before each update. open_live() creates the live publisher
-    (port and thread open from then on); prepare_live(publisher) sends the meta message and waits for a subscriber.
+    timeline: play() / stop() (omni.timeline interface). It starts and stops the simulation and is never read as a time.
+    sim_now(): now on the simulation clock (sim/runtime.py), the clock the RTX samples are stamped on; the cart is set to
+    plan.cart_x(sim_now() + dt) before each update. open_live() creates the live publisher (port and thread open from then
+    on); prepare_live(publisher) sends the meta message and waits for a subscriber.
     The publisher is owned here from the moment it exists and the timeline from the moment it plays: both are released
     in finally, also when an update, the wait or the publisher setup raises. before_close() runs after the timeline
     stopped and before the publisher closes (RGB: flush recorded and live frames while the channel is still open).

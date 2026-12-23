@@ -1,9 +1,7 @@
 """What the robot's payload cameras see while it walks, for the viewer. Display only: nothing here is recorded.
 
-Until 2026-12-22 the browser received one still per inspection point and nothing in between; the walk existed only
-as an MP4 on disk, and only when the dispatch was saved. The pictures go out on streams of their own
-(portal_core/sensors/payload_streams.py `live_stream_name`), so the last photograph of an inspection point is not
-replaced by the next step of the walk.
+The pictures go out on streams of their own (portal_core/sensors/payload_streams.py `live_stream_name`), so they do not
+replace the last photograph of an inspection point.
 
 The renderer already fills these cameras during a dispatch, saved or not. The simulation thread only copies the
 frame; the thermal synthesis, the reduction and the JPEG happen on a worker (sim/liveview/frame_encoder.py). On the

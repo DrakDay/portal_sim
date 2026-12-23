@@ -54,18 +54,15 @@ def build(ctx):
     asset_lights = room_unified.asset_light_paths(stage, ctx)
     print(f"[room] asset lights switched off: {len(asset_lights)} "
           f"({', '.join(p.rsplit('/', 1)[-1] for p in asset_lights) or 'none'})")
-    # The robot's MODEL is on the stage; its PHYSICS is not (2026-12-18).
+    # The robot's model is on the stage; its physics is not.
     #
-    # The model has to be here because every instrument must be able to see the robot: the three RGB and
-    # two thermal cameras render whatever geometry is on the stage, and the LiDAR re-cast intersects it
-    # (capture.lidar.return_processing.replace_static_roots includes scene.paths.robot). A robot that
-    # appeared only once dispatched would be invisible to the instruments during a pass, which a real one
-    # would not be -- it sits at its dock 3.16 m from the left LiDAR, well inside an OS0's range.
+    # The model has to be here so that every instrument sees the robot: the cameras render whatever is on the
+    # stage, and the LiDAR re-cast intersects it (capture.lidar.return_processing.replace_static_roots includes
+    # scene.paths.robot). At its dock it is 3.16 m from the left LiDAR, inside an OS0's range.
     #
-    # The PhysicsScene must NOT be here. Each session authors exactly one on its session layer before its
-    # first play() and never touches it again (physics_stage.build_physics_scene, 2026-12-21), and it
-    # refuses a stage that already has one: every scene on a stage advances the one physics clock, and a
-    # second one made it run 16x fast (wip/explore/FINDINGS_refclock_16x.md).
+    # The PhysicsScene must not be here. Each session authors one on its session layer before its first play()
+    # (physics_stage.build_physics_scene) and refuses a stage that already has one, because every scene on a stage
+    # advances the one physics clock (wip/explore/FINDINGS_refclock_16x.md).
     robot_info = None
     if ctx.robot["enabled"]:
         robot_info = dict(physics_stage.add_robot(stage, ctx),

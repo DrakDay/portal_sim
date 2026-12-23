@@ -1,4 +1,4 @@
-"""Live simulation for the Web Viewer (V1): load the stage once, then run passes on command.
+"""Live simulation for the Web Viewer: load the stage once, then run passes on command.
 
 Run (PowerShell, repository root):
   & "$env:ISAAC_SIM_DIR\\python.bat" sim\\live.py [--scene <usd>] [--empty]
@@ -56,9 +56,8 @@ def main(argv=None) -> int:
     scene = Path(args.scene) if args.scene else ROOT / config.scene.output
     if not scene.is_file():
         raise FileNotFoundError(f'scene not found: {scene}')
-    # Kit's own log, beside the launcher's stdout log of the same session. Until 2026-12-20 only
-    # tools/sim_probe.py asked for one, so the L2 demonstration -- the run that matters most -- left Kit's
-    # errors, its 3DGS splat count and its PhysX warnings in the user profile, overwritten by the next run.
+    # Kit's own log, beside the launcher's stdout log of the same session. It holds Kit's errors, the 3DGS splat
+    # count and the PhysX warnings.
     kit_log = (config.resources.runs / 'sim_live_logs'
                / f'kit_{datetime.now().strftime("%Y%m%d_%H%M%S")}.log')
     app = runtime.start_app(kit_log_path=kit_log)
@@ -72,9 +71,8 @@ def main(argv=None) -> int:
         finally:
             if profile is not None:                         # before app.close(), which ends the process
                 profile.close()
-            # Kit is still running, so its log is not flushed in full; the categories that matter
-            # (asset loads, RTX, PhysX) are written as they happen, and this is the only chance to
-            # print them -- runtime.run_and_close ends the process when it closes Kit.
+            # Kit is still running, so its log is not flushed in full. The categories that matter (asset loads, RTX, PhysX)
+            # are written as they happen, and runtime.run_and_close ends the process when it closes Kit, so print them now.
             print(format_kit_log_summary(scan_kit_log(kit_log)), flush=True)
 
     return runtime.run_and_close(app, body)

@@ -1,9 +1,7 @@
 """Box-projection UV atlas for the cart meshes. Pure numpy: no pxr, no Isaac Sim, no USD.
 
-Split out of sim/scene_builder/cart/refinement.py (2026-12-20) and listed in PURE_SIM_MODULES, so the
-packing can be unit-tested on plain arrays. It is the one piece of the appearance bake that is a
-self-contained geometry problem: given a mesh's points and face indices, where does each face land in the
-texture, and which surface point does each texel see.
+Given a mesh's points and face indices, it says where each face lands in the texture and which surface point each texel
+sees. Listed in PURE_SIM_MODULES and unit-tested on plain arrays.
 """
 from __future__ import annotations
 

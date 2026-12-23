@@ -132,8 +132,8 @@ class RaycastContext:
     sensor_pose: Mapping[str, tuple[np.ndarray, np.ndarray]]      # side -> (R sensor->portal, origin in portal frame)
     cart_x: Callable[[np.ndarray], np.ndarray] | None              # planned cart x at given times; None = no cart
     far_m: float
-    # World-from-body transforms at given ray times, (N, 4, 4), for a body that moves in two dimensions
-    # and turns -- the inspection robot walking its mission (2026-12-18). None while nothing is walking.
+    # World-from-body transforms at given ray times, (N, 4, 4), for a body that moves in two dimensions and turns:
+    # the inspection robot walking its mission. None while nothing is walking.
     body_pose: Callable[[np.ndarray], np.ndarray] | None = None
 
 

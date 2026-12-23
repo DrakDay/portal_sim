@@ -1,4 +1,4 @@
-"""Single Pass capture (M1: both LiDARs) -> runs/<pass_id>/.
+"""Single Pass capture -> runs/<pass_id>/.
 
 One Isaac Sim process, one stage (assets/portal_scene.usd), one clock: physics time (sim/runtime.py sim_now), which
 RTX stamps every sample on. Before every update the cart translate is set (session layer) to the planned pose at
@@ -9,8 +9,8 @@ Nothing is saved back to the scene file.
 Run:  & "$env:ISAAC_SIM_DIR\\python.bat" sim\\capture.py [--empty]      (--empty: cart invisible, empty-track baseline)
 Truth (generation / evaluation only) goes to runs/<pass_id>/truth/: cart trajectory and per-point hit prims.
 
-Layout (P3, audits A4/A5): sim/acquisition/plan.py (pass timing, pure), sim/acquisition/lidar/returns.py (return processing chain,
-pure), sim/acquisition/session.py (CaptureSession: stage, sensors, writer callbacks; needs Isaac Sim).
+Layout: sim/acquisition/plan.py (pass timing, pure), sim/acquisition/lidar/returns.py (return processing chain, pure),
+sim/acquisition/session.py (CaptureSession: stage, sensors, writer callbacks; needs Isaac Sim).
 Importing this file has no side effects.
 """
 from __future__ import annotations
@@ -60,8 +60,8 @@ def main(argv=None) -> int:
     from sim import runtime
 
     config = load_config(overrides=config_overrides(args))
-    # Kit's own log. The pass id is minted inside CaptureSession.run(), after Kit has started, so this is
-    # named by the wall clock like sim/live.py's -- see the note there [USER 2026-12-20].
+    # Kit's own log. The pass id is made in CaptureSession.run(), after Kit has started, so this file is named by the
+    # wall clock, as in sim/live.py.
     kit_log = (config.resources.runs / 'sim_live_logs'
                / f'kit_capture_{datetime.now().strftime("%Y%m%d_%H%M%S")}.log')
     app = runtime.start_app(kit_log_path=kit_log)

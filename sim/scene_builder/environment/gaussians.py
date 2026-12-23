@@ -1,9 +1,9 @@
 """Edit the lab-room 3DGS (NuRec ParticleField3DGaussianSplat) without touching the source file.
 
 Two derived files, both driven by config/scene/lab_room.yaml:
-  * hollow_cart.output  - the room with the cart Gaussians removed (room coordinates)
-  * cart_display.output - only the cart Gaussians, positions moved to the cart-local origin
-                          (= registration.origin_in_room + [cart_x_in_portal_frame, 0, 0])
+  * hollow_cart.output: the room with the cart Gaussians removed (room coordinates)
+  * cart_display.output: only the cart Gaussians, positions moved to the cart-local origin
+    (= registration.origin_in_room + [cart_x_in_portal_frame, 0, 0])
 
 Each output gets a .json sidecar holding the source sha256 and the selection parameters; `ensure_derived()`
 rebuilds an output only when it is missing or its sidecar no longer matches (pass force=True to always rebuild).

@@ -1,22 +1,17 @@
 """Which policy runner drives the inspection robot, by platform.
 
-One registry, so the only place that knows the robot is a Boston Dynamics Spot is the `'spot'` entry.
-`MissionPhase` asks for the platform of the configured robot and gets a runner spawned at its dock; it
-never names a vendor or imports a vendor's module.
+One registry: only the `'spot'` entry knows that the robot is a Boston Dynamics Spot. `MissionPhase` asks for the
+platform of the configured robot and gets a runner spawned at its dock.
 
-The platform is derived from `robot.asset`, which is the fact the configuration already carries
-(`assets/platforms/spot/spot.usd` -> `spot`); no new configuration key was invented for this
-extraction. A second platform would add its directory and its factory here, and the asset it ships
-decides which one runs.
+The platform is derived from `robot.asset` (`assets/platforms/spot/spot.usd` gives `spot`). A second platform adds its
+directory and its factory here.
 
-The dock pose goes to the runner's CONSTRUCTOR, not to a later `set_world_poses`: Isaac's
-`restart_from_default_state()` restores the spawn-time default and discards anything set afterwards
-(measured 2026-12-17). The robot spawns `spawn_height_m` above the floor with its legs hanging, as
-Isaac's own example configuration does.
+The dock pose goes to the runner's constructor, not to a later `set_world_poses`: Isaac's `restart_from_default_state()`
+restores the spawn-time default and discards anything set afterwards (measured 2026-12-17). The robot spawns
+`spawn_height_m` above the floor with its legs hanging, as Isaac's own example configuration does.
 
-Imports are deferred into each factory, because `isaacsim.robot.policy.examples` loads only once Kit's
-extensions are up. This module is import-safe without Isaac, which is what lets the registry itself be
-tested; `spawn_runner` is not.
+Imports are deferred into each factory, because `isaacsim.robot.policy.examples` loads only once Kit's extensions are up.
+The registry can therefore be tested without Isaac; `spawn_runner` cannot.
 """
 from __future__ import annotations
 

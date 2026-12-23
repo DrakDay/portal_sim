@@ -1,18 +1,15 @@
 """The manifest of a live pass: what `CaptureSession` records, plus what only a live session knows.
 
-`CaptureSession._manifest` builds the part every pass has -- streams, devices, calibration, capture
-diagnostics, the cart trajectory. This module adds the live session's own account: the epoch and
-generation it ran under, the presentation frames (live only, never recorded), what the live publisher
-dropped, whether the gantry's recording was sealed and what that withheld, and the robot dispatch the
+`CaptureSession._manifest` builds the part every pass has: streams, devices, calibration, capture diagnostics, the cart
+trajectory. This module adds the epoch and generation, the presentation frames (live only, never recorded), what the
+live publisher dropped, whether the gantry's recording was sealed and what that withheld, and the robot dispatch the
 pass carried, if any.
 
-**Reporting may never cost a pass its manifest.** The manifest is written without a fallback JSON
-encoder, so one unserialisable value in a reporting field would raise inside `writer.finish` and lose
-everything the pass recorded. `robot_block` therefore proves its own serialisability first and reduces
-itself to a certainly-serialisable form rather than taking the pass down with it.
+The manifest is written without a fallback JSON encoder, so one unserialisable value would raise inside `writer.finish`
+and lose everything the pass recorded. `robot_block` therefore checks that it can be serialised, and falls back to a
+reduced form that always can.
 
-Pure Python: it reads dictionaries and returns dictionaries, so it needs no Isaac and is tested without
-one. The session does the writing.
+Pure Python: it reads dictionaries and returns dictionaries. The session does the writing.
 """
 from __future__ import annotations
 
@@ -55,12 +52,9 @@ def live_diagnostics(*, end_reason: str, epoch: int, generation: str, live_dropp
 def unmeasured_split(wall_s: float, measured_s: float, updates: int) -> tuple[float | None, str | None]:
     """`other` for loop_timing: the loop's wall time minus what was measured inside it, per update.
 
-    Meaningful only when the two cover the same steps. They do not when the caller times a subset of the
-    updates the capture session accumulated -- a robot mission stepping outside the pass loop, say -- and
-    the subtraction then states an impossible split: pass_20261220_132624 reported -742.37 ms per update,
-    its 1348 updates having measured 1018 s inside a 17.54 s window [USER 2026-12-20]. Returns (None,
-    why) in that case, so the manifest says the wall clock does not account for these updates instead of
-    publishing a negative duration.
+    It has a meaning only when the two cover the same steps. When the caller times a subset of the updates, the subtraction
+    gives an impossible value (-742.37 ms per update on pass_20261220_132624). It then returns (None, why), and the manifest
+    says that the wall clock does not cover these updates.
     """
     n = max(updates, 1)
     if wall_s + 1e-9 < measured_s:

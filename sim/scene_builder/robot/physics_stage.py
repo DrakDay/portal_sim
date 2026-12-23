@@ -1,22 +1,16 @@
 """PhysX setup for the inspection robot: the physics scene and the robot articulation. Needs pxr; no Kit.
 
-This is the project's only physics. The cart is kinematic (its pose is set per update, see
-`sim/acquisition/plan.py`), the nine instruments observe, and nothing else is dynamically simulated. The robot is
-the exception the user required (2026-12-17): the gait must be simulated so that path feasibility and the pose an
-image was taken from are real results rather than assumptions.
+This is the project's only physics. The cart is kinematic (its pose is set per update, see `sim/acquisition/plan.py`) and
+nothing else is dynamically simulated. [USER 2026-12-17] The gait must be simulated, so that path feasibility and the pose
+an image was taken from are results and not assumptions.
 
 Rates. The bundled policy was trained at 500 Hz (`assets/platforms/spot/policies/physx_env.yaml` `dt: 0.002`) with
-decimation 10, so the network is queried at 50 Hz. 500 Hz does not divide the 60 Hz project timeline, so the user
-chose 8 substeps per update = 480 Hz: the timeline, the LiDAR cadence and every recording stay unchanged, and the
-physics step is 4 % longer than the policy was trained with. That deviation is bounded by configuration
-validation and must be checked against an actual gait, not assumed to be harmless.
+decimation 10, so the network is queried at 50 Hz. 500 Hz does not divide the 60 Hz timeline, so the user chose 8 substeps
+per update = 480 Hz. The physics step is 4 % longer than in training; configuration validation bounds that deviation.
 
-Colliders. The room is one committed mesh (`environment/room_unified.py`), which applies the collision APIs
-at build time so the saved scene carries them and a run does not have to re-author the stage. What the ROBOT
-asset carries, and why it has to be read out of the layer rather than enumerated, is in
-`sim/scene_builder/robot/robot_assets.py`; suspending the docked articulation is in
-`sim/scene_builder/robot/hold.py`. Both are re-exported here, because this module was their only home until
-2026-12-20 and the names read naturally from either place.
+Colliders. The room is one committed mesh (`environment/room_unified.py`), which applies the collision APIs.
+`sim/scene_builder/robot/robot_assets.py` reads what the robot asset carries, and `sim/scene_builder/robot/hold.py`
+suspends the docked articulation. Both are re-exported here.
 """
 from __future__ import annotations
 
@@ -34,18 +28,15 @@ __all__ = ['DockedRobotHold', 'GEOMETRY_TYPES', 'add_robot', 'build_physics_scen
 def build_physics_scene(stage, cfg: dict, paths) -> float:
     """The session's one PhysicsScene, on the session layer, with the substep rate the robot policy needs.
 
-    `cfg` is the resolved configuration (Config.as_dict()), `paths` the ScenePaths. Called once per session, before
-    the first timeline.play() (sim/acquisition/session.py, sim/liveview/session.py), and the scene is never rebuilt,
-    retuned or removed afterwards -- a robot dispatch adds colliders and releases the robot, nothing more
-    (sim/liveview/physics_lifecycle.py). The physics clock is the simulator's one clock (sim/runtime.py sim_now),
-    and both ways of changing the scene mid-play broke it (measured 2026-12-20/21,
-    wip/explore/FINDINGS_refclock_16x.md): PhysX caches the step rate per scene and only a stop/play clears it,
-    and every scene on a stage advances the same clock, so a second one made it run 16x fast. Authoring it before
-    play also stops SimulationManager creating a /PhysicsScene of its own.
+    `cfg` is the resolved configuration (Config.as_dict()), `paths` the ScenePaths. Called once per session, before the first
+    timeline.play() (sim/acquisition/session.py, sim/liveview/session.py). The scene is never rebuilt, retuned or removed
+    afterwards, because the physics clock is the simulator's one clock (sim/runtime.py sim_now) and changing the scene
+    mid-play breaks it (measured 2026-12-20/21, wip/explore/FINDINGS_refclock_16x.md): PhysX caches the step rate per scene
+    and only a stop/play clears it, and every scene on a stage advances the same clock, so a second one made it run 16x fast.
+    Authoring it before play also stops SimulationManager creating a /PhysicsScene of its own.
 
-    Refuses a stage that already carries a PhysicsScene, for the second reason. Returns the physics dt, which is
-    the timeline step divided by the configured substeps; it divides the timeline step exactly, so physics never
-    lands between two timeline updates.
+    Refuses a stage that already carries a PhysicsScene. Returns the physics dt, the timeline step divided by the configured
+    substeps, so physics never lands between two timeline updates.
     """
     existing = [p.GetPath().pathString for p in stage.Traverse() if p.IsA(UsdPhysics.Scene)]
     if existing:

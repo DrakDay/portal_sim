@@ -1,15 +1,7 @@
 """The gantry's RTX LiDARs on the capture stage: create them, receive their scans, write them. Needs Kit.
 
-Taken out of `sim/acquisition/session.py`, where it sat beside the RGB and thermal captures without being one.
-`RgbCapture` and `ThermalCapture` each own their cameras, their writer and their teardown; the LiDARs
-alone were spread across the session, which is why every stream name in that file was spelled
-`f'lidar_{side}'` by hand.
-
-**Stream names come from the configured instrument, never from the side.** `LidarCapture.stream(side)`
-reads `sensors.instances`, so renaming an instrument renames its stream, its directory and its
-calibration entry together. The shipped configuration happens to make the two agree (`lidar_left` has
-`side: left`), which is exactly why the coupling went unnoticed: an installation with `os0_port`/
-`os0_starboard` would have written scans under names nothing else in the project knew.
+Stream names come from the configured instrument, never from the side. `LidarCapture.stream(side)` reads
+`sensors.instances`, so renaming an instrument renames its stream, its directory and its calibration entry together.
 """
 from __future__ import annotations
 
@@ -96,10 +88,8 @@ class LidarCapture:
     """
 
     def __init__(self, stage, cfg: dict, paths, lidar_ids: dict, capture_lidar: dict, lidar_cfg: dict):
-        """`stage` may be None: the session builds this at construction, before a stage exists, so that
-        `stream(side)` answers from the start. Naming must not wait for the sensors -- the live session
-        asks for a stream name while deciding what to publish, which happens on paths that never reach
-        `create()`."""
+        """`stage` may be None. The session builds this before a stage exists, because it asks for stream names on
+        paths that never reach `create()`."""
         self.stage, self.cfg, self.paths = stage, cfg, paths
         # side -> the configured instrument. Every stream name below comes from here.
         self.lidar_ids = dict(lidar_ids)

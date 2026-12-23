@@ -1,9 +1,14 @@
 """RGB instrument render products on the existing stage and continuous acquisition timeline.
 
-Frames arrive through one Replicator writer per camera (RgbFrameWriter, the mechanism LiDAR ScanWriter uses): the pixel
-buffer and its reference time come from the same writer payload, so an image can never be paired with another frame's
-time. Lifecycle per pass: start() -> frames via the writer during app.update() -> check() after each update (re-raises
-callback failures) -> stop() (drain PNG, flush live JPEG; before the live channel closes) -> finish() (index, diagnostics).
+Frames arrive through one Replicator writer per camera (RgbFrameWriter, the mechanism LiDAR ScanWriter uses). The pixel
+buffer and its reference time come from the same writer payload, so an image cannot be paired with another frame's time.
+
+Lifecycle per pass:
+  start()
+  frames arrive through the writer during app.update()
+  check()   after each update; re-raises callback failures
+  stop()    drains PNG and flushes live JPEG, before the live channel closes
+  finish()  index, diagnostics
 close() detaches writers and render products once, at the end of the session.
 """
 from __future__ import annotations
@@ -123,10 +128,9 @@ class RgbCapture:
             resolution = tuple(profile['resolution'])
             writer = rep.WriterRegistry.get(RgbFrameWriter.__name__, init_params=dict(capture=self, stream=stream))
             if tick:
-                # Multi-tick: the camera renders at its own tick rate instead of every timeline update.
-                # Same wiring as thermal (sim/acquisition/thermal.py), including attaching the writer to
-                # the CameraSensor's render product PATH -- a writer on the wrapper object receives
-                # nothing, and `CameraSensor.get_data()` is not used anywhere on this path.
+                # Multi-tick: the camera renders at its own tick rate instead of every timeline update. Wired as in
+                # sim/acquisition/thermal.py. The writer must be attached to the path of the CameraSensor's render
+                # product: attached to the wrapper object it receives nothing.
                 camera = RtxCamera(path, tick_rate=tick)
                 sensor = CameraSensor(camera, resolution=(resolution[1], resolution[0]), annotators=['rgb'])
                 writer.attach([str(sensor.render_product.GetPath())])
@@ -139,9 +143,8 @@ class RgbCapture:
                                          optics=optics, shape=(resolution[1], resolution[0]),
                                          camera=camera, sensor=sensor, tick_rate=tick)
         self.writer = None
-        # Whether on_frame() takes frames at all, as ThermalCapture declares it. Set here and not only in
-        # start(), because a teardown may have to switch it off before any pass has run (the live
-        # session's close() does exactly that).
+        # Whether on_frame() takes frames at all, as in ThermalCapture. Set here as well as in start(), because the
+        # live session's close() may switch it off before any pass has run.
         self.accepting = False
         self.png: PngSink | None = None
         self.jpeg: JpegPublisher | None = None
@@ -160,10 +163,8 @@ class RgbCapture:
               pass_id: str | None = None) -> None:
         """New pass: fresh schedules, counters, PNG sink and (live) a JPEG publisher of its own.
 
-        `writer` may be None: a live pass the operator chose not to save (2026-12-18). Frames are then
-        still delivered, gated, counted and published to the viewer -- only the PNG write is skipped,
-        which is where the cost is. `pass_id` supplies the identity the writer would otherwise give, so
-        an unsaved pass still carries one through the live channel and the gateway.
+        `writer` is None for a live pass that is not saved. Its frames are still delivered, gated, counted and published to
+        the viewer; only the PNG write is skipped. `pass_id` then supplies the identity the writer would give.
         """
         if not self.stopped:
             raise RuntimeError('RgbCapture.start: previous pass not stopped')
@@ -223,14 +224,11 @@ class RgbCapture:
         kept = gate.accept(ref, data, lambda r: float(to_sim_t(r)) - self.origin_s)
         if gate.anomalies != anomalies and (gate.anomalies == 1 or gate.anomalies % 100 == 0):
             logger.warning('RGB %s: delivery skipped (%s); %d anomalous skips this pass', stream, gate.last_skip, gate.anomalies)
-        # The video records BEFORE the gate, because the gate is the cart's plan window and the video is
-        # the main storage stream: it covers the whole pass, not just the frames kept as lossless
-        # pictures for triggers and training (2026-12-18, PROJECT_SPEC "相机数据的两条流").
+        # The video records before the gate. The gate is the cart's plan window, and the video covers the whole pass
+        # (PROJECT_SPEC "相机数据的两条流").
         #
-        # It stops at the seal, though [USER 2026-12-20]. A gantry camera watching a parked cart for the
-        # minutes a mission takes added tens of seconds of identical frames to the end of every video,
-        # which at the playback rate reads as fast-forwarded stills. From the seal on, the robot's own
-        # ptz_*.mp4 is the record of what happens; these five have nothing left to see.
+        # [USER 2026-12-20] It stops at the seal. Recording a parked cart for the minutes a mission takes added tens of
+        # seconds of identical frames to every video. From the seal on, the robot's own ptz_*.mp4 is the record.
         video = channel.get('video') if not self.sealed else None
         if video is not None:
             t_v = time.perf_counter()
@@ -243,17 +241,12 @@ class RgbCapture:
                 logger.exception('RGB %s: video frame rejected; the recording continues', stream)
             self.time_s['video_submit'] += time.perf_counter() - t_v
         if kept is None:
-            # Nothing is RECORDED from this frame -- but the viewer is still shown it [USER 2026-12-20].
-            # The gate is the cart's plan window, so once the cart leaves it (which is also when the
-            # recording seals) every gantry camera went dark in the browser: `kept is None` returned
-            # before the live JPEG below was ever reached. For the minutes a dispatch takes, the operator
-            # watching it saw five black panels where the portal cameras should be.
+            # [USER 2026-12-20] Nothing is recorded from this frame, and the viewer is still shown it. The gate is the cart's
+            # plan window, so without this the gantry panels would be black for the whole of a dispatch.
             #
-            # Only a frame that can actually be DRAWN: `unusable` applies the gate's own rules for a
-            # missing reference time, a repeat, an empty buffer and a wrong shape (the window is what
-            # brought us here, so that one is not among them). Without the check a render product
-            # delivering nothing fed the copy, the JPEG encoder and the publisher at the camera's full
-            # rate, and logged every failure -- for frames with no picture in them.
+            # `unusable` applies the gate's own rules for a missing reference time, a repeat, an empty buffer and a wrong
+            # shape. Without it, a render product that delivers nothing would feed the copy, the JPEG encoder and the
+            # publisher at the camera's full rate and log every failure.
             broken = gate.unusable(ref, data)
             if broken is not None:
                 if gate.anomalies != anomalies:        # the gate already counted and logged this one
@@ -309,9 +302,8 @@ class RgbCapture:
     def _open_video(self, writer, stream: str, channel: dict):
         """The continuous video of one camera, or None when this pass records none.
 
-        None when the pass is not being saved (there is no directory to write into), when video is
-        turned off, or when this machine has no encoder -- a pass says so in its manifest rather than
-        failing.
+        None when the pass is not being saved, when video is turned off, or when this machine has no encoder. The manifest
+        says which.
         """
         if writer is None:
             return None
@@ -354,11 +346,9 @@ class RgbCapture:
     def set_rendering(self, enabled: bool) -> dict:
         """Start or stop rendering every camera of this capture (sim/acquisition/camera_common.py).
 
-        Used when the gantry's recording is sealed and the session turns to a robot mission: the cart has
-        gone, nothing reads these frames, and rendering them is the loop's dominant cost (measured
-        2026-12-20 with the cameras built as this class builds them: the five gantry cameras are 20.63 of
-        29.21 ms per update). Resuming is clean -- every camera delivered a correct frame again after 20
-        updates, with no black frames.
+        Used when the gantry's recording is sealed and the robot goes out. The five gantry cameras cost 20.63 of 29.21 ms per
+        update in a camera-only test (2026-12-20). After resuming, every camera delivered a correct frame within 20 updates,
+        with no black frames.
         """
         return set_channels_rendering(self.channels, enabled, label='RGB')
 

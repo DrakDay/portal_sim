@@ -1,23 +1,14 @@
-"""The presentation view of a live session: the operator's camera, never an instrument.
+"""The presentation view of a live session: the operator's camera, never an instrument. Needs Isaac.
 
-Everything about the one camera the browser watches -- which preset or free view is active, where it
-stands, its calibration, grabbing a frame for the encoder, and rendering a still while time is not
-advancing. Its resolution, presets and JPEG quality are `config/ui/presentation.yaml`; it is not one of
-the nine configured instruments and nothing in fusion or evaluation reads it.
+It holds which preset or free view is active, where the camera stands, its calibration, grabbing a frame for the encoder,
+and rendering a still while time is not advancing. Resolution, presets and JPEG quality are in
+`config/ui/presentation.yaml`. Nothing in fusion or evaluation reads this camera.
 
-Two rules here are measured, not stylistic:
+A still render pauses the timeline, so never render one during a mission: PhysX stops stepping and the gait does not
+recover (measured 2026-12-18). Callers check the state, and `render_still` refuses on its own as well.
 
-**A still render pauses the timeline, so never during a mission.** PhysX stops stepping with it and the
-gait does not recover: measured 2026-12-18, a view dragged during a mission froze the robot mid-transit
-for the rest of the run, with the loop still updating and physics_steps never moving again. Callers are
-expected to check the state, but a dispatch is too expensive to lose to one that forgets, so
-`render_still` refuses on its own as well.
-
-**A frame that follows a timeline update is older than the clock says.** The annotator's `get_data`
-returns a frame `presentation.live.frame_lag_updates` updates old, so `frame_time` subtracts that for a
-playing frame and leaves a still alone. Display only: no instrument reads this path.
-
-Needs Isaac: it reads an annotator and drives the renderer.
+After a timeline update, the annotator's `get_data` returns a frame `presentation.live.frame_lag_updates` updates old.
+`frame_time` subtracts that for a playing frame and leaves a still alone.
 """
 from __future__ import annotations
 
@@ -70,9 +61,7 @@ class PresentationController:
     def robot_xyz(self):
         """Where the inspection robot stands, for a follow_robot preset; None if nowhere.
 
-        Read from the mission's driver while it is out (the robot's own articulation, as everything
-        else about its pose is), and from the configured dock otherwise -- a docked robot IS at its
-        dock, and a preset that follows it should frame the dock rather than the world origin.
+        Read from the mission's driver while the robot is out (its own articulation), and from the configured dock otherwise.
         """
         s = self.session
         if not s.config.robot.enabled:
@@ -116,11 +105,10 @@ class PresentationController:
     def grab_frame(self, playing: bool = False) -> None:
         """Read the annotator and hand one frame to the encoder.
 
-        `playing`: the frame follows a timeline update, so it shows the state `frame_time` stamps it with;
-        a still render shows the current state.
+        `playing`: the frame follows a timeline update, so it shows the state `frame_time` stamps it with; a still render shows
+        the current state.
 
-        A buffer the renderer has not filled yet is SKIPPED, never substituted: a missing presentation
-        frame is honest, an invented one is not.
+        A buffer the renderer has not filled yet is skipped.
         """
         s = self.session
         with profiling.get().span('presentation.grab', cat='sim'):
@@ -139,8 +127,8 @@ class PresentationController:
     def render_still(self, updates: int | None = None) -> None:
         """Render the view without advancing time (idle, paused, completed).
 
-        `updates`: renderer updates (default presentation.live.still_updates; fewer while the viewer
-        drags the view). Refuses while the robot is out -- see the module docstring.
+        `updates`: renderer updates (default presentation.live.still_updates; fewer while the viewer drags the view). Refuses
+        while the robot is out (see the module docstring).
         """
         s = self.session
         if s.mission is not None:

@@ -1,14 +1,14 @@
 """GPU ray casting against the LiDAR-visible meshes of the stage (warp), used to replace 3DGS returns.
 
-RTX LiDAR returns from the 3DGS particle field jitter by centimetres to decimetres between scans and cannot be
-hidden from the LiDAR alone. Capture (sim/acquisition/lidar/returns.py gs_returns step) keeps RTX returns from meshes and re-casts the rays that hit the 3DGS
-against: static meshes (room proxy, rails, portal, housings; world frame) and the cart (cart frame, translated by
-the planned cart x at each ray's own time). Needs Isaac Sim (pxr, warp).
-BodyOccluders (audit A9): per LiDAR, the housings and os0 meshes of the other LiDARs, which RTX cannot show to one
-LiDAR while hiding them from another; the lidar_bodies return step casts every ray against them.
+RTX LiDAR returns from the 3DGS particle field jitter by centimetres to decimetres between scans, and the field cannot be
+hidden from the LiDAR alone. The gs_returns step (sim/acquisition/lidar/returns.py) keeps RTX returns from meshes and
+re-casts the rays that hit the 3DGS against the static meshes (room proxy, rails, portal, housings; world frame) and the
+cart (cart frame, translated by the planned cart x at each ray's own time). Needs Isaac Sim (pxr, warp).
+BodyOccluders (audit A9): per LiDAR, the housings and os0 meshes of the other LiDARs. RTX cannot show a body to one LiDAR
+and hide it from another, so the lidar_bodies return step casts every ray against them.
 
-The rigid-transform arithmetic the posed body needs lives in `sim/acquisition/lidar/transforms.py`, which
-imports no warp and can therefore be tested on its own.
+The rigid-transform arithmetic is in `sim/acquisition/lidar/transforms.py`, which imports no warp and can be tested on
+its own.
 """
 from __future__ import annotations
 
@@ -134,17 +134,14 @@ class _Mesh:
 class SceneRaycaster:
     """Three kinds of geometry: static, the cart translated along X, and a body with a full pose.
 
-    All three work the same way -- the mesh is held in its own frame and the RAY is transformed into that
-    frame, rather than the geometry being rebuilt per scan. What differs is how much of a transform each
-    needs:
+    Each mesh is held in its own frame and the ray is transformed into that frame, so no geometry is rebuilt per scan:
 
-      * static: none;
-      * the cart: one number, the distance it has travelled along the rails at that ray's time;
+      * static: no transform;
+      * the cart: the distance it has travelled along the rails at that ray's time;
       * a posed body: a full rigid transform, because it moves in two dimensions and turns.
 
-    The third kind exists for the inspection robot (2026-12-18). The user requires every sensor to work
-    while the robot walks its mission, and a walking robot cannot be treated as static: intersecting it
-    where it was parked would put its returns in the wrong place entirely.
+    The posed body is the inspection robot. [USER 2026-12-18] Every sensor has to work while the robot walks, and
+    intersecting it where it was parked would put its returns in the wrong place.
     """
 
     def __init__(self, stage, static_roots: list[str], cart_root: str | None, cart_x_now: float, device: str,
@@ -187,9 +184,8 @@ class SceneRaycaster:
              body_pose: np.ndarray | None = None):
         """Closest hit per ray. Returns range, unit normal, prim path per ray ('' = no hit).
 
-        `body_pose`: (N, 4, 4) world-from-body transforms, one per ray, for the posed body. A ray is
-        taken into the body's frame, intersected there, and its normal brought back -- the same trick the
-        cart uses, with a rotation to undo as well as a translation.
+        `body_pose`: (N, 4, 4) world-from-body transforms, one per ray, for the posed body. A ray is taken into the body's
+        frame and intersected there, and its normal is rotated back.
         """
         prof = profiling.get()
         o = np.broadcast_to(origin, dirs.shape)

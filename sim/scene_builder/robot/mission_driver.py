@@ -1,14 +1,11 @@
 """Run one inspection mission: step physics, read the robot's pose, drive the gait, record what happened.
 
-Needs Isaac Sim. This is the only place the pure mission state machine (`portal_core/robot/mission.py`) and the
-pure velocity controller (`portal_core/robot/command.py`) meet the simulator; both are testable without it, and
-this module is the thin, untestable-offline layer between them and PhysX.
+Needs Isaac Sim. This is the only place the mission state machine (`portal_core/robot/mission.py`) and the velocity
+controller (`portal_core/robot/command.py`) meet the simulator. Both are pure and tested without it.
 
-How the two clocks meet. The policy must be advanced once per *physics* tick, from a physics callback: its
-controller clock counts ticks and applies the command every `decimation`-th one, so driving it from the timeline
-loop instead desynchronises it from PhysX and the robot stands still (measured 2026-12-17 -- even on the vendor's
-own flat grid at the trained 500 Hz, a manually stepped runner walked 1.6 m and then froze). The mission, by
-contrast, is advanced once per timeline update, where the rest of the acquisition already lives:
+The policy must be advanced once per physics tick, from a physics callback. Its controller clock counts ticks and applies
+the command every `decimation`-th one. Driven from the timeline loop it desynchronises from PhysX and the robot stands
+still (measured 2026-12-17). The mission is advanced once per timeline update:
 
     physics callback (every physics tick, 480 Hz):
         runner.step(dt, self.command)         # the runner applies decimation internally
@@ -17,8 +14,8 @@ contrast, is advanced once per timeline update, where the rest of the acquisitio
         phase   = mission.update(sim_t, pose) # advances on arrival, gives up on timeout
         command = command_for(phase, pose)    # what the callback will send from now on
 
-The pose fed to the mission is the robot's own articulation pose, which a real robot would report from odometry --
-not truth. `evaluation/` is the only consumer of truth in this project and nothing here reads it.
+The pose fed to the mission is the robot's own articulation pose, which a real robot would report from odometry. It is not
+truth, which only `evaluation/` reads.
 """
 from __future__ import annotations
 
@@ -32,8 +29,7 @@ from portal_core.robot.mission import MissionPlan, MissionState, PhaseKind
 def yaw_deg_from_quat(w: float, x: float, y: float, z: float) -> float:
     """Yaw about +Z in degrees from a WXYZ quaternion.
 
-    Pure, and separate from the articulation so it can be checked without Isaac: an error here would silently
-    rotate every recorded capture pose.
+    Separate from the articulation so it can be tested without Isaac: an error here would rotate every recorded capture pose.
     """
     siny = 2.0 * (w * z + x * y)
     cosy = 1.0 - 2.0 * (y * y + z * z)
@@ -43,8 +39,8 @@ def yaw_deg_from_quat(w: float, x: float, y: float, z: float) -> float:
 def _row(values) -> list[float]:
     """First row of an articulation pose result, as plain floats.
 
-    The articulation returns a (1, N) batch whose type depends on the active backend: numpy, torch, or -- on the
-    GPU pipeline -- a warp array that refuses item indexing. `numpy()` / `tolist()` / `list()` cover all three.
+    The articulation returns a (1, N) batch whose type depends on the active backend: numpy, torch, or, on the GPU pipeline,
+    a warp array that refuses item indexing. `numpy()` / `tolist()` / `list()` cover all three.
     """
     # torch tensors on the GPU refuse .numpy(); .cpu() first when it exists. warp arrays offer .numpy().
     for convert in ('cpu', 'numpy', 'tolist'):

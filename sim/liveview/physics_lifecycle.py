@@ -1,23 +1,17 @@
 """What a robot dispatch changes in the session's physics, and taking it back off.
 
-The session authors its one PhysicsScene before the first play() and never touches it again
-(`physics_stage.build_physics_scene`). A dispatch therefore changes no global physics: it adds the room
-colliders the robot walks on and releases the docked robot; coming home strips the colliders and holds
-the robot again. Neither the scene nor its rate is authored, removed or reset here, and
-`SimulationManager.setup_simulation` is never called: changing the scene mid-play is what broke the
-physics clock (16x, wip/explore/FINDINGS_refclock_16x.md).
+The session authors its one PhysicsScene before the first play() (`physics_stage.build_physics_scene`). A dispatch adds
+the room colliders the robot walks on and releases the docked robot; coming home strips the colliders and holds the robot
+again. Never author, remove or reset the scene or its rate here, and never call `SimulationManager.setup_simulation`:
+changing the scene mid-play made the physics clock run 16x fast (wip/explore/FINDINGS_refclock_16x.md).
 
-**The re-parse.** PhysX reads robot and collider state from USD when it parses the stage. After that, a
-release or a hold authored in USD takes effect only once the same scene is re-parsed --
-`SimulationManager.invalidate_physics()` then `initialize_physics()`, which reload physics from USD and
-recreate the simulation views. Measured 2026-12-21: without it a dispatch failed with "Pattern
-'/World/Robot/body' did not match" (the articulation was disabled when play() parsed the stage, so it
-had no tensor views), and a re-hold let the robot fall 5.86 m in 60 updates. Each re-parse advances the
-physics clock by 2 physics steps (4.2 ms at 480 Hz), the same warm-up play() takes; every event time
-is read on that clock (sim/runtime.py sim_now), so nothing is misaligned by it.
+PhysX reads robot and collider state from USD when it parses the stage. A release or a hold authored later takes effect
+only once the same scene is re-parsed, with `SimulationManager.invalidate_physics()` and then `initialize_physics()`.
+Without it a dispatch failed with "Pattern '/World/Robot/body' did not match", and a re-hold let the robot fall 5.86 m
+in 60 updates (measured 2026-12-21). Each re-parse advances the physics clock by 2 physics steps (4.2 ms at 480 Hz).
+Every event time is read on that clock (sim/runtime.py sim_now), so nothing is misaligned.
 
-This module needs Isaac: its imports are deferred into the methods, as the rest of the mission path does,
-but `enter` and `exit` only work inside a live session.
+Isaac is imported inside the methods, and `enter` and `exit` only work inside a live session.
 """
 from __future__ import annotations
 
@@ -36,8 +30,8 @@ def _reparse() -> None:
 class MissionPhysicsScope:
     """The physics a dispatch owns: room colliders and the robot's release.
 
-    Built by `enter()` and undone by `exit()`, which is safe to call whatever `enter()` reached -- each
-    piece is tracked separately, so a dispatch that failed halfway undoes exactly what it did.
+    Built by `enter()` and undone by `exit()`. Each piece is tracked separately, so after a dispatch that failed halfway
+    `exit()` undoes what was done.
     """
 
     def __init__(self, session):

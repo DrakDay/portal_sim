@@ -31,6 +31,4 @@ def build_environment(stage, ctx):
     cams.GetReferences().AddReference(ctx.rel(src / lab["source"]["cameras"]))
 
 
-# The room mesh moved to sim/scene_builder/environment/room_unified.py on 2026-12-18: one committed asset
-# now serves as LiDAR reflector, robot collider and clearance geometry, in place of the two generated
-# meshes this module used to place (add_lidar_proxy and add_collision_mesh).
+# sim/scene_builder/environment/room_unified.py places the room mesh.

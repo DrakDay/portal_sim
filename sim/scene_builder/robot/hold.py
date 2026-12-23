@@ -11,27 +11,22 @@ from pxr import Sdf, Usd, UsdPhysics
 class DockedRobotHold:
     """Hold the docked robot still until a dispatch releases it, and again once it is home.
 
-    The session's PhysicsScene steps from the first play() to the end of the process
-    (`physics_stage.build_physics_scene`), so the hold must keep a robot still under a running scene.
-    A removable session sublayer carries it, so every asset opinion survives for dispatch (including
-    originally disabled bodies/joints), and geometry, materials and collision schemas stay intact and
-    visible to sensors. Three switches, all on that sublayer:
+    The session's PhysicsScene steps from the first play() to the end of the process (`physics_stage.build_physics_scene`),
+    so the hold must keep a robot still under a running scene. A removable session sublayer carries it, so every asset
+    opinion survives for dispatch (including originally disabled bodies/joints), and geometry, materials and collision
+    schemas stay visible to sensors. Three switches, all on that sublayer:
 
-    * `physxArticulation:articulationEnabled = False` suspends an articulation as a whole. Its links must
-      NOT be switched off one by one: PhysX refuses that outright -- "Setting rigidBodyEnabled to false is
-      not supported if the rigid body is part of an articulation" for all 16 Spot links, measured
-      2026-12-19 in live_20261219_013113. The per-body switch is still what suspends a robot asset that
-      carries no articulation root, and is kept for that case. Core UsdPhysics has no articulation-enable
-      attribute at all (`ArticulationRootAPI.GetSchemaAttributeNames()` is empty), hence PhysxSchema.
-    * `kinematicEnabled = True` on every rigid body. The articulation switch alone did not hold the robot
-      under a scene that steps from the first play: it fell 25.12 m over one pass (measured 2026-12-21,
-      wip/explore/RUN_physics_clock.md P1). Kinematic links held it at 0.000 m
-      (wip/explore/hold_candidates.py variant A, prototype P3: 0.0 m over three passes).
+    * `physxArticulation:articulationEnabled = False` suspends the articulation as a whole. PhysX refuses to switch its links
+      off one by one ("Setting rigidBodyEnabled to false is not supported if the rigid body is part of an articulation",
+      measured 2026-12-19). The per-body switch is kept for a robot asset without an articulation root. Core UsdPhysics has
+      no articulation-enable attribute, hence PhysxSchema.
+    * `kinematicEnabled = True` on every rigid body. With the articulation switch alone the robot fell 25.12 m over one pass
+      (measured 2026-12-21, wip/explore/RUN_physics_clock.md P1). Kinematic links held it at 0.000 m
+      (wip/explore/hold_candidates.py variant A).
     * Joints off.
 
-    A hold or release after PhysX has parsed the stage takes effect only once the scene is re-parsed
-    (measured 2026-12-21: a re-hold without it let the robot fall 5.86 m in 60 updates). The first hold,
-    before play(), needs none; `sim/liveview/physics_lifecycle.py` re-parses after every later one.
+    A hold or release after PhysX has parsed the stage takes effect only once the scene is re-parsed. The first hold, before
+    play(), needs none; `sim/liveview/physics_lifecycle.py` re-parses after every later one.
     """
 
     def __init__(self, stage, root: str):

@@ -98,22 +98,17 @@ class CaptureSession:
     def keeps_scan(self, sc: dict) -> bool:
         """Whether this scan belongs to the recording: inside the cart's planned window.
 
-        Overridden by the live session, where a dispatched robot extends a recording past that window:
-        the mission has no plan window of its own (the robot walks until its state machine ends), and
-        every instrument must keep recording through it (the user's requirement, 2026-12-18). Both the
-        per-scan processing above and the write below ask this, so the two cannot disagree -- they did,
-        and mission-period scans were delivered but never processed or written (measured 2026-12-18:
-        pass_20261218_191159 kept 33 scans a side, all of them the cart's).
+        The live session overrides it, because a dispatched robot extends a recording past that window. The per-scan
+        processing above and the write below both ask this, so they cannot disagree about a scan.
         """
         return self.plan.in_window(sc['ts_ns'], self.period_ns)
 
     def processes_scan(self, sc: dict) -> bool:
         """Whether this scan's returns are computed at all, which is what the live point cloud is made of.
 
-        Separate from `keeps_scan` because the two questions came apart [USER 2026-12-20]: a sealed
-        recording stops writing scans to disk but must GO ON publishing them, so the browser's 3-D view
-        still shows the robot walking. Here they are the same question -- an offline pass has no viewer
-        to feed and computing returns it will not write is wasted work. The live session overrides it.
+        Separate from `keeps_scan` [USER 2026-12-20]: a sealed recording stops writing scans to disk and goes on publishing
+        them, so the browser's 3-D view shows the robot walking. An offline pass has no viewer, so here the two are the same.
+        The live session overrides it.
         """
         return self.keeps_scan(sc)
 
@@ -121,12 +116,9 @@ class CaptureSession:
         """Called by ScanWriter for each delivered scan: process returns once and publish to the live channel, inline or
         on the scan worker (capture.lidar.processing_queue; same order, so the same points and random numbers).
 
-        A scan is also WRITTEN here when the session is recording incrementally (`stream_writer` set): its
-        .npy and its truth hits go to disk as soon as its returns exist, and its raw arrays are dropped.
-        A recording that holds every scan to the end costs time and memory in proportion to its length,
-        which a mission makes long: measured 2026-12-18, a pass that recorded a whole dispatch kept 1270
-        scans a side and spent over five minutes writing them after the robot was already home, with the
-        session unresponsive throughout. Written per scan that cost is paid while the simulation runs.
+        When the session records incrementally (`stream_writer` set), the scan is also written here: its .npy and its truth
+        hits go to disk as soon as its returns exist, and its raw arrays are dropped. Held to the end, the 1270 scans a side
+        of a recorded dispatch took over five minutes to write, with the session unresponsive (measured 2026-12-18).
         """
         in_window = self.keeps_scan(sc)
         process = in_window or self.processes_scan(sc)
@@ -197,13 +189,11 @@ class CaptureSession:
             return None
         from sim.acquisition.lidar.raycast import SceneRaycaster  # warp: only needed for the re-cast
         cart_on = plan.cart_present
-        # The inspection robot stands at its dock through a pass, so its geometry belongs with the static
-        # meshes -- the user asked that every sensor be able to see it, and the cameras already do. Its
-        # meshes have to be named outright: they hang off `over` prototypes USD composes by path but does
-        # not enumerate, so the ordinary root walk finds nothing (measured 2026-12-18, 0 triangles).
+        # The inspection robot stands at its dock through a pass, so its geometry belongs with the static meshes. Its
+        # meshes have to be named, because they hang off `over` prototypes that USD composes by path and does not
+        # enumerate: the ordinary root walk finds 0 triangles (measured 2026-12-18).
         #
-        # This is only right while the robot is still, which it is through a pass. Once it walks, the
-        # mission builds its own context with the same meshes as a POSED BODY instead, placed per ray
+        # Once the robot walks, the mission builds its own context with the same meshes as a posed body, placed per ray
         # from the pose it records each update (sim/liveview/session.py _mission_raycast).
         robot_paths = []
         robot_cfg = self.config.robot

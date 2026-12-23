@@ -1,15 +1,10 @@
 """Triangles out of USD geometry. Needs pxr; no Kit.
 
-Two places need the same thing and used to do it twice: the LiDAR re-cast
-(`sim/acquisition/lidar/raycast.py`) intersects rays against the stage's meshes, and the robot's occupancy map
-(`sim/scene_builder/robot/occupancy.py`) rasterises the room's. Both had their own fan triangulation of
-UsdGeom.Mesh face-vertex arrays, and they disagreed in one respect that matters: the re-cast's grouped
-faces by vertex count and triangulated each group with NumPy, while the occupancy map looped face by face
-in Python.
+Shared by the LiDAR re-cast (`sim/acquisition/lidar/raycast.py`), which intersects rays against the stage's meshes, and
+the robot's occupancy map (`sim/scene_builder/robot/occupancy.py`), which rasterises the room's.
 
-Triangles, never vertices. Measured 2026-12-18: the lab floor is one box of eight vertices and six quads
-spanning the whole room, so anything that works from vertices alone sees eight points and leaves the map
-empty; the walls are the same.
+Work from triangles, not vertices. The lab floor is one box of eight vertices and six quads spanning the whole room, so
+marking vertices alone leaves the map empty; the walls are the same (measured 2026-12-18).
 """
 from __future__ import annotations
 

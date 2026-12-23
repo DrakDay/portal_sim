@@ -1,29 +1,16 @@
-"""Sealing a live recording: what stops, what keeps going, and what that saves. Pure Python; no Isaac.
+"""Sealing a live recording: what stops and what keeps going. Pure Python; no Isaac.
 
-[USER 2026-12-20] A live recording is SEALED when the cart's pass window ends or the robot is dispatched.
-From then on all SEVEN gantry streams write nothing more -- the five portal cameras no video, the two
-gantry LiDAR no scans -- because the cart is parked and everything after it is the robot's to record.
-Before this, pass_20261219_182725 dragged tens of seconds of still fast-forward onto the end of every
-gantry video and wrote 1274 standing scans a side, enough that offline fusion replay concluded no cart
-had passed at all (v_est_final -0.002 m/s, defects []).
+[USER 2026-12-20] A live recording is sealed when the cart's pass window ends or the robot is dispatched. From then on
+the five portal cameras write no video and the two gantry LiDARs no scans, because the cart is parked and what follows is
+the robot's to record. portal_core/config/schema/capture.py `Seal` gives the reason and the two switches of
+`capture.seal`.
 
-**The LiDAR keeps publishing.** Its returns are still computed and still pushed to the live channel, so
-the browser's 3-D point cloud shows the robot walking through the portal for the whole mission. Only the
-disk write stops. That is the user's explicit requirement and the contract this controller must not
-break; `_LiveCapture.processes_scan` is the other half of it.
+The LiDAR keeps publishing. Its returns are still computed and pushed to the live channel, so the browser's 3-D point
+cloud shows the robot walking for the whole mission ([USER 2026-12-20]). `_LiveCapture.processes_scan` is the other half
+of that rule.
 
-Two switches, both from `capture.seal`, and they are independent:
-
-  * `enabled` (default **true**) -- whether sealing happens at all. False keeps all seven gantry streams
-    recording through a dispatch.
-  * `pause_camera_rendering` (default **false**) -- with the recording sealed, also stop RENDERING the
-    five cameras. Off by default so every instrument keeps running and streaming to the viewer, which is
-    what an operator watching a dispatch expects; on for a fast smoke run or a performance A/B. Measured
-    2026-12-20 with the five built as the captures build them: 29.21 -> 8.58 ms/update, resume clean, no
-    black frames (wip/explore/FINDINGS_render_product_pause.md).
-
-This module holds no stage and no Kit handle: it drives the capture objects it is given, so the whole
-seal/unseal contract can be checked without Isaac.
+This module holds no stage and no Kit handle. It drives the capture objects it is given, so it can be tested without
+Isaac.
 """
 from __future__ import annotations
 
@@ -70,9 +57,8 @@ class LiveRecordingController:
     def seal(self, why: str) -> bool:
         """Stop the gantry's recording to disk, and optionally its rendering. Idempotent.
 
-        Returns whether this call did the sealing (False when it was already sealed, or when sealing is
-        switched off). The two triggers -- the cart leaving its window and a dispatch -- overlap, which
-        is why it has to be idempotent.
+        Returns whether this call did the sealing (False when it was already sealed, or when sealing is switched off). The cart
+        leaving its window and a dispatch can both ask for it.
         """
         if not self.enabled or self.cap.sealed:
             return False
@@ -101,9 +87,8 @@ class LiveRecordingController:
     def _set_rendering(self, enabled: bool) -> dict | None:
         """Switch the gantry cameras' rendering. Returns {stream: state}, or None if it could not be done.
 
-        Never raises into the simulation loop: a pause that fails costs performance, and a resume that
-        fails costs the next pass its frames -- both are reported loudly, and neither is worth ending a
-        live session the operator is watching.
+        Never raises into the simulation loop. A failed pause costs performance and a failed resume costs the next pass its
+        frames; both are logged as errors, and the session goes on.
         """
         states: dict = {}
         for capture in self._captures():

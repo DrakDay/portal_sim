@@ -1,36 +1,25 @@
-"""Dispatching the inspection robot from a live session, and folding what it recorded back in.
+"""Dispatching the inspection robot from a live session, and folding what it recorded back in. Needs Isaac.
 
-`MissionPhase` drives the robot itself -- its physics, its gait, its waypoints. This module is the
-SESSION's side of a dispatch: starting and stopping the acquisition around it, pointing the
-presentation camera at the robot, rebuilding the LiDAR's return processing so the walking robot is a
-posed body, stepping the timeline while it is out, and writing what the mission recorded.
+`MissionPhase` drives the robot itself: its physics, its gait, its waypoints. This module does the session's part of a
+dispatch: starting and stopping the acquisition around it, pointing the presentation camera at the robot, rebuilding the
+LiDAR's return processing so the walking robot is a posed body, stepping the timeline while it is out, and writing what
+the mission recorded.
 
-**The simulator never dispatches on its own alert.** It sends its alerts out and whoever acts on them
-decides (the user's architecture). The decision is taken in the gateway, where fusion runs: the
-inspection orchestrator (backend/inspection_host.py, orchestration/) asks the decision seat once the window
-is sealed and sends the waypoints it chose; the interface's button is the operator answering that seat.
-Either way it arrives at `start`.
+The simulator never dispatches on its own alert. The gateway decides: the inspection orchestrator
+(backend/inspection_host.py, orchestration/) asks the decision seat once the window is sealed and sends the waypoints it
+chose, or the operator presses the button. Both arrive at `start`.
 
-**Two kinds of dispatch, and the difference is whether a pass is still recording.**
+There are two kinds of dispatch.
 
-*During a pass* (the demonstration): nothing is restarted. The pass's writer, its captures and its
-acquisition origin carry straight on through the mission, so the whole demonstration -- cart passing,
-alert, robot walking, photographs, return to dock -- lands in ONE pass with ONE manifest and one
-continuous acquisition clock (the user's decision, 2026-12-18). Only the LiDAR's return processing is
-rebuilt. The cart also keeps moving to the end of its window: the alert that sent the robot out was
-raised while the cart was still passing, and stopping it there would end the pass the recording belongs
-to.
+During a pass, nothing is restarted. The pass's writer, captures and acquisition origin carry on through the mission, so
+the cart passing, the alert, the walk, the photographs and the return are one pass with one manifest and one clock
+([USER 2026-12-18]). Only the LiDAR's return processing is rebuilt. The cart keeps moving to the end of its window.
 
-*After a pass* (from the interface, the cart already parked): that pass has written its manifest and
-cannot be reopened, so the mission records into a writer of its own under the pass's directory, beside
-mission.json and the PTZ frames.
+After a pass, that pass has written its manifest and cannot be reopened. The mission records into a writer of its own
+under the pass's directory, beside mission.json and the PTZ frames.
 
-**Why `cap.timed_update` and not a bare `app.update()`** while the robot is out: every sensor must keep
-working, and acquisition hangs off that call -- the RGB and thermal writer callbacks fire inside it and
-the LiDAR scans arrive through it. Driving the app directly left all nine instruments idle through a
-mission, the five cameras included (2026-12-18).
-
-Needs Isaac (it builds raycast contexts and drives the stage).
+While the robot is out the loop calls `cap.timed_update`, not a bare `app.update()`. The RGB and thermal writer callbacks
+and the LiDAR scans hang off that call, so a bare update leaves all nine instruments idle.
 """
 from __future__ import annotations
 
@@ -79,16 +68,12 @@ class MissionCoordinator:
         # so nothing is ever written without one.
         if s.pass_id is None:
             s.pass_id = new_pass_id()
-        # A dispatch after the pass finds the timeline paused: _finish_pass pauses it. PhysX does not step a
-        # paused timeline and the gait never recovers from one, so every waypoint timed out with the robot
-        # standing still (measured 2026-12-21, the first dispatches the orchestrator sent after the window,
-        # insp_20261221_065228 and _065729). Since the orchestrator decides after the window, this is now
-        # the ordinary path, not the rare one: play it here and pause it again when the robot is home.
-        # Unconditionally when no pass is recording, NOT on `not is_playing()`: the pause _finish_pass asked
-        # for takes effect on the next update, so right after a pass is_playing() still reads True, the
-        # play was skipped, and the pause then froze the robot at the dock (sim_probe mission-short
-        # --after-pass, 2026-12-21: sim time stuck at 2.21 s for 400 updates). play() is queued after the
-        # pause, so it wins.
+        # _finish_pass pauses the timeline, and the orchestrator dispatches after the window, so a dispatch normally finds
+        # it paused. PhysX does not step a paused timeline and the gait never recovers from one, so play it here and pause
+        # it again when the robot is home.
+        # Do not test `not is_playing()`: the pause takes effect on the next update, so right after a pass is_playing()
+        # still reads True. The play was then skipped and the robot froze at the dock (measured 2026-12-21). play() is
+        # queued after the pause and takes effect.
         if not (s.pass_ is not None and s.cap.capturing):
             s.timeline.play()
             s.pacer.reanchor()
@@ -108,9 +93,8 @@ class MissionCoordinator:
             s.mission = None
             s.continuous_mission = False
             s.cap.mission_mode = False
-            # `capturing` is only cleared when the pass is NOT recording: a dispatch that failed during
-            # a running pass must not stop the pass -- it recorded before the robot was asked for and
-            # goes on recording after.
+            # `capturing` is only cleared when no pass is recording. A dispatch that failed during a running pass must
+            # not stop the pass.
             if s.pass_ is None:
                 s.cap.capturing = False
             phase.close()
@@ -137,19 +121,15 @@ class MissionCoordinator:
         s = self.session
         cap = s.cap
         if s.pass_ is not None and cap.capturing:
-            # The pass is still recording. Keep its writer, its origin and its captures exactly as they
-            # are: restarting them here would cut the recording in two, which is what the user asked not
-            # to happen. The cart also keeps moving to the end of its window -- _step still runs.
+            # The pass is still recording. Keep its writer, its origin and its captures as they are: restarting them would
+            # cut the recording in two. The cart also keeps moving to the end of its window, because _step still runs.
             s.mission_writer = None
             s.continuous_mission = True
             cap.returns = self._returns(raycast=self.mission_raycast())
             cap.mission_mode = True        # scans after the cart's window still belong to this recording
-            # [USER 2026-12-20, plan A] The gantry is sealed by whoever ends the cart's window, not here.
-            # A dispatch asked for mid-window is queued (sim/liveview/commands.py `_mission`) and reaches
-            # this method only once the window has closed and session._dispatch_pending_mission has
-            # sealed; a dispatch asked for after the window closed finds it sealed already. Sealing here
-            # as well used to cut the recording short at the alert -- the defect plan A fixes -- and
-            # _seal_recording is in any case idempotent, so this is one caller, not none.
+            # [USER 2026-12-20, plan A] Whoever ends the cart's window seals the gantry. A dispatch asked for mid-window is
+            # queued (sim/liveview/commands.py `_mission`) and arrives here after session._dispatch_pending_mission has
+            # sealed; one asked for later finds it sealed already. _close_window is idempotent.
             s._close_window()
             print(f'[live] mission acquisition continues inside {s.pass_id} '
                   f'(one pass, one manifest; saving={s.saving})', flush=True)
@@ -194,12 +174,11 @@ class MissionCoordinator:
 
     # ---- the view -----------------------------------------------------------------------------------------------
     def switch_to_robot_view(self) -> None:
-        """Point the demonstration camera at the robot for the mission (the user's request, 2026-12-18).
+        """Point the presentation camera at the robot for the mission ([USER 2026-12-18]).
 
-        The configured views all frame the track; the dock is 3.9 m off to +Y and outside every one of
-        them, which is why the robot could not be seen. A preset marked follow_robot travels with it.
-        The operator's own view is remembered and restored when the robot comes home -- and if the
-        operator changes the view during the mission, that choice stands: this only switches once.
+        The other views frame the track, and the dock is 3.9 m off to +Y, outside all of them. A preset marked follow_robot
+        travels with the robot. The operator's own view is restored when the robot comes home. This switches only once, so a
+        view the operator picks during the mission stays.
         """
         s = self.session
         if s.free_cam is not None:
@@ -229,13 +208,11 @@ class MissionCoordinator:
     def mission_raycast(self):
         """The raycast context for a mission: the robot as a posed body, not static geometry.
 
-        The session's standing context bakes the robot in where it stands at its dock, which is right
-        for a pass and wrong the moment it walks -- its returns would pile up at the dock. Here the same
-        meshes are collected in the robot's own frame and placed per ray from the pose the mission
-        records each update. Everything else (the room, the cart) is unchanged.
+        The session's standing context has the robot at its dock, which is right for a pass. Here the same meshes are collected
+        in the robot's own frame and placed per ray from the pose the mission records each update. The room and the cart are
+        unchanged.
 
-        Returns the standing context unchanged if the robot is not raycast at all (no re-cast
-        configured, or no robot), so a mission still records on a scene without one.
+        Returns the standing context when the robot is not raycast at all (no re-cast configured, or no robot).
         """
         s = self.session
         base = s.raycast
@@ -316,11 +293,9 @@ class MissionCoordinator:
         s.state = next_state(s.state, MISSION_COMPLETE)
         print(f'[live] mission over: {summary.get("outcomes")}'
               f'{"; " + summary["failure"] if summary.get("failure") else ""}', flush=True)
-        # The demonstration's one pass is written HERE: the loop's RUNNING branch, which normally writes
-        # it, is not reached from MISSION. Only once the CART is also done -- the robot walking for
-        # minutes outlasts the cart's ~75 s window, so this is what happens; but a robot that came home
-        # first must not cut the cart's pass short, so the pass goes back to RUNNING and the loop
-        # finishes it the ordinary way.
+        # Write the pass here, because the loop's RUNNING branch, which normally writes it, is not reached from
+        # MISSION. Only once the cart is also done: if the robot comes home first, the pass goes back to RUNNING and
+        # the loop finishes it the ordinary way.
         if continuous and s.pass_ is not None:
             p = s.pass_
             if p['updates'] >= p['n_updates'] and p['flush'] >= FLUSH_UPDATES:
@@ -338,8 +313,7 @@ class MissionCoordinator:
     def finish_capture(self) -> dict:
         """Stop the mission's acquisition and write what it recorded. Never raises: the session survives.
 
-        An unsaved dispatch still stops the captures so their threads drain and their counters close; it
-        simply has no writer to hand them.
+        An unsaved dispatch also stops the captures, so that their threads drain and their counters close.
         """
         s = self.session
         cap = s.cap

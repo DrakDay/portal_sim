@@ -1,13 +1,10 @@
 """Scan processing off the simulation loop. Pure Python: no Isaac Sim, USD or warp.
 
-Return processing (`sim/acquisition/lidar/returns.py`) is the binding cost of a capture pass -- measured
-2026-12-20, about 122 ms of a ~145 ms app_update. Moving it off the loop lets the renderer and PhysX get
-on while a scan is decoded.
+Return processing (`sim/acquisition/lidar/returns.py`) limits the speed of a capture pass: about 122 ms of a 145 ms
+app_update (measured 2026-12-20). Off the loop, the renderer and PhysX go on while a scan is decoded.
 
-**One thread, strictly in submission order.** Not a pool, and not reordered: `RangeNoise` draws from a
-per-side generator, so the result depends on the order tasks run in. A pool would make a pass
-irreproducible from its seed -- the same configuration would give different points every time. This is a
-contract, not an implementation detail (REFACTORING_PLAN commit 2.2 forbids changing it).
+One thread, strictly in submission order. `RangeNoise` draws from a per-side generator, so the result depends on the
+order tasks run in, and a pool would make a pass irreproducible from its seed.
 """
 from __future__ import annotations
 

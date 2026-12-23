@@ -1,18 +1,14 @@
-"""Operator commands of a live session: one table, one place that decides what each command does.
+"""Operator commands of a live session: one table that says what each command does.
 
-`CommandDispatcher` owns the sequence every command goes through -- parse, check the transition, apply,
-acknowledge, log, publish -- and `HANDLERS` says what "apply" means for each one. The session keeps the
-state; this module keeps the control flow, which is why it needs no Isaac and is tested without one.
+`CommandDispatcher` runs every command through the same steps: parse, check the transition, apply, acknowledge, log,
+publish. `HANDLERS` says what "apply" means for each one. The session keeps the state. This module needs no Isaac.
 
-**The transition is checked before anything changes.** `next_state` raises `CommandRejected` for a
-command the current state does not allow, and it is called first, so a rejected command cannot leave
-the session half-moved.
+`next_state` is called before anything changes. It raises `CommandRejected` for a command the current state does not
+allow, so a rejected command leaves the session as it was.
 
-**A still render is not for every state.** Rendering a still PAUSES the timeline. That is right when
-time is not advancing and fatal while the robot is out: PhysX stops stepping and the gait freezes where
-it stood, permanently -- measured 2026-12-18, the robot stopped mid-transit after capturing both
-waypoints because the view was being dragged, and physics_steps never moved again. MISSION advances
-time exactly as RUNNING does, so both get a moving frame instead. That rule lives in `needs_still`.
+Rendering a still pauses the timeline. While the robot is out, PhysX then stops stepping and the gait never recovers
+(measured 2026-12-18: the robot froze mid-transit while the view was being dragged). RUNNING and MISSION both advance
+time, so both get a moving frame instead of a still. `needs_still` holds that rule.
 """
 from __future__ import annotations
 
@@ -49,13 +45,9 @@ def _resume(session, cmd, applied: dict) -> None:
 def _mission(session, cmd, applied: dict) -> None:
     """Dispatch the robot, or queue the dispatch until the cart has finished its window.
 
-    [USER 2026-12-20, plan A] Dispatching while the cart is still inside its window used to start the
-    robot there and then, which sealed the gantry's recording early and -- worse -- built a PhysicsScene
-    (8 substeps an update) in the middle of the pass. On pass_20261220_132624 the alert came at t=2.17 s
-    of a 1.0->7.4 s window: RGB kept a clean 0.050 s cadence up to t=2.267 and then collapsed to
-    0.25-0.30 s for the rest of the pass, 88 of 134 frames gone, and the LiDAR stopped at t=2.067.
-    Queuing instead lets the cart finish undisturbed; sim/liveview/session.py dispatches the moment its
-    window closes, inside the same pass_id, the same timeline and the same manifest.
+    [USER 2026-12-20, plan A] A dispatch inside the window would seal the gantry's recording early and disturb the pass: on
+    pass_20261220_132624 the RGB interval went from 0.050 s to 0.25-0.30 s, 88 of 134 frames were lost, and the LiDAR
+    stopped. sim/liveview/session.py dispatches when the window closes, inside the same pass_id, timeline and manifest.
     """
     save = bool(cmd.args.get('save', False))
     waypoints = cmd.args.get('waypoints')

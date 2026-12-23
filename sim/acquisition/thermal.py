@@ -1,12 +1,13 @@
 """M3 thermal instruments (thermal_left / thermal_right) on the Single Pass stage (SENSOR_FUSION "M3 thermal contract").
 
 Each camera is wrapped as an RTX sensor camera (`isaacsim.sensors.experimental.rtx.RtxCamera`) rendering at its own tick
-rate (`sensors.thermal.render_mode: rtx_multitick`, validated 2026-12-14: 30 Hz on the 60 Hz timeline renders every 2nd
-update on the 1/30 s grid) with the OpenCV pinhole lens of the contract (spec FOV 95 x 74 deg). A Replicator writer per
-camera receives the instance-ID image, its ID -> prim path table and the reference time in one payload; `DeliveryGate`
-keeps one frame per cadence slot. Synthesis (synth/thermal.py) runs per stream on one worker thread, in frame order:
-radiometric PNG16 -> thermal_<side>/, instance mask -> truth/thermal_<side>/, live preview (iron JPEG + radiometric grid)
-every k-th frame. Lifecycle as sim/acquisition/rgb.py: start -> frames -> check -> stop -> finish -> close.
+rate (`sensors.thermal.render_mode: rtx_multitick`; 30 Hz on the 60 Hz timeline renders every 2nd update) with the OpenCV
+pinhole lens of the contract (spec FOV 95 x 74 deg). A Replicator writer per camera receives the instance-ID image, its
+ID to prim path table and the reference time in one payload; `DeliveryGate` keeps one frame per cadence slot.
+
+Synthesis (synth/thermal.py) runs per stream on one worker thread, in frame order. It writes the radiometric PNG16 to
+thermal_<side>/ and the instance mask to truth/thermal_<side>/, and every k-th frame a live preview (iron JPEG +
+radiometric grid). The lifecycle is that of sim/acquisition/rgb.py: start, frames, check, stop, finish, close.
 """
 from __future__ import annotations
 
@@ -106,11 +107,8 @@ class ThermalCapture:
             self.channels[stream] = dict(camera=camera, sensor=sensor, writer=writer, calibration=cal, params=prm,
                                          shape=(intr['height'], intr['width']), tick_rate=tick)
         self.writer = None
-        # The writer stop() hands on to finish(), which reads the index after frames stop arriving. Set
-        # here and not only in stop(), because `writer_ref_or_live()` reads it from the WORKER while a
-        # pass runs: before 2026-12-20 the gate guaranteed that could not happen before stop(), and the
-        # ungated preview path broke that guarantee -- 42 AttributeErrors in one probe dispatch, every
-        # one of them a frame the viewer did not get.
+        # The writer stop() hands on to finish(), which reads the index after frames stop arriving. Set here as well as in
+        # stop(), because `writer_ref_or_live()` reads it from the worker while a pass runs.
         self.writer_ref = None
         # Whether on_frame() takes frames at all. Separate from `writer` on purpose: a pass may be running
         # without being saved, and then frames are still synthesised, counted and previewed (2026-12-19).
@@ -180,11 +178,8 @@ class ThermalCapture:
         c = ch.get('counters')
         if c is None:
             return
-        # `accepting`, not `writer is not None`: an unsaved live pass has no writer, and until 2026-12-19
-        # every one of its frames was counted as outside_pass and dropped here -- so the viewer got no
-        # thermal preview at all for a pass the operator chose not to save, which is exactly the case
-        # start()'s docstring promises still previews. Only the PNG16 and the truth mask need a writer,
-        # and _process already skips those when there is none.
+        # `accepting`, not `writer is not None`: an unsaved live pass has no writer and still needs its previews. Only
+        # the PNG16 and the truth mask need a writer, and _process skips those when there is none.
         if not self.accepting or self.failure is not None:
             c['outside_pass'] += 1
             return
@@ -197,17 +192,11 @@ class ThermalCapture:
             to_sim_t = SimulationManager._simulation_manager_interface.get_simulation_time_at_time
             anomalies = ch['gate'].anomalies      # before accept(): tells the preview path whether the gate counted this one
             kept = ch['gate'].accept(ref, data, lambda r: float(to_sim_t(r)) - self.origin_s)
-            # The palette video is the main storage stream and runs past the cart's window; the
-            # radiometric PNG16 below stays gated. Two streams, two purposes: the video is what a person
-            # watches, the PNG16 is the measurement (the user's rule, 2026-12-18, PROJECT_SPEC
-            # "相机数据的两条流"). Outside the window only the video is produced, so the extra cost is one
-            # synthesis and one encode, not a second recording -- and once sealed, not even that: the
-            # synthesis is skipped here rather than thrown away in _submit_video.
-            # Outside the window (and that includes a sealed recording) the frame is still synthesised
-            # when there is a video to record it or a viewer to show it [USER 2026-12-20]: the five
-            # gantry cameras keep streaming to the browser through a dispatch, even though nothing of
-            # what they see is being written. Before this, `kept is None` returned here and the two
-            # thermal panels went dark in the viewer for the whole mission.
+            # The palette video runs past the cart's window; the radiometric PNG16 below stays gated. The video is what a
+            # person watches and the PNG16 is the measurement (PROJECT_SPEC "相机数据的两条流"). Once sealed, no video frame is
+            # synthesised.
+            # [USER 2026-12-20] Outside the window, or sealed, the frame is still synthesised when there is a video to
+            # record it or a viewer to show it, so the thermal panels keep streaming through a dispatch.
             if kept is None and (self.publisher is not None
                                  or (ch.get('video') is not None and not self.sealed)):
                 self._ungated_frame(stream, ch, ref, data, dict(labels), float(to_sim_t(ref)),
@@ -254,19 +243,14 @@ class ThermalCapture:
             pv = self.th['preview']
             preview_due = entry['seq'] % ch['preview_every'] == 0
             with prof.span('thermal.preview', cat='sim', stream=stream, preview=preview_due):
-                # Two channels out of one frame, because they answer to different limits.
+                # Two outputs from one frame, with different limits.
                 #
-                # FUSION gets EVERY frame. Its thermal mapping samples the frame nearest each scan, so
-                # halving the frames halves the observations and doubles the time offset -- measured
-                # 2026-12-18 that put detection on a knife edge and the same injected 70.9 C bearing was
-                # found on some runs and missed on others (live saw 194 frames where an offline replay
-                # of the same recording saw 402, and reported a 41.2 C maximum against 70.6 C). The
-                # preview rate exists to limit what a BROWSER receives; it must not decide how much
-                # data fusion sees.
+                # Fusion gets every frame. Its thermal mapping samples the frame nearest each scan, so halving the frames halves
+                # the observations and doubles the time offset. With 194 frames instead of 402, the same injected 70.9 C bearing
+                # was missed on some runs (measured 2026-12-18: maximum 41.2 C against 70.6 C).
                 #
-                # The browser keeps its configured rate, and only those frames carry the palette JPEG,
-                # which is the expensive part of the payload. A fusion-only frame carries the
-                # radiometric grid alone.
+                # The browser gets its configured rate, and only those frames carry the palette JPEG, the expensive part of the
+                # payload.
                 live_entry, jpeg = live_frame(entry, f.observed_c, ch['calibration'], pv, time.time(),
                                               self.th['palettes'][pv['palette']],
                                               with_jpeg=preview_due)
@@ -279,15 +263,11 @@ class ThermalCapture:
     def _open_video(self, writer, stream: str, ch: dict):
         """The palette video of one thermal camera, or None when this pass records none.
 
-        A VIEWING stream, never data: it is the iron-palette rendering at 8 bits, so temperatures are
-        not recoverable from it. The radiometric PNG16 beside it is the measurement, and nothing that
-        reads temperatures may read this (the user's rule, 2026-12-18).
+        For viewing only: 8-bit iron palette, from which temperatures are not recoverable. The PNG16 beside it is the
+        measurement.
 
-        Until 2026-12-19 this read `sensors.rgb.video`, so these 640x480 heads were handed the Basler
-        cameras' 2x2 binned 1224x1024 and switching the portal RGB video off switched the thermal video
-        off with it. It now reads `sensors.thermal.video` and resolves it against this camera's own
-        acquisition resolution and rate -- small enough that the binning the RGB cameras use would cost
-        detail for nothing, which is why the configured resolution is null.
+        It reads `sensors.thermal.video` and resolves it against this camera's own acquisition resolution and rate. The
+        configured resolution is null because a 640x480 frame needs no binning.
         """
         if writer is None:
             return None
@@ -307,25 +287,16 @@ class ThermalCapture:
                        *, anomalies_before: int) -> None:
         """Synthesise one frame the cadence gate rejected, for the video and the viewer. Never raises.
 
-        The temperatures only exist after synthesis, which normally runs behind the gate, so a frame the
-        window rejects has to be synthesised here to reach either. Done on the same worker pool as the
-        gated frames, so it cannot block the simulation loop; a failure costs this one frame.
+        Temperatures exist only after synthesis, so a frame outside the window has to be synthesised here to reach either. It
+        runs on the same worker as the gated frames, so it cannot block the simulation loop, and a failure costs one frame.
 
-        Marked `recorded: False`: no PNG16 and no truth mask are written from it, and it carries no
-        acquisition sequence number, so nothing downstream can mistake a preview for a sample.
+        Marked `recorded: False`: no PNG16 and no truth mask are written from it, and it carries no sequence number.
 
-        Two filters before the worker, because an ungated frame costs a full SYNTHESIS -- the most
-        expensive thing this class does -- and it is the gate's rejects that come here, i.e. the ones
-        nothing has vetted:
+        Synthesis is the most expensive step of this class, so two filters run before it:
 
-        * `gate.unusable` applies the gate's own rules for a missing reference time, a repeat, an empty
-          buffer and a wrong shape. A render product delivering nothing would otherwise be synthesised,
-          colourised and logged at the camera's full rate.
-        * `preview_every` when there is no video to record: the browser's rate is lower than the
-          camera's (`sensors.thermal.preview.rate_hz` against `fps`), and the gated path has always
-          honoured it. A preview-only frame is produced for the browser alone, so synthesising one the
-          browser does not want is pure cost. With a video open every frame is still synthesised: the
-          recording's cadence is the camera's, not the viewer's.
+        * `gate.unusable` refuses a missing reference time, a repeat, an empty buffer and a wrong shape.
+        * `preview_every`, when there is no video to record: the browser's rate (`sensors.thermal.preview.rate_hz`) is lower
+          than the camera's (`fps`). With a video open every frame is synthesised, because the recording has the camera's rate.
         """
         video = ch.get('video')
         broken = ch['gate'].unusable(ref, data)
@@ -350,12 +321,8 @@ class ThermalCapture:
                      rendered_wall=time.time())
         frame = np.array(data, copy=True)
         try:
-            # Tracked in `futures`, exactly like a gated frame. Before this the future was dropped on the
-            # floor: `stop()` drained `futures` and shut the pool down, so an ungated frame still being
-            # synthesised raced the pool shutdown and the video close that follows it -- a frame submitted
-            # to an encoder that stop() had already closed. It also hid its own failures, because nothing
-            # ever called `.result()`. The same bounded semaphore gives it the same back-pressure, so a
-            # preview cannot queue without limit while the loop runs ahead.
+            # Tracked in `futures` like a gated frame, so that stop() waits for it before it closes the pool and the video,
+            # and so that its failure is reported. The same bounded semaphore limits how many previews can queue.
             ch['slots'].acquire()
             try:
                 future = ch['pool'].submit(self._encode_ungated_frame, stream, ch, frame,
@@ -425,10 +392,7 @@ class ThermalCapture:
     def set_rendering(self, enabled: bool) -> dict:
         """Start or stop rendering every camera of this capture (sim/acquisition/camera_common.py).
 
-        Used when the gantry's recording is sealed and the session turns to a robot mission: the cart has
-        gone, nothing reads these frames, and rendering them is the loop's dominant cost (measured
-        2026-12-20: the five gantry cameras are 56.89 of 65.44 ms per update). Resuming is clean -- every
-        camera delivered a correct frame again after 20 updates, with no black frames.
+        Used when the gantry's recording is sealed and the robot goes out. RgbCapture.set_rendering gives the measured cost.
         """
         return set_channels_rendering(self.channels, enabled, label='thermal')
 
@@ -484,9 +448,8 @@ class ThermalCapture:
             streams[stream] = dict(kind=KIND, instrument=True, directory=stream, index='frames.json', encoding=ENCODING,
                                    unit='K', kelvin_per_lsb=float(self.th['recording']['kelvin_per_lsb']), frames=len(index),
                                    frames_per_sim_s=float(self.th['fps']), resolution=[ch['shape'][1], ch['shape'][0]])
-            # The palette video beside the radiometric frames: a VIEWING stream covering the whole pass,
-            # the robot's dispatch included. Temperatures are not recoverable from it -- it is 8-bit
-            # colour. Anything that reads temperatures reads the PNG16 above.
+            # The palette video beside the radiometric frames, for viewing, covering the whole pass and the robot's
+            # dispatch. It is 8-bit colour: anything that reads temperatures reads the PNG16 above.
             video = self.video_summaries.get(stream)
             if video is not None:
                 streams[stream]['video'] = dict(

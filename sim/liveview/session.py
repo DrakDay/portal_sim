@@ -1,9 +1,9 @@
-"""Live simulation session (V1 live viewer): one Isaac Sim process, one stage, browser-controlled passes.
+"""Live simulation session: one Isaac Sim process, one stage, browser-controlled passes.
 
 Needs a running SimulationApp: import only after sim.runtime.start_app() (sim/live.py does).
 
 Everything a standalone capture does still happens per pass (same CaptureSession stage setup, sensors, return
-processing and runs/<pass_id>/ output); in addition the session
+processing and runs/<pass_id>/ output). In addition the session
   * renders the presentation camera (config/ui/presentation.yaml; never an instrument) every k timeline updates,
     JPEG-encodes it in a worker thread (bounded queue, oldest dropped) and publishes it on the live channel,
   * publishes status (state, epoch, sim time, measured real-time factor) at viewer.status_hz,
@@ -66,15 +66,8 @@ class _LiveCapture(CaptureSession):
     # takes is not known when it starts. The pass window exists to drop scans that straddle the ends of a
     # planned pass; during a mission every scan while `capturing` belongs to it (2026-12-18).
     mission_mode = False
-    # [USER 2026-12-20] The gantry's recording is SEALED when the cart's pass window ends or a mission is
-    # dispatched: from then on the five portal cameras stop writing video and the two gantry LiDAR stop
-    # writing scans, because the cart is parked and everything after it is the robot's to record. Before
-    # this, pass_20261219_182725 dragged tens of seconds of still fast-forward onto the end of every
-    # gantry video and wrote 1274 standing scans a side -- enough that offline fusion replay concluded no
-    # cart had passed at all (v_est_final -0.002 m/s, defects []).
-    #
-    # Disk only. The LiDAR returns go on being computed and published, so the browser's 3-D point cloud
-    # still shows the robot walking through the portal (the user's explicit requirement).
+    # [USER 2026-12-20] Whether the gantry's recording is sealed (sim/liveview/recording.py). A seal stops the disk
+    # writes only: LiDAR returns are still computed and published, so the browser's point cloud shows the robot.
     sealed = False
     sealed_scans = 0                   # scans published but deliberately not written, per sealed recording
 
@@ -85,15 +78,11 @@ class _LiveCapture(CaptureSession):
     def keeps_scan(self, sc: dict) -> bool:
         """A mission's scans belong to the recording too, though they fall outside the cart's window.
 
-        The window exists to drop scans that straddle the ends of a planned pass. A dispatched robot has
-        no window: it walks until its state machine ends, and how long that takes is not known when it
-        starts, so while `mission_mode` every scan the session is capturing is kept.
+        A dispatched robot walks until its state machine ends, so while `mission_mode` every scan the session is capturing is
+        kept.
 
-        The claim is STAMPED on the scan rather than re-derived, because the two callers ask at
-        different times: on_scan asks while the robot is out, and _write_scans asks at the end of the
-        pass, by which time the mission is over and `mission_mode` is back to False. Re-deriving it
-        there would drop every scan the mission recorded -- which is exactly what happened in
-        pass_20261218_191159 (33 scans a side kept, all of them the cart's).
+        The answer is stored on the scan, because the two callers ask at different times: on_scan while the robot is out, and
+        _write_scans at the end of the pass, when `mission_mode` is False again and the mission's scans would be dropped.
         """
         # Sealed first, and it overrides `mission_mode`: sealing happens AT the dispatch, so no scan is
         # stamped `mission` before it, and a sealed recording writes nothing whatever the mode says.
@@ -128,11 +117,9 @@ class _LiveCapture(CaptureSession):
 class _RobotCtx:
     """What the robot modules expect of a scene-build context, filled from a live session.
 
-    They were written for sim/scene_builder, which hands them a context object; the live session holds
-    the same values under different names, so this adapts rather than duplicating them. Built by
-    `robot_context` so the attribute names can be checked without Isaac: every one of them is read only
-    when a robot is actually dispatched, and a wrong name there surfaces as a failed dispatch in Isaac
-    rather than as a test failure (which is how `config.root` survived until 2026-12-18).
+    They were written for sim/scene_builder, which hands them a context object; the live session holds the same values under
+    different names. Built by `robot_context`, so a test without Isaac can check the attribute names. Each one is read only
+    when a robot is dispatched.
     """
 
     def __init__(self, *, root, cfg, paths):
@@ -201,9 +188,8 @@ class LiveSession:
         # Dispatching the robot and folding what it recorded back into this pass
         # (sim/liveview/mission_coordinator.py).
         self.missions = MissionCoordinator(self)
-        # Operator commands: the table of what each one does, and the parse/apply/ack/log sequence
-        # around it (sim/liveview/commands.py). Holds no state -- this session remains the one place
-        # state, epoch and pass_id live.
+        # Operator commands: the table of what each one does, and the parse/apply/ack/log sequence around it
+        # (sim/liveview/commands.py). State, epoch and pass_id are kept in this session.
         self.commands = CommandDispatcher(self, commands=COMMANDS, presets=self.pc['presets'],
                                           free_limits=self.free_limits)
         self.frame_seq = 0
@@ -226,9 +212,9 @@ class LiveSession:
         from sim.scene_builder.robot.physics_stage import build_physics_scene
         self.docked_robot = DockedRobotHold(stage, cap.paths.robot)
         self.docked_robot.hold()
-        # The session's one PhysicsScene, before the first play() and never touched again -- not by a robot
-        # dispatch either (sim/liveview/physics_lifecycle.py). It sets the rate of the physics clock every
-        # event time is read on (sim/runtime.py sim_now).
+        # The session's one PhysicsScene, before the first play(). Nothing touches it later, a robot dispatch included
+        # (sim/liveview/physics_lifecycle.py). It sets the rate of the physics clock every event time is read on
+        # (sim/runtime.py sim_now).
         self.physics_dt = build_physics_scene(stage, self.cfg, cap.paths)
         cap.tcps = stage.GetTimeCodesPerSecond()
         with Usd.EditContext(stage, sl):
@@ -388,11 +374,8 @@ class LiveSession:
     def _start_pass(self, *, save: bool = False) -> None:
         """Begin a pass. `save` writes runs/<pass_id>/; without it nothing reaches disk.
 
-        Saving is a choice rather than the default (the user's decision, 2026-12-18). A pass writes
-        incrementally -- a .npy per LiDAR scan, a PNG per frame -- so the decision has to be made before
-        it starts. An unsaved pass is still fused, still published and still carries a pass_id, so the
-        viewer and the live channel behave identically; only the disk writes are skipped, which is where
-        the cost is.
+        [USER 2026-12-18] Not saving is the default. A pass writes as it goes (a .npy per LiDAR scan, a PNG per frame), so the
+        choice is made before it starts. An unsaved pass is still fused, published and given a pass_id.
         """
         cap = self.cap
         now_s = sim_runtime.sim_now()
@@ -420,11 +403,9 @@ class LiveSession:
         cap.origin_ns, cap.published = origin, {}
         self._unseal_recording()           # a new pass records again, whatever the last one sealed
         cap.reset_step_time()
-        # Write each scan as it arrives rather than holding every one to the end of the pass. A pass that
-        # carries a robot dispatch runs for minutes and keeps over a thousand scans a side; written in a
-        # block at the end that cost over five minutes with the session unresponsive (measured
-        # 2026-12-18, pass_20261218_192540: 1270 scans a side). Nothing to stream when the pass is not
-        # being saved -- there is no writer and no directory.
+        # Write each scan as it arrives. A pass with a robot dispatch keeps over a thousand scans a side, and written in one
+        # block at the end they took over five minutes with the session unresponsive (measured 2026-12-18,
+        # pass_20261218_192540). An unsaved pass has no writer.
         cap.start_streaming(writer, self.devices)
         if cap.rgb_capture is not None:
             cap.rgb_capture.start(writer, origin_s=origin * 1e-9, generation=self.generation, epoch=self.epoch,
@@ -449,9 +430,8 @@ class LiveSession:
     def cart_window_open(self) -> bool:
         """Is a pass running with the cart still inside its planned window.
 
-        The test a dispatch is queued on [USER 2026-12-20, plan A]. False once the window has closed --
-        during the flush updates, and for a mission dispatched after the pass -- so those dispatch at
-        once, exactly as they did before.
+        A dispatch is queued while this is True [USER 2026-12-20, plan A]. False once the window has closed, during the flush
+        updates, and after the pass, so a dispatch then starts at once.
         """
         p = self.pass_
         return (self.state == RUNNING and p is not None
@@ -463,9 +443,7 @@ class LiveSession:
     def queue_mission(self, *, save: bool, waypoints: list[str] | None = None) -> dict:
         """Hold a dispatch until the cart's window closes. Asking twice changes nothing but `save`.
 
-        Idempotent rather than rejected: the orchestrator only dispatches after the window closes, but an
-        operator or a test may still ask mid-window, twice. A second ack saying `queued` is the honest
-        answer to a second request that will produce exactly one robot.
+        An operator or a test may ask twice during the window. Both acks say `queued`, and one robot goes out.
         """
         already = self.pending_mission is not None
         self.pending_mission = dict(save=save, waypoints=waypoints)
@@ -704,11 +682,9 @@ class LiveSession:
                     if self.state != MISSION:
                         continue
                     try:
-                        # Timed exactly like a RUNNING step: `cap.step_time` accumulates on every
-                        # `cap.timed_update`, and the mission does one per step (mission_coordinator.step).
-                        # Leaving this out made `step_wall_time_s` cover only the cart's window while the
-                        # per-update averages covered the whole dispatch, so `other_ms_per_update` came out
-                        # at -742 ms on pass_20261220_132624 [USER 2026-12-20].
+                        # Timed like a RUNNING step. `cap.step_time` accumulates on every `cap.timed_update`, and the mission does
+                        # one per step, so `step_wall_time_s` has to cover the mission too. Otherwise `other_ms_per_update` comes
+                        # out negative.
                         t_step = time.perf_counter()
                         self._step_mission()
                         if self.pass_ is not None:
@@ -773,17 +749,12 @@ class LiveSession:
     def close(self) -> None:
         """Tear the session down. Safe to call with a pass still running, and never raises.
 
-        The order matters and is not obvious. **Stop accepting work before stopping the workers**: a
-        writer callback that fires while the scan worker is already closed submits into a dead queue, and
-        a PNG sink drained while its producer still accepts frames waits for a frame that will never
-        come. Measured 2026-12-20 while first running `tools/sim_probe.py --mode mission-short`: the
-        probe raised mid-dispatch, this `close()` ran with a pass still open, and the process then hung
-        in `app.close()` for EIGHT MINUTES -- the probe's own report had already been written 19 s in.
+        Stop accepting work before stopping the workers. A writer callback that fires after the scan worker is closed submits
+        into a dead queue, and a PNG sink drained while its producer still accepts frames waits for a frame that never comes.
+        With the wrong order the process hung for eight minutes in `app.close()` (measured 2026-12-20).
 
-        Each step is also guarded on its own. A teardown that raises half-way leaves Kit with live
-        callbacks into dead Python, which is the same hang by another route; and the thing worth
-        preserving here is the result of the run, which has already been computed by the time anything
-        in here runs.
+        Each step is guarded on its own, because a teardown that raises halfway leaves Kit with callbacks into dead Python,
+        which hangs as well.
         """
         cap = self.cap
 
