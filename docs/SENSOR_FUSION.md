@@ -94,7 +94,7 @@ Compute silhouette IoU per view as intersection area divided by union area. Repo
 
 | Proposed profile | All three RGB instruments | Presentation | Other channels |
 |---|---|---|---|
-| Live Viewer | 1224 × 1024 (2×2 binned) at 20 Hz | One active preset at 720p, 15 Hz | Both scanners at configured rates, thermal preview up to 15 Hz, asynchronous audio |
+| Live Viewer | 1224 × 1024 (2×2 binned) at 20 Hz | One active preset at 720p, 60 frames per sim s (every update; 15 until 2026-12-23) | Both scanners at configured rates, thermal preview up to 15 Hz, asynchronous audio |
 | Dataset | 2448 × 2048 (full sensor, Basler a2A2448-23gcBAS, user selection 2026-12-14) at 20 Hz | Optional | Configured full rates, loss accounting, deferred audio from recorded source samples |
 
 Treat these as initial settings. RGB resolution is a configuration setting (`sensors.rgb.profiles.<profile>.resolution`, optionally `sensors.rgb.camera_overrides.<id>.<profile>`); any even size with the sensor aspect up to `sensors.rgb.sensor.resolution` (and up to `sensor.max_fps`) is selected by editing config only, intrinsics follow from the lens focal length, sensor size and resolution, and each manifest records the effective values. Resolve calibration at the actual image dimensions. Reduce preview load first. Record any changes in capture resolution or cadence. Never alter the dataset profile to meet a display frame budget.

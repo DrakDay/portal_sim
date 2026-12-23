@@ -54,9 +54,11 @@ presets:
 
 # 实时演示画面（V1 live viewer，2026-12-12 用户决定：先做 live）。仿真进程在过车时渲染本相机并 JPEG 编码，
 # 与 LiDAR 一起发布到 live 通道；不计入九路仪器，不写入运行记录。分辨率与 JPEG 质量用上面的 resolution / jpeg_quality
-# （文档预算 720p 15 Hz，SENSOR_FUSION §7）。
+# （文档预算 720p；2026-12-23 起每次更新一帧，SENSOR_FUSION §7）。
 live:
-  rate_hz: 15          # 每仿真秒帧数（按时间轴更新取整：updates_hz / rate_hz 次更新出一帧）。实际墙钟 fps 由查看器实测显示
+  rate_hz: 60          # [USER 2026-12-23] 每仿真秒帧数（按时间轴更新取整：updates_hz / rate_hz 次更新出一帧）。实际墙钟 fps 由查看器实测显示
+  # 60 = 每次更新都取一帧。演示相机本来每次更新都在渲染，15 时只是每 4 帧读 1 帧；多读只多取帧（约 2–3 ms）和 JPEG（约 7 ms，工作线程）。
+  # [MEASURED 2026-12-23 wip/data/profiles/20261223_110254，rate_hz 15] 取帧与不取帧的更新 app_update 相同（过车 62.8 / 65.4 ms）。
   encode_queue: 2      # 等待 JPEG 编码的帧数上限；满时丢弃最旧帧并计数，不阻塞采集
   still_updates: 6     # 时间不推进时（空闲、暂停、切换视角）渲染静帧所需的更新次数；2026-12-12 探查：切换视角后约 5 次更新画面才稳定
   # [MEASURED 2026-12-21] 播放时每次更新后用 get_data 取到的帧比物理时钟晚 2 次更新（Isaac Sim 6.3，物理时钟，60 Hz；

@@ -11,6 +11,24 @@ FUSION_STATE "待办".
 
 ## Session log
 
+- 2026-12-23（续）— **演示画面改成每次更新一帧（每仿真秒 60 帧）**。
+  - **用户决定**：`presentation.live.rate_hz` 15 → 60。理由：演示相机每次更新都在渲染，15 时只是每 4 帧读 1 帧；多读只多取帧和 JPEG。
+  - **改前依据**（`wip/data/profiles/20261223_110254`）：取帧与不取帧的更新 `app_update` 相同（过车 62.8 / 65.4 ms，复检 93.3 / 103.4 ms），取一帧 2–3 ms，JPEG 约 7 ms 在工作线程上。
+  - **实测**（仿真，RTX 5080，`wip/explore/inspection_e2e.py --profile`，规则席位，不保存，各一趟；对比脚本 `wip/explore/presentation_rate_compare.py`）：
+
+    | | 15 帧（改前） | 60 帧（改后） |
+    |---|---|---|
+    | 过车 RTF / 画面 | 0.208 / 3.1 fps | 0.229 / 13.8 fps |
+    | 过车步长 p50 / p95 | 66.7 / 110.5 ms | 62.3 / 110.1 ms |
+    | 复检 RTF / 画面 | 0.143 / 2.1 fps | 0.141 / 8.5 fps |
+    | 复检步长 p50 / p95 | 107.9 / 166.2 ms | 109.6 / 166.7 ms |
+    | 仿真进程 CPU（巡检内中位数） | 过车 522 %，复检 472 % | 过车 513 %，复检 475 % |
+
+    差别在一趟与一趟之间的波动内（过车反而快了，不是因为改动）。JPEG 编码 p50 7.9 ms，跟得上。巡检归档墙钟 191 s（另一趟未开性能记录的 186 s）。
+  - **同时核对了上一项**：派狗期间实时性能页显示“复检中，仿真速度是实时的 0.14 倍”和浅色底（仿真）。
+  - **发现**：`inspection_e2e.py` 启动仿真不带 `profile` 选项时，仿真进程不记录性能，只有网关记录；已给脚本加 `--profile`。
+  - **下一步**：观察浏览器端在 14 fps 时是否卡顿或积压（端到端延迟 p95 71 ms，还没看浏览器解码）。
+
 - 2026-12-23 — **性能页能看机器狗复检那一段了**。
   - **原因**：复检时仿真每次更新记成 `mission_step`，性能页和报告只认 `step`，所以派狗期间图是空的，实时速度也停在过车时。数据一直有：`20261223_110254` 里过车 468 步，复检 1280 步（第 42 到 191 秒）。
   - **改动**：复检的每次更新也记成 `step`，带 `phase: mission` 和 `sim_t`（`sim/liveview/mission_coordinator.py`）。读取端按阶段分开（`portal_core/profiling/analysis.py`、`live_stats.py`）：过车统计 `summary.sim` 不变，复检另给 `summary.mission`；过车后派的狗算这次过车的，窗口延伸到最后一次复检更新；实时速度只算当前阶段。旧录制里的 `mission_step` 照样读，只是没有复检速度。页面（`frontend/pages/perf_page.js`、`render/stack_chart.js`）：复检段画在浅色底上，标题给两个阶段的速度，指标多两项复检步长。`tools/profile_report.py` 多一节复检。另把 `docs/learning/` 加进 `.gitignore`（用户要求）。
