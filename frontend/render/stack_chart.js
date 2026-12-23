@@ -6,6 +6,8 @@
 const stackChart = { bars: [], hover: -1, series: null, layout: null };
 const STACK_PAD = { left: 48, right: 8, top: 10, bottom: 24 };
 // opts: emptyText, dim (the numbers are old), ticks, tickLabel(t).
+// series.phase[i] is 'mission' for an update while the robot is out (absent in older data: all pass).
+const isMission = (s, i) => Boolean(s && s.phase && s.phase[i] === 'mission');
 function drawStackChart(series, x0, x1, opts) {
   const cfg = pp(), ch = stackChart, el = $('perf-chart'), msg = $('perf-chart-msg'), [W, H, dpr] = fitCanvas(el);
   if (!W || !H) return;
@@ -32,6 +34,14 @@ function drawStackChart(series, x0, x1, opts) {
     const x = left + ((t - x0) / (x1 - x0)) * w;
     ctx.fillText(opts.tickLabel(t), Math.min(left + w - 30, Math.max(left, x - 12)), top + h + 17);
   }
+  // The robot's updates stand on a light band, so where the mission starts and ends shows at a glance.
+  // One band per unbroken run of mission updates: per bar, the gaps between bars would stripe it.
+  ctx.fillStyle = themeColour('--line'); ctx.globalAlpha = 0.5;
+  let run = null;
+  for (const b of [...bars, null]) {
+    if (b && isMission(series, b.i)) { run = run ? [run[0], b.x + b.w] : [b.x, b.x + b.w]; continue; }
+    if (run) { ctx.fillRect(left + run[0], top, run[1] - run[0], h); run = null; }
+  }
   ctx.globalAlpha = opts.dim ? 0.45 : 1;
   for (const b of bars) {
     for (const part of b.segs) {
@@ -51,7 +61,8 @@ function drawStackChart(series, x0, x1, opts) {
 function stackChartHover(e, labelOf, redraw) {
   const ch = stackChart, s = ch.series, cfg = pp();
   const i = e ? PerfLogic.hitBar(ch.bars, e.clientX - $('perf-chart').getBoundingClientRect().left) : -1;
-  if (e) showTip(e, i < 0 || !s ? '' : `<b>仿真 ${fmt(s.sim_t[i], 3)} 秒，用了 ${fmt(s.ms[i], 1)} ms</b>` + cfg.stack_keys.filter(k => s.stack[k][i] > 0.05)
+  const head = i < 0 || !s ? '' : `${isMission(s, i) ? '复检，' : ''}${known(s.sim_t[i]) ? `仿真 ${fmt(s.sim_t[i], 3)} 秒，` : ''}用了 ${fmt(s.ms[i], 1)} ms`;
+  if (e) showTip(e, i < 0 || !s ? '' : `<b>${head}</b>` + cfg.stack_keys.filter(k => s.stack[k][i] > 0.05)
     .map(k => `<div><i class="sw" style="background:${esc(cfg.stack_colors[k])}"></i>${esc(labelOf(k))} ${fmt(s.stack[k][i], 1)}</div>`).join(''));
   if (ch.hover !== i) { ch.hover = i; redraw(); }
 }

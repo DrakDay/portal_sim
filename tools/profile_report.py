@@ -75,6 +75,10 @@ def main(argv=None) -> int:
     if sim:
         print(f"sim: {sim['steps']} steps, RTF {sim['rtf_wall']} (loop work {sim['rtf_steps']}), "
               f"step p50 {sim['step_ms'].get('p50')} ms p95 {sim['step_ms'].get('p95')} ms")
+    mission = summary.get('mission')
+    if mission:
+        print(f"robot mission: {mission['steps']} steps, RTF {mission['rtf_wall']}, "
+              f"step p50 {mission['step_ms'].get('p50')} ms p95 {mission['step_ms'].get('p95')} ms")
     if summary.get('loop_timing_check'):
         c = summary['loop_timing_check']
         print(f"cross-check app_update: profiler {c['profiler_app_update_ms']} ms vs manifest {c['manifest_app_update_ms']} ms "

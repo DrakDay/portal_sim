@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 from portal_core.profiling import analysis as pa
-from tests.fixtures.profile_sessions import US, synthetic_session
+from tests.fixtures.profile_sessions import US, X, chunk, synthetic_session
 
 
 class Analysis(unittest.TestCase):
@@ -86,3 +86,50 @@ class HistoryAnalysis(unittest.TestCase):
             self.assertEqual(tr['otherData']['pass_id'], 'pass_0001')
             with self.assertRaises(KeyError):
                 pa.windowed_trace(s, 'pass_9999')
+
+
+class RobotMission(unittest.TestCase):
+    """The robot sent after a pass: its updates belong to that pass and are counted on their own."""
+
+    def session(self, tmp: Path, mission_step: dict) -> dict:
+        d = tmp / 'mission'
+        d.mkdir()
+        mark = lambda name, ms: dict(ph='i', name=name, cat='sim', ts=ms * US, pid=1, tid=10, s='t',  # noqa: E731
+                                     args=dict(pass_id='pass_0001'))
+        ev = [mark('pass_start', 0)]
+        ev += [X('step', 10 + k * 100, 100, cat='sim', sim_t=(k + 1) / 60) for k in range(2)]
+        ev += [mark('pass_end', 220)]
+        for k in range(3):                                             # the robot: 3 updates of 200 ms, 1/60 s each
+            t = 300 + k * 200
+            ev += [dict(mission_step, ts=t * US, dur=200 * US, **({'args': dict(mission_step['args'], sim_t=5 + (k + 1) / 60)}
+                                                                if 'args' in mission_step else {})),
+                   X('app_update', t + 1, 150)]
+        ev += [X('step', 2000, 100, cat='sim', sim_t=0.1)]           # an update of the next pass, outside the mission
+        (d / 'sim-1-0001.trace.json').write_text(json.dumps(chunk('sim', 1, ev)), encoding='utf-8')
+        return pa.load_session(d)
+
+    def test_mission_belongs_to_its_pass_and_has_its_own_breakdown(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            s = self.session(Path(tmp), X('step', 0, 0, cat='sim', phase='mission'))
+            self.assertEqual(pa.pass_windows(s['events']), {'pass_0001': (0.0, 900 * US)})
+            r = pa.summarise(s, pass_id='pass_0001')
+            self.assertEqual(r['sim']['steps'], 2)                     # the pass alone, as the manifest counts it
+            self.assertEqual(r['mission']['steps'], 3)
+            self.assertEqual(r['mission']['step_ms']['p50'], 200.0)
+            self.assertAlmostEqual(r['mission']['rtf_wall'], (2 / 60) / 0.6, places=3)
+            self.assertIn('## Robot mission', pa.markdown(r))
+            d = pa.pass_detail(s, 'pass_0001')
+            self.assertEqual(d['series']['phase'], ['pass'] * 2 + ['mission'] * 3)
+            self.assertAlmostEqual(d['duration_s'], 0.9)
+
+    def test_recordings_before_2026_12_23_name_it_mission_step(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            s = self.session(Path(tmp), X('mission_step', 0, 0, cat='sim'))
+            r = pa.summarise(s, pass_id='pass_0001')
+            self.assertEqual((r['sim']['steps'], r['mission']['steps']), (2, 3))
+            self.assertIsNone(r['mission']['rtf_wall'])               # no sim time was recorded with them
+            self.assertEqual(r['mission']['mean_ms_per_step'], {'app_update': 150.0})
+
+    def test_a_pass_without_robot_has_no_mission(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertIsNone(pa.summarise(pa.load_session(synthetic_session(Path(tmp))), pass_id='pass_0001')['mission'])

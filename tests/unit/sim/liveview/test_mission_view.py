@@ -19,14 +19,27 @@ from tests.fixtures.repository import ROOT
 SOURCE = ROOT / 'sim' / 'liveview' / 'mission_coordinator.py'
 
 
-def _method(name, **names):
+class _Span:
+    """A profiler stand-in that keeps the spans opened and what was set on them: [name, args]."""
+
+    def __init__(self):
+        self.opened = []
+
+    @contextlib.contextmanager
+    def span(self, name, cat='', **args):
+        rec = [name, dict(args)]
+        self.opened.append(rec)
+        yield types.SimpleNamespace(set=lambda **more: rec[1].update(more))
+
+
+def _method(name, profiler=None, **names):
     tree = ast.parse(SOURCE.read_text(encoding='utf-8'))
     fn = next(f for c in tree.body if isinstance(c, ast.ClassDef) for f in c.body
               if isinstance(f, ast.FunctionDef) and f.name == name)
     module = ast.Module(body=[fn], type_ignores=[])
     ast.fix_missing_locations(module)
-    span = types.SimpleNamespace(span=lambda *a, **k: contextlib.nullcontext())
-    ns = dict(profiling=types.SimpleNamespace(get=lambda: span), time=time, **names)
+    profiler = profiler or _Span()
+    ns = dict(profiling=types.SimpleNamespace(get=lambda: profiler), time=time, **names)
     exec(compile(module, str(SOURCE), 'exec'), ns)        # noqa: S102 - the project's own source
     return ns[name]
 
@@ -40,17 +53,18 @@ class _Mission:
         return self.updates < self.lasts
 
 
-def _run(updates, frame_every):
+def _run(updates, frame_every, profiler=None):
     """What happened, in order, over a dispatch of `updates` updates made after its pass."""
-    log = []
+    log, now = [], [10.0]
     session = types.SimpleNamespace(
         mission=_Mission(updates), pass_=None, continuous_mission=False, frame_every=frame_every,
         app=types.SimpleNamespace(update=lambda: None),
-        cap=types.SimpleNamespace(timed_update=lambda update: log.append('update'), step_time=dict(presentation_s=0.0)),
+        cap=types.SimpleNamespace(timed_update=lambda update: (log.append('update'), now.__setitem__(0, now[0] + 0.25)),
+                                  step_time=dict(presentation_s=0.0), origin_ns=4 * 10**9),
         presentation=types.SimpleNamespace(follow_robot=lambda: log.append('camera')),
         _grab_frame=lambda playing: log.append('frame' if playing else 'still'))
     coordinator = types.SimpleNamespace(session=session, _finish=lambda p: log.append('finished'))
-    step = _method('step')
+    step = _method('step', profiler, sim_runtime=types.SimpleNamespace(sim_now=lambda: now[0]))
     while 'finished' not in log:
         step(coordinator)
     return log
@@ -135,3 +149,15 @@ class ViewDuringAMission(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class ProfiledLikeAPassUpdate(unittest.TestCase):
+    """Each update while the robot is out is one simulator 'step' marked as the mission's, with its time after the update,
+    so the 性能 page sees the robot's updates (until 2026-12-23 they were 'mission_step' and the page stayed empty)."""
+
+    def test_one_step_per_update_with_phase_and_time(self):
+        profiler = _Span()
+        _run(3, frame_every=2, profiler=profiler)
+        steps = [args for name, args in profiler.opened if name == 'step']
+        self.assertEqual([a['phase'] for a in steps], ['mission'] * 3)
+        self.assertEqual([a['sim_t'] for a in steps], [6.25, 6.5, 6.75])     # sim now minus the capture origin (4 s)

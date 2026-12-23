@@ -2,8 +2,8 @@
 
 A LiveStats is a Profiler listener (Profiler.add_listener): it sees every recorded event on the recording thread and
 keeps the last window_s of
-  * simulator updates: one 'step' span (cat 'sim') per timeline update with its parts, taken from the spans recorded on
-    the same thread inside the step and folded into STACK_KEYS (render = app_update minus the writer callbacks nested in
+  * simulator updates: one 'step' span (cat 'sim') per timeline update, the robot's included (args phase 'mission'),
+    with its parts, taken from the spans recorded on the same thread inside the step and folded into STACK_KEYS (render = app_update minus the writer callbacks nested in
     it; other = step time no span covers),
   * every other span (worker threads included), every latency sample (cat 'latency') and every counter.
 snapshot() turns that into JSON-ready statistics. The simulator puts it in its status messages (viewer.profile_panel
@@ -130,7 +130,7 @@ class LiveStats:
         self.lock = threading.Lock()
         self.pending: dict[int, deque] = {}          # tid -> spans recorded since that thread's last step
         self.max_pending = max_pending
-        self.steps: deque = deque()                  # (t_end_ns, seq, ms, sim_t, stack, parts)
+        self.steps: deque = deque()                  # (t_end_ns, seq, ms, sim_t, stack, parts, phase)
         self.spans: dict[str, deque] = defaultdict(deque)       # name -> (t_end_ns, ms)
         self.latency: dict[str, deque] = defaultdict(deque)     # name -> (t_ns, ms)
         self.counters: dict[str, deque] = defaultdict(deque)    # name -> (t_ns, {series: value})
@@ -151,7 +151,8 @@ class LiveStats:
                     a = args or {}
                     if not a.get('flush'):
                         self.seq += 1
-                        self.steps.append((end, self.seq, ms, a.get('sim_t'), step_stack(ms, parts), dict(parts)))
+                        self.steps.append((end, self.seq, ms, a.get('sim_t'), step_stack(ms, parts), dict(parts),
+                                           a.get('phase') or 'pass'))
                     self.spans[STEP].append((end, ms))
                 else:
                     q = self.pending.get(tid)
@@ -194,19 +195,23 @@ class LiveStats:
                 age_s=[age(t) for t, _ in rows], **{s: [vals.get(s) for _, vals in rows] for s in keys}))
         if steps:
             ms = [s[2] for s in steps]
-            sims = [(s[0], s[3]) for s in steps if s[3] is not None]
+            # The speed of what runs now: the pass and the robot's mission keep their sim time on different clocks, and
+            # a window across the switch would also count the pause between them.
+            phase = steps[-1][6]
+            sims = [(s[0], s[3]) for s in steps if s[3] is not None and s[6] == phase]
             rtf = None
             if len(sims) >= 2 and sims[-1][0] > sims[0][0]:
                 rtf = round((sims[-1][1] - sims[0][1]) / ((sims[-1][0] - sims[0][0]) / 1e9), 4)
             worst = max(steps, key=lambda s: s[2])
             shown = steps[-self.max_series:]
             out['steps'] = dict(
-                count=len(steps), ms=_stats(ms), rtf=rtf,
+                count=len(steps), ms=_stats(ms), rtf=rtf, phase=phase,
                 stack_mean_ms={k: round(sum(s[4][k] for s in steps) / len(steps), 3) for k in STACK_KEYS},
                 slowest=dict(age_s=age(worst[0]), ms=round(worst[2], 3), sim_t=worst[3], stack=worst[4],
                              parts={k: round(v, 3) for k, v in sorted(worst[5].items(), key=lambda kv: -kv[1])}),
                 series=dict(age_s=[age(s[0]) for s in shown], ms=[round(s[2], 3) for s in shown],
-                            sim_t=[s[3] for s in shown], stack={k: [s[4][k] for s in shown] for k in STACK_KEYS}))
+                            sim_t=[s[3] for s in shown], phase=[s[6] for s in shown],
+                            stack={k: [s[4][k] for s in shown] for k in STACK_KEYS}))
         return out
 
 

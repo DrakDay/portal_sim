@@ -255,13 +255,16 @@ class MissionCoordinator:
         the whole mission (measured 2026-12-22: no frame in 136 s of wall time).
         """
         s = self.session
-        with profiling.get().span('mission_step', cat='sim'):
+        # One 'step' per update like a pass's, so the 性能 page and the profile reports count the robot's updates too;
+        # `phase` tells them apart. sim_t is on the capture's clock: only its differences are read (the mission's RTF).
+        with profiling.get().span('step', cat='sim', phase='mission') as span:
             p = s.pass_ if s.continuous_mission else None
             if p is not None and p['updates'] < p['n_updates']:
                 with profiling.get().span('pose', cat='sim'):
                     s._set_pose(s.plan.cart_x(s._sim_t() + s.plan.dt))
             s.presentation.follow_robot()
             s.cap.timed_update(s.app.update)
+            span.set(sim_t=sim_runtime.sim_now() - s.cap.origin_ns * 1e-9)
             if s.mission.updates % s.frame_every == 0:
                 t0 = time.perf_counter()
                 s._grab_frame(playing=True)

@@ -73,6 +73,19 @@ class Rolling(unittest.TestCase):
         self.assertEqual(snap['counters']['gpu0']['series']['memory_used_mib'], [5000.0])
         self.assertEqual(s['slowest']['parts']['app_update'], 80.0)
 
+    def test_speed_is_of_the_phase_running_now(self):
+        st, clock = self.make(window_s=10.0)
+        for k in range(3):                                   # the pass: 100 ms per 1/60 s
+            step(st, k * 100, {'app_update': (1, 80)}, 100, (k + 1) / 60)
+        for k in range(3):                                   # then the robot, on its own clock: 200 ms per 1/60 s
+            st(X('app_update', 1000 + k * 200 + 1, 150))
+            st(X('step', 1000 + k * 200, 200, phase='mission', sim_t=40 + (k + 1) / 60))
+        clock[0] = 1600 * MS
+        s = st.snapshot()['steps']
+        self.assertEqual((s['count'], s['phase']), (6, 'mission'))
+        self.assertAlmostEqual(s['rtf'], (2 / 60) / 0.4, places=3)
+        self.assertEqual(s['series']['phase'], ['mission'] * 3)   # max_series_points 3: the newest three
+
     def test_old_events_leave_the_window(self):
         st, clock = self.make(window_s=1.0)
         step(st, 0, {'app_update': (0, 10)}, 20, 0.1)

@@ -2,10 +2,11 @@
 tools/profile_report.py and the tests.
 
 Conventions the instrumented code follows (SENSOR_FUSION "Profiler"):
-  * the simulator records one span 'step' (cat 'sim') per timeline update on its loop thread, args sim_t (pass time
-    after the update); spans on the same thread inside a step are its breakdown (inclusive: 'app_update' contains the
-    writer callbacks that ran inside it);
-  * pass boundaries are marks 'pass_start' / 'pass_end' (cat 'sim') with args pass_id;
+  * the simulator records one span 'step' (cat 'sim') per timeline update on its loop thread, args sim_t (seconds
+    after the update) and phase: 'mission' while the robot is out, absent for the pass; spans on the same thread inside
+    a step are its breakdown (inclusive: 'app_update' contains the writer callbacks that ran inside it);
+  * pass boundaries are marks 'pass_start' / 'pass_end' (cat 'sim') with args pass_id. The robot sent after a pass
+    belongs to it: the pass's window runs on to the last mission step before anything else happens;
   * cross-process delays are counters of cat 'latency' with args {'ms': value}.
 """
 from __future__ import annotations
@@ -20,7 +21,21 @@ import numpy as np
 from portal_core.profiling import LATENCY, TRACE_SUFFIX
 
 STEP = 'step'
+# Recordings made before 2026-12-23 name a mission update 'mission_step' and carry no sim_t on it.
+MISSION_STEP_BEFORE_2026_12_23 = 'mission_step'
+PASS, MISSION = 'pass', 'mission'
 PASS_START, PASS_END = 'pass_start', 'pass_end'
+
+
+def step_phase(e: dict) -> str | None:
+    """PASS or MISSION for a simulator update span, None for any other event."""
+    if e.get('ph') != 'X' or e.get('cat') != 'sim':
+        return None
+    if e['name'] == MISSION_STEP_BEFORE_2026_12_23:
+        return MISSION
+    if e['name'] == STEP:
+        return MISSION if (e.get('args') or {}).get('phase') == MISSION else PASS
+    return None
 
 
 def load_session(directory: Path) -> dict:
@@ -58,8 +73,12 @@ def process_name(session: dict, pid) -> str:
 
 
 def pass_windows(events: list[dict]) -> dict[str, tuple[float, float | None]]:
-    """pass_id -> (start ts, end ts or None if the pass had not ended when the session stopped), in Unix µs."""
+    """pass_id -> (start ts, end ts or None if the pass had not ended when the session stopped), in Unix µs.
+
+    A robot sent after the pass is part of it: the end moves on over the mission steps that follow the pass_end, up to
+    the next pass_start or pass update. Events must be in time order (load_session sorts them)."""
     out: dict[str, list] = {}
+    open_after = None                                    # the pass whose mission may still follow
     for e in events:
         if e.get('ph') == 'i' and e.get('cat') == 'sim' and e['name'] in (PASS_START, PASS_END):
             pid = (e.get('args') or {}).get('pass_id')
@@ -67,6 +86,13 @@ def pass_windows(events: list[dict]) -> dict[str, tuple[float, float | None]]:
                 continue
             w = out.setdefault(pid, [None, None])
             w[0 if e['name'] == PASS_START else 1] = e['ts']
+            open_after = pid if e['name'] == PASS_END else None
+            continue
+        phase = step_phase(e)
+        if open_after is not None and phase == MISSION:
+            out[open_after][1] = max(out[open_after][1], e['ts'] + e['dur'])
+        elif phase == PASS:
+            open_after = None
     return {k: (v[0], v[1]) for k, v in out.items() if v[0] is not None}
 
 
@@ -117,15 +143,14 @@ def counter_stats(session: dict, events: list[dict]) -> dict[str, dict[str, dict
 
 
 def step_rows(events: list[dict]) -> list[dict]:
-    """One row per simulator 'step' span (time order): ts (µs), dur_ms, sim_t, flush, and children = inclusive ms per
-    span name recorded on the same thread inside the step."""
-    steps = sorted((e for e in events if e.get('ph') == 'X' and e['name'] == STEP and e.get('cat') == 'sim'),
-                   key=lambda e: e['ts'])
+    """One row per simulator update (time order): ts (µs), dur_ms, sim_t, flush, phase (PASS or MISSION), and children =
+    inclusive ms per span name recorded on the same thread inside the step."""
+    steps = sorted((e for e in events if step_phase(e)), key=lambda e: e['ts'])
     if not steps:
         return []
     by_thread = defaultdict(list)
     for e in events:
-        if e.get('ph') == 'X' and e['name'] != STEP:
+        if e.get('ph') == 'X' and not step_phase(e):
             by_thread[(e['pid'], e['tid'])].append(e)
     starts = {}
     for key, lst in by_thread.items():
@@ -144,7 +169,7 @@ def step_rows(events: list[dict]) -> list[dict]:
                 children[c['name']] += c['dur'] / 1e3
         a = s.get('args') or {}
         rows.append(dict(ts=s['ts'], dur_ms=s['dur'] / 1e3, sim_t=a.get('sim_t'), flush=bool(a.get('flush')),
-                         children=dict(children)))
+                         phase=step_phase(s), children=dict(children)))
     return rows
 
 
@@ -155,7 +180,7 @@ def step_series(rows: list[dict], t0_us: float) -> dict:
     rows = [r for r in rows if not r['flush']]
     stacks = [step_stack(r['dur_ms'], r['children']) for r in rows]
     return dict(t_s=[round((r['ts'] + r['dur_ms'] * 1e3 - t0_us) / 1e6, 6) for r in rows],
-                ms=[round(r['dur_ms'], 3) for r in rows], sim_t=[r['sim_t'] for r in rows],
+                ms=[round(r['dur_ms'], 3) for r in rows], sim_t=[r['sim_t'] for r in rows], phase=[r['phase'] for r in rows],
                 stack={k: [s[k] for s in stacks] for k in STACK_KEYS},
                 stack_mean_ms={k: round(sum(s[k] for s in stacks) / len(stacks), 3) if stacks else 0.0 for k in STACK_KEYS})
 
@@ -189,12 +214,12 @@ def windowed_trace(session: dict, pass_id: str | None = None) -> dict:
     return tr
 
 
-def step_breakdown(events: list[dict], *, slowest: int = 10) -> dict | None:
-    """Simulator per-update breakdown: 'step' spans and the spans nested in them on the same thread.
+def step_breakdown(rows: list[dict], *, slowest: int = 10) -> dict | None:
+    """Simulator per-update breakdown of step_rows of one phase: the updates and the spans nested in them.
 
-    Returns None when the events hold no step. rtf_wall = sim time advanced / wall from the first step start to the last
-    step end (pacing, control and pauses included); rtf_steps = sim time / summed step wall (loop work only)."""
-    rows = step_rows(events)
+    Returns None when there is no row. rtf_wall = sim time advanced / wall from the first step start to the last
+    step end (pacing, control and pauses included); rtf_steps = sim time / summed step wall (loop work only). Both are
+    None when the rows carry no sim_t (a mission recorded before 2026-12-23)."""
     if not rows:
         return None
     steps = rows
@@ -232,11 +257,13 @@ def summarise(session: dict, *, pass_id: str | None = None, slowest: int = 10) -
             raise KeyError(f'{pass_id}: no pass_start mark in session {session["session"]} (passes: {sorted(windows)})')
         window = windows[pass_id]
     ev = window_events(session['events'], window)
+    rows = step_rows(ev)
     return dict(session=session['session'], pass_id=pass_id,
                 window_us=None if window is None else list(window), passes={k: list(v) for k, v in windows.items()},
                 processes=list(session['processes'].values()), events=len(ev),
                 spans=span_stats(session, ev), latency=latency_stats(session, ev), counters=counter_stats(session, ev),
-                sim=step_breakdown(ev, slowest=slowest))
+                sim=step_breakdown([r for r in rows if r['phase'] == PASS], slowest=slowest),
+                mission=step_breakdown([r for r in rows if r['phase'] == MISSION], slowest=slowest))
 
 
 def merged_trace(session: dict) -> dict:
@@ -300,6 +327,23 @@ def compare(a: dict, b: dict) -> dict:
                 rows=rows, sim=sim, gpu_memory_peak_mib=gpu)
 
 
+def _loop_markdown(title: str, sim: dict | None) -> list[str]:
+    if not sim:
+        return []
+    out = ['', f'## {title}', '',
+           f"- steps {sim['steps']}, sim time {_fmt(sim['sim_s'], 3)} s; **RTF {_fmt(sim['rtf_wall'], 3)}** "
+           f"(wall incl. pacing / control), {_fmt(sim['rtf_steps'], 3)} (loop work only)",
+           f"- step ms: p50 {_fmt(sim['step_ms'].get('p50'))}, p95 {_fmt(sim['step_ms'].get('p95'))}, "
+           f"max {_fmt(sim['step_ms'].get('max'))}; unaccounted {_fmt(sim['unaccounted_ms_per_step'])} ms per step", '',
+           '| span (inclusive) | mean ms per step |', '|---|---|']
+    out += [f'| {k} | {_fmt(v, 3)} |' for k, v in sorted(sim['mean_ms_per_step'].items(), key=lambda kv: -kv[1])]
+    out += ['', f"### Slowest {len(sim['slowest'])} updates", '', '| sim t (s) | step ms | largest parts |', '|---|---|---|']
+    for r in sim['slowest']:
+        parts = ', '.join(f'{k} {v:.1f}' for k, v in list(r['children'].items())[:4])
+        out.append(f"| {_fmt(r['sim_t'], 3)} | {_fmt(r['dur_ms'], 1)} | {parts} |")
+    return out
+
+
 def markdown(summary: dict, *, check: dict | None = None) -> str:
     s = summary
     title = f"{s['session']}" + (f" · {s['pass_id']}" if s['pass_id'] else ' · whole session')
@@ -310,19 +354,8 @@ def markdown(summary: dict, *, check: dict | None = None) -> str:
     for m in s['processes']:
         out.append(f"| {m.get('process')} | {m.get('pid')} | {m.get('chunks')} | {m.get('recorded')} | {m.get('dropped')} | "
                    f"{_fmt(m.get('span_overhead_ns'), 0)} | {m.get('gpu_sampler', '—')} | {m.get('process_sampler', '—')} |")
-    sim = s.get('sim')
-    if sim:
-        out += ['', '## Simulator loop (per timeline update)', '',
-                f"- steps {sim['steps']}, sim time {_fmt(sim['sim_s'], 3)} s; **RTF {_fmt(sim['rtf_wall'], 3)}** "
-                f"(wall incl. pacing / control), {_fmt(sim['rtf_steps'], 3)} (loop work only)",
-                f"- step ms: p50 {_fmt(sim['step_ms'].get('p50'))}, p95 {_fmt(sim['step_ms'].get('p95'))}, "
-                f"max {_fmt(sim['step_ms'].get('max'))}; unaccounted {_fmt(sim['unaccounted_ms_per_step'])} ms per step", '',
-                '| span (inclusive) | mean ms per step |', '|---|---|']
-        out += [f'| {k} | {_fmt(v, 3)} |' for k, v in sorted(sim['mean_ms_per_step'].items(), key=lambda kv: -kv[1])]
-        out += ['', f"### Slowest {len(sim['slowest'])} updates", '', '| sim t (s) | step ms | largest parts |', '|---|---|---|']
-        for r in sim['slowest']:
-            parts = ', '.join(f'{k} {v:.1f}' for k, v in list(r['children'].items())[:4])
-            out.append(f"| {_fmt(r['sim_t'], 3)} | {_fmt(r['dur_ms'], 1)} | {parts} |")
+    out += _loop_markdown('Simulator loop (per timeline update)', s.get('sim'))
+    out += _loop_markdown('Robot mission (per timeline update while the robot is out)', s.get('mission'))
     if check:
         out += ['', '## Cross-check with the manifest', '',
                 f"app_update per update: profiler {check['profiler_app_update_ms']:.3f} ms vs manifest loop_timing "

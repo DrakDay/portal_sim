@@ -11,6 +11,12 @@ FUSION_STATE "待办".
 
 ## Session log
 
+- 2026-12-23 — **性能页能看机器狗复检那一段了**。
+  - **原因**：复检时仿真每次更新记成 `mission_step`，性能页和报告只认 `step`，所以派狗期间图是空的，实时速度也停在过车时。数据一直有：`20261223_110254` 里过车 468 步，复检 1280 步（第 42 到 191 秒）。
+  - **改动**：复检的每次更新也记成 `step`，带 `phase: mission` 和 `sim_t`（`sim/liveview/mission_coordinator.py`）。读取端按阶段分开（`portal_core/profiling/analysis.py`、`live_stats.py`）：过车统计 `summary.sim` 不变，复检另给 `summary.mission`；过车后派的狗算这次过车的，窗口延伸到最后一次复检更新；实时速度只算当前阶段。旧录制里的 `mission_step` 照样读，只是没有复检速度。页面（`frontend/pages/perf_page.js`、`render/stack_chart.js`）：复检段画在浅色底上，标题给两个阶段的速度，指标多两项复检步长。`tools/profile_report.py` 多一节复检。另把 `docs/learning/` 加进 `.gitignore`（用户要求）。
+  - **核对**：`tests/unit/portal_core/profiling`（35）、`tests/unit/frontend`（60）、`tests/architecture`（42）、`backend` 性能历史与接口、`sim/liveview` 两个复检测试（31）全过。用今天上午的录制在页面上看：列表里这次巡检从 38 s 变成 191 s，过车 RTF 0.21，复检步长 p50 108 ms、p95 166 ms；复检速度显示“未记录”，因为旧录制没有 `sim_t`。新代码的实际 Isaac 运行没有做。
+  - **下一步**：下次带派狗的实时巡检打开性能页，确认复检段实时出现、标题显示复检速度。
+
 - 2026-12-22（续七）— **复检期间门架仪器默认都不录，要录的逐台选**。
   - **原因**：派狗晚于过车写完时，门架仪器在复检期间另录一份，约 2.1 GB（`pass_20261222_215638` 共 3.6 GB，另一趟 1.4 GB）。用户决定默认全部不录，保留可以打开并选择仪器的设置。
   - **改动**：`capture.seal.enabled` 换成名单 `capture.seal.keep_recording`，默认空。`sealed` 从开关改为数据流名的集合（`sim/liveview/recording.py`、`session.py`、`sim/acquisition/rgb.py`、`thermal.py`）。晚派狗也保持封口（`mission_coordinator.py`）。名单里写了不存在的仪器、声学阵列、重复项，或相机与 `pause_camera_rendering` 同时使用，加载配置时报错。
