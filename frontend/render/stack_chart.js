@@ -1,10 +1,10 @@
 // The stacked per-update time chart of the 性能 page, and its hover tooltip.
 //
-// Split out of pages/perf_page.js in Commit 5.2 (2026-12-20). Both display modes draw it -- 实时 from
-// the latest profile event, 历史记录 from a saved session -- so it takes the series and the axis range
-// rather than reading either mode's state, and keeps one bar list per chart for the hover test.
+// Both display modes draw it, 实时 from the latest profile event and 历史记录 from a saved session. It
+// therefore takes the series and the axis range as arguments, and keeps one bar list per chart for the
+// hover test.
 //
-// The series is what the profiler measured: `t_s` are update END times in seconds. Nothing here
+// The series is what the profiler measured: `t_s` are update end times in seconds. Nothing here
 // recomputes a duration.
 'use strict';
 

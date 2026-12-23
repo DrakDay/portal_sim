@@ -41,9 +41,9 @@ button, select { font: inherit; color: inherit; }
 .brand-title { font-weight: 600; font-size: 14px; white-space: nowrap; }
 .brand-pass { color: var(--text-2); font-size: 12px; white-space: nowrap; }
 
-/* Below ~1366 px the row still does not fit once 「停止仿真」 is up (measured: it needs 1313 px, and the
-   renderer's own default viewport is 1280). Drop the two labels that are repeated elsewhere -- the pass
-   id is in the clock block, the save wording is in the tooltip -- rather than let the bar wrap. */
+/* Below ~1366 px the row does not fit once 「停止仿真」 is up (measured: it needs 1313 px). Drop the two
+   labels that are repeated elsewhere, so that the bar does not wrap: the pass id is in the clock block,
+   the save wording is in the tooltip. */
 @media (max-width: 1365px) {
   .brand-pass { display: none; }
   .topbar { gap: 12px; }
@@ -86,8 +86,8 @@ button, select { font: inherit; color: inherit; }
 .ack { font-size: 12px; color: var(--text-2); max-width: 260px; min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ack.err { color: var(--err); }
 
-/* flex: none on both — they sit right of the shrinkable .transport, and a min-width alone still lets
-   flex compress the box below its text, which wrapped the clock and 「连接中…」 onto a second line. */
+/* flex: none on both. They are right of the shrinkable .transport, and with a min-width alone flex
+   still compresses the box below its text, which wrapped the clock and 「连接中…」 onto a second line. */
 .clock { display: flex; flex-direction: column; align-items: flex-end; line-height: 1.2; min-width: 150px; flex: none; }
 .clock-t { font-size: 15px; font-weight: 600; }
 .clock-sub { font-size: 11px; color: var(--text-2); }

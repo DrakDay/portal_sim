@@ -1,20 +1,18 @@
 // Pointing at the 3D stage: both of its cameras, and what a click lands on.
 //
-// Split out of render/stage3d.js in Commit 5.2 (2026-12-20). The stage has two cameras and one set of
-// pointer handlers, because the gesture is the same either way and only its effect differs:
+// The stage has two cameras and one set of pointer handlers. The gesture is the same and its effect
+// differs, so the handlers branch on S.viewMode once:
 //
-//   * 3D fusion view -- the orbit camera lives in the browser (S.orbit), so a drag redraws immediately.
-//   * Simulator view, live -- the Isaac presentation camera is the simulator's, so a drag has to ASK:
-//     each gesture sends a `camera` command and the next rendered frame is the answer.
+//   * 3D fusion view: the orbit camera is in the browser (S.orbit), so a drag redraws immediately.
+//   * Simulator view, live: the Isaac presentation camera is in the simulator, so each gesture sends a
+//     `camera` command and the next rendered frame shows the result.
 //
 // Drag = orbit around the target, right / middle / Shift drag = pan, wheel = zoom, double click = back
-// to the preset. Splitting the handlers by camera would mean writing each gesture twice, so they stay
-// together and branch on S.viewMode once.
+// to the preset.
 //
-// For the simulator camera one command is in flight at a time and a newer pose replaces the queued one
-// (latest wins), so a drag does not queue one command per mouse-move event behind a simulator that
-// renders slower than the hand moves. `settle: true` on release asks for a fully converged still while
-// time stands.
+// For the simulator camera one command is in flight at a time and a newer pose replaces the queued one,
+// so a drag does not queue one command per mouse-move event behind a simulator that renders slower than
+// the hand moves. `settle: true` on release asks for a fully converged still while time stands.
 'use strict';
 
 const FC = { inFlight: false, wanted: null, wheelTimer: null };

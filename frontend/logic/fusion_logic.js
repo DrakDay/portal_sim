@@ -1,10 +1,9 @@
 // Layer state and view-mode logic for the two-mode Portal Viewer (browser + Node unit tests).
 //
-// Commit 5.2 (2026-12-20) moved two self-contained parts out -- display-config validation to
-// logic/display_config.js and the thermal helpers to logic/thermal.js -- and re-exports both from here,
-// so every call site is unchanged and FusionLogic stays the one name the pages reach for.
+// Display-config validation is in logic/display_config.js and the thermal helpers are in logic/thermal.js.
+// Both are re-exported here, so the pages use the one name FusionLogic.
 //
-// Exactly two modes: 'sim' (Isaac Sim presentation demo render with calibrated overlays) and
+// Two modes: 'sim' (Isaac Sim presentation demo render with calibrated overlays) and
 // 'fusion' (3D fused view as the main stage, with per-camera RGB frustum layers).
 // Covers: two-mode resolution (REPLAY auto-switch to Fusion view), PiP auto-hide, time alignment & stale/missing
 // status, overlay layer state, per-camera RGB layer state & missing-frame handling, and planned (M3/M4) collapse.
@@ -21,7 +20,7 @@ const FusionLogic = (() => {
 
   // Two-mode state machine: only 'sim' and 'fusion' are valid modes (RGB cameras are Fusion-view layers, never modes).
   // In REPLAY mode, decide only after meta/snapshot is known: without a user mode choice, select 'sim' if the
-  // recording has a presentation stream, otherwise auto-switch to 'fusion' and surface an explicit notice.
+  // recording has a presentation stream, otherwise switch to 'fusion' and show a notice.
   function resolveViewMode(opts) {
     const source = opts.source || 'live';
     const metaKnown = Boolean(opts.metaKnown);
@@ -187,8 +186,7 @@ const FusionLogic = (() => {
       lidar_scan:               { on: false, opacity: 0.88, colorMode: 'device', hiddenStreams: {} },
       lidar_accum:              { on: true,  opacity: 0.90, colorMode: 'rgb' },
       fusion_bbox:              { on: true,  opacity: 1.00 },
-      // Objects the segmentation found that are not the cart: a robot in the corridor, anything
-      // else that walks in. On by default -- the point is to see that they were told apart.
+      // Objects the segmentation found that are not the cart, such as a robot in the corridor. On by default.
       fusion_track:             { on: true,  opacity: 1.00 },
       alerts:                   { on: true,  opacity: 1.00 },
       sound_markers:            { on: true,  opacity: 1.00 },
@@ -219,14 +217,10 @@ const FusionLogic = (() => {
   // Where in an image a cursor at (offsetX, offsetY) of a letterboxed box is, or null outside the image.
   //
   // The letterbox rect is Projection.fitAspectRect: an <img> with object-fit: contain and a canvas
-  // drawing a picture centre-fit are the same geometry, and this had its own copy of that arithmetic
-  // until 2026-12-20. Projection loads before this module in the browser (index.html) and under Node it
-  // is required from beside it, so there is one implementation of the fit in either environment.
-  // Sibling modules, in the browser (index.html loads logic/ first, in this order) and under Node.
+  // drawing a picture centre-fit are the same geometry.
   // The sibling modules index.html loads before this one, or their Node equivalents. A top-level
-  // `const` of a classic script is NOT a property of globalThis, so each browser branch has to name the
-  // binding itself -- reading globalThis['Layers'] found nothing and fell through to require(), which
-  // then failed in the browser where there is no require (caught during Commit 5.2).
+  // `const` of a classic script is not a property of globalThis, so each browser branch has to name the
+  // binding itself.
   const geometry = typeof Projection !== 'undefined' ? Projection : require('./projection.js');
   const shared = typeof Layers !== 'undefined' ? Layers : require('./layers.js');
   const display = typeof DisplayConfig !== 'undefined' ? DisplayConfig : require('./display_config.js');
@@ -356,7 +350,7 @@ const FusionLogic = (() => {
     return layers;
   }
 
-  // Honest status for one RGB camera layer: missing or obsolete frames are never filled or carried over.
+  // Status of one RGB camera layer: missing or obsolete frames are never filled or carried over.
   function evaluateRgbLayerStatus(opts) {
     const camId = opts.camId;
     const frame = opts.frame || null;
@@ -399,9 +393,6 @@ const FusionLogic = (() => {
   // device health are computed from every sample whatever a browser subscribes to
   // (backend/subscriptions.py). `shell/state.js` reads the live state and calls this.
   //
-  // Until 2026-12-20 this was `computeStreamSubscriptions`, which nothing in the application called: it
-  // still spoke of a page named 'overview' that the 2026-12-15 redesign replaced with 'fusion', had no
-  // robot key at all, and had drifted into a second, unreachable answer beside shell/state.js's own.
   // The pages are the four the tab bar shows, and an unknown page is treated as the fusion page.
   const PAGE_SUBSCRIPTION_KEYS = ['presentation', 'scans', 'rgb_streams', 'thermal_streams', 'robot'];
 
@@ -440,11 +431,7 @@ const FusionLogic = (() => {
   }
 
   return {
-    // Exported: what another script or a unit test actually reaches for. LIDAR_COLOR_MODES,
-    // OVERLAY_KEYS, OVERLAY_DEFAULTS, hasPlannedData, nearestScanAlignment and f16BitsToNumber were
-    // exported and referenced by nothing anywhere -- not the pages, not the tests; they stay as the
-    // internals they are (2026-12-20). applyDisplayThermalDefaults went with them: createLayerState
-    // applies the same three thermal defaults itself, so it could never have had an effect to add.
+    // Exported: what another script or a unit test uses.
     VIEW_MODES, FUSED_COLOR_MODES,
     resolveViewMode, shouldShowPiP,
     // Re-exported from the modules split out in Commit 5.2, so the pages still call FusionLogic.<name>.

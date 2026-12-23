@@ -1,13 +1,9 @@
 // The fused cart cloud on an offscreen WebGL canvas: persistent buffers, one draw per alpha group.
-//
-// Split out of render/stage3d.js in Commit 5.2 (2026-12-20). The class is the only WebGL in the viewer
-// and has nothing to do with the stage's overlays, picking or camera; keeping it beside them made
-// stage3d.js the file every change to either had to be made in.
+// This class is the only WebGL in the viewer.
 //
 // Pinhole cameras only. `draw` returns false when the camera carries distortion or the context could
-// not be created, and the caller falls back to drawing the points one by one on the 2D canvas -- a
-// vertex shader cannot apply Brown-Conrady and a cloud drawn without it would be subtly wrong rather
-// than visibly absent.
+// not be created, and the caller then draws the points one by one on the 2D canvas. The vertex shader
+// does not apply Brown-Conrady, so with distortion the cloud would be in the wrong place.
 'use strict';
 
 class GlCloud {

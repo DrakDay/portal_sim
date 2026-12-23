@@ -1,9 +1,5 @@
-// Drawing pieces shared by every canvas in the viewer: the box a bounding box is, the label a marker
-// carries, the polyline a ring becomes.
-//
-// Split out of render/stage3d.js in Commit 5.2 (2026-12-20). The twelve edges of a box were written out
-// three times (two in stage3d.js, one in render/pointcloud_view.js) and `label` lived in stage3d.js
-// while the robot page called it across files -- a page that happened to load after it.
+// Drawing pieces shared by every canvas in the viewer: the edges of a bounding box, the label of a
+// marker, the polyline of a ring.
 'use strict';
 
 // The eight corners of an axis-aligned box, in the order BOX_EDGES indexes.
@@ -60,9 +56,8 @@ function fillArrowHead(ctx, from, to, len = 9, spread = 0.4) {
   ctx.fill();
 }
 
-// A boxed caption at (x, y), returning its width. Markers on the 3D stage and on the robot page's floor
-// map both draw it, and the robot page used to call it across files into stage3d.js -- which works only
-// because that file happens to load first.
+// A boxed caption at (x, y), returning its width. Used for the markers on the 3D stage and on the robot
+// page's floor map.
 function label(ctx, x, y, text, { fg = '#e2e8f0', bg = 'rgba(11,14,19,.86)', border = 'rgba(65,82,108,.8)', bold = false } = {}) {
   ctx.font = `${bold ? 700 : 600} 11px "JetBrains Mono", Consolas, monospace`;
   const w = ctx.measureText(text).width + 10;

@@ -1,11 +1,7 @@
 // Per-point colours of a raw LiDAR scan, for a colour mode.
 //
-// Display only, and relay only: the ranges and intensities are the gateway's values
-// (backend/state.py scan_preview) and the ramps are Projection's. Nothing is computed from the scan here.
-//
-// Split out in Commit 5.2 (2026-12-20) to cut a cross-page call. It lived in pages/sensors_page.js and
-// render/stage_overlays.js -- the fusion page's 3D stage -- reached across for it, so the stage drew
-// nothing but the device colour on any page load where the sensors page had not been parsed first.
+// Display only: the ranges and intensities are the gateway's values (backend/state.py scan_preview) and
+// the ramps are Projection's. Nothing is computed from the scan here.
 'use strict';
 
 const Layers = (() => {
@@ -26,8 +22,8 @@ const Layers = (() => {
 
   // `dec` is a decoded scan (shell/state.js decodedScan): xyz, and range / intensity when the gateway sent
   // them. `limits` is [lo, hi] for the mode, `dimRgb` the colour a point with no usable value keeps.
-  // Returns a Uint8Array of n*3, or null when the mode needs a field this scan has not got -- the caller
-  // then draws the whole layer in its stream colour, which is what 'device' means.
+  // Returns a Uint8Array of n*3, or null when the mode needs a field this scan has not got. The caller
+  // then draws the whole layer in its stream colour, as for 'device'.
   function scanPointColours(dec, mode, limits, dimRgb, ramps) {
     const field = SCAN_MODE_FIELD[mode];
     if (!field) return null;                       // 'device', or a mode nothing here knows

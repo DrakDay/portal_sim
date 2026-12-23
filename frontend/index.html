@@ -173,9 +173,8 @@
   </main>
 
   <!-- ============================ inspection robot page ============================ -->
-  <!-- Separate from the sensors page on purpose: the robot is an ACTUATOR that reacts to an alert,
-       walks, photographs and returns -- not a tenth instrument that records every pass. Putting it
-       among the nine would invite reading it as a fixed sensor. -->
+  <!-- A page of its own: the robot reacts to an alert, walks, photographs and returns, while the nine
+       instruments of the sensors page record every pass. -->
   <main id="page-robot" class="page robot-page" hidden>
     <section class="robot-main">
       <div class="panel-head"><span>任务平面图</span>
@@ -289,9 +288,9 @@
 </div>
 
 <!-- Classic scripts sharing one global scope, in dependency order: pure logic, renderers, shell, pages,
-     entry. No bundler and no external resource, by design -- the viewer is served by the gateway on a
-     loopback port and must work with no network at all. A module's dependencies are the files above it:
-     logic/ depends on nothing but its siblings, shell/state.js on logic/, a page on the shell. -->
+     entry. No bundler and no external resource, because the viewer is served by the gateway on a loopback
+     port and must work without a network. A module's dependencies are the files above it: logic/ depends
+     only on its siblings, shell/state.js on logic/, a page on the shell. -->
 <script src="/frontend/logic/layers.js"></script>
 <script src="/frontend/logic/projection.js"></script>
 <script src="/frontend/logic/display_config.js"></script>

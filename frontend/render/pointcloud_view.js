@@ -1,13 +1,11 @@
 // Minimal orbit point-cloud renderer on a 2D canvas (no external libraries). World axes: +X along
 // track, +Y left, +Z up. Used by the LiDAR tiles and the full-screen LiDAR view of the sensors page.
 //
-// Points are plotted into an ImageData buffer rather than drawn as rects: a tile shows tens of
-// thousands of them and a fillRect each was the slowest thing on the sensors page.
+// Points are plotted into an ImageData buffer: a tile shows tens of thousands of them, and one fillRect
+// per point was the slowest thing on the sensors page.
 //
-// Commit 5.2 (2026-12-20) made it share the camera and the box with everything else. The projection is
-// Projection.makeOrbitCamera + projectToCanvas -- the same orbit convention and the same 0.9*H focal
-// the 3D stage uses, which this file reimplemented with its own basis vectors -- and the bounding box
-// is render/primitives.js strokeBoxEdges, whose twelve edges were written out here a third time.
+// The projection is Projection.makeOrbitCamera + projectToCanvas, with the orbit convention and the
+// 0.9*H focal of the 3D stage. The bounding box is render/primitives.js strokeBoxEdges.
 'use strict';
 class PointCloudView {
   constructor(canvas, opts = {}) {

@@ -1,9 +1,7 @@
 // The 性能 page's tables and labels: one row of statistics turned into one row of HTML.
 //
-// Split out of pages/perf_page.js in Commit 5.2 (2026-12-20), which held the labels, the tables, the
-// chart and the page frame at 450 lines. The two display modes -- 实时 and 历史记录 -- render the SAME
-// tables from the same statistics, so they were already shared functions; they are now a file, and the
-// page frame that decides which mode is showing is what remains in perf_page.js.
+// Both display modes, 实时 and 历史记录, render the same tables from the same statistics. The page frame is
+// pages/perf_page.js.
 //
 // Every number here is computed elsewhere: the simulator and the gateway measure, and
 // portal_core/profiling/analysis.py aggregates (docs/ENGINEERING_STANDARDS.md). This file formats.

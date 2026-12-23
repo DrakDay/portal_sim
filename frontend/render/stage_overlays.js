@@ -2,14 +2,12 @@
 // coverage, the camera image planes, the scans, the segmented tracks, the cart box, sensor markers,
 // the thermal hotspots and the axle ends with an abnormal sound.
 //
-// Split out of render/stage3d.js in Commit 5.2 (2026-12-20), which had grown to 660 lines holding the
-// WebGL renderer, every overlay, the free-camera controls and the pointer handling at once. Each
-// function here takes the canvas context and a `project` that maps a portal-frame point to canvas
-// pixels (or null behind the camera); none of them decides what is shown -- stage3d.js consults the
-// layer state and calls the ones that are switched on.
+// Each function takes the canvas context and a `project` that maps a portal-frame point to canvas
+// pixels (or null behind the camera). stage3d.js reads the layer state and calls the ones that are
+// switched on.
 //
 // Nothing here computes a fusion quantity. Boxes, tracks, displacements and hotspots are relayed from
-// fusion/ through the gateway (docs/SENSOR_FUSION.md); this file turns them into pixels.
+// fusion/ through the gateway (docs/SENSOR_FUSION.md).
 'use strict';
 
 function drawGround(ctx, cam, rect) {
@@ -89,9 +87,7 @@ function drawRgbPlanes(ctx, cam, rect) {
     const cal = rgbCalibration(inst.id);
     if (!cal) continue;
     // 'beam_underside' is the mount name the schema defines (portal_core/config/schema/sensors.py
-    // Mount) and the one /api/config carries. This read 'beam_center' until 2026-12-20, a name nothing
-    // in the project ever used, so the comparison was never true and rgb_top -- the only beam-mounted
-    // instrument -- was drawn at the side cameras' plane depth instead of its own.
+    // Mount) and the one /api/config carries. rgb_top is the only beam-mounted instrument.
     const depth = inst.mount === 'beam_underside' ? disp.rgb_frustum.top_plane_depth_m : disp.rgb_frustum.side_plane_depth_m;
     const grid = Projection.cameraImagePlaneGrid(cal, depth, disp.rgb_frustum.grid_subdivisions);
     if (!grid) continue;

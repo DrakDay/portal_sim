@@ -193,7 +193,7 @@ function applyOrbitPreset(name) {
   schedule('stage', 'side');
 }
 // Where the cart is, from fusion's bounding box; without one, the middle of the rig at cart height.
-// Measured geometry only -- no fallback invents a position the configuration has not got.
+// Measured geometry only: when the configuration has no position, none is invented.
 function cartCentre() {
   const b = S.fusion && S.fusion.bbox_portal;
   const railZ = (S.cfg && S.cfg.portal && S.cfg.portal.rail_top_z) || 0;
@@ -221,11 +221,8 @@ function hotspotsNow() { return FusionLogic.activeThermalHotspots(S.fusion, S.cl
 
 // Per-point colours of a decoded scan for a colour mode, or null when the mode has no per-point field
 // to read (the caller then draws the layer in its stream colour). The arithmetic is logic/layers.js;
-// this binds in the display limits and the stream palette, which are state rather than logic.
-//
-// Here because BOTH the sensors page's tiles and the fusion page's 3D stage draw scans. It lived in
-// pages/sensors_page.js until Commit 5.2 (2026-12-20) and render/stage_overlays.js called across into
-// it -- a renderer depending on a page, and on that page having been parsed first.
+// this adds the display limits and the stream palette, which are state. The sensors page's tiles and the
+// fusion page's 3D stage both use it.
 function scanColours(dec, mode, id) {
   const limits = mode === 'range' ? S.disp.range_color_m : S.disp.intensity_color_range;
   return Layers.scanPointColours(dec, mode, limits, Projection.hexToRgb(lidarHex(id)), Projection);
@@ -252,14 +249,9 @@ function frameImage(stream) {
 }
 
 // ---------------------------------------------------------------- per-browser stream subscriptions
-// What THIS browser asks the gateway to send it, decided per page by FusionLogic.pageSubscriptions
+// What this browser asks the gateway to send it, decided per page by FusionLogic.pageSubscriptions
 // (pure, and unit-tested under Node). Display only: fusion, recording and device health are computed
 // from every sample whatever a browser subscribes to (backend/subscriptions.py).
-//
-// The decision used to be made here, with `fusionPage = page === 'fusion' || page === 'perf'` and
-// everything else taking the `!fusionPage` branch -- so the robot page, which draws nothing but the
-// payload tiles, subscribed to all nine instruments' pictures and every scan, and the gateway encoded a
-// JPEG per gantry camera per frame for a browser that showed none of them (2026-12-20).
 function subscriptions() {
   return FusionLogic.pageSubscriptions({
     page: S.page, viewMode: S.viewMode, pipOn: S.pipOn, isReplay: isReplay(),

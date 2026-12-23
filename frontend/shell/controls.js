@@ -1,13 +1,10 @@
 // Controls more than one page shows, and the state they write.
 //
-// Split out in Commit 5.2 (2026-12-20) to cut a cross-page call: the scan point budget lived in
-// pages/sensors_page.js and pages/fusion_page.js called budgetCfg() and bindBudgetControl() across into
-// it. That worked only because index.html happens to load the sensors page first -- reorder the two
-// scripts and the fusion page's layer menu throws on load. Neither page owns this control: the fusion
-// page's layer menu and the sensors page's LiDAR panel both show it, and both write the same setting.
+// The scan point budget is shown by the fusion page's layer menu and by the sensors page's LiDAR panel,
+// and both write the same setting.
 //
-// The budget is display only. It bounds the points the gateway puts in a scan preview for THIS browser
-// (backend/state.py set_max_points_per_scan, which re-decimates the cached scans); fusion and recording
+// The budget is display only. It bounds the points the gateway puts in a scan preview for this browser
+// (backend/state.py set_max_points_per_scan, which re-decimates the cached scans). Fusion and recording
 // always use every point, and the hint under the slider says so.
 'use strict';
 

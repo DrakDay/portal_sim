@@ -1,15 +1,12 @@
 // Inspection robot page: the mission plan on a floor map, the PTZ views, and what the mission did.
 //
-// Separate from the sensors page on purpose. The nine portal instruments are fixed to the gantry and
-// record continuously through every pass; the robot is an ACTUATOR -- it reacts to an alert, walks to
-// the inspection points, photographs them and returns. Listing it among the nine would invite reading it
-// as a tenth sensor that observes every pass, which it is not.
+// Separate from the sensors page, because the robot is not a fixed sensor that records every pass. It
+// reacts to an alert, walks to the inspection points, photographs them and returns.
 //
-// What is drawn here comes from two places, and the page says which is which rather than blurring them:
-//   * the plan (dock, inspection points, headings, payload, tolerances) is configuration, available now;
-//   * the live pose, the mission state and the captured frames travel on the live channel, and the
-//     mission is not yet an acquisition epoch (R5's remaining item), so those panels say so plainly
-//     instead of showing an empty frame that looks like a failure.
+// What is drawn here comes from two places:
+//   * the plan (dock, inspection points, headings, payload, tolerances) is configuration;
+//   * the live pose, the mission state and the captured frames travel on the live channel. Without a
+//     mission those panels say so instead of showing an empty frame.
 'use strict';
 
 // Display name per payload channel. The heads themselves come from configuration
@@ -66,11 +63,10 @@ function dispatchRobot(save) {
 
 // ---------------------------------------------------------------- floor map
 // Portal frame: +X along the track (the cart's direction of travel), +Y left, metres. Drawn with +X to
-// the right and +Y UP, which is the overhead convention the waypoint picker and the layout export use.
+// the right and +Y up, the overhead convention of the waypoint picker and the layout export.
 // The measured rig geometry /api/config carries (backend/client_config.py `_portal_geometry`). Returns
-// null when it is absent, and the map then says so: the fallbacks these replace ([-1.3, 1.3] for the
-// usable rail, 0.914 for the cart width) were measured numbers written into the viewer, so a map drawn
-// from them looked exactly like one drawn from the real survey while being a guess (2026-12-20).
+// null when it is absent, and the map then says so. There are no fallback numbers, because a map drawn
+// from a guess looks the same as one drawn from the survey.
 function portalGeometry() {
   const p = S.cfg && S.cfg.portal;
   if (!p || !Array.isArray(p.usable_rail_x) || p.usable_rail_x.length !== 2) return null;
@@ -243,9 +239,7 @@ function renderRobotViews() {
     if (host.children[i] !== tile.figure) host.insertBefore(tile.figure, host.children[i] || null);
     const got = robotShot(s.stream);
     // `waypoint_id` and `saved` are top-level fields of the frame payload: the gateway spreads the live
-    // channel's entry into it (backend/state.py _build_frame_payload). This read got.entry.waypoint_id
-    // until 2026-12-20 -- an object the payload never has -- so the caption never named the inspection
-    // point and never warned that a dispatch was not being written to disk.
+    // channel's entry into it (backend/state.py _build_frame_payload).
     const where = got && got.waypoint_id ? ` · ${esc(got.waypoint_id)}${got.saved ? '' : ' · 未保存'}` : '';
     // The frame's own resolution when it carries one, else what the head is configured for. A live picture is a
     // reduced copy of no record, so it claims no size.
@@ -342,9 +336,7 @@ function renderRobot() {
       && ['idle', 'completed', 'running'].includes(st);
     btn.disabled = !ready || S.pending;
     btn.textContent = live ? '机器狗执行中…' : '派出机器狗';
-    // The switch is `enabled` in config/platforms/robot.yaml. This named config/env/robot.yaml until
-    // 2026-12-20 -- an overlay that has re-stated the shipped `enabled: true` since 2026-12-18 and so
-    // turns nothing on; a reader who followed it would find the value already set and be none the wiser.
+    // The switch is `enabled` in config/platforms/robot.yaml.
     btn.title = !r ? '机器狗未启用（config/platforms/robot.yaml 的 enabled）'
       : isReplay() ? '回放没有机器狗；切换到实时'
       : live ? '一次只能派出一个任务'

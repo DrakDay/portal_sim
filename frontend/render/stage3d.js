@@ -1,9 +1,8 @@
 // The 3D stage of the fusion page: what is drawn, in what order, and from which camera.
 //
-// Commit 5.2 (2026-12-20) left this file with the decisions and moved the drawing out: the WebGL cloud
-// to render/gl_cloud.js, every overlay to render/stage_overlays.js, the free presentation camera to
-// render/free_camera.js, and the shared box / label / canvas-fit pieces to render/primitives.js. What
-// stays here is the stage's own state -- which camera, which layers, what the empty screen says.
+// This file holds the stage's own state: which camera, which layers, what the empty screen says. The
+// drawing is in render/gl_cloud.js (the WebGL cloud), render/stage_overlays.js (every overlay),
+// render/free_camera.js (the free presentation camera) and render/primitives.js (shared pieces).
 'use strict';
 // ---------------------------------------------------------------- 3D stage
 const stage = $('stage'), canvas = $('stage-canvas'), tooltip = $('tooltip');
@@ -79,7 +78,7 @@ function renderStage() {
     if (img) {
       rect = Projection.fitAspectRect(W, H, img.naturalWidth, img.naturalHeight);
       ctx.drawImage(img, rect.x, rect.y, rect.w, rect.h);
-      cam = simFrameCache.camera || presentationCamera();     // the pose this very frame was rendered with
+      cam = simFrameCache.camera || presentationCamera();     // the pose this frame was rendered with
       note.hidden = false;
       note.textContent = '仿真演示画面（不是仪器数据）· 叠加层按演示相机投影' + (canFreeCam()
         ? ` · 拖动旋转 · 右键 / Shift 拖动平移 · 滚轮缩放 · 双击回到预设${FC.inFlight ? ' · Isaac 渲染新视角…' : ''}` : '');

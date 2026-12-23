@@ -1,10 +1,9 @@
 // Sensors page: the grid of all nine instruments, and one instrument full screen with its properties
 // and readout.
 //
-// This file lays the page out; pages/sensor_renderers.js draws the samples and shell/controls.js owns
-// the point-budget control the LiDAR panel shows (both split out in Commit 5.2, 2026-12-20 -- the
-// budget control was reached across into from pages/fusion_page.js). `sensorStateText` and
-// `currentFrame`, which both files need, went to shell/state.js beside devState and health.
+// This file lays the page out. pages/sensor_renderers.js draws the samples, shell/controls.js owns the
+// point-budget control the LiDAR panel shows, and shell/state.js has `sensorStateText` and
+// `currentFrame`.
 'use strict';
 // ---------------------------------------------------------------- sensors page (grid + overview, or one sensor in focus)
 const REASON_LABEL = [

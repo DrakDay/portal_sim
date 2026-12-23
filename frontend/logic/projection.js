@@ -310,15 +310,12 @@ const Projection = (() => {
     return [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16)];
   }
 
-  // The ramps below come in pairs, as the thermal palette already did: `*ToRgb` returns the [r, g, b]
-  // triple and `colorBy*` wraps it in the CSS string. A per-point renderer wants the triple -- the 3D
-  // stage used to call colorByRange and then parse the string it had just built back into numbers with
-  // `.match(/\d+/g).map(Number)`, once per point of every scan (fixed 2026-12-20).
+  // The ramps below come in pairs, like the thermal palette: `*ToRgb` returns the [r, g, b] triple for a
+  // per-point renderer, and `colorBy*` wraps it in the CSS string.
 
   // Perceptually uniform colour-blind-safe sequential ramp (gold -> teal -> sky -> royal blue).
-  // A non-finite value is not a colour: null, as temperatureToRgb already answered for one. Both ramps
-  // used to carry the NaN through Math.round into `rgb(NaN,NaN,NaN)`, which a canvas silently ignores --
-  // the point kept whatever fill was set last, so a missing range looked like its neighbour's colour.
+  // A non-finite value gives null, as in temperatureToRgb. A canvas ignores `rgb(NaN,NaN,NaN)` and keeps
+  // the last fill, so a missing range would take its neighbour's colour.
   function rangeToRgb(r, minM = 0.2, maxM = 3.5) {
     if (!Number.isFinite(r)) return null;
     const span = Math.max(1e-6, maxM - minM);
