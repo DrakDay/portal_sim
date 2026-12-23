@@ -1,19 +1,14 @@
 """Plan a route for the robot around the room's obstacles. Pure: no Isaac, no pxr, no truth.
 
-Until 2026-12-18 the mission drove straight at each waypoint: `command_for` turned towards the target and
-walked, which is all that was needed while the dock and both inspection points sat on one open stretch of
-floor. With the points the user placed on the measured floor plan that no longer holds -- the route from
-the dock to the first waypoint has to pass the track bed, and the second waypoint sits beyond the end of
-the rails, so a straight line between them runs through the ballast.
+A straight line does not work here: the dock's route to the first waypoint passes the track bed, and the line to the
+second one, beyond the end of the rails, crosses the ballast.
 
-The grid this plans on is an occupancy map of the room at the robot's own body height, built from the
-same unified mesh the physics uses (sim/scene_builder/robot/occupancy.py). Obstacles are inflated by the
-robot's half-width plus its gait error before the search, so a path that exists is one the robot can
-actually follow rather than one that fits a point.
+The grid is an occupancy map of the room at the robot's body height, built from the same unified mesh the physics uses
+(sim/scene_builder/robot/occupancy.py). Obstacles are inflated by the robot's half-width plus its gait error before
+the search, so the robot can follow any path that is found.
 
-A* on a 4/8-connected grid, not a sampling planner: the map is small (a few thousand cells), the room is
-static, and a deterministic result is worth more here than optimality -- the same configuration has to
-produce the same route every run, so a failure can be reproduced.
+A* on a 4/8-connected grid, not a sampling planner: the map has a few thousand cells, the room is static, and the same
+configuration has to produce the same route every run so that a failure can be reproduced.
 """
 from __future__ import annotations
 
@@ -29,9 +24,8 @@ _STEPS = [(1, 0, 1.0), (-1, 0, 1.0), (0, 1, 1.0), (0, -1, 1.0),
 class NoRouteError(Exception):
     """No free path exists between two points on the inflated grid.
 
-    Raised rather than returning an approximate route: "the robot cannot get there" is a fact the caller
-    has to act on -- by moving a waypoint, by accepting a tighter clearance, or by not dispatching -- and
-    silently returning the straight line would walk it into the obstacle the inflation exists to avoid.
+    Raised instead of returning a straight line, which would walk the robot into the obstacle. The caller has to move a
+    waypoint, accept a tighter clearance or not dispatch.
     """
 
 
@@ -96,9 +90,8 @@ class OccupancyGrid:
     def nearest_free(self, x: float, y: float, max_radius_m: float) -> tuple[int, int] | None:
         """The closest free cell to a point, within a radius. None when everything near it is blocked.
 
-        Needed because a commanded position is a point the robot's *centre* should reach, and inflation
-        can mark that centre blocked while the position is still reachable -- a waypoint deliberately
-        close to the cart is the normal case, not an error.
+        A commanded position is where the robot's centre should be, and inflation can mark that cell blocked when the
+        waypoint is deliberately close to the cart.
         """
         i0, j0 = self.index_of(x, y)
         if not self.occupied(i0, j0):
@@ -125,8 +118,7 @@ def plan(grid: OccupancyGrid, start: tuple[float, float], goal: tuple[float, flo
          *, snap_radius_m: float = 0.5) -> list[tuple[float, float]]:
     """A* from `start` to `goal` in portal-frame metres; returns the waypoints of the route.
 
-    The returned route starts at `start` and ends at `goal` exactly, whatever cells were used to reach
-    them: the caller commanded those positions, and the grid is only how the robot gets between them.
+    The route begins at `start` and ends at `goal`, not at the centres of the cells they fall in.
     """
     si = grid.nearest_free(*start, snap_radius_m)
     gi = grid.nearest_free(*goal, snap_radius_m)

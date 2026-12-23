@@ -35,8 +35,8 @@ def validate_views_and_viewer(cfg: Config) -> None:
     for key, views in (('presentation.presets', cfg.presentation.presets), ('cart_validation.views', cfg.cart_validation.views)):
         for name, view in views.items():
             require(view.eye != view.target, f'{key}.{name}.target', 'must differ from eye')
-    # A preset follows one thing or nothing: the cart moves along +X and the robot moves in X and Y, so
-    # "both" has no meaning and would silently pick one.
+    # A preset follows one thing or nothing: the cart moves along +X and the robot moves in X and Y, so "both" has
+    # no meaning.
     for name, preset in cfg.presentation.presets.items():
         require(not (preset.follow_cart and getattr(preset, 'follow_robot', False)),
                 f'presentation.presets.{name}.follow_robot',

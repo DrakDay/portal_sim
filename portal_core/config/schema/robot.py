@@ -1,15 +1,15 @@
-"""config/platforms/robot.yaml: the inspection robot (quadruped), its dock, inspection waypoints, PTZ payload and scenarios.
+"""config/platforms/robot.yaml: the inspection robot (quadruped), its dock, waypoints, PTZ payload and scenarios.
 
-The robot is not one of the nine portal instruments: it is an actuator that reacts to an alert, walks to configured
-inspection waypoints, captures a PTZ image pair at each and returns to its dock. Its mission runs as its own
-acquisition epoch after a cart pass, never inside one.
+The robot is not one of the nine portal instruments. It reacts to an alert, walks to the configured waypoints,
+captures a PTZ image pair at each and returns to its dock. Its mission runs as its own acquisition epoch after a
+cart pass, never inside one.
 
-Measured reality the defaults respect (do not "fix" these without re-measuring):
+Measured limits behind the defaults (re-measure before changing them):
   * The usable floor is almost entirely on +Y. The LiDAR room proxy spans y = -0.02 .. 6.35 m in the portal frame,
-    so the -Y side is a wall right next to the track and holds no waypoint.
-  * The portal is 1.716 m wide inside (posts at y = +0.833 / -0.883). Spot is about 0.5 m wide and its RL gait
-    lands within ~0.6 m of a commanded pose (measured on the bundled example, 2026-12-17), so a path through the
-    portal is not safe by default; `allow_portal_transit` has to be set deliberately.
+    so the -Y side is a wall next to the track and holds no waypoint.
+  * The portal is 1.716 m wide inside (posts at y = +0.833 / -0.883). Spot is about 0.5 m wide and its gait lands
+    within about 0.6 m of a commanded pose (bundled example, 2026-12-17), so walking through the portal is not safe
+    by default. `allow_portal_transit` has to be set deliberately.
   * Floor is z = portal.ground_z = -0.317 m relative to the rail top.
 """
 from __future__ import annotations
@@ -55,9 +55,8 @@ class Covers:
 class Waypoint:
     """One inspection stop: where to stand, which way to face, where to point the head.
 
-    position_xyz_m is the body centre on the floor in the portal frame. Approximate by nature: the gait cannot hit
-    it exactly, so `mission.arrive_tolerance_m` decides when the robot counts as arrived and the pose actually
-    reached is what gets recorded with each image.
+    position_xyz_m is the body centre on the floor in the portal frame. The gait cannot hit it exactly:
+    `mission.arrive_tolerance_m` decides when the robot has arrived, and each image records the pose reached.
     """
 
     id: Annotated[str, 'identifier']
@@ -72,10 +71,9 @@ class Waypoint:
 class Dock:
     """Charging dock: where the robot waits, and where every mission begins and ends.
 
-    `position_xyz_m` z is the floor, like every waypoint. The robot is *spawned* `spawn_height_m` above it with
-    its legs hanging, and settles onto the floor -- the policy's own env config does the same (`init_state.pos.z
-    = 0.5`, measured 2026-12-17). Spawning with the body at floor level puts the legs underneath the floor, and
-    the robot never stands up: it sat at the dock for 20 s without walking.
+    `position_xyz_m` z is the floor, like every waypoint. The robot is spawned `spawn_height_m` above it with its
+    legs hanging and settles onto the floor, as the policy's own env config does (`init_state.pos.z = 0.5`). Spawned
+    with the body at floor level, the legs start under the floor and the robot never stands up (measured 2026-12-17).
     """
 
     position_xyz_m: Vec3
@@ -124,11 +122,10 @@ class PhysicsConfig:
     between runs (user accepted 2026-12-17), so every image records the pose actually reached."""
 
     enabled: bool = True
-    # The bundled policy's env config asks for physics dt = 0.002 s (500 Hz) with decimation 10, so the policy
-    # itself is evaluated at 50 Hz (assets/robot/spot_policies/physx_env.yaml, read 2026-12-17). 500 Hz does not
-    # divide the 60 Hz project timeline (8.333 substeps), so the user chose 8 substeps = 480 Hz: the timeline and
-    # every instrument stay as they are, and the physics step is 4 % longer than the policy was trained with.
-    # Whether the gait tolerates that is a measured question, not an assumption -- see FUSION_STATE.
+    # The bundled policy was trained with physics dt = 0.002 s (500 Hz) and decimation 10, so it is evaluated at
+    # 50 Hz (physx_env.yaml, read 2026-12-17). 500 Hz does not divide the 60 Hz timeline (8.333 substeps), so the
+    # user chose 8 substeps = 480 Hz. The physics step is 4 % longer than in training. FUSION_STATE records how the
+    # gait behaves at that rate.
     substeps_per_update: PositiveInt = 8
     policy: str = 'assets/platforms/spot/policies/physx_policy.onnx'
     # The policy's evaluation period (physics dt x decimation, 50 Hz for the bundled artefact) is read by the
@@ -195,9 +192,8 @@ class RobotConfig:
     dock: Dock = Dock(position_xyz_m=(1.60, 1.20, -0.317), yaw_deg=180.0)
     waypoints: tuple[Waypoint, ...] = ()
     mission: MissionConfig = MissionConfig()
-    # Which sensor payload the robot carries: the stem of a config/sensors/<payload>.yaml. The payload's
-    # own parameters live there (2026-12-19), because it is an observing device and not a chassis
-    # property -- and because sitting in this file is how it came to read the portal cameras' blocks.
+    # Which sensor payload the robot carries: the stem of a config/sensors/<payload>.yaml, which holds the
+    # payload's own parameters.
     payload: Literal['ptz'] = 'ptz'
     physics: PhysicsConfig = PhysicsConfig()
     scenario: ScenarioConfig = ScenarioConfig()

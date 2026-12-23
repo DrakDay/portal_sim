@@ -1,13 +1,13 @@
 """Rules that span several configuration files (run once by load_config, before any runtime starts).
 
-Rules about a single value belong in the schema (Bounds, Literal, Annotated tags). Rules that read more
-than one file live here, grouped by what they are about:
+Rules about a single value belong in the schema (Bounds, Literal, Annotated tags). Rules that read more than one file
+are here, grouped by subject:
 
-* `sensors`  -- the gantry's nine instruments: optics, rates, the instance table, LiDAR returns.
-* `scene`    -- the room and what stands in it: prim paths, measured geometry, cart model, 3DGS edits.
-* `robot`    -- the inspection robot and the PTZ payload it carries.
-* `viewer`   -- what the operator sees and the ports that carry it.
-* `common`   -- helpers more than one of those needs.
+* `sensors`: the gantry's nine instruments (optics, rates, the instance table, LiDAR returns).
+* `scene`: the room and what stands in it (prim paths, measured geometry, cart model, 3DGS edits).
+* `robot`: the inspection robot and the PTZ payload it carries.
+* `viewer`: what the operator sees and the ports that carry it.
+* `common`: helpers more than one of those needs.
 
 `validate` keeps the order fixed, so the first violated rule is the one reported.
 """

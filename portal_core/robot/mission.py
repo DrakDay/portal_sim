@@ -1,22 +1,19 @@
 """Inspection mission: the phases a robot goes through, and the state machine that advances them.
 
-Pure: no Isaac Sim, no USD, no truth. The simulator feeds measured poses in and gets a command out; the same state
+Pure: no Isaac Sim, no USD, no truth. The simulator feeds measured poses in and gets a command out. The same state
 machine would drive a real robot from its odometry.
 
-Why this is a state machine and not a timed trajectory (as `sim/acquisition/plan.py` is for the cart): the cart is
-kinematic, so its pose at every update is known in advance. The robot walks on a dynamically simulated RL gait that
-lands within ~0.6 m / 27 deg of a commanded pose (measured on the bundled Spot example, 2026-12-17), and PhysX is
-not bit-reproducible between runs. There is therefore no pose schedule to precompute: the mission advances on
-*arrival*, which is observed, and gives up on a timeout, which is bounded. Every capture records the pose actually
-reached, never the commanded one.
+The cart's pose is known in advance at every update (`sim/acquisition/plan.py`). The robot's is not: its gait lands
+within about 0.6 m / 27 deg of a commanded pose (bundled Spot example, 2026-12-17) and PhysX is not reproducible
+between runs. The mission therefore advances on observed arrival and gives up on a timeout. Every capture records the
+pose reached, not the commanded one.
 
 Phase order for N capture waypoints:
 
     undock -> (approach -> [refine] -> settle -> capture) x N -> return -> dock       (return_to_dock)
     undock -> (approach -> [refine] -> settle -> capture) x N                         (otherwise)
 
-A waypoint that times out is abandoned (recorded with the reason) and the mission continues with the next one, so a
-robot that cannot reach one inspection point never blocks the simulation.
+A waypoint that times out is abandoned, with the reason recorded, and the mission continues with the next one.
 """
 from __future__ import annotations
 
@@ -31,11 +28,9 @@ class PhaseKind(str, Enum):
     """What the robot is doing. Values are stable: they are written into mission.json."""
 
     UNDOCK = 'undock'
-    # A corner of a planned route, inserted between the commanded positions by
-    # portal_core/robot/navigation.py (2026-12-18). It has no waypoint_id and nothing is captured
-    # there: it exists only so the robot walks around the track bed instead of into it. Arrival needs
-    # position alone, not heading -- the robot is passing through, and holding a heading at a corner it
-    # is about to leave would cost a turn for nothing.
+    # A corner of a planned route, inserted between the commanded positions by portal_core/robot/navigation.py. It has
+    # no waypoint_id and nothing is captured there. Arrival needs position alone, because the robot leaves the corner
+    # straight away.
     TRANSIT = 'transit'
     APPROACH = 'approach'
     REFINE = 'refine'
@@ -130,8 +125,8 @@ class MissionPlan:
 def select_waypoints(robot_cfg, ids: Sequence[str] | None):
     """`robot_cfg` with only the waypoints `ids` names, in the order it names them; all of them when None.
 
-    The decision seat asks for particular waypoints (orchestration/); a name the configuration does not have
-    is an error here rather than a silently shorter mission.
+    The decision seat asks for particular waypoints (orchestration/). A name the configuration does not have raises, so a
+    typo cannot shorten the mission.
     """
     if ids is None:
         return robot_cfg
@@ -148,11 +143,9 @@ def plan_mission(robot_cfg, *, speed_scale: float | None = None, grid=None) -> M
 
     `speed_scale` overrides `scenario.speed_scale`, so one scenario sweep can vary speed without editing waypoints.
 
-    `grid` is an inflated `portal_core.robot.navigation.OccupancyGrid`. Given one, the straight line
-    between consecutive commanded positions is replaced by a planned route and its corners become
-    TRANSIT phases, so the robot walks around the track bed rather than into it. Without one the mission
-    is the straight-line sequence it was before 2026-12-18 -- which is what the synthetic tests drive,
-    and what a caller gets when no map has been built for the scene.
+    `grid` is an inflated `portal_core.robot.navigation.OccupancyGrid`. With one, the straight line between consecutive
+    commanded positions is replaced by a planned route, whose corners become TRANSIT phases. Without one the robot walks
+    straight lines, as the synthetic tests do.
     """
     m = robot_cfg.mission
     scale = robot_cfg.scenario.speed_scale if speed_scale is None else speed_scale
@@ -288,9 +281,8 @@ class MissionState:
             return self.phase
 
         if p.kind is PhaseKind.TRANSIT:
-            # A route corner: position alone ends it. Requiring the heading too would make the robot
-            # turn to face a direction it is about to leave, and the corner carries no heading worth
-            # holding -- navigation chose it for where it is, not for where it points.
+            # A route corner ends on position alone. Requiring the heading too would make the robot turn towards a direction
+            # it is about to leave.
             if dist <= self.plan.arrive_tolerance_m:
                 self._advance(sim_t)
             elif elapsed >= self.plan.arrive_timeout_s:
@@ -315,9 +307,9 @@ class MissionState:
                     self._advance(sim_t)
             return self.phase
 
-        # The approach hands over to the slow refining phase once the robot is near, even if the heading is still
-        # off: correcting heading is exactly what refining is for. Without a refining phase, only a full arrival
-        # (position and heading) ends the approach.
+        # The approach hands over to the slow refining phase once the robot is near, even if the heading is still off,
+        # because refining corrects the heading. Without a refining phase, only a full arrival (position and heading)
+        # ends the approach.
         if arrived or (p.kind is PhaseKind.APPROACH and dist <= self.plan.refine_within_m
                        and self._next_kind() is PhaseKind.REFINE):
             self._advance(sim_t)

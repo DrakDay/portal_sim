@@ -56,8 +56,7 @@ class RunWriter:
         try:
             self.dir.mkdir()
         except FileExistsError:
-            # Two recordings inside one second, or a caller reusing an id it already wrote. Suffix rather
-            # than overwrite: a recording is never silently replaced.
+            # Two recordings inside one second, or a caller reusing an id it already wrote: add a suffix, never overwrite.
             for n in range(2, 100):
                 self.dir = root / f'{self.pass_id}_{n}'
                 try:

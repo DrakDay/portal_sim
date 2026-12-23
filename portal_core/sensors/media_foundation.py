@@ -1,10 +1,8 @@
 """H.264 in an MP4 file through Media Foundation, the encoder Windows itself ships.
 
-Why not a package: Isaac Sim's Python has no video encoder usable here. Its OpenCV is built without one, and its
-`omni.videoencoding` extension writes one file at a time while a pass records seven. The recordings used to go through
-imageio_ffmpeg, which is not part of Isaac Sim, so on a machine where nobody had installed it by hand every pass
-silently had no video (from the Isaac Sim 6.3 install of 2026-12-21 until 2026-12-22). Media Foundation needs nothing
-but Windows 10/11, and uses the GPU's encoder when the machine has one.
+Isaac Sim's Python has no video encoder usable here. Its OpenCV is built without one, and its `omni.videoencoding`
+extension writes one file at a time while a pass records seven. Media Foundation needs nothing but Windows 10/11, and
+uses the GPU's encoder when the machine has one.
 
 ctypes against the COM interfaces, limited to what one constant-rate video stream needs. The numbers after each method
 name are its place in the interface's method table (mfobjects.h, mfreadwrite.h, mftransform.h); they are a fixed ABI.

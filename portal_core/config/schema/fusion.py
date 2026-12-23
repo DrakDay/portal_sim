@@ -17,7 +17,7 @@ class Segmentation:
     """
 
     enabled: bool
-    ground_z_m: float                 # the rail top, not the floor -- see the comment in config/fusion/fusion.yaml
+    ground_z_m: float                 # the rail top, not the floor (see the comment in config/fusion/fusion.yaml)
     ground_tolerance_m: Positive
     cluster_voxel_m: Positive
     cluster_min_points: PositiveInt
@@ -58,15 +58,9 @@ class Online:
 class Projection:
     """How a camera's pixels are matched to the fused cloud's voxels (fusion/projection.py).
 
-    Shared by every modality that projects an image onto the cloud, because it describes the GEOMETRY of
-    that operation -- which voxel a pixel belongs to, and when a voxel is hidden behind another. Nothing
-    here is about what the camera measures, so the RGB trio and the thermal heads legitimately use the
-    same rules.
-
-    It is a block of its own since 2026-12-19. Before that only `rgb_colour` carried these eight keys and
-    `ThermalMapper` was handed that block as a fallback, so the thermal projection silently inherited the
-    RGB colouriser's settings and changing one changed the other with no way to tell from the config.
-    Each consumer now resolves `fusion.projection` explicitly, and may override any key in its own block.
+    It describes geometry only: which voxel a pixel belongs to, and when one voxel hides another. The RGB and
+    thermal cameras therefore share it. Each consumer resolves `fusion.projection` and may override any key in
+    its own block.
     """
 
     selection: Literal['nearest', 'centre', 'weighted']

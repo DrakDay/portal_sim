@@ -1,12 +1,10 @@
-"""The H.264 recording of one camera: the shared encoder preset and each stream's own settings.
+"""The H.264 recording of one camera: the shared encoder settings and each stream's own settings.
 
-The project records two streams per camera (PROJECT_SPEC "相机数据的两条流"): a continuous high-bitrate
-video for a person to watch, and lossless frames for measurement and training. This module describes only
-the first.
+The project records two streams per camera (PROJECT_SPEC "相机数据的两条流"): a continuous high-bitrate video for a
+person to watch, and lossless frames for measurement and training. This module describes only the first.
 
-These are the declarations. How a stream's block and the shared preset combine is `portal_core.config.video
-.resolve_video_config`, which is the only way they are ever combined: it takes the stream's OWN native
-resolution, so it never sees, and can never fall back to, another device's block.
+`portal_core.config.video.resolve_video_config` is the only place a stream's block and the shared settings are
+combined. It takes the stream's own native resolution, so it cannot fall back to another device's block.
 """
 from __future__ import annotations
 
@@ -31,12 +29,11 @@ class VideoEncodingDefaults:
 
 @dataclass(frozen=True)
 class StreamVideoConfig:
-    """One camera's own video settings. Every encoder field is optional: None = the shared preset.
+    """One camera's own video settings. An encoder field left at None takes the shared setting.
 
-    `resolution` None means this camera's own acquisition resolution -- NEVER another device's. A pair
-    records at that size instead, which is what the portal RGB cameras do (2x2 binned: same field of
-    view, a quarter of the pixels, 3.6 ms a frame against 11.8 at full resolution, measured 2026-12-18).
-    `rate_hz` None means the camera's own frame rate.
+    `resolution` None means this camera's own acquisition resolution. A given pair records at that size instead, as
+    the portal RGB cameras do (2x2 binned: same field of view, a quarter of the pixels, 3.6 ms a frame against 11.8
+    at full resolution, measured 2026-12-18). `rate_hz` None means the camera's own frame rate.
     """
 
     enabled: bool

@@ -34,8 +34,7 @@ class DisplayColors:
     red: Color
     steel: Color
     green: Color
-    # 2026-12-18: frame / rail / floor dropped with track.py and portal/frame.py; those surfaces now come
-    # from the unified room asset and carry its own material.
+    # Frame, rail and floor come from the unified room asset with its own material, so they are not listed here.
     sensor: dict[SensorType, Color]
 
 

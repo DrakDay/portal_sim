@@ -1,13 +1,11 @@
-"""Replaying a recorded pass: the merged stream iterator, and running fusion over it in this process.
+"""Replaying a recorded pass: one iterator over its scans, frames and audio, in acquisition order.
 
-Two near-identical time-merging iterators existed before the 2026-12-20 split: Run.iter_scans (LiDAR only) and
-tools/run_fusion.py's iter_scans_and_frames (LiDAR + RGB + thermal). Both sorted their items by acquisition
-time, both paced by the same `wall0 + (t - t0) / rate` formula, and both had to agree with the gateway replay
-for a replay to mean anything. iter_replay below is that one iterator; Run.iter_scans delegates to it.
+iter_replay serves Run.iter_scans, tools/run_fusion.py and the gateway replay, so all three deliver the same order and
+the same pacing.
 
-Only the merging and pacing live here: portal_core is below fusion in the layer graph
-(tests/architecture/test_layer_dependencies.py), so driving an OnlineLidarFusion over these items and writing
-its output belongs in fusion/replay.py, which imports this module.
+Only merging and pacing are here. portal_core is below fusion in the layer graph
+(tests/architecture/test_layer_dependencies.py), so driving an OnlineLidarFusion over these items is in
+fusion/replay.py, which imports this module.
 """
 from __future__ import annotations
 
@@ -41,7 +39,7 @@ def replay_items(run, *, feed_rgb: bool = True, feed_thermal: bool = True, feed_
 def pace(items: Iterator[tuple], rate: float | None):
     """Yield (item, published_wall), sleeping so item k is delivered at its simulation time divided by rate.
 
-    rate None or 0: as fast as possible, and published_wall is simply now.
+    rate None or 0: as fast as possible, and published_wall is now.
     """
     first = True
     wall0 = t0 = 0.0

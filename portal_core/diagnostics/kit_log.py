@@ -1,29 +1,22 @@
-"""Kit's own log: write it beside the run, and summarise what it says on the way out.
+"""Kit's own log: write it beside the run, and summarise it when the run ends.
 
-Kit writes a detailed log of its own, separate from this project's logging. By default it lands in
-~/.nvidia-omniverse/logs/Kit/<app>/<version>/kit_<timestamp>.log -- nowhere near the run output -- and
-nothing here read it until 2026-12-20. That is the channel that carries a 3DGS asset failing to load, a
-VRAM ceiling, an RTX fallback and PhysX's complaints about the stage, so a problem visible only there
-cost a full 20-minute mission to notice, if it was noticed at all.
+Kit writes its own log, separate from this project's logging, by default to
+~/.nvidia-omniverse/logs/Kit/<app>/<version>/kit_<timestamp>.log. A 3DGS asset that fails to load, a VRAM limit, an RTX
+fallback and PhysX's complaints about the stage are reported only there.
 
-Two functions:
-  * `kit_log_args(path)` -- command-line arguments that point Kit's log at `path`, so it is written
-    beside whatever the run produced instead of into the user profile.
-  * `scan_kit_log(path)` -- counts and excerpts by category, to print when a run finishes.
+  * `kit_log_args(path)`: command-line arguments that point Kit's log at `path`.
+  * `scan_kit_log(path)`: counts and excerpts by category, to print when a run finishes.
 
-Line format, from the real logs (Isaac Sim 6.2, verified 2026-12-20):
+Line format, from real logs (Isaac Sim 6.2, verified 2026-12-20):
 
     2026-12-19T08:43:17Z [Info] [carb] Logging to file: ...
     2026-12-19T08:44:07Z [49,790ms] [Error] [carb.scripting-python.plugin] OrchestratorError: ...
 
-The level is a bracketed word; the elapsed-milliseconds field is present on most lines but not the first
-few, so it is not relied on.
+The level is a bracketed word. The elapsed-milliseconds field is missing on the first few lines, so nothing relies on
+it.
 
-Why categories rather than "every warning": an ordinary healthy startup carries ~23 warnings -- an
-unrecognised gamepad, `pxr.Semantics is deprecated`, a missing snippets folder. A report listing all of
-them is a report nobody reads. The categories here are the ones that mean something for THIS project,
-and the counts are reported separately from the excerpts so a rise is visible even when the text is
-boilerplate.
+A healthy startup carries about 23 warnings (an unrecognised gamepad, `pxr.Semantics is deprecated`, a missing snippets
+folder), so only the categories that matter to this project are reported. Counts are reported separately from excerpts.
 """
 from __future__ import annotations
 
@@ -36,14 +29,12 @@ LINE = re.compile(r'^(?P<stamp>\S+)\s+(?:\[[\d,]+ms\]\s+)?\[(?P<level>[A-Za-z]+)
                   r'(?:\[(?P<source>[^\]]*)\]\s*)?(?P<message>.*)$')
 
 # Categories, in report order. Each is (name, pattern, minimum level to count).
-# 'Warning' means warnings and errors. Only `error` and `gaussian_loaded` look below Warning, because
-# only they carry information when Kit considers them routine.
+# 'Warning' means warnings and errors. Only `error` and `gaussian_loaded` look below Warning, because Kit logs
+# their messages at a routine level.
 #
-# The patterns match the MESSAGE, not the source field. Matching the source caught every
-# extension-startup line that merely mentions `isaacsim.replicator...`, which reported `gaussian: 30` on
-# a healthy run (measured against this machine's real logs, 2026-12-20) -- a count that large is one
-# nobody reads. For the same reason `vram` does not match "device memory": Kit's startup line
-# "CUDA available (1 device, 16276 MiB device memory)" is good news, and it was 2 of the 2 hits.
+# The patterns match the message, not the source field. Matching the source also caught extension-startup lines that
+# mention `isaacsim.replicator...` and reported `gaussian: 30` on a healthy run (2026-12-20). `vram` does not match
+# "device memory", because Kit's startup line "CUDA available (1 device, 16276 MiB device memory)" is not a problem.
 CATEGORIES: tuple[tuple[str, str, str], ...] = (
     ('error', r'', 'Error'),                      # every error, whatever it is about
     # Problems with the 3DGS background, not its ordinary loading (which `splats` below records).
@@ -64,9 +55,8 @@ SPLAT_LOADED = re.compile(r'Gaussian prim loaded:\s*(?P<prim>\S+?),\s*count=(?P<
 def kit_log_args(log_path: Path) -> list[str]:
     """Kit command-line arguments that write its log to `log_path`.
 
-    Passed through SimulationApp's `extra_args`. The directory is created here: Kit silently keeps its
-    default location if the path cannot be opened, which would look exactly like a run that logged
-    nothing.
+    Passed through SimulationApp's `extra_args`. The directory is created here, because Kit keeps its default location
+    without an error when the path cannot be opened.
     """
     log_path = Path(log_path)
     log_path.parent.mkdir(parents=True, exist_ok=True)

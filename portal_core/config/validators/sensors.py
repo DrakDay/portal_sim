@@ -187,11 +187,9 @@ def validate_pass_timing(cfg: Config) -> None:
 def validate_seal(cfg: Config) -> None:
     """The two `capture.seal` switches: one is meaningless without the other.
 
-    `pause_camera_rendering` stops rendering the five gantry cameras *once the recording is sealed*, so
-    with `enabled: false` there is no seal to hang it on and the runtime would simply never pause -- a
-    configuration that reads as a performance setting and does nothing. Rejected here rather than
-    ignored at runtime, because a silently inert switch is how a fast_smoke or A/B run ends up measuring
-    the unpaused cost and reporting it as the paused one (capture.seal, [USER 2026-12-20]).
+    `pause_camera_rendering` stops rendering the five gantry cameras once the recording is sealed. With `enabled: false`
+    there is no seal, so the runtime would never pause and a performance comparison would report the unpaused cost as the
+    paused one. The combination is rejected here (capture.seal, [USER 2026-12-20]).
     """
     seal = cfg.capture.seal
     require(seal.enabled or not seal.pause_camera_rendering, 'capture.seal.pause_camera_rendering',
@@ -219,8 +217,8 @@ def validate_lidar_returns(cfg: Config) -> None:
     validate_hit_classes(cfg)
     if c.lidar.gs_returns == 'replace':
         require(cfg.scene.room_splat, 'capture.lidar.gs_returns', 'replacement requires scene.room_splat')
-        # The rays that hit the 3DGS are re-cast against these roots; without the room mesh among them the
-        # whole room would stop returning, so the replacement would silently drop most of the scan.
+        # The rays that hit the 3DGS are re-cast against these roots. Without the room mesh among them the whole room
+        # would stop returning and most of the scan would be lost.
         require(cfg.scene.paths.room_unified in c.lidar.replace_static_roots, 'capture.lidar.replace_static_roots',
                 f'must include scene.paths.room_unified ({cfg.scene.paths.room_unified}) when gs_returns is replace')
 

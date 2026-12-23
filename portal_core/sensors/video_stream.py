@@ -5,21 +5,16 @@ The user's rule for camera data (2026-12-18, docs/PROJECT_SPEC.md "相机数据�
     系统采集与主存储流用高码率 Video（或 RTSP 视频流），但触发缺陷抓拍（Trigger）以及送入
     训练/归档的样本必须用无损或近无损 Picture（PNG / 高质量 JPG）。
 
-So this module records what happened, continuously, for as long as the pass runs -- including the whole
-of a robot dispatch. It never replaces the lossless frames: a trigger capture, a thermal radiometric
-frame and anything destined for training or archive stay PNG, written by image_stream.py beside the
-video. Reading temperatures or evaluating colour accuracy from these files would be wrong, which is why
-nothing here writes 16-bit data.
+This module records for as long as the pass runs, a robot dispatch included. Trigger captures, radiometric thermal
+frames and training or archive samples stay PNG, written by image_stream.py beside the video. Do not read temperatures
+or judge colour accuracy from these files.
 
-Why this costs what it costs, measured 2026-12-18 at the Basler's full 2448x2048: a PNG frame is
-10.17 MB and an H.264 frame 47.6 kB, 214x smaller -- three RGB cameras over a 127 s mission fall from
-87 GB to 0.41 GB. Encoding takes milliseconds per frame, which the acquisition thread does not have, so
-every stream encodes on a worker of its own.
+Measured 2026-12-18 at the Basler's full 2448x2048: a PNG frame is 10.17 MB and an H.264 frame 47.6 kB, so three RGB
+cameras over a 127 s mission need 0.41 GB instead of 87 GB. Encoding takes milliseconds per frame, which the
+acquisition thread does not have, so every stream encodes on a worker of its own.
 
-One worker per stream, not a pool: a video is an ordered sequence and two threads appending to one
-encoder would interleave frames. The queue is bounded and `submit` blocks when it is full, so a slow
-encoder slows the simulation instead of silently dropping frames -- a recording with holes in it that
-nobody noticed is worse than a slow one.
+One worker per stream, not a pool, because two threads appending to one encoder would interleave frames. The queue is
+bounded and `submit` blocks when it is full: a slow encoder slows the simulation and no frame is dropped.
 """
 from __future__ import annotations
 
@@ -134,11 +129,8 @@ class VideoStream:
     def submit(self, rgb: np.ndarray, entry: dict | None = None) -> None:
         """Queue one 8-bit RGB frame. Blocks while the queue is full (back-pressure, never drops).
 
-        `entry` carries the frame's times and identity; they are indexed beside the video so a frame in
-        the file can be located in time. The deployment this stands in for is a Jetson Orin doing the
-        capture and a Jetson Thor the inference (the user's hardware, 2026-12-18), and an inference
-        running on a video frame has to know when that frame was taken -- a frame number alone does not
-        survive a dropped or re-encoded stream.
+        `entry` carries the frame's times and identity. They are indexed beside the video, so that inference running on a video
+        frame can tell when it was taken. A frame number alone does not survive a dropped or re-encoded stream.
         """
         if self.failure is not None:
             self.dropped += 1

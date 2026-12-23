@@ -47,14 +47,13 @@ class GatewayRuntime:
 class ProfilingConfig:
     """Timeline profiler (portal_core/profiling/recorder.py; output under wip/).
 
-    Each profiled process (sim, gateway) writes Chrome-trace chunks to <output_dir>/<session>/; tools/profile_report.py
-    merges them. Overhead and sampling rates are measured at runtime and recorded in the trace, never assumed.
+    Each profiled process (sim, gateway) writes Chrome-trace chunks to <output_dir>/<session>/, and
+    tools/profile_report.py merges them. Overhead and sampling rates are measured at runtime and recorded in the trace.
 
-    [CHOICE 2026-12-19 user] Default ON, so every live simulation is recorded without being asked for: the
-    viewer's 性能记录 switch defaults from this field (portal_core/simulator_cli.py launch_schema) and the
-    backend profiles from start-up. Turn it off per run with `--no-profile` on python -m backend, the viewer's
-    性能记录 switch, or PORTAL_SIM_PROFILING_ENABLED=0. `--profile` is kept and now a no-op default.
-    Superseded the 2026-12-16 default-off decision."""
+    [CHOICE 2026-12-19 user] Default on: the viewer's 性能记录 switch takes its default from this field
+    (portal_core/simulator_cli.py launch_schema) and the backend profiles from start-up. Turn it off per run with
+    `--no-profile` on python -m backend, the 性能记录 switch, or PORTAL_SIM_PROFILING_ENABLED=0.
+    """
 
     enabled: bool = True
     session: str | None = None                  # None = start time of the process (YYYYmmdd_HHMMSS); gateway passes its own to the simulator it launches
@@ -73,11 +72,10 @@ class RuntimeConfig:
     gpu_device: Annotated[str, 'warp_device'] = 'cuda:0'
     runs_root: str = DEFAULT_RUNS_ROOT
     output_root: str = DEFAULT_RUNS_ROOT
-    # Where environment assets live. One root, because an environment is one directory: the capture in
-    # <name>/scan/, the hand-built collision meshes in <name>/collision/, and everything this project
-    # derives in <name>/derived/ (2026-12-18). Both names resolve the same tree -- `lab_assets_root` is
-    # the writable view and `source_scan_root` the read-only one -- and `writable()` is what actually
-    # refuses a write inside a capture, per path rather than per root.
+    # Where environment assets live. One directory per environment: the capture in <name>/scan/, the hand-built
+    # collision meshes in <name>/collision/, and everything this project derives in <name>/derived/.
+    # `lab_assets_root` is the writable view of that tree and `source_scan_root` the read-only one. `writable()`
+    # refuses a write inside a capture, path by path.
     lab_assets_root: str = 'assets/environments'
     source_scan_root: str = 'assets/environments'
     seed: Unsigned = 42

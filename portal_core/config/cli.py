@@ -1,12 +1,8 @@
 """Command-line helpers shared by every entry point that can redirect the output root.
 
-Before the 2026-12-20 split eight entry points each declared `--output-root` and then rebuilt the same
-`{'runtime': {'output_root': ...}}` override by hand, and they disagreed about the edge cases: some tested
-`if a.output_root` (so an explicit empty string silently fell back to the configured root), others
-`if a.output_root is not None`, and two made the flag required. The helpers below are that one decision, so
-a script states only whether the flag is required.
+A script states only whether the flag is required. What an empty or missing value means is decided here.
 
-It lives in portal_core/config/ because tools/ may not import evaluation/ (the layer graph in
+The module is in portal_core/config/ because tools/ may not import evaluation/ (the layer graph in
 tests/architecture/test_layer_dependencies.py), and both layers declare this flag.
 """
 from __future__ import annotations
@@ -25,8 +21,7 @@ def add_output_root(parser: argparse.ArgumentParser, *, required: bool = False, 
 def output_root_overrides(value, base: dict | None = None) -> dict | None:
     """load_config overrides that redirect runtime.output_root, or `base` unchanged when no value was given.
 
-    An explicit empty string is a value the user typed, not an absence, so it is passed through to the config
-    layer and rejected there rather than being silently ignored here.
+    An explicit empty string is a value the user typed. It is passed to the config layer, which rejects it.
     """
     if value is None:
         return base

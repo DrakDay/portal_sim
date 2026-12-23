@@ -12,16 +12,15 @@ from portal_core.calibration.pinhole import camera_intrinsics, look_at_pose
 def preset_look_at(pres_cfg: dict, preset: str, *, cart_x: float = 0.0, robot_xyz=None) -> tuple[list, list, float]:
     """Eye, target and focal length of a preset, portal frame. The only place that decides where a preset stands.
 
-    sim/scene_builder/presentation_camera.py puts the USD camera here and the calibration below reports it. Each
-    worked it out for itself until 2026-12-22 and they had disagreed once: follow_robot reached one and not the
-    other, and the reported pose aimed at the world origin (measured 2026-12-18).
+    sim/scene_builder/presentation_camera.py puts the USD camera here and the calibration below reports it, so the two
+    cannot disagree.
 
-    A stationary preset ignores both positions. follow_cart moves along +X with the cart. follow_robot moves with
-    the robot's whole position; without a robot it stays at the configured offsets from the origin.
+    A stationary preset ignores both positions. follow_cart moves along +X with the cart. follow_robot moves with the
+    robot's whole position; without a robot it stays at the configured offsets from the origin.
 
-    `stand_toward_m` turns a follow_robot offset about the robot so that the camera stands on the side of that
-    point, at the configured distance and height. A fixed offset stood outside the room at wp_2 (measured
-    2026-12-22: robot at (-2.42, -0.48), camera at (-4.01, -2.07), walls at x = -3.32 and y = -1.41).
+    `stand_toward_m` turns a follow_robot offset about the robot so that the camera stands on the side of that point, at
+    the configured distance and height. A fixed offset stood outside the room at wp_2 (measured 2026-12-22: robot at
+    (-2.42, -0.48), camera at (-4.01, -2.07), walls at x = -3.32 and y = -1.41).
     """
     p = pres_cfg['presets'][preset]
     eye, target = [float(v) for v in p['eye']], [float(v) for v in p['target']]

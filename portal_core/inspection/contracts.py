@@ -1,13 +1,13 @@
 """Shapes of the inspection view, the policy decision and the inspection report, and their checks.
 
-Three documents cross the decision seat's boundary, and each is plain JSON so an agent can read and write it:
+Three documents cross the decision seat's boundary. Each is plain JSON so an agent can read and write it:
 
-* **view** (orchestrator -> seat): what the gantry found, what is missing, what the robot can do, how much budget
-  is left, and what happened on earlier rounds. Built from perception's output only.
-* **decision** (seat -> orchestrator): dispatch the robot with a request, or conclude. Checked strictly, because
-  the seat may be an agent: an answer that does not parse is refused with the reason, never guessed at.
-* **report** (orchestrator -> disk): every round's view reference, decision and verdict, the missions, the
-  conclusion and its limits. One per inspection, whatever the outcome.
+* view (orchestrator to seat): what the gantry found, what is missing, what the robot can do, how much budget is left,
+  and what happened on earlier rounds. Built from perception's output only.
+* decision (seat to orchestrator): dispatch the robot with a request, or conclude. The seat may be an agent, so an
+  answer that does not parse is refused with the reason.
+* report (orchestrator to disk): every round's view reference, decision and verdict, the missions, the conclusion and
+  its limits. One per inspection, whatever the outcome.
 
 Times in a view are on the pass's physics clock (s since the pass origin) unless the key ends in `_wall`.
 """

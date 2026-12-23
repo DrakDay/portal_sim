@@ -1,20 +1,20 @@
-"""Opt-in timeline profiler shared by sim/ and backend/ (runtime.profiling; default off). Pure stdlib, no Isaac.
+"""Timeline profiler shared by sim/ and backend/ (runtime.profiling). Pure stdlib, no Isaac.
 
 One Profiler per process records
   * spans      named wall-time intervals (Chrome trace 'X'), nested per thread: `with prof.span('app_update'):`
   * intervals  spans whose start was taken elsewhere (queue waits): prof.interval('fusion.queue_wait', t0_ns)
   * latencies  cross-process delays in ms computed from wall-clock stamps carried by the messages (Chrome 'C',
-               cat 'latency'), e.g. simulator publish -> gateway receive
+               cat 'latency'), e.g. simulator publish to gateway receive
   * counters   gauges (GPU memory, process CPU / RSS, queue depths; Chrome 'C')
   * marks      instants (pass start / end; Chrome 'i')
 into a bounded in-memory ring (oldest dropped and counted). A ProfileSession flushes the ring to
 <output_dir>/<session>/<process>-<pid>-<seq>.trace.json every flush_interval_s and at close, so a killed process loses
 at most one interval. Timestamps are perf_counter_ns anchored once to time.time_ns, written as absolute Unix
-microseconds: traces of processes on the same machine line up without a clock exchange. Perfetto
+microseconds, so traces of processes on the same machine line up without a clock exchange. Perfetto
 (ui.perfetto.dev) and chrome://tracing open each chunk; tools/profile_report.py merges a session and summarises it.
 
-Disabled (the default) the module-level profiler is a NullProfiler: span() returns one shared no-op object, nothing is
-recorded, no thread or file is created. Importing this module has no side effects.
+When disabled, the module-level profiler is a NullProfiler: span() returns one shared no-op object, nothing is recorded,
+no thread or file is created. Importing this module has no side effects.
 """
 from __future__ import annotations
 

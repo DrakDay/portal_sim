@@ -102,26 +102,20 @@ class AcousticIo:
 
 @dataclass(frozen=True)
 class Seal:
-    """Sealing the gantry's live recording: the cart left its window, or the robot was dispatched.
+    """Sealing the gantry's live recording when the cart leaves its window or the robot is dispatched.
 
-    [USER 2026-12-20] Two switches, and they are independent.
+    [USER 2026-12-20] Two independent switches.
 
-    `enabled` (default true) is the recording decision: sealing stops all SEVEN gantry streams writing to
-    disk -- the five cameras write no more video and the two LiDAR no more scans -- because what follows
-    is the robot's to record. Recording it from the gantry cost a pass its interpretation once:
-    pass_20261219_182725 ended with tens of seconds of parked-cart stills on every gantry video and 1274
-    standing scans a side, which made offline fusion replay conclude no cart had passed (v_est_final
-    -0.002 m/s, defects []). Set false to keep all seven recording through a dispatch.
+    `enabled` (default true): sealing stops all seven gantry streams (five cameras, two LiDARs) writing to disk.
+    What follows is the robot's to record. Without the seal, pass_20261219_182725 ended with tens of seconds of
+    parked-cart video and 1274 standing scans a side, and offline replay concluded that no cart had passed
+    (v_est_final -0.002 m/s, defects []). Set false to keep all seven recording through a dispatch.
 
-    `pause_camera_rendering` (default false) is a performance choice on top of it: with the recording
-    sealed, also stop RENDERING the five cameras. Off by default because every instrument then keeps
-    running and streaming to the viewer, which is what an operator watching a dispatch expects; turn it
-    on for a fast smoke run or a performance A/B. Measured 2026-12-20 with the five built as the captures
-    build them: 29.21 -> 8.58 ms/update, resume clean with no black frames
-    (wip/explore/FINDINGS_render_product_pause.md).
+    `pause_camera_rendering` (default false): once sealed, also stop rendering the five cameras. The default keeps
+    them streaming to the viewer. Turn it on for a fast smoke run or a performance A/B. Measured 2026-12-20:
+    29.21 -> 8.58 ms/update, no black frames on resume (wip/explore/FINDINGS_render_product_pause.md).
 
-    Whatever these say, the two LiDAR go on being PROCESSED and published, so the browser's 3-D point
-    cloud shows the robot walking through the portal. That contract is not switchable.
+    The two LiDARs are always processed and published, so the browser's point cloud shows the robot walking.
     """
 
     enabled: bool = True

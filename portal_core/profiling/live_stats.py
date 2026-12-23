@@ -1,4 +1,4 @@
-"""Rolling-window profiler statistics for the viewer's 性能 page (2026-12-16). Pure: numpy, no Isaac.
+"""Rolling-window profiler statistics for the viewer's 性能 page. Pure: numpy, no Isaac.
 
 A LiveStats is a Profiler listener (Profiler.add_listener): it sees every recorded event on the recording thread and
 keeps the last window_s of
@@ -6,8 +6,8 @@ keeps the last window_s of
     the same thread inside the step and folded into STACK_KEYS (render = app_update minus the writer callbacks nested in
     it; other = step time no span covers),
   * every other span (worker threads included), every latency sample (cat 'latency') and every counter.
-snapshot() turns that into JSON-ready statistics; the simulator puts it in its status messages (viewer.profile_panel
-publish_hz), the gateway adds its own and pushes 'profile' events. The viewer only draws them.
+snapshot() turns that into JSON-ready statistics. The simulator puts it in its status messages (viewer.profile_panel
+publish_hz), and the gateway adds its own and pushes 'profile' events. The viewer only draws them.
 """
 from __future__ import annotations
 

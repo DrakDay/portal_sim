@@ -1,22 +1,21 @@
-"""Live transport on localhost (TCP), and the common scan-source interface shared with replay.
+"""Live transport on localhost (TCP), and the scan-source interface shared with replay.
 
 Wire format per message: 4-byte big-endian header length, UTF-8 JSON header, 8-byte big-endian payload length,
-payload. Header types (V1 live viewer, SENSOR_FUSION §7, §9):
+payload. Header types (SENSOR_FUSION §7, §9):
 
-  meta    observation metadata of the current acquisition epoch (allowlisted manifest keys); sent to every new
-          subscriber first, and again in stream order whenever a new epoch (pass) starts. The header carries the
-          acquisition identity: 'epoch' and 'generation' (one per simulator session, so epochs of a restarted
-          simulator never collide with earlier ones).
+  meta    observation metadata of the current acquisition epoch (allowlisted manifest keys). Sent first to every new
+          subscriber, and again in stream order when a new epoch (pass) starts. The header carries 'epoch' and
+          'generation' (one per simulator session, so epochs of a restarted simulator never collide).
   scan    one LiDAR scan: stream, entry; payload = raw bytes of a LIDAR_DTYPE array.
   audio   one block of one acoustic array: stream, entry (portal_core/sensors/acoustic.py, plus the acquisition
           identity); payload = raw float32 samples, channels x samples.
-  frame   one presentation-camera frame (not an instrument): entry; payload = JPEG bytes.
+  frame   one camera preview frame: entry; payload = JPEG bytes.
   status  simulator state (state, epoch, pass_id, sim time, measured real-time factor, ...).
   end     publisher closed.
 
-Every subscriber has one ordered queue with a bound per droppable kind (DROPPABLE_KINDS). When a subscriber
-falls behind, the oldest message of the same kind is dropped and counted: previews never evict scans, and recording
-is never affected. Truth never travels on this channel.
+Every subscriber has one ordered queue with a bound per droppable kind (DROPPABLE_KINDS). When a subscriber falls
+behind, the oldest message of the same kind is dropped and counted. Previews never evict scans, and recording is
+never affected. Truth never travels on this channel.
 """
 from __future__ import annotations
 

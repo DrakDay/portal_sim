@@ -111,18 +111,14 @@ def _env_runtime(environ: Mapping[str, str]) -> dict:
     return collect(RuntimeConfig(), 'PORTAL_SIM_', 'runtime')
 
 
-# config/ is grouped by what the settings DESCRIBE, the same split assets/ uses (2026-12-18), so a new
-# site, robot or sensor type adds a file to an existing folder:
+# config/ is grouped by what the settings describe, the same split assets/ uses:
 #
 #   scene/      the world being simulated      subjects/   what is inspected
 #   sensors/    what observes it               platforms/  what carries sensors around
 #   fusion/     how the observations are processed        ui/  what a person sees
 #
-# runtime.yaml stays at the top: it is the only one about how THIS machine runs, not about the system
-# being simulated. There is no table of file locations: `discover` walks config/ and its first-level
-# folders, so adding config/sensors/ptz.yaml is adding a file and nothing else (2026-12-19; until then
-# a hardcoded SECTION_DIRS mapped fourteen section names to their folders, and a sensor type could not
-# have a file of its own at all).
+# runtime.yaml is at the top because it is about how this machine runs. `discover` walks config/ and its
+# first-level folders, so a new site, robot or sensor type only needs a new file in an existing folder.
 #
 # env/ is excluded: its files are overlays selected by PORTAL_SIM_ENV, not sections.
 OVERLAY_DIR = 'env'
@@ -131,16 +127,11 @@ OVERLAY_DIR = 'env'
 def discover(root: Path, sections: Mapping[str, type] | None = None) -> dict[str, Path | dict[str, Path]]:
     """Every configuration file under config/, by section name; a duplicate section name is an error.
 
-    A file is a section of its own when its stem names one (`config/runtime.yaml`,
-    `config/scene/portal.yaml`). It is a PART of a sibling section when it does not, and the sibling
-    section named after its folder declares a field of that stem: `config/sensors/rgb.yaml` becomes
-    `sensors.rgb` because `config/sensors/sensors.yaml` is the sensors section and SensorsConfig has an
-    `rgb` field. Parts come back as a stem -> path mapping, to be merged into the section.
-
-    So `config/scene/portal.yaml` stays its own section (portal is a section) while
-    `config/sensors/ptz.yaml` joins sensors, with no list of either in this function: the sections'
-    field names and the files on disk are the whole input, and a file that is neither is an error, as a
-    misspelled one should be.
+    A file is a section of its own when its stem names one (`config/runtime.yaml`, `config/scene/portal.yaml`).
+    Otherwise it is part of the section named after its folder, if that section declares a field of that stem:
+    `config/sensors/rgb.yaml` becomes `sensors.rgb` because SensorsConfig has an `rgb` field. Parts come back as a
+    stem -> path mapping, to be merged into the section. A file that is neither is an error, so a misspelled name is
+    reported.
     """
     config = root / 'config'
     require(config.is_dir(), str(config), 'configuration directory not found')

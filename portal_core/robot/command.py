@@ -1,12 +1,10 @@
 """Turn a mission phase and an observed pose into a base-frame velocity command.
 
-Pure: no Isaac Sim, no USD. The policy consumes `[vx, vy, wz]` in the robot's own frame (forward, left, yaw rate),
-so this module is the bridge between the mission's world-frame targets and what the gait can be told.
+Pure: no Isaac Sim, no USD. The policy consumes `[vx, vy, wz]` in the robot's own frame (forward, left, yaw rate), and
+the mission's targets are in the world frame.
 
-Why a proportional controller and not a trajectory: the gait decides where the feet go, and lands within ~0.6 m of
-a commanded pose. Anything finer than "walk towards the target, face the target heading, slow down when close"
-would be precision the actuator cannot deliver. The mission state machine handles arrival, timeouts and capture;
-this module only answers "which way, how fast, right now".
+A proportional controller is enough: the gait lands within about 0.6 m of a commanded pose, so a trajectory would ask
+for precision it cannot deliver. The mission state machine handles arrival, timeouts and capture.
 """
 from __future__ import annotations
 
@@ -27,10 +25,10 @@ def _wrap_deg(angle: float) -> float:
 
 @dataclass(frozen=True)
 class CommandLimits:
-    """Bounds the gait is asked to respect. Defaults are the policy's own training command ranges.
+    """Bounds of the command. The defaults are the policy's own training command ranges.
 
-    The policy was trained with a command range, and a command outside it is extrapolation: the gait may do
-    anything. These are not tuning knobs for speed -- `mission.speed_mps` is -- they are the envelope.
+    A command outside the training range is extrapolation, and the gait may do anything. To change the walking speed,
+    use `mission.speed_mps`.
     """
 
     max_linear_mps: float = 1.5

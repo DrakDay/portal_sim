@@ -1,12 +1,11 @@
 """Hashes that identify the inputs of a recorded artefact: configuration, generator code, assets.
 
-A run manifest and the frozen cart asset store these so that two artefacts can be told apart later, and so that a
-build can see that one of its inputs changed. One definition, because the values are recorded: a hash written by
-one module is compared with a hash written by another (the cart asset hash in the scene layer, in every manifest
-and in an exported colour reference all have to agree).
+A run manifest and the frozen cart asset store these, so that two artefacts can be told apart later and a build can see
+that an input changed. The hashes are defined once because a value written by one module is compared with a value
+written by another.
 
-Source files are hashed with `text=True`: git may check the same content out with CRLF or with LF, and the
-signature must not depend on that. Assets are hashed as the bytes they are.
+Source files are hashed with `text=True`: git may check the same content out with CRLF or with LF, and the hash must
+not depend on that. Assets are hashed byte for byte.
 """
 from __future__ import annotations
 

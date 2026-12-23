@@ -161,7 +161,7 @@ def project_point(point_xyz, camera_calib: dict, *, min_depth_m: float = 0.05) -
     x_cam = px * r[0] + py * r[1] + pz * r[2]
     y_cam = px * u_axis[0] + py * u_axis[1] + pz * u_axis[2]
     distortion = intr.get('distortion')
-    if distortion_is_zero(distortion):           # ideal pinhole: exactly the pre-distortion arithmetic
+    if distortion_is_zero(distortion):           # ideal pinhole: the same arithmetic as without distortion
         u = intr['cx'] + intr['fx'] * (x_cam / depth)
         v = intr['cy'] - intr['fy'] * (y_cam / depth)
         return float(u), float(v), float(depth)
@@ -216,17 +216,16 @@ def project_compact(points_xyz, camera_calib: dict, *, min_depth_m: float = 0.05
                     depths: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """project_points restricted to the points at or beyond min_depth_m: (u, v, depth), no `valid` column.
 
-    For occluders, where only the points in front of the camera matter and there may be hundreds of
-    thousands of them. Two savings over calling `project_points` and masking afterwards, both measured
-    on the stage-8/9 z-buffer path:
+    For occluders, where only the points in front of the camera matter and there may be hundreds of thousands of them.
+    It saves two steps compared with masking the result of `project_points`:
 
-      * `shift_x` translates the points along +X by moving the camera eye instead, so a whole
-        cart-model array is never copied just to add a scalar to one column;
-      * `depths`, when the caller has already computed `points @ forward - eye @ forward` for its own
-        depth pruning, skips that matmul and projects with a (N, 2) right/up product instead of (N, 3).
+      * `shift_x` translates the points along +X by moving the camera eye, so a whole cart-model array is not copied to
+        add a scalar to one column;
+      * `depths`, when the caller has already computed `points @ forward - eye @ forward`, skips that matmul and projects
+        with a (N, 2) right/up product instead of (N, 3).
 
-    The arithmetic is the same as `project_points` to the bit: the same dot products in the same order,
-    the same `_distort_arrays`. `depths` must be exactly that product, for exactly these rows.
+    The result equals `project_points` to the bit: the same dot products in the same order, the same `_distort_arrays`.
+    `depths` must be that product for these rows.
     """
     pts = np.asarray(points_xyz, np.float64).reshape(-1, 3)
     if not len(pts):

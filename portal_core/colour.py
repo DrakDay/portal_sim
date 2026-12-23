@@ -1,12 +1,12 @@
-"""The sRGB transfer function (IEC 61966-2-1), in one place because two sides of the project must agree.
+"""The sRGB transfer function (IEC 61966-2-1), shared by the cart bake and the colour evaluation.
 
-The cart appearance is baked in linear light and written out as sRGB textures (sim/scene_builder/cart/refinement.py);
-the colour evaluation reads those textures back and compares them with the fused voxel colours
-(evaluation/colour_accuracy.py). If the two used different curves the comparison would be meaningless.
+The cart appearance is baked in linear light and written as sRGB textures (sim/scene_builder/cart/refinement.py).
+evaluation/colour_accuracy.py reads those textures back and compares them with the fused voxel colours, so both must
+use the same curve.
 
-Both directions clamp to [0, 1]: a splat radiance or an accumulated colour may land slightly outside it, and the
-transfer function is only defined inside. The dtype of the input is kept (np.clip decides it): the cart bake feeds
-float32 radiance from the USD splat, and computing it in float64 instead moves a texel across a rounding boundary.
+Both directions clamp to [0, 1], because the transfer function is only defined there and a splat radiance may land
+slightly outside. The dtype of the input is kept (np.clip decides it): the cart bake feeds float32 radiance, and
+computing it in float64 moves a texel across a rounding boundary.
 """
 from __future__ import annotations
 

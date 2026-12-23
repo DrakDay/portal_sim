@@ -25,10 +25,9 @@ class FrameSchedule:
             raise ValueError('image schedule step must be a positive finite timeline period')
         self.start, self.end, self.fps = start, end, fps
         # Slot / window tolerance. Frame times lie on the timeline grid (or the cadence grid without step) but arrive
-        # quantized to integer nanoseconds (and, 2026-12-14..21, shifted by a float latency such as 2/60 s): a frame
-        # exactly on a slot boundary can land a few ns early. A fixed 1 ns tolerance put such a 30 Hz
-        # thermal frame into the previous, already used slot (same_slot; 200/201 kept, review M3 round 1). The
-        # tolerance is 1e-3 of the grid period: far above timestamp quantization and float error, far below any period.
+        # quantized to integer nanoseconds, so a frame on a slot boundary can land a few ns early. A fixed 1 ns
+        # tolerance put such a 30 Hz thermal frame into the previous, already used slot (same_slot; 200/201 kept). The
+        # tolerance is 1e-3 of the grid period, above timestamp quantization and float error and below any period.
         self.tolerance_s = (step if step is not None else 1.0 / fps) * 1e-3
         self.expected_nominal = math.ceil((end - start) * fps - 1e-8)
         self.last_slot = -1
@@ -276,21 +275,13 @@ class DeliveryGate:
     def unusable(self, ref, data) -> str | None:
         """Why this delivery could not be shown at all, or None when its pixels are usable.
 
-        Ask it about the delivery `accept` has just been given, which is how both capture classes use
-        it; the repeat check is against the delivery before that one.
+        Ask it about the delivery `accept` has just been given; the repeat check is against the delivery before that one.
 
-        For the VIEWER-only path: a frame the cadence gate rejects is still worth showing (the cart is
-        outside its window, or the recording is sealed, and the operator is watching a dispatch), but a
-        frame with no reference time, a repeat of the last one, an empty buffer or the wrong shape is
-        worth nothing to anybody. Without this the preview path re-submitted every such delivery to a
-        worker and a publisher, which is log noise at the camera's full rate for frames that cannot be
-        drawn.
+        For the viewer-only path: a frame the cadence gate rejects is still worth showing (the cart is outside its window, or
+        the recording is sealed), but a frame with no reference time, a repeat, an empty buffer or a wrong shape is not.
 
-        The gate's own rules, deliberately: these are exactly the `accept` checks that do not depend on
-        the cadence window, and one definition of a broken buffer is what keeps the preview from
-        disagreeing with the recording about which frames were faulty. Pure predicate -- it counts
-        nothing and changes no state, so calling it never affects what `accept` does with the same
-        delivery.
+        These are the `accept` checks that do not depend on the cadence window, so the preview and the recording agree about
+        which frames were faulty. It counts nothing and changes no state.
         """
         if not ref or not ref[1]:
             return 'no_reference_time'

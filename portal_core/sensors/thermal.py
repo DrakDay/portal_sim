@@ -234,11 +234,8 @@ def live_frame(entry: dict, t_c: np.ndarray, calibration: dict, preview: dict, r
     preview: sensors.thermal.preview (palette, range_c, jpeg_quality, grid); stops: palettes[preview.palette].
     Used by sim capture and gateway replay.
 
-    `with_jpeg=False` builds a frame carrying the radiometric grid but no palette picture: one for
-    fusion, which reads temperatures, on an update where the browser is not due a preview. The
-    temperatures are the point of the frame and are always present; the JPEG is the expensive part and
-    only the display needs it (2026-12-18, after a live run fed fusion half its thermal frames and
-    missed the injected hot bearing).
+    `with_jpeg=False` builds a frame with the temperature grid and no palette picture, for an update on which the browser
+    is not due a preview. Fusion reads the temperatures and needs every frame.
     """
     from portal_core.sensors.image_stream import encode_jpeg
     jpeg = encode_jpeg(colourise(t_c, preview['range_c'], stops), preview['jpeg_quality']) if with_jpeg else b''

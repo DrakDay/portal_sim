@@ -1,8 +1,8 @@
-"""Live simulation control (V1): command contract, state machine and the loopback control channel. No Isaac imports.
+"""Live simulation control: command contract, state machine and the loopback control channel. No Isaac imports.
 
-The browser never reaches the simulator: viewer -> gateway (HTTP) -> ControlClient -> ControlServer in the simulator
-process (runtime.live.control_port, loopback only, never the Isaac python_server port). The simulator applies a command
-between timeline updates and acknowledges it only after the state actually changed (SENSOR_FUSION §7 "Live").
+The browser never reaches the simulator. The path is viewer, gateway (HTTP), ControlClient, then ControlServer in the
+simulator process (runtime.live.control_port, loopback only, never the Isaac python_server port). The simulator
+applies a command between timeline updates and acknowledges it after the state changed (SENSOR_FUSION §7 "Live").
 
 Wire format: one JSON object per line (UTF-8). Request {"id", "cmd", "args"}; reply {"type": "ack", "id", "cmd", "ok",
 "state", "epoch", "pass_id", "error", "applied"}.
@@ -21,9 +21,8 @@ from portal_core.live import check_loopback
 
 # States of the simulator's live session.
 IDLE, RUNNING, PAUSED, COMPLETED, STOPPED = 'idle', 'running', 'paused', 'completed', 'stopped'
-# The inspection robot walking its mission on the same timeline (2026-12-18). A distinct state because
-# nothing about a cart pass applies: no plan window, no nine instruments, no cart motion -- the timeline
-# advances to drive a gait and take two photographs.
+# The inspection robot walking its mission on the same timeline. A state of its own because a mission has no plan
+# window and no cart motion.
 MISSION = 'mission'
 STATES = (IDLE, RUNNING, PAUSED, COMPLETED, MISSION, STOPPED)
 # Commands a client may send. 'shutdown' ends the simulator process (operator / test harness; the gateway does not
@@ -160,10 +159,9 @@ def parse_command(msg: dict, *, presets, speed_choices, allow_unthrottled: bool,
         else:
             args = dict(rate=float(rate))
     elif cmd in ('start', 'mission'):
-        # Saving is a choice, not the default (the user's decision, 2026-12-18). A live pass writes
-        # incrementally -- LiDAR .npy per scan, a PNG per frame -- so whether to keep it has to be
-        # settled before it starts, not after. Omitted means do not save: the pass is still fused and
-        # shown live, it just leaves nothing on disk.
+        # [USER 2026-12-18] Omitted means the pass is not saved: it is fused and shown live and leaves nothing on disk.
+        # A live pass writes as it goes (LiDAR .npy per scan, a PNG per frame), so the choice has to be made before it
+        # starts.
         save = args.get('save', False)
         if cmd == 'mission':
             # Which waypoints to visit, in order: the decision seat's request (orchestration/). Omitted means

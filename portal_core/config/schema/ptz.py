@@ -1,22 +1,13 @@
-"""config/sensors/ptz.yaml: the inspection robot's own PTZ camera pair (R4, 2026-12-18).
+"""config/sensors/ptz.yaml: the inspection robot's own PTZ camera pair.
 
-Not one of the nine portal instruments. The nine are fixed and record continuously through a pass; this
-pair takes one lossless frame each while the robot stands at an inspection point, AND records
-continuously to MP4 for the whole dispatch (the user's request, 2026-12-18) -- the same two-stream rule
-the portal cameras follow. The user asked for 4K RGB and a 512-line thermal on 2026-12-17; the RGB head
-became 1080p on 2026-12-20 because a 4K head on the video's 30 Hz tick made a live mission unacceptably
-slow. Both differ from the portal's Basler and FLIR A70 on purpose -- a different class of device.
+Not one of the nine portal instruments. The pair takes one lossless frame each at every inspection point and
+also records MP4 for the whole dispatch, the same two streams the portal cameras have. The RGB head is 1080p
+([USER 2026-12-20]; 4K at the video's 30 Hz made a live mission too slow) and the thermal head has 512 lines.
 
-Until 2026-12-19 this payload read the portal's blocks for everything it did not declare: video
-encoding and resolution from sensors.rgb.video (so ptz_rgb.mp4 came out 1224x1024 instead of
-1920x1080), thermal synthesis and palette from sensors.thermal, preview width and JPEG quality from
-presentation. Every one of those is declared here now, and the schema has no field that could be filled
-from another device.
+Every setting of this payload is declared here. The schema has no field that is filled from another device.
 
-No gimbal geometry is modelled (the user chose this on 2026-12-18): the cameras hang off the robot body
-and pan/tilt are their rotation relative to it. Enough to verify imaging, and it avoids inventing an
-enclosure nobody has measured. The cost is that the gimbal appears in neither the LiDAR returns nor the
-colliders.
+No gimbal geometry is modelled ([USER 2026-12-18]): the cameras hang off the robot body and pan/tilt are their
+rotation relative to it. The gimbal therefore appears in neither the LiDAR returns nor the colliders.
 """
 from __future__ import annotations
 

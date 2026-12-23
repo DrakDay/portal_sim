@@ -15,15 +15,13 @@ from portal_core.config.schema.robot import POLICY_TRAINED_HZ
 
 
 def validate_ptz(cfg: Config) -> None:
-    """PTZ payload (R4): reachable zoom and tilt at each waypoint, declared optics, mount clear of the shell.
+    """PTZ payload: reachable zoom and tilt at each waypoint, declared optics, mount clear of the shell.
 
-    A zoom the lens cannot reach would silently render a different field of view than the one the waypoint
-    was planned for, so the image would not show what the plan says it shows.
+    With a zoom the lens cannot reach, the image would show a different field of view than the waypoint was planned for.
     """
     r, ptz = cfg.robot, cfg.sensors.ptz
-    # robot.payload names the file the payload is configured in, and config/sensors/ is discovered by
-    # scanning the directory, so the two could drift apart without this: a robot declaring a payload the
-    # configuration does not describe would silently fly the PTZ block anyway.
+    # robot.payload names the file the payload is configured in, and config/sensors/ is discovered by scanning the
+    # directory. Without this check a robot declaring a payload that has no file would still carry the PTZ block.
     require(f'sensors.{r.payload}' in cfg.files, 'robot.payload',
             f'names config/sensors/{r.payload}.yaml, which is not among the configured sections '
             f'({sorted(k for k in cfg.files if k.startswith("sensors."))})')
@@ -39,20 +37,18 @@ def validate_ptz(cfg: Config) -> None:
             'the RGB camera needs a horizontal field of view')
     require(ptz.thermal.fov_deg is not None, 'sensors.ptz.thermal.fov_deg',
             'the thermal camera needs a horizontal x vertical field of view')
-    # The camera must be clear of the robot's own shell. A mount inside the trunk renders the inside
-    # of it -- a flat pale image that reads as a blank wall, which is what the first R4 run produced
-    # with a placeholder mount 0.19 m behind the trunk's front face. The test uses the measured
-    # trunk, not body_size_xyz_m: that is a conservative clearance box (1.10 x 0.50 x 0.70) more
-    # than four times the trunk's real volume, so it would reject mounts that are perfectly fine.
+    # The camera must be clear of the robot's own shell. A mount inside the trunk renders the inside of it, a flat
+    # pale image that looks like a blank wall (seen with a mount 0.19 m behind the trunk's front face). The test uses
+    # the measured trunk. body_size_xyz_m is a clearance box (1.10 x 0.50 x 0.70) of more than four times the trunk's
+    # volume and would reject valid mounts.
     t = r.trunk_bounds_m
     mx, my, mz = ptz.mount_xyz_m
     inside = (t.x[0] <= mx <= t.x[1]) and (t.y[0] <= my <= t.y[1]) and (t.z[0] <= mz <= t.z[1])
     require(not inside, 'sensors.ptz.mount_xyz_m',
             f'({mx}, {my}, {mz}) lies inside the measured trunk (robot.trunk_bounds_m: '
             f'x {t.x}, y {t.y}, z {t.z}): the camera would render the inside of the robot shell')
-    # Each payload video samples whole timeline updates, so a rate above the timeline's own cannot be
-    # delivered: it would silently record at updates_hz and the manifest would claim otherwise. Each
-    # channel carries its own rate now, so each is checked against the timeline separately.
+    # Each payload video samples whole timeline updates, so a rate above the timeline's own cannot be delivered.
+    # It would record at updates_hz while the manifest claimed the higher rate.
     updates_hz = cfg.capture.timeline.updates_hz
     for channel in ('rgb', 'thermal'):
         rate = getattr(ptz, channel).video.rate_hz
@@ -115,38 +111,26 @@ def validate_robot(cfg: Config) -> None:
         x, y, z = pos
         require(abs(z - floor_z) < 1e-6, f'{name}.position_xyz_m',
                 f'z must be the floor {floor_z} (portal.ground_z), got {z}')
-        # Until 2026-12-18 a rule here forced every robot position outside the fusion corridor, because
-        # standing inside it put the robot's returns into the fused cart cloud: the pipeline decided what
-        # was cart by subtracting an empty-track background, and a robot that was not there during the
-        # empty-track pass had nothing to subtract. That made a weakness in fusion into a constraint on
-        # where the robot may stand. fusion/lidar/tracking.py now identifies the cart as an object,
-        # so a robot in the corridor is clustered separately and refused on its own merits (measured
-        # 2026-12-18: injected quadruped returns left the fused cart at 0.755 m, against 3.291 m through
-        # the old path). Robot placement is now governed by physical reach alone, which is the rule
-        # below and `_validate_waypoint_standing_room`.
-        # Beside the track the room is only open on +Y: -Y is a wall about 2 cm out
-        # (wip/explore/room_bounds.py, 2026-12-17), and the user confirmed the same day that "below the
-        # cart" in the sketch means the side away from the wall. Past the ends of the track bed that no
-        # longer holds -- measured 2026-12-18 on the unified mesh, at x = -2.367 and -1.8 the floor runs
-        # unbroken from y = -1.5 to +2.0 with nothing standing in the body band, which is what lets a
-        # waypoint look along the length of the cart from its end.
-        # Whether there is floor at all is a question about this spot, so the bed's own extent decides
-        # it -- not the extent widened by the gait error, which is about leaving room to stand *beside*
-        # the bed and belongs to `_validate_waypoint_standing_room`.
+        # A robot may stand inside the fusion corridor: fusion/lidar/tracking.py identifies the cart as an object and
+        # clusters the robot separately (measured 2026-12-18: with injected quadruped returns the fused cart is 0.755 m).
+        # Only physical reach limits where it stands: this rule and `validate_waypoint_standing_room`.
+        # Beside the track the room is only open on +Y, because -Y is a wall about 2 cm out (wip/explore/room_bounds.py,
+        # 2026-12-17). Past the ends of the track bed the floor is open on both sides: at x = -2.367 and -1.8 it runs
+        # unbroken from y = -1.5 to +2.0 with nothing in the body band (unified mesh, 2026-12-18), so a waypoint there can
+        # look along the length of the cart.
+        # The bed's own extent decides whether there is floor here. The gait error is about standing room beside the bed
+        # and belongs to `validate_waypoint_standing_room`.
         bed_x0, bed_x1 = cfg.lab_room.measured.track_bed_x
         if bed_x0 <= x <= bed_x1:
             require(y > 0, f'{name}.position_xyz_m',
                     f'must be on +Y alongside the track bed (x {bed_x0} .. {bed_x1}, '
                     'lab_room.measured.track_bed_x): the measured room has no floor on -Y there')
 
-    # Squeezing a ~0.5 m body with a ~0.6 m gait error between posts 1.716 m apart is a real risk, so a
-    # route through the portal has to be chosen deliberately. The test is only meaningful for a route
-    # that is actually a straight line between the commanded positions: with mission.route_planning the
-    # robot follows a planned path around the obstacles, and where that path goes is decided by the
-    # occupancy map at run time, not by the endpoints here. Measured 2026-12-18 for the configured
-    # points: the planner routes around the END of the track bed at x = -1.9 and never approaches the
-    # portal, which the straight-line test would have rejected. `sim/scene_builder/robot/physics_stage.py`
-    # reports the planned route, so a path that does pass between the posts is visible in the run log.
+    # A body about 0.5 m wide with a gait error of about 0.6 m is a risk between posts 1.716 m apart, so a route
+    # through the portal has to be chosen deliberately. The test only applies when the robot walks straight lines.
+    # With mission.route_planning the occupancy map decides the path at run time, and
+    # `sim/scene_builder/robot/physics_stage.py` reports it in the run log. For the configured points the planner goes
+    # around the end of the track bed at x = -1.9 (measured 2026-12-18).
     if not r.mission.route_planning:
         route = [r.dock.position_xyz_m] + [w.position_xyz_m for w in r.waypoints] + \
                 ([r.dock.position_xyz_m] if r.mission.return_to_dock else [])
@@ -172,9 +156,8 @@ def validate_robot(cfg: Config) -> None:
             'robot.mission.mission_wall_timeout_s',
             'must be at least mission_timeout_s: the simulation runs slower than real time, so a '
             'tighter wall budget ends missions that are progressing normally')
-    # The bundled policy was trained at 500 Hz (physx_env.yaml dt = 0.002, measured 2026-12-17). 500 does not
-    # divide the 60 Hz timeline, so the rate is necessarily approximate; keep it within 10 % of what the policy
-    # expects, and record the deviation rather than let it drift silently.
+    # The bundled policy was trained at 500 Hz (physx_env.yaml dt = 0.002, measured 2026-12-17). 500 does not divide the
+    # 60 Hz timeline, so the rate can only be close: keep it within 10 % of the trained one.
     rate = cfg.capture.timeline.updates_hz * r.physics.substeps_per_update
     require(not r.physics.enabled or rate >= 200.0, 'robot.physics.substeps_per_update',
             f'{cfg.capture.timeline.updates_hz} Hz x {r.physics.substeps_per_update} = {rate} Hz is below the '
@@ -198,16 +181,10 @@ def validate_robot(cfg: Config) -> None:
 def validate_waypoint_standing_room(cfg: Config) -> None:
     """Standing room beside the track for each inspection waypoint.
 
-    Until 2026-12-18 the robot's contact geometry was generated from the cleaned 3DGS, and most of this
-    function checked the generator's parameters (voxel size against the LiDAR proxy, the flattened floor
-    band, the crop around the route). The unified room mesh is authored in Blender and committed, so
-    there are no parameters left to check; what survives is the rule the waypoints must still obey.
-
-    The rule applies **alongside the track bed only**. It used to be a blanket `|y|` test, which silently
-    assumed the bed runs the length of the room: it does not. Measured 2026-12-18 on the unified mesh, in
-    0.3 m slices through the body band, the centreline carries geometry for x = -1.5 .. +1.5 and is bare
-    floor outside it (lab_room.measured.track_bed_x). Beyond the ends the robot may stand on the
-    centreline and look down the length of the cart -- a head-on inspection view the old rule refused.
+    The rule applies alongside the track bed only. The bed does not run the length of the room: on the unified mesh, in
+    0.3 m slices through the body band, the centreline carries geometry for x = -1.5 .. +1.5 and is bare floor outside it
+    (measured 2026-12-18, lab_room.measured.track_bed_x). Beyond the ends the robot may stand on the centreline and look
+    down the length of the cart.
     """
     r = cfg.robot
     if not (r.enabled and r.physics.enabled):
@@ -219,11 +196,9 @@ def validate_waypoint_standing_room(cfg: Config) -> None:
     clearance = half_toward + r.mission.arrive_tolerance_m
     corridor_y = cfg.portal.cart.width_y / 2 + cfg.portal.envelope.lateral_tolerance
     bed_x0, bed_x1 = cfg.lab_room.measured.track_bed_x
-    # Whether the bed is beside this stance is a question about where the body stands, so the body's own
-    # footprint decides it -- not the footprint widened by the gait error. The gait error is already
-    # inside `clearance` below, where it belongs: it widens how much room the stance needs, not how far
-    # away the bed counts as being. Measured 2026-12-18: wp_2 at x = -2.367 has the bed 0.87 m away and
-    # nothing at all within its body footprint.
+    # The body's own footprint decides whether the bed is beside this stance. The gait error is already in `clearance`
+    # below, where it widens the room the stance needs. Measured 2026-12-18: wp_2 at x = -2.367 has the bed 0.87 m
+    # away and nothing within its body footprint.
     half_len = 0.5 * r.body_size_xyz_m[0]
     for w in r.waypoints:
         x, y = w.position_xyz_m[0], w.position_xyz_m[1]

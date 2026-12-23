@@ -1,14 +1,11 @@
 """config/sensors/: the instrument registry, and the per-type files the loader discovers beside it.
 
-config/sensors/sensors.yaml holds only what every device shares -- the frame convention, the USD camera
-defaults, the post mount, the list of configured instruments and the machine's video encoder preset.
-Each hardware type is its own file, discovered by `portal_core/config/loader.py` from the directory and
-merged into this section under its stem (2026-12-19):
+config/sensors/sensors.yaml holds only what every device shares: the frame convention, the USD camera defaults,
+the post mount, the list of configured instruments and the machine's video encoder settings. Each hardware type has
+its own file, which `portal_core/config/loader.py` merges into this section under its stem:
 
     rgb.yaml  thermal.yaml  lidar.yaml  acoustic.yaml   the nine portal instruments
-    ptz.yaml                                            the robot's payload, a different class of device
-
-`cfg.sensors.rgb` and `cfg.as_dict()['sensors']['rgb']` read the same as before the split.
+    ptz.yaml                                            the robot's payload
 """
 from __future__ import annotations
 

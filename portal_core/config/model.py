@@ -84,10 +84,8 @@ class Config:
     def hashes(self, *sections: str, length: int | None = None) -> dict[str, str]:
         """Byte hash of each named section's files; every section when none is named.
 
-        A section split across files (config/sensors/, 2026-12-19) is hashed in full: asking for
-        'sensors' returns sensors.yaml AND sensors.rgb, sensors.ptz and the rest. Naming only the parent
-        would leave a manifest's config_sha16 unchanged when a device's own file was edited, which is
-        exactly what the hash exists to catch.
+        A section split across files (config/sensors/) is hashed in full: 'sensors' returns sensors.yaml, sensors.rgb,
+        sensors.ptz and the rest. A manifest's config_sha16 therefore changes when a device's own file is edited.
         """
         if sections:
             names = tuple(self._expand(sections))
@@ -103,8 +101,7 @@ class Config:
         for section in sections:
             matched = [key for key in sorted(self.files)
                        if key == section or key.startswith(f'{section}.')]
-            # A misspelled name used to return nothing, so a manifest would quietly record one fewer
-            # hash than the caller asked for -- the same class of silent gap this method exists to close.
+            # A misspelled name raises. Returning nothing would record one hash fewer than the caller asked for.
             if not matched:
                 raise KeyError(f'{section!r} is not a configuration section (have: {sorted(self.files)})')
             out.extend(k for k in matched if k not in out)
