@@ -51,8 +51,8 @@ flowchart LR
 | `tests/` | Unit, integration, regression and architecture tests; none needs Isaac Sim |
 | `assets/`, `experiments/` | Scene and cart assets, experiment plans |
 
-Every Python module opens with a docstring and every frontend script with a comment that says what it does and
-what it may depend on; `tests/architecture/` enforces the dependency rules between the layers.
+Every Python module opens with a docstring and every frontend script with a comment that says what it does.
+`tests/architecture/` enforces the dependency rules between the layers.
 
 ## Requirements
 
