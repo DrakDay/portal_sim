@@ -62,13 +62,12 @@
 - **充电桩没有实体模型**，`robot.dock` 只有坐标与朝向。
 - **机器狗。** 回坞偏航差约 18.5°。任务期间不能暂停时间轴，暂停会让 PhysX 停住。LiDAR 打在走动中的机器狗上的点数还没统计。
 - **云台是瞬移。** [USER 2026-12-20] 本轮不修。pan、tilt、zoom 换值时视频里有一次硬切。修法是给 `payload.aim()` 加角速度上限，见 `wip/explore/FINDINGS_ptz_hardcuts.md`。
-- **保存的巡检有时会大一倍多。** 派狗晚于过车写完时，门架仪器在复检期间另录一份（`robot/mission_*`）。同样的巡检一趟 1.4 GB，一趟 3.6 GB。
 - **回放 3 路 5 MP RGB 受 PNG 解码限制**，6 线程约 0.36× 实时，`seek` 从头重算。
 - **小车 `.usd` 不能逐字节复现。** 同输入两次 `--rebuild-cart`，几何与 28 张贴图逐字节相同，`.usd` 哈希不同。比对内容以 `portal_sim:cart_sources` 为准。
 
 ## 测试
 
-非 Isaac 单测共 1452 项（2026-12-22）：8 项跳过，2 项报错，其余通过。两项报错是 `test_docked_robot` 与 `test_physics_stage`，Isaac 6.3 下 `physxSchema` 插件加载不了，未修。
+非 Isaac 单测共 1455 项（2026-12-22）：8 项跳过，2 项报错，其余通过。两项报错是 `test_docked_robot` 与 `test_physics_stage`，Isaac 6.3 下 `physxSchema` 插件加载不了，未修。
 
 Isaac 侧模块没有行为测试。`tests/architecture/test_module_imports.py` 用桩验证它们能导入、`--help` 能用，不能验证 Isaac 或 PhysX 的 API 语义，这类改动要用 `tools/sim_probe.py` 或实跑验证。
 

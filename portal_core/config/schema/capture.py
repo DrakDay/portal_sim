@@ -101,16 +101,21 @@ class AcousticIo:
     max_pending_blocks: PositiveInt
 
 
+# The instrument types a seal stops. The acoustic arrays have no part in a dispatch: their capture ends with the pass.
+SEALED_TYPES = ('lidar', 'rgb', 'thermal')
+
+
 @dataclass(frozen=True)
 class Seal:
     """Sealing the gantry's live recording when the cart leaves its window or the robot is dispatched.
 
-    [USER 2026-12-20] Two independent switches.
+    Sealing stops the gantry's cameras and LiDARs writing to disk. What follows is the robot's to record. Without the
+    seal, pass_20261219_182725 ended with tens of seconds of parked-cart video and 1274 standing scans a side, and
+    offline replay concluded that no cart had passed (v_est_final -0.002 m/s, defects []).
 
-    `enabled` (default true): sealing stops all seven gantry streams (five cameras, two LiDARs) writing to disk.
-    What follows is the robot's to record. Without the seal, pass_20261219_182725 ended with tens of seconds of
-    parked-cart video and 1274 standing scans a side, and offline replay concluded that no cart had passed
-    (v_est_final -0.002 m/s, defects []). Set false to keep all seven recording through a dispatch.
+    `keep_recording` (default none, [USER 2026-12-22]): the instruments that go on recording through a dispatch, by id. A
+    LiDAR keeps its scans and a camera its continuous video. The lossless frames of a camera cover the cart's window only,
+    whatever is listed here. The acoustic arrays end with the pass and cannot be listed.
 
     `pause_camera_rendering` (default false): once sealed, also stop rendering the five cameras. The default keeps
     them streaming to the viewer. Turn it on for a fast smoke run or a performance A/B. Measured 2026-12-20:
@@ -119,7 +124,7 @@ class Seal:
     The two LiDARs are always processed and published, so the browser's point cloud shows the robot walking.
     """
 
-    enabled: bool = True
+    keep_recording: tuple[str, ...] = ()
     pause_camera_rendering: bool = False
 
 

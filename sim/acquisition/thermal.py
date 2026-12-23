@@ -64,10 +64,10 @@ _registered = False
 
 
 class ThermalCapture:
-    # [USER 2026-12-20] Set when the gantry's recording is sealed; see RgbCapture.sealed and
+    # [USER 2026-12-20] The streams whose recording is sealed; see RgbCapture.sealed and
     # sim/liveview/session.py _LiveCapture.sealed. Gated in _submit_video, which both the gated path and
     # the synthesised video-only path go through, so one check covers the whole palette video.
-    sealed = False
+    sealed: frozenset = frozenset()
 
     def __init__(self, stage, config: dict, paths, plan, matrix_col):
         global _registered
@@ -198,7 +198,7 @@ class ThermalCapture:
             # [USER 2026-12-20] Outside the window, or sealed, the frame is still synthesised when there is a video to
             # record it or a viewer to show it, so the thermal panels keep streaming through a dispatch.
             if kept is None and (self.publisher is not None
-                                 or (ch.get('video') is not None and not self.sealed)):
+                                 or (ch.get('video') is not None and stream not in self.sealed)):
                 self._ungated_frame(stream, ch, ref, data, dict(labels), float(to_sim_t(ref)),
                                     anomalies_before=anomalies)
             if kept is None:
@@ -269,7 +269,7 @@ class ThermalCapture:
         It reads `sensors.thermal.video` and resolves it against this camera's own acquisition resolution and rate. The
         configured resolution is null because a 640x480 frame needs no binning.
         """
-        if writer is None:
+        if writer is None or stream in self.sealed:
             return None
         cfg = resolve_video_mapping(self.th['video'], self.cfg['sensors']['video_encoding'],
                                     native_resolution=self.th['resolution'],
@@ -317,7 +317,7 @@ class ThermalCapture:
         entry = dict(self.identity, stream=stream, instrument=True, kind=KIND,
                      seq=len(video.index) if video is not None else 0,
                      sim_t=raw_sim_t - self.origin_s, raw_sim_t=raw_sim_t,
-                     recorded=False, sealed=bool(self.sealed),
+                     recorded=False, sealed=stream in self.sealed,
                      rendered_wall=time.time())
         frame = np.array(data, copy=True)
         try:
@@ -374,7 +374,7 @@ class ThermalCapture:
     def _submit_video(self, ch: dict, observed_c, entry: dict) -> None:
         """Colourise degrees C with the configured palette and record it. 8-bit: a picture, not data."""
         video = ch.get('video')
-        if video is None or self.sealed:
+        if video is None or entry.get('stream') in self.sealed:
             return                # sealed: the cart is parked and the robot's own video is the record
         pv = self.th['preview']
         try:

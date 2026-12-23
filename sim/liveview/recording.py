@@ -1,9 +1,11 @@
 """Sealing a live recording: what stops and what keeps going. Pure Python; no Isaac.
 
-[USER 2026-12-20] A live recording is sealed when the cart's pass window ends or the robot is dispatched. From then on
-the five portal cameras write no video and the two gantry LiDARs no scans, because the cart is parked and what follows is
-the robot's to record. portal_core/config/schema/capture.py `Seal` gives the reason and the two switches of
-`capture.seal`.
+[USER 2026-12-20] A live recording is sealed when the cart's pass window ends, and stays sealed while the robot is out,
+whether it is dispatched during the pass or after it. From then on the gantry cameras write no video and the gantry LiDARs
+no scans, because the cart is parked and what follows is the robot's to record. `capture.seal.keep_recording` names the
+instruments that go on (portal_core/config/schema/capture.py `Seal`).
+
+A seal is a set of stream names. The capture objects hold it as `sealed` and ask whether their stream is in it.
 
 The LiDAR keeps publishing. Its returns are still computed and pushed to the live channel, so the browser's 3-D point
 cloud shows the robot walking for the whole mission ([USER 2026-12-20]). `_LiveCapture.processes_scan` is the other half
@@ -26,16 +28,16 @@ class LiveRecordingController:
     place instead of being spread over `_LiveCapture` class attributes and two session methods.
     """
 
-    def __init__(self, cap, *, enabled: bool = True, pause_camera_rendering: bool = False):
+    def __init__(self, cap, streams, *, keep_recording=(), pause_camera_rendering: bool = False):
         """`cap` is the session's `_LiveCapture`; its `rgb_capture` and `thermal_capture` may be None or
         may appear later (a pass builds them), so they are read at each call rather than captured here.
 
-        `enabled` false means the gantry's seven streams go on recording through a dispatch, and nothing
-        here is ever applied. `pause_camera_rendering` is a separate choice ON TOP of sealing: it is
-        ignored when `enabled` is false, because there is no seal to hang it on.
+        `streams` are the gantry's cameras and LiDARs. A seal stops all of them but `keep_recording`; with every one
+        kept there is nothing to seal. `pause_camera_rendering` also stops the cameras rendering while sealed.
         """
         self.cap = cap
-        self.enabled = bool(enabled)
+        self.keep_recording = tuple(keep_recording)
+        self.to_seal = frozenset(streams) - frozenset(keep_recording)
         self.pause_camera_rendering = bool(pause_camera_rendering)
         # What the last seal did to rendering, for the status and the manifest: {stream: state}, or None
         # when rendering was not touched (switched off, or the pause failed).
@@ -57,14 +59,14 @@ class LiveRecordingController:
     def seal(self, why: str) -> bool:
         """Stop the gantry's recording to disk, and optionally its rendering. Idempotent.
 
-        Returns whether this call did the sealing (False when it was already sealed, or when sealing is switched off). The cart
+        Returns whether this call did the sealing (False when it was already sealed, or when every stream is kept). The cart
         leaving its window and a dispatch can both ask for it.
         """
-        if not self.enabled or self.cap.sealed:
+        if not self.to_seal or self.cap.sealed:
             return False
-        self.cap.sealed = True
+        self.cap.sealed = self.to_seal
         for capture in self._captures():
-            capture.sealed = True
+            capture.sealed = self.to_seal
         self.seals += 1
         self.why = why
         self.paused_cameras = self._set_rendering(False) if self.pause_camera_rendering else None
@@ -77,9 +79,9 @@ class LiveRecordingController:
         a session that was sealed while the switch was on and then had it turned off must not be left
         with five cameras that never render again.
         """
-        self.cap.sealed, self.cap.sealed_scans = False, 0
+        self.cap.sealed, self.cap.sealed_scans = frozenset(), 0
         for capture in self._captures():
-            capture.sealed = False
+            capture.sealed = frozenset()
         self._set_rendering(True)
         self.paused_cameras = None
         self.why = None
@@ -106,4 +108,5 @@ class LiveRecordingController:
         return dict(sealed=self.sealed, why=self.why, scans_not_written=int(self.cap.sealed_scans),
                     camera_rendering_paused=self.paused_cameras is not None,
                     paused_cameras=sorted(self.paused_cameras) if self.paused_cameras else [],
-                    seal_configured=self.enabled, pause_configured=self.pause_camera_rendering)
+                    sealed_streams=sorted(self.cap.sealed), keep_recording=list(self.keep_recording),
+                    pause_configured=self.pause_camera_rendering)

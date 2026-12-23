@@ -64,8 +64,8 @@ def parse_args(argv=None) -> argparse.Namespace:
                     help='mission-short: seal with capture.seal.pause_camera_rendering on (performance A/B)')
     ap.add_argument('--no-pause-gantry', dest='pause_gantry', action='store_false',
                     help='mission-short: seal without pausing the cameras (the configured default)')
-    ap.add_argument('--no-seal', dest='seal', action='store_false', default=None,
-                    help='mission-short: capture.seal.enabled off -- all seven gantry streams keep recording')
+    ap.add_argument('--keep-recording', nargs='+', default=None, metavar='INSTRUMENT',
+                    help='mission-short: capture.seal.keep_recording, the gantry instruments that record through the mission')
     ap.add_argument('--after-pass', action='store_true',
                     help='mission-short: dispatch after the pass is finished (the orchestrator\'s path), not during it')
     ap.add_argument('--json', default=None, help='also write the result JSON here')
@@ -660,9 +660,9 @@ def probe_mission_short(app, config, out: Path, updates: int, checks: Checks, *,
     result: dict = {}
     try:
         session.setup()
-        sealing = session.recording.enabled
+        sealing = bool(session.recording.to_seal)
         pausing = sealing and session.recording.pause_camera_rendering
-        print(f'  capture.seal: enabled={sealing}, pause_camera_rendering='
+        print(f'  capture.seal: keep_recording={list(session.recording.keep_recording)}, pause_camera_rendering='
               f'{session.recording.pause_camera_rendering}', flush=True)
 
         # A dispatch needs the timeline to have run (the articulation gets its physics views from play()), so a
@@ -699,11 +699,9 @@ def probe_mission_short(app, config, out: Path, updates: int, checks: Checks, *,
         started = time.perf_counter()
         session._start_mission(save=True)
         session.state = next_state(session.state, 'mission')
-        # After the pass the mission opens a recording of its own, unsealed: the seal checks are the in-pass
-        # dispatch's contract only.
         checks.check('the dispatch applied the configured seal',
-                     after_pass or session.recording.sealed is sealing,
-                     f'sealed={session.recording.sealed} with capture.seal.enabled={sealing}'
+                     session.cap.sealed == session.recording.to_seal,
+                     f'sealed={sorted(session.cap.sealed)}'
                      + (f' ({session.recording.why})' if session.recording.why else ''))
         paused = session.recording.paused_cameras
         checks.check('the cameras were paused exactly when configured', bool(paused) is pausing,
@@ -759,12 +757,10 @@ def probe_mission_short(app, config, out: Path, updates: int, checks: Checks, *,
         checks.check('the LiDAR kept publishing through the mission', published_during > 0,
                      f'{published_during} scans published while sealed '
                      f'({session.cap.sealed_scans} of them withheld from disk)')
-        # With the seal on, scans are published and deliberately not written; with it off they are
-        # written like any other, so there is nothing withheld to count.
+        # The scans of a sealed LiDAR are published and not written; those of a LiDAR that goes on recording are written.
         checks.check('the seal withheld scans from disk exactly when configured',
-                     after_pass or (session.cap.sealed_scans > 0) is sealing,
-                     f'{session.cap.sealed_scans} published and not written, '
-                     f'capture.seal.enabled={sealing}')
+                     (session.cap.sealed_scans > 0) is any(n.startswith('lidar_') for n in session.recording.to_seal),
+                     f'{session.cap.sealed_scans} published and not written')
         # Reported, not asserted: a mission update does different work from a pass update (PhysX
         # substeps, the policy, the payload) so the difference is not a measure of the pause. What the
         # pause did to RENDERING is measured below, the same way on both sides of the resume.
@@ -881,7 +877,7 @@ def main(argv=None) -> int:
     # rather than having fast_smoke turn it on (that overlay changes durations only, and a test
     # enforces the boundary). Omitted, the configured defaults stand.
     overrides = {}
-    seal = {k: v for k, v in (('enabled', args.seal),
+    seal = {k: v for k, v in (('keep_recording', args.keep_recording),
                               ('pause_camera_rendering', args.pause_gantry)) if v is not None}
     if seal:
         overrides.setdefault('capture', {})['seal'] = seal

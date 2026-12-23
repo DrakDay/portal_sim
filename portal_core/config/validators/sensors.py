@@ -11,6 +11,7 @@ from dataclasses import asdict, fields
 
 from portal_core.config.errors import ConfigError, require
 from portal_core.config.model import Config
+from portal_core.config.schema.capture import SEALED_TYPES
 from portal_core.config.schema.sensors import SUPPORTED_MOUNTS, SensorsConfig
 from portal_core.config.validators.common import require_known_group_meshes, require_suffixes_precede_catch_all
 from portal_core.sensors.rgb import RGB_PROFILES, check_rgb_resolution, rgb_sensor_size_mm
@@ -183,18 +184,16 @@ def validate_pass_timing(cfg: Config) -> None:
 
 
 def validate_seal(cfg: Config) -> None:
-    """The two `capture.seal` switches: one is meaningless without the other.
-
-    `pause_camera_rendering` stops rendering the five gantry cameras once the recording is sealed. With `enabled: false`
-    there is no seal, so the runtime would never pause and a performance comparison would report the unpaused cost as the
-    paused one. The combination is rejected here (capture.seal, [USER 2026-12-20]).
-    """
+    """`capture.seal`: the instruments that go on recording exist, and none of them is a camera that stops rendering."""
     seal = cfg.capture.seal
-    require(seal.enabled or not seal.pause_camera_rendering, 'capture.seal.pause_camera_rendering',
-            'needs capture.seal.enabled: true -- it pauses the gantry cameras after the recording is '
-            'sealed, so with sealing off it would never take effect. Set seal.enabled: true to pause '
-            'the cameras on a seal, or pause_camera_rendering: false to keep all seven streams '
-            'recording through a dispatch')
+    kinds = {i.id: i.type for i in cfg.sensors.instances if i.type in SEALED_TYPES}
+    where = 'capture.seal.keep_recording'
+    unknown = [name for name in seal.keep_recording if name not in kinds]
+    require(not unknown, where, f'{unknown} is not a camera or LiDAR of the gantry; choose from {sorted(kinds)}')
+    require(len(set(seal.keep_recording)) == len(seal.keep_recording), where, 'an instrument is listed twice')
+    cameras = [name for name in seal.keep_recording if kinds[name] != 'lidar']
+    require(not (seal.pause_camera_rendering and cameras), 'capture.seal.pause_camera_rendering',
+            f'stops rendering every gantry camera, so {cameras} in keep_recording would record nothing')
 
 
 def validate_lidar_returns(cfg: Config) -> None:

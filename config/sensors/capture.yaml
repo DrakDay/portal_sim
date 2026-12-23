@@ -37,8 +37,9 @@ timeline:
   # 0 次更新）。Isaac 升级后用 sim/capture.py --motion steps 录一趟，再跑 tools/check_render_latency.py 复核。
 
 seal:
-  enabled: true                   # [USER 2026-12-20] 默认 true：小车出窗或派狗时封口停止门架 7 路落盘；
-                                  # 设为 false 时不封口，机器狗执行 mission 期间龙门 7 路（5 相机 + 2 LiDAR）继续落盘采集
+  # 小车出窗后封口：门架的相机和 LiDAR 停止落盘，机器狗复检期间也不录；画面和点云照常推流到前端。
+  keep_recording: []              # [USER 2026-12-22] 封口后仍继续录的仪器，默认都不录。
+                                  # 例：[lidar_left, lidar_right]。可选 lidar_*、rgb_*、thermal_*；相机只续录视频，不续录无损帧
   pause_camera_rendering: false   # [USER 2026-12-20] 默认 false：封口后所有仪器保持运行并实时推流到前端；
                                   # 设为 true 时封口后同时暂停门架 5 路相机渲染以提速（如 fast_smoke / 性能 A/B）
   # [MEASURED 2026-12-20，RTX 5080，按采集代码真实构建的 5 路相机（rtx_multitick）]

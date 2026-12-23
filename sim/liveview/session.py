@@ -31,6 +31,7 @@ from portal_core import LivePublisher, RunWriter, profiling
 from portal_core.runs.view_recording import ViewRecorder
 from portal_core.runs.writer import new_pass_id
 from portal_core.config import Config, display_path
+from portal_core.config.schema.capture import SEALED_TYPES
 from portal_core.live.control import (COMMANDS, ControlServer, IDLE, MISSION, MISSION_COMPLETE,
                                       PASS_COMPLETE, Pacer, RUNNING, STOPPED, frame_every_updates,
                                       free_camera_limits, next_state)
@@ -67,9 +68,9 @@ class _LiveCapture(CaptureSession):
     # takes is not known when it starts. The pass window exists to drop scans that straddle the ends of a
     # planned pass; during a mission every scan while `capturing` belongs to it (2026-12-18).
     mission_mode = False
-    # [USER 2026-12-20] Whether the gantry's recording is sealed (sim/liveview/recording.py). A seal stops the disk
+    # [USER 2026-12-20] The gantry streams whose recording is sealed (sim/liveview/recording.py). A seal stops the disk
     # writes only: LiDAR returns are still computed and published, so the browser's point cloud shows the robot.
-    sealed = False
+    sealed: frozenset = frozenset()
     sealed_scans = 0                   # scans published but deliberately not written, per sealed recording
 
     def __init__(self, *args, **kwargs):
@@ -89,7 +90,7 @@ class _LiveCapture(CaptureSession):
         # stamped `mission` before it, and a sealed recording writes nothing whatever the mode says.
         # Stamped for the same reason the mission claim is: `_write_scans` asks again at the end of the
         # pass, when `sealed` may have been reset by the next pass's start.
-        if self.sealed:
+        if sc.get('stream') in self.sealed:
             sc['sealed'] = True
         if sc.get('sealed'):
             return False
@@ -105,6 +106,7 @@ class _LiveCapture(CaptureSession):
 
     def on_scan(self, side: str, sc: dict, stable_ids: dict) -> None:
         rebase_scan(sc, self.origin_ns)
+        sc['stream'] = self.lidar.stream(side)          # keeps_scan is also asked where the side is not known
         if not self.capturing or self.returns is None:
             self.outside_pass += 1
             return
@@ -149,7 +151,8 @@ class LiveSession:
         # Sealing the gantry's recording, and what that stops (sim/liveview/recording.py).
         _seal = self.cfg['capture']['seal']
         self.recording = LiveRecordingController(
-            self.cap, enabled=_seal['enabled'],
+            self.cap, [i['id'] for i in self.cfg['sensors']['instances'] if i['type'] in SEALED_TYPES],
+            keep_recording=_seal['keep_recording'],
             pause_camera_rendering=_seal['pause_camera_rendering'])
         self.plan = self.cap.plan
         self.state, self.epoch, self.pass_id = IDLE, 0, None
@@ -551,7 +554,7 @@ class LiveSession:
     def _close_window(self) -> None:
         """The cart's window is over: seal the gantry and record the moment and what the window covered.
 
-        Recorded whether or not sealing is configured (capture.seal.enabled): the orchestrator waits on the
+        Recorded whatever goes on recording (capture.seal.keep_recording): the orchestrator waits on the
         window, not on the seal. Idempotent, like the seal it wraps.
         """
         lc = self.lifecycle
@@ -660,7 +663,7 @@ class LiveSession:
             end_reason=end_reason, epoch=self.epoch, generation=self.generation, live_dropped=live_dropped,
             presentation_frames=self.frames_rendered - p['frames0'],
             presentation_dropped=self.encoder.dropped - p['encode_dropped0'],
-            sealed=cap.sealed, sealed_scans=cap.sealed_scans, seal_status=self.recording.status()))
+            sealed=bool(cap.sealed), sealed_scans=cap.sealed_scans, seal_status=self.recording.status()))
         if rgb_errors:
             manifest['capture_diagnostics'].update(completed=False, rgb_errors=rgb_errors)
         step_wall = max(p['wall_step'], 1e-9)

@@ -11,7 +11,9 @@ import contextlib
 import time
 import types
 import unittest
+from pathlib import Path
 
+from sim.liveview.recording import LiveRecordingController
 from tests.fixtures.repository import ROOT
 
 SOURCE = ROOT / 'sim' / 'liveview' / 'mission_coordinator.py'
@@ -63,7 +65,8 @@ class ClockOfADispatchAfterItsPass(unittest.TestCase):
         cap = types.SimpleNamespace(capturing=False, cap={'pass': {'defects': ()}}, rgb_capture=capture,
                                     thermal_capture=capture, reset_step_time=lambda: None)
         session = types.SimpleNamespace(pass_=pass_, cap=cap, pass_id='pass_x', sensors={}, period_ns=10**8, generation='g',
-                                        epoch=1, publisher=None, _unseal_recording=lambda: None)
+                                        epoch=1, publisher=None, recording=types.SimpleNamespace(keep_recording=()),
+                                        _seal_recording=lambda why: None)
         coordinator = types.SimpleNamespace(session=session, _returns=lambda raycast: None, mission_raycast=lambda: None)
         start = _method('start_capture', RunWriter=None, epoch_origin_ns=lambda now, period: 21 * 10**9,
                         sim_runtime=types.SimpleNamespace(sim_now=lambda: 20.95))
@@ -76,6 +79,46 @@ class ClockOfADispatchAfterItsPass(unittest.TestCase):
 
     def test_without_a_pass_it_starts_a_clock(self):
         self.assertEqual(self.origins(None), [21.0, 21.0, 21.0])
+
+
+class RecordingOfADispatchAfterItsPass(unittest.TestCase):
+    """The cart is parked, so the gantry records nothing, as in a dispatch during the pass. A second recording took 2.1 GB
+    beside a pass of 1.4 GB (2026-12-22). The instruments in capture.seal.keep_recording go on."""
+
+    def dispatch(self, *, keep=(), sealed_before=False, save=True):
+        writers = []
+        capture = types.SimpleNamespace(start=lambda writer, **k: writers.append(writer), set_rendering=lambda on: {})
+        cap = types.SimpleNamespace(capturing=False, cap={'pass': {'defects': ()}}, rgb_capture=capture,
+                                    thermal_capture=capture, reset_step_time=lambda: None, sealed=frozenset(),
+                                    sealed_scans=0)
+        control = LiveRecordingController(cap, ['lidar_left', 'rgb_top'], keep_recording=keep)
+        if sealed_before:
+            control.seal('the cart finished its window')
+        root = types.SimpleNamespace(mkdir=lambda **k: None)
+        resources = types.SimpleNamespace(output=Path('runs'), writable=lambda path: root)
+        session = types.SimpleNamespace(pass_=None, cap=cap, pass_id='pass_x', sensors={}, period_ns=10**8, generation='g',
+                                        epoch=1, publisher=None, recording=control,
+                                        _seal_recording=control.seal,
+                                        config=types.SimpleNamespace(resources=resources))
+        coordinator = types.SimpleNamespace(session=session, _returns=lambda raycast: None, mission_raycast=lambda: None)
+        start = _method('start_capture', epoch_origin_ns=lambda now, period: 0,
+                        RunWriter=lambda root, prefix: types.SimpleNamespace(pass_id='mission_1', dir='robot/mission_1'),
+                        sim_runtime=types.SimpleNamespace(sim_now=lambda: 0.0))
+        with contextlib.redirect_stdout(None):
+            start(coordinator, save=save)
+        return dict(sealed=sorted(cap.sealed), capturing=cap.capturing, writers=[w is not None for w in writers],
+                    own_writer=session.mission_writer is not None)
+
+    def test_a_saved_dispatch_writes_no_gantry_data_and_still_shows_it(self):
+        for before in (True, False):          # sealed by the finished pass, or never sealed because a pass was reset
+            with self.subTest(sealed_before=before):
+                self.assertEqual(self.dispatch(sealed_before=before),
+                                 dict(sealed=['lidar_left', 'rgb_top'], capturing=True, writers=[False, False], own_writer=False))
+
+    def test_a_chosen_instrument_records_into_the_mission(self):
+        self.assertEqual(self.dispatch(keep=['lidar_left'], sealed_before=True),
+                         dict(sealed=['rgb_top'], capturing=True, writers=[True, True], own_writer=True))
+        self.assertFalse(self.dispatch(keep=['lidar_left'], save=False)['own_writer'])
 
 
 class ViewDuringAMission(unittest.TestCase):

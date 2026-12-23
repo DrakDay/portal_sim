@@ -79,10 +79,10 @@ _registered = False
 
 
 class RgbCapture:
-    # [USER 2026-12-20] Set when the gantry's recording is sealed: the cart has left its window or the
+    # [USER 2026-12-20] The streams whose recording is sealed: the cart has left its window or the
     # robot has been dispatched, and the video stops there rather than recording the parked cart for the
     # minutes the robot walks. See sim/liveview/session.py _LiveCapture.sealed for why.
-    sealed = False
+    sealed: frozenset = frozenset()
 
     def __init__(self, stage, config: dict, paths, plan, matrix_col, *, profile_name='dataset'):
         global _registered
@@ -229,7 +229,7 @@ class RgbCapture:
         #
         # [USER 2026-12-20] It stops at the seal. Recording a parked cart for the minutes a mission takes added tens of
         # seconds of identical frames to every video. From the seal on, the robot's own ptz_*.mp4 is the record.
-        video = channel.get('video') if not self.sealed else None
+        video = channel.get('video') if stream not in self.sealed else None
         if video is not None:
             t_v = time.perf_counter()
             try:
@@ -291,7 +291,7 @@ class RgbCapture:
             raw = float(to_sim_t((int(ref[0]), int(ref[1]))))
             self.jpeg.submit(rgb, dict(self.identity, stream=stream, instrument=True, seq=seq,
                                        sim_t=raw - self.origin_s, raw_sim_t=raw, recorded=False,
-                                       sealed=bool(self.sealed), camera=channel['calibration'],
+                                       sealed=stream in self.sealed, camera=channel['calibration'],
                                        width=rgb.shape[1], height=rgb.shape[0],
                                        exposure_s=channel['profile']['exposure_s'],
                                        rendered_wall=time.time()))
@@ -302,10 +302,10 @@ class RgbCapture:
     def _open_video(self, writer, stream: str, channel: dict):
         """The continuous video of one camera, or None when this pass records none.
 
-        None when the pass is not being saved, when video is turned off, or when this machine has no encoder. The manifest
-        says which.
+        None when the pass is not being saved, when this stream is sealed, when video is turned off, or when this machine
+        has no encoder. The manifest says which.
         """
-        if writer is None:
+        if writer is None or stream in self.sealed:
             return None
         # Resolved per camera, because camera_overrides may give a camera its own fps and resolution:
         # the fallback for an unset value is THIS camera's acquisition profile, never another device's

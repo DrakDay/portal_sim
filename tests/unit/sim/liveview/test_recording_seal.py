@@ -53,7 +53,7 @@ class _Holder:
     falls through to; here it reports the window answer the test set.
     """
 
-    def __init__(self, *, sealed=False, mission_mode=False, in_window=True):
+    def __init__(self, *, sealed=(), mission_mode=False, in_window=True):
         self.sealed, self.mission_mode, self.in_window = sealed, mission_mode, in_window
         self.base_calls = 0
 
@@ -89,46 +89,51 @@ class ScanDecision(unittest.TestCase):
 
     def test_an_unsealed_scan_in_the_window_is_kept(self):
         h = _Holder(in_window=True)
-        self.assertTrue(self.keeps(h, {}))
+        self.assertTrue(self.keeps(h, {'stream': 'lidar_left'}))
         self.assertEqual(h.base_calls, 1, 'the plan window must still decide an ordinary pass scan')
 
     def test_an_unsealed_scan_outside_the_window_is_not_kept(self):
-        self.assertFalse(self.keeps(_Holder(in_window=False), {}))
+        self.assertFalse(self.keeps(_Holder(in_window=False), {'stream': 'lidar_left'}))
 
     def test_a_mission_scan_is_kept_without_asking_the_window(self):
         h = _Holder(mission_mode=True, in_window=False)
-        sc = {}
+        sc = {'stream': 'lidar_left'}
         self.assertTrue(self.keeps(h, sc))
         self.assertTrue(sc['mission'], 'the mission claim is stamped for _write_scans to read later')
         self.assertEqual(h.base_calls, 0)
 
     def test_a_sealed_scan_is_not_kept(self):
-        h = _Holder(sealed=True, in_window=True)
-        sc = {}
+        h = _Holder(sealed={'lidar_left'}, in_window=True)
+        sc = {'stream': 'lidar_left'}
         self.assertFalse(self.keeps(h, sc), 'a sealed recording writes nothing')
         self.assertTrue(sc['sealed'], 'the seal is stamped, so the end-of-pass write refuses it too')
 
     def test_the_seal_overrides_mission_mode(self):
         """Sealing happens AT the dispatch, which is also what turns mission_mode on. The seal wins, or
         the dispatch would re-open the recording it was meant to close."""
-        h = _Holder(sealed=True, mission_mode=True, in_window=True)
-        self.assertFalse(self.keeps(h, {}))
+        h = _Holder(sealed={'lidar_left'}, mission_mode=True, in_window=True)
+        self.assertFalse(self.keeps(h, {'stream': 'lidar_left'}))
 
     def test_a_stamped_seal_survives_the_flag_being_cleared(self):
         """_write_scans asks again at the end of the pass, by which time the next pass may have unsealed."""
-        self.assertFalse(self.keeps(_Holder(sealed=False, in_window=True), {'sealed': True}))
+        self.assertFalse(self.keeps(_Holder(sealed=(), in_window=True), {'stream': 'lidar_left', 'sealed': True}))
 
     def test_a_sealed_scan_is_still_processed(self):
         """The half of the requirement that is easy to lose: returns are still computed, so the scan still
         reaches publish_scan and the browser's point cloud keeps moving."""
-        h = _Holder(sealed=True, in_window=True)
-        sc = {}
+        h = _Holder(sealed={'lidar_left'}, in_window=True)
+        sc = {'stream': 'lidar_left'}
         self.assertFalse(self.keeps(h, sc))
         self.assertTrue(self.processes(h, sc), 'a sealed scan must still be turned into points')
 
     def test_a_scan_outside_the_window_and_unsealed_is_not_processed(self):
         """Not sealed and not in the window is the ordinary warm-up/boundary case: nothing to publish."""
-        self.assertFalse(self.processes(_Holder(sealed=False, in_window=False), {}))
+        self.assertFalse(self.processes(_Holder(sealed=(), in_window=False), {'stream': 'lidar_left'}))
+
+    def test_a_lidar_that_goes_on_recording_keeps_its_scans(self):
+        h = _Holder(sealed={'lidar_left'}, mission_mode=True, in_window=False)
+        self.assertTrue(self.keeps(h, {'stream': 'lidar_right'}))
+        self.assertFalse(self.keeps(h, {'stream': 'lidar_left'}))
 
 
 class BaseContract(unittest.TestCase):
@@ -161,15 +166,15 @@ class VideoSeal(unittest.TestCase):
     """The five gantry cameras stop writing video at the seal."""
 
     def test_rgb_declares_the_flag(self):
-        self.assertIn('sealed', {t.id for n in _class(RGB, 'RgbCapture').body if isinstance(n, ast.Assign)
-                                 for t in n.targets if isinstance(t, ast.Name)})
+        self.assertIn('sealed', {t.id for n in _class(RGB, 'RgbCapture').body if isinstance(n, ast.AnnAssign)
+                                 for t in [n.target]})
 
     def test_thermal_declares_the_flag(self):
-        self.assertIn('sealed', {t.id for n in _class(THERMAL, 'ThermalCapture').body if isinstance(n, ast.Assign)
-                                 for t in n.targets if isinstance(t, ast.Name)})
+        self.assertIn('sealed', {t.id for n in _class(THERMAL, 'ThermalCapture').body if isinstance(n, ast.AnnAssign)
+                                 for t in [n.target]})
 
     def test_rgb_skips_the_video_when_sealed(self):
-        self.assertIn("channel.get('video') if not self.sealed else None", _source(RGB, 'RgbCapture', '_accept'))
+        self.assertIn("channel.get('video') if stream not in self.sealed else None", _source(RGB, 'RgbCapture', '_accept'))
 
     def test_rgb_still_gates_its_lossless_frames_on_the_window(self):
         """The two-stream rule stands (PROJECT_SPEC): the seal shortens the video, it does not un-gate the PNGs."""
@@ -181,7 +186,7 @@ class VideoSeal(unittest.TestCase):
     def test_thermal_skips_the_video_encode_when_sealed(self):
         """A sealed thermal frame is still synthesised, because the viewer is shown it (LivePreviewSurvivesSeal
         below), but nothing of it reaches the video."""
-        self.assertIn('not self.sealed', _source(THERMAL, 'ThermalCapture', 'on_frame'))
+        self.assertIn('stream not in self.sealed', _source(THERMAL, 'ThermalCapture', 'on_frame'))
 
 
 class LivePreviewSurvivesSeal(unittest.TestCase):
@@ -354,14 +359,9 @@ class SealWiring(unittest.TestCase):
                 src = _source(path, cls, method)
                 self.assertIn('_close_window()', src)
 
-    def test_both_recording_starts_unseal(self):
-        """A pass start and a post-pass mission each open a recording that has written nothing yet; a seal
-        left over from the previous one would silence it completely."""
-        calls = self._calls('_unseal_recording') + [
-            n.lineno for n in ast.walk(_class(COORD, 'MissionCoordinator'))
-            if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
-            and n.func.attr == '_unseal_recording']
-        self.assertGreaterEqual(len(calls), 2)
+    def test_a_pass_start_unseals(self):
+        """A pass opens a recording that has written nothing yet; a seal left over from the last one would silence it."""
+        self.assertIn('self._unseal_recording()', _source(LIVE, 'LiveSession', '_start_pass'))
 
     def test_the_session_delegates_to_the_controller(self):
         """The seal rules live in sim/liveview/recording.py, which is executable without Isaac;
@@ -380,11 +380,11 @@ class SealWiring(unittest.TestCase):
         d = live_manifest.live_diagnostics(
             end_reason='completed', epoch=3, generation='abc', live_dropped=dict(scan=0),
             presentation_frames=10, presentation_dropped=0, sealed=True, sealed_scans=580,
-            seal_status=dict(sealed=True, seal_configured=True, pause_configured=False))
+            seal_status=dict(sealed=True, keep_recording=['lidar_left'], pause_configured=False))
         self.assertTrue(d['gantry_sealed'])
         self.assertEqual(d['gantry_sealed_scans_published_not_written'], 580)
         self.assertIn('processed and published', d['gantry_sealed_note'])
-        self.assertEqual(d['gantry_seal']['seal_configured'], True)
+        self.assertEqual(d['gantry_seal']['keep_recording'], ['lidar_left'])
 
     def test_an_unsealed_pass_says_so_rather_than_omitting_it(self):
         """Absent keys and false keys read the same to a human and differently to a script."""
@@ -393,7 +393,7 @@ class SealWiring(unittest.TestCase):
         d = live_manifest.live_diagnostics(
             end_reason='reset', epoch=1, generation='abc', live_dropped=dict(scan=2),
             presentation_frames=0, presentation_dropped=0, sealed=False, sealed_scans=0,
-            seal_status=dict(sealed=False, seal_configured=True, pause_configured=False))
+            seal_status=dict(sealed=False, keep_recording=[], pause_configured=False))
         self.assertEqual((d['gantry_sealed'], d['gantry_sealed_scans_published_not_written']), (False, 0))
         self.assertFalse(d['completed'], 'only end_reason "completed" completes a pass')
 
@@ -402,11 +402,14 @@ class SealWiring(unittest.TestCase):
         self.assertIn('seal_status=self.recording.status()', self.text)
 
 
+GANTRY = ('lidar_left', 'lidar_right', 'rgb_top', 'rgb_left', 'rgb_right', 'thermal_left', 'thermal_right')
+
+
 class _Capture:
     """Stands in for RgbCapture / ThermalCapture: the two attributes the controller touches."""
 
     def __init__(self, streams=(), *, fails=False):
-        self.sealed = False
+        self.sealed = frozenset()
         self.streams = list(streams)
         self.fails = fails
         self.rendering = []
@@ -422,7 +425,7 @@ class _Cap:
     """Stands in for _LiveCapture: the seal state and the two camera captures."""
 
     def __init__(self, rgb=None, thermal=None):
-        self.sealed = False
+        self.sealed = frozenset()
         self.sealed_scans = 0
         self.rgb_capture = rgb
         self.thermal_capture = thermal
@@ -431,35 +434,34 @@ class _Cap:
 class SealControllerTests(unittest.TestCase):
     """sim/liveview/recording.py, driven for real: no Isaac is needed to decide what a seal stops."""
 
-    def _controller(self, *, enabled=True, pause=True, fails=False):
+    def _controller(self, *, keep=(), pause=True, fails=False):
         rgb = _Capture(['rgb_top', 'rgb_left', 'rgb_right'], fails=fails)
         thermal = _Capture(['thermal_left', 'thermal_right'], fails=fails)
         cap = _Cap(rgb, thermal)
-        ctrl = LiveRecordingController(cap, enabled=enabled, pause_camera_rendering=pause)
+        ctrl = LiveRecordingController(cap, GANTRY, keep_recording=keep, pause_camera_rendering=pause)
         return ctrl, cap, rgb, thermal
 
     def test_the_configured_defaults_are_the_users(self):
         """[USER 2026-12-20] seal on, camera pause off: every instrument keeps running and streaming
         through a dispatch unless a performance A/B asks otherwise."""
-        ctrl = LiveRecordingController(_Cap())
-        self.assertTrue(ctrl.enabled)
+        ctrl = LiveRecordingController(_Cap(), GANTRY)
+        self.assertEqual(ctrl.to_seal, set(GANTRY))
         self.assertFalse(ctrl.pause_camera_rendering)
 
-    def test_sealing_can_be_switched_off_entirely(self):
-        """capture.seal.enabled false: all seven gantry streams go on recording through a dispatch."""
-        ctrl, cap, rgb, thermal = self._controller(enabled=False)
-        self.assertFalse(ctrl.seal('the robot was dispatched'))
-        self.assertFalse(cap.sealed)
-        self.assertFalse(rgb.sealed)
-        self.assertFalse(thermal.sealed)
-        self.assertEqual(rgb.rendering, [], 'nothing is paused when there is no seal to hang it on')
-        self.assertEqual(ctrl.seals, 0)
+    def test_the_chosen_instruments_are_not_sealed(self):
+        ctrl, cap, rgb, thermal = self._controller(keep=['lidar_left', 'rgb_top'], pause=False)
+        self.assertTrue(ctrl.seal('the cart finished its window'))
+        rest = set(GANTRY) - {'lidar_left', 'rgb_top'}
+        self.assertEqual((cap.sealed, rgb.sealed, thermal.sealed), (rest, rest, rest))
+        self.assertEqual(ctrl.status()['sealed_streams'], sorted(rest))
+        self.assertEqual(ctrl.status()['keep_recording'], ['lidar_left', 'rgb_top'])
 
-    def test_the_camera_pause_needs_a_seal_to_hang_on(self):
-        ctrl, _, rgb, _ = self._controller(enabled=False, pause=True)
-        ctrl.seal('dispatched')
-        self.assertEqual(rgb.rendering, [])
-        self.assertIsNone(ctrl.paused_cameras)
+    def test_with_every_instrument_chosen_there_is_nothing_to_seal(self):
+        ctrl, cap, rgb, thermal = self._controller(keep=GANTRY)
+        self.assertFalse(ctrl.seal('the cart finished its window'))
+        self.assertFalse(cap.sealed or rgb.sealed or thermal.sealed)
+        self.assertEqual(rgb.rendering, [], 'nothing is paused when nothing is sealed')
+        self.assertEqual(ctrl.seals, 0)
 
     def test_sealing_marks_the_capture_and_both_cameras(self):
         ctrl, cap, rgb, thermal = self._controller()
@@ -533,7 +535,7 @@ class SealControllerTests(unittest.TestCase):
 
     def test_a_capture_that_does_not_exist_yet_is_skipped(self):
         """A pass builds its captures; _unseal_recording runs before they exist."""
-        ctrl = LiveRecordingController(_Cap())
+        ctrl = LiveRecordingController(_Cap(), GANTRY)
         ctrl.seal('early')
         ctrl.unseal()
         self.assertEqual(ctrl.paused_cameras, None)
@@ -547,7 +549,6 @@ class SealControllerTests(unittest.TestCase):
         self.assertEqual(status['scans_not_written'], 7)
         self.assertTrue(status['camera_rendering_paused'])
         self.assertTrue(status['pause_configured'])
-        self.assertTrue(status['seal_configured'])
         self.assertEqual(len(status['paused_cameras']), 5)
 
     def test_status_of_an_unsealed_recording(self):

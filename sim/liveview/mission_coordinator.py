@@ -15,8 +15,12 @@ During a pass, nothing is restarted. The pass's writer, captures and acquisition
 the cart passing, the alert, the walk, the photographs and the return are one pass with one manifest and one clock
 ([USER 2026-12-18]). Only the LiDAR's return processing is rebuilt. The cart keeps moving to the end of its window.
 
-After a pass, that pass has written its manifest and cannot be reopened. The mission records into a writer of its own
-under the pass's directory, beside mission.json and the PTZ frames, on the pass's clock.
+After a pass, that pass has written its manifest and cannot be reopened. The mission runs on the pass's clock, and the
+robot's photographs, videos and mission.json go under the pass's directory.
+
+In both the gantry's recording is sealed: the cart is parked, so its instruments go on streaming and write nothing
+([USER 2026-12-20], sim/liveview/recording.py). Those named in `capture.seal.keep_recording` record through the mission,
+after a pass into a writer of the mission's own (robot/mission_*).
 
 While the robot is out the loop calls `cap.timed_update`, not a bare `app.update()`. The RGB and thermal writer callbacks
 and the LiDAR scans hang off that call, so a bare update leaves all nine instruments idle.
@@ -114,7 +118,7 @@ class MissionCoordinator:
                 self.session.timeline.pause()
 
     def start_capture(self, *, save: bool) -> None:
-        """Begin acquisition for the mission: the nine instruments record while the robot walks.
+        """Begin acquisition for the mission: the nine instruments run while the robot walks.
 
         See the module docstring for the two cases this chooses between.
         """
@@ -139,7 +143,8 @@ class MissionCoordinator:
         # pictures of both on one clock. A zero of its own made their times start again from 0 (2026-12-22).
         origin = s.pass_['origin_ns'] if s.pass_ is not None else epoch_origin_ns(sim_runtime.sim_now(), s.period_ns)
         writer = None
-        if save:
+        s._seal_recording('the cart is parked')     # the finished pass has done this already; after a reset nothing has
+        if save and s.recording.keep_recording:
             root = s.config.resources.writable(s.config.resources.output / s.pass_id / 'robot')
             root.mkdir(parents=True, exist_ok=True)
             writer = RunWriter(root, prefix='mission_')
@@ -149,9 +154,6 @@ class MissionCoordinator:
             sensor['writer'].empty = 0
         cap.returns = self._returns(raycast=self.mission_raycast())
         cap.origin_ns, cap.published = origin, {}
-        # A mission dispatched after a pass opens a recording of its OWN under the pass directory, so the
-        # seal the finished pass left behind must not silence it: this writer has not recorded anything yet.
-        s._unseal_recording()
         cap.reset_step_time()
         cap.mission_mode = True            # no plan window: the mission runs until its state machine ends
         mission_id = writer.pass_id if writer is not None else f'mission_{s.pass_id}'
@@ -163,7 +165,7 @@ class MissionCoordinator:
                                       epoch=s.epoch, publisher=s.publisher,
                                       defects=cap.cap['pass']['defects'], pass_id=mission_id)
         cap.capturing = True
-        print(f'[live] mission acquisition started ({"saving to " + str(writer.dir) if writer else "not saved"})',
+        print(f'[live] mission acquisition started (gantry data: {"saving to " + str(writer.dir) if writer else "not saved"})',
               flush=True)
 
     def _returns(self, *, raycast):
@@ -350,6 +352,7 @@ class MissionCoordinator:
                 scan_streams, scan_diag = cap._write_scans(writer, s.sensors, s.devices)
                 streams.update(scan_streams)
                 diagnostics.update(scan_diag)
+                streams = {name: v for name, v in streams.items() if name in s.recording.keep_recording}
                 # No pass_id here: the writer adds its own, and passing it twice raised TypeError on every saved
                 # dispatch after a pass (sim_probe --after-pass kit.log, Codex review 2026-12-21).
                 path = writer.finish(dict(streams=streams, devices=s.devices,

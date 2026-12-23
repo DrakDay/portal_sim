@@ -11,6 +11,13 @@ FUSION_STATE "待办".
 
 ## Session log
 
+- 2026-12-22（续七）— **复检期间门架仪器默认都不录，要录的逐台选**。
+  - **原因**：派狗晚于过车写完时，门架仪器在复检期间另录一份，约 2.1 GB（`pass_20261222_215638` 共 3.6 GB，另一趟 1.4 GB）。用户决定默认全部不录，保留可以打开并选择仪器的设置。
+  - **改动**：`capture.seal.enabled` 换成名单 `capture.seal.keep_recording`，默认空。`sealed` 从开关改为数据流名的集合（`sim/liveview/recording.py`、`session.py`、`sim/acquisition/rgb.py`、`thermal.py`）。晚派狗也保持封口（`mission_coordinator.py`）。名单里写了不存在的仪器、声学阵列、重复项，或相机与 `pause_camera_rendering` 同时使用，加载配置时报错。
+  - **仿真核对**（`tools/sim_probe.py --mode mission-short --after-pass`，`fast_smoke`，各一趟，都是 16/16）：默认时 7 路都不落盘，5 路相机画面与 LiDAR 照常推流；`--keep-recording lidar_left rgb_top` 只存下左侧 LiDAR 44 圈和顶部相机视频 88 帧。用默认时长、保存录制的完整巡检没有重跑。
+  - **测试**：1455 项，8 项跳过，2 项报错是原有的，其余通过。
+  - **下一步**：等用户决定默认更新率是否改为 30，以及 P1 和 P2 是否开始。
+
 - 2026-12-22（续六）— **查看器换成方案二，八个页面**。分支 `feat/viewer-redesign`，全部页面验证后一次并入本地 `main`，未推送。
   - **用户决定**：补齐三个后端缺口（结果和历史接口、录下仿真画面、机器狗那段也能回放）；保存录制默认关；做完一次替换；仿真随时可以跑。
   - **后端**：`backend/inspection_history.py`（`/api/inspections`、`detail`、`photo`、`gantry`）；`portal_core/runs/view_recording.py` 与 `backend/sources/replay.py`（录制和回放查看器看到的画面，一趟 62 MB）；`backend/profile_history.py` 的列表按记录缓存一行，第二次读从约 15 s 降到 0.23 s，第一次仍约 14 s。

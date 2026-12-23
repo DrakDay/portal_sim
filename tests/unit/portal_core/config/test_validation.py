@@ -24,26 +24,25 @@ class CaptureConfigValidation(unittest.TestCase):
         with self.assertRaisesRegex(ConfigError, pattern):
             load_config(environ={}, overrides=overrides)
 
-    def test_pausing_the_gantry_cameras_requires_sealing(self):
-        """capture.seal: `pause_camera_rendering` pauses the cameras after a seal, so it needs one.
+    def seal(self, **values):
+        return load_config(environ={}, overrides={'capture': {'seal': values}}).as_dict()['capture']['seal']
 
-        With `enabled: false` nothing ever seals and the pause would never fire, so the combination is refused at load.
-        """
-        self.expect({'capture': {'seal': {'enabled': False, 'pause_camera_rendering': True}}},
-                    r'capture\.seal\.pause_camera_rendering: needs capture\.seal\.enabled: true')
-
-    def test_the_three_coherent_seal_combinations_load(self):
-        for enabled, pause in ((True, False), (True, True), (False, False)):
-            with self.subTest(enabled=enabled, pause_camera_rendering=pause):
-                cfg = load_config(environ={}, overrides={'capture': {'seal': dict(
-                    enabled=enabled, pause_camera_rendering=pause)}}).as_dict()
-                self.assertEqual((cfg['capture']['seal']['enabled'],
-                                  cfg['capture']['seal']['pause_camera_rendering']), (enabled, pause))
-
-    def test_the_shipped_default_seals_without_pausing(self):
-        """[USER 2026-12-20] Sealing on, rendering untouched: every instrument keeps streaming to the viewer."""
+    def test_nothing_goes_on_recording_after_the_seal_by_default(self):
+        """[USER 2026-12-22] No gantry instrument records a dispatch, and every one keeps streaming to the viewer."""
         seal = load_config(environ={}).as_dict()['capture']['seal']
-        self.assertEqual((seal['enabled'], seal['pause_camera_rendering']), (True, False))
+        self.assertEqual((list(seal['keep_recording']), seal['pause_camera_rendering']), ([], False))
+
+    def test_instruments_are_chosen_one_by_one(self):
+        self.assertEqual(list(self.seal(keep_recording=['lidar_left', 'rgb_top'])['keep_recording']), ['lidar_left', 'rgb_top'])
+        self.assertTrue(self.seal(keep_recording=['lidar_left'], pause_camera_rendering=True)['pause_camera_rendering'])
+
+    def test_a_choice_that_could_not_record_is_refused(self):
+        def refuse(pattern, **values):
+            self.expect({'capture': {'seal': values}}, pattern)
+        refuse(r'keep_recording: .*rgb_bottom', keep_recording=['rgb_bottom'])
+        refuse(r'keep_recording: .*acoustic_left', keep_recording=['acoustic_left'])
+        refuse(r'keep_recording: .*twice', keep_recording=['lidar_left', 'lidar_left'])
+        refuse(r'pause_camera_rendering: .*rgb_top', keep_recording=['rgb_top'], pause_camera_rendering=True)
 
     def test_rejects_invalid_return_processing_and_hit_classes(self):
         self.expect({'capture': {'lidar': {'return_processing': ['range_noise', 'range_noise']}}},
