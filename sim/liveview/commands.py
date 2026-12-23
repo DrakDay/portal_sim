@@ -79,6 +79,7 @@ def _reset_or_shutdown(session, cmd, applied: dict) -> None:
         session.missions.release_timeline()
     if cmd.cmd == 'reset':
         session.epoch += 1                             # new epoch: clean queues, no pass until start
+        session._record_view(None)
         session.pass_id, session.pass_ = None, None
         session.lifecycle = None                       # the orchestrator reads this as the inspection's end
         session.rtf.reset()

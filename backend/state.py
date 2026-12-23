@@ -15,6 +15,7 @@ import numpy as np
 
 from backend.calibration_meta import placement, vfov_bounds_deg
 from portal_core.live.metrics import RateMeter, missing_periods
+from portal_core.runs.view_recording import add_phase
 from portal_core.sensors.payload_streams import default_streams
 
 LIVE, REPLAY = 'live', 'replay'
@@ -133,6 +134,8 @@ class GatewayState:
         self._last_raw_scans: dict[str, dict] = {}
         self.last_removed_bg: dict[str, dict] = {}
         self.last_acoustic: dict[str, dict] = {}            # stream -> fusion's latest sound image
+        self.phases: list[dict] = []                        # when the robot changed step (view_recording.add_phase)
+        self.phases_known = False                           # a replay names them all up front
         self.max_points_per_scan: int = int(viewer_cfg.browser.max_points_per_scan)
         self.sim_connected = False
 
@@ -150,6 +153,7 @@ class GatewayState:
         self.devices, self.last_scans, self._last_raw_scans, self.last_removed_bg = {}, {}, {}, {}
         self.fusion_last = self.fusion_cloud = self.last_frame = None
         self.last_frames, self._last_raw_frames, self.last_acoustic = {}, {}, {}
+        self.phases, self.phases_known = list(meta.get('phases') or []), meta.get('phases') is not None
         w = self.cfg.rate_window_s
         for stream, dev in sorted((meta.get('devices') or {}).items()):
             period = dev.get('scan_period_ns')
@@ -185,7 +189,7 @@ class GatewayState:
     def on_meta(self, meta: dict, acq: dict) -> list:
         self._new_epoch(meta, acq)
         return [('meta', dict(self.envelope(), streams=meta.get('streams'), devices=self._device_meta(),
-                              time_base=meta.get('time_base')))]
+                              time_base=meta.get('time_base'), phases=self.phases))]
 
     def _device_meta(self) -> dict:
         out = {}
@@ -317,7 +321,9 @@ class GatewayState:
 
     def on_status(self, status: dict) -> list:
         self.status = dict(status)
-        return [('status', dict(self.envelope(), **status, sim_connected=self.sim_connected))]
+        if not self.phases_known:
+            self.phases = add_phase(self.phases, status.get('sim_t'), status.get('mission'))
+        return [('status', dict(self.envelope(), **status, sim_connected=self.sim_connected, phases=self.phases))]
 
     def on_fusion(self, result: dict, cloud: dict | None, acq: dict | None) -> list:
         if not self.is_current(acq):                     # computed for an earlier acquisition
@@ -370,7 +376,7 @@ class GatewayState:
         return dict(self.envelope(), sim_connected=self.sim_connected, status=self.status,
                     meta=None if self.meta is None else dict(streams=self.meta.get('streams'), devices=self._device_meta(),
                                                              time_base=self.meta.get('time_base')),
-                    health=self.health(), fusion=self.fusion_last, fusion_cloud=self.fusion_cloud,
+                    phases=self.phases, health=self.health(), fusion=self.fusion_last, fusion_cloud=self.fusion_cloud,
                     frame=frames.get('presentation', self.last_frame), frames=frames, scans=scans,
                     removed_bg=self.last_removed_bg, acoustic=self.last_acoustic,
                     display_options=dict(max_points_per_scan=self.max_points_per_scan))

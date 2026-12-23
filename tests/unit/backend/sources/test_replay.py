@@ -12,6 +12,7 @@ import numpy as np
 from backend.sources.replay import ReplaySource
 from portal_core import Run, RunWriter
 from portal_core.live.control import COMPLETED, IDLE, PAUSED, RUNNING
+from portal_core.runs.view_recording import ViewRecorder
 from portal_core.sensors import thermal as th
 from tests.fixtures.free_camera import VALID_CAMERA
 from tests.fixtures.live_session import META, points, synthetic_run, wait_until
@@ -58,6 +59,56 @@ class ReplayTests(unittest.TestCase):
             src.start()
             self.addCleanup(src.close)
             self.assertFalse(src.control('camera', dict(VALID_CAMERA), 'r0')['ok'])
+
+
+class ReplayViewTests(unittest.TestCase):
+    """The pictures the viewer was shown and the robot's walk, replayed on the pass clock."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        run = synthetic_run(tmp.name, scans=4)               # scans end at 0.1 .. 0.4 s
+        rec = ViewRecorder(run.dir, run.pass_id, dict(presentation=dict(kind='presentation', frames_per_sim_s=10)))
+        for k in range(1, 9):
+            rec.frame(dict(sim_t=k / 10, pass_id=run.pass_id, epoch=1, generation='old', seq=k), b'sim%d' % k)
+        rec.frame(dict(stream='ptz_rgb_live', robot=True, sim_t=0.75, pass_id=run.pass_id), b'ptz')
+        for t, phase in ((0.5, 'approach'), (0.7, 'capture'), (0.8, None)):
+            rec.status(dict(sim_t=t, pass_id=run.pass_id, mission=dict(active=phase is not None, phase=phase, waypoint='wp_1')))
+        rec.close()
+        self.msgs = []
+        self.src = ReplaySource(run, self.msgs.append, rate=None, status_hz=50, rtf_window_s=1)
+        self.src.start()
+        self.addCleanup(self.src.close)
+
+    def pictures(self, epoch):
+        return [(m['entry'].get('stream', 'presentation'), m['jpeg']) for m in self.msgs
+                if m['type'] == 'frame' and m['acq']['epoch'] == epoch]
+
+    def test_pictures_continue_after_the_last_scan_under_the_replays_own_identity(self):
+        self.src.control('start', {}, 'r1')
+        self.assertTrue(wait_until(lambda: self.src.state == COMPLETED))
+        got = self.pictures(1)
+        self.assertEqual([j for s, j in got if s == 'presentation'], [b'sim%d' % k for k in range(1, 9)])
+        self.assertIn(('ptz_rgb_live', b'ptz'), got)
+        entry = next(m['entry'] for m in self.msgs if m['type'] == 'frame')
+        self.assertEqual((entry['generation'], entry['epoch']), (self.src.generation, 1))
+
+    def test_the_phases_are_known_from_the_start_and_the_stream_is_announced(self):
+        meta = self.msgs[0]['meta']
+        self.assertEqual([(p['t'], p['phase']) for p in meta['phases']], [(0.5, 'approach'), (0.7, 'capture'), (0.8, None)])
+        self.assertEqual(meta['streams']['presentation']['frames_per_sim_s'], 10)
+
+    def test_a_seek_delivers_the_latest_picture_and_the_robots_state_at_that_time(self):
+        self.src.control('seek', dict(t=0.72), 'r1')
+        self.assertTrue(wait_until(lambda: self.src.seek_to is None))
+        self.assertEqual(self.pictures(1), [('presentation', b'sim7')])
+        self.assertEqual(self.src.status()['mission']['phase'], 'capture')
+
+    def test_a_restart_puts_the_robot_back(self):
+        self.src.control('seek', dict(t=0.72), 'r1')
+        self.assertTrue(wait_until(lambda: self.src.seek_to is None))
+        self.src.control('reset', {}, 'r2')
+        self.assertFalse(self.src.status()['mission']['active'])
 
 
 class ReplayDeliveryOrderTests(unittest.TestCase):

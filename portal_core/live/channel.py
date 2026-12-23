@@ -121,6 +121,7 @@ class LivePublisher:
                            audio=settings.queue_audio)
         self.clients: list[dict] = []
         self.lock = threading.Lock()
+        self.recorder = None      # portal_core/runs/view_recording.py ViewRecorder, while a saved pass is open
         self.dropped = 0                                  # scans only (reported in the pass manifest); every kind below
         self.dropped_by_kind = {k: 0 for k in DROPPABLE_KINDS}
         self.closed = False
@@ -216,6 +217,9 @@ class LivePublisher:
     def publish_frame(self, entry: dict, jpeg: bytes) -> None:
         """Presentation frame (JPEG). entry: epoch, pass_id, seq, sim_t, preset, width, height, ..."""
         self._push(dict(type='frame', entry=entry, published_wall=time.time()), bytes(jpeg))
+        recorder = self.recorder
+        if recorder is not None:
+            recorder.frame(entry, jpeg)
 
     def publish_audio(self, stream: str, entry: dict, samples: np.ndarray) -> None:
         validate_block(entry, samples)
@@ -223,6 +227,9 @@ class LivePublisher:
 
     def publish_status(self, status: dict) -> None:
         self._push(dict(type='status', status=status, published_wall=time.time()))
+        recorder = self.recorder
+        if recorder is not None:
+            recorder.status(status)
 
     def close(self) -> None:
         deadline = time.monotonic() + self.settings.drain_timeout_s

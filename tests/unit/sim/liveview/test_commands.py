@@ -89,6 +89,9 @@ class _Session:
     def _restore_view_after_mission(self):
         self.calls.append('restore_view')
 
+    def _record_view(self, writer):
+        self.calls.append(('record_view', writer))
+
     @property
     def missions(self):
         """The coordinator's one method the dispatcher calls: the timeline a dispatch started goes back."""
@@ -204,6 +207,7 @@ class Applying(unittest.TestCase):
         self.assertEqual((applied['saved'], applied['written']), (True, str(Path('runs/pass_1'))))
         self.assertEqual((session.epoch, session.pass_id, session.pass_), (1, None, None))
         self.assertIn(('finish_pass', 'reset'), session.calls)
+        self.assertIn(('record_view', None), session.calls)             # the next pass must not land in this one's
         self.assertIn('publish_meta', session.calls)
 
     def test_a_write_error_is_reported_without_blocking_the_transition(self):

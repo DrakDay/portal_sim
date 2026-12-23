@@ -375,7 +375,7 @@ class MissionPhase:
             publisher.publish_frame(dict(stream=f'ptz_{key}', instrument=False, robot=True,
                                          waypoint_id=waypoint_id, pass_id=self.session.pass_id,
                                          epoch=self.session.epoch, generation=self.session.generation,
-                                         width=width, height=height, saved='file' in shot,
+                                         sim_t=self.session._sim_t(), width=width, height=height, saved='file' in shot,
                                          resolution=shot.get('resolution'),
                                          hfov_deg=shot.get('hfov_deg'),
                                          rendered_wall=time.time()), jpeg)

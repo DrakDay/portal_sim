@@ -15,16 +15,24 @@ from backend.sources.protocol import audio_message, frame_message, meta_message,
 from portal_core import Run, profiling
 from portal_core.live.control import CommandRejected, IDLE, PASS_COMPLETE, Pacer, RUNNING, ack, next_state
 from portal_core.live.metrics import RtfMeter
+from portal_core.runs.view_recording import ViewRecording, add_phase
 from portal_core.sensors.thermal import live_frame, preview_every, preview_hz
+
+
+MISSION_ITEM = '(mission)'         # the stream name of the robot's recorded states among the replayed items
+NO_VIEW = 'not recorded in this pass'
 
 
 class ReplaySource:
     """Replays runs/<pass_id>/ scans at a requested rate (sim s per wall s; None = as fast as possible).
 
     Controls: start (from the beginning), pause, resume, reset (back to the beginning, new epoch), speed, seek. 'view'
-    is rejected: the recorded pass has no presentation frames (M1 recordings), and replay never renders new ones.
+    is rejected: the pictures were rendered while recording, and replay never renders new ones.
     seek {t}: a new epoch that re-delivers every recorded item with time <= t as fast as possible (fusion is incremental,
     so its state at t can only be rebuilt from the start of the pass), then holds paused; resume continues paced.
+
+    What the viewer was shown (portal_core/runs/view_recording.py: the simulator's picture, the robot's pictures and where
+    it was) is replayed on the same clock. A pass saved without it says so in the status.
 
     Every emission (meta, status, scan) happens while holding self.lock, the lock control() takes: a command is
     acknowledged only after any scan already being delivered has been delivered, and no scan of an earlier epoch is
@@ -61,6 +69,12 @@ class ReplaySource:
             self.thermal_preview[s] = (pv, stops)
             self.items += [(e['sim_t'], s, e) for e in run.frames(s) if int(e['seq']) % every == 0]
         self.items += [(e['t_end'], s, e) for s in run.acoustic_streams for e in run.audio_blocks(s)]
+        self.view = ViewRecording.load(run.dir)
+        self.view_streams: set[str] = set()
+        self.mission: dict = dict(active=False)             # the robot's state at the replay position
+        self.phases: list[dict] = []                        # when the robot changed step, over the whole recording
+        if self.view is not None:
+            self._add_view_items()
         self.items.sort(key=lambda item: (item[0], item[1]))
         self.cursor = 0
         self.sim_t: float | None = None
@@ -68,6 +82,19 @@ class ReplaySource:
         self.lock = threading.Condition()
         self.stopped = False
         self.thread = threading.Thread(target=self._run, daemon=True, name='replay')
+
+    def _add_view_items(self) -> None:
+        latest: dict[str, dict] = {}
+        for record in self.view.frames:
+            stream = record['entry'].get('stream', 'presentation')
+            self.view_streams.add(stream)
+            if stream in latest:
+                latest[stream]['next_t'] = record['t']      # a seek past next_t need not deliver the earlier picture
+            latest[stream] = record
+            self.items.append((record['t'], stream, record))
+        for record in self.view.missions:
+            self.items.append((record['t'], MISSION_ITEM, record))
+            self.phases = add_phase(self.phases, record['t'], record['mission'])
 
     def start(self):
         with self.lock:
@@ -80,7 +107,9 @@ class ReplaySource:
         for s in self.thermal_preview:                     # what this replay delivers (as live; review M3 r1)
             prof = meta['devices'][s]['profile']
             streams[s] = dict(streams[s], preview_hz=preview_hz(prof['fps'], prof['preview']['rate_hz']))
-        meta['streams'] = streams
+        if self.view is not None:
+            streams.update(self.view.streams)
+        meta['streams'], meta['phases'] = streams, self.phases
         self.on_message(meta_message(meta, self.generation, self.epoch))
 
     def status(self) -> dict:
@@ -88,7 +117,7 @@ class ReplaySource:
                     rtf_measured=self.rtf.value(), rtf_window_s=self.rtf.span_s(), requested_rate=self.pacer.rate,
                     preset=None, progress=self.cursor / len(self.items) if self.items else None,
                     pass_sim_s=self.items[-1][0] if self.items else None, wall=time.time(),
-                    presentation='not recorded in this pass', seeking=self.seek_to)
+                    mission=self.mission, presentation=None if self.view is not None else NO_VIEW, seeking=self.seek_to)
 
     def _emit_status(self):
         """Caller holds self.lock."""
@@ -100,11 +129,11 @@ class ReplaySource:
         with self.lock:
             try:
                 if cmd in ('view', 'camera'):
-                    raise CommandRejected('replay has no recorded presentation frames for this pass; views cannot change')
+                    raise CommandRejected('a replay shows the pictures as they were recorded; views cannot change')
                 new = next_state(self.state, cmd)
                 if cmd in ('start', 'reset', 'seek'):
                     self.epoch += 1
-                    self.cursor, self.sim_t = 0, None
+                    self.cursor, self.sim_t, self.mission = 0, None, dict(active=False)
                     self.seek_to = args['t'] if cmd == 'seek' else None
                     self._emit_meta()
                 if cmd == 'speed':
@@ -128,11 +157,17 @@ class ReplaySource:
     MODALITIES = dict(thermal=('_prepare_thermal', '_deliver_thermal'),
                       rgb=('_prepare_rgb', '_deliver_rgb'),
                       acoustic=('_prepare_audio', '_deliver_audio'),
-                      lidar=('_prepare_scan', '_deliver_scan'))
+                      lidar=('_prepare_scan', '_deliver_scan'),
+                      view=('_prepare_view', '_deliver_view'),
+                      mission=('_prepare_mission', '_deliver_mission'))
 
     def modality_of(self, stream: str) -> str:
         """Which recorded modality a stream is replayed as. Thermal first: a thermal stream is a camera
         too, and `run.rgb_streams` is about the colour heads only."""
+        if stream == MISSION_ITEM:
+            return 'mission'
+        if stream in self.view_streams:
+            return 'view'
         if stream in self.thermal_preview:
             return 'thermal'
         if stream in self.run.rgb_streams:
@@ -152,8 +187,27 @@ class ReplaySource:
     def _prepare_scan(self, stream: str, entry: dict):
         return self.run.load_scan(stream, entry)
 
+    def _prepare_view(self, stream: str, record: dict):
+        seek_to = self.seek_to
+        if seek_to is not None and record.get('next_t', float('inf')) <= seek_to:
+            return None                                     # a later picture of this stream follows before the target
+        return self.view.jpeg(record)
+
+    def _prepare_mission(self, stream: str, record: dict):
+        return record['mission']
+
     def _prepare_audio(self, stream: str, entry: dict):
         return self.run.load_audio(stream, entry)
+
+    def _deliver_view(self, stream: str, record: dict, data, epoch: int, now: float) -> None:
+        if data is None:
+            return
+        entry = dict(record['entry'], generation=self.generation, epoch=epoch, pass_id=self.run.pass_id,
+                     rendered_wall=now)
+        self.on_message(frame_message(entry, data, self.generation, epoch, wall=now))
+
+    def _deliver_mission(self, stream: str, record: dict, data, epoch: int, now: float) -> None:
+        self.mission = data                                 # sent with the next status
 
     def _deliver_audio(self, stream: str, entry: dict, data, epoch: int, now: float) -> None:
         self.on_message(audio_message(stream, entry, data, self.generation, epoch, wall=now))

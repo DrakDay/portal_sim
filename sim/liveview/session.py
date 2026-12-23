@@ -28,6 +28,7 @@ import omni.timeline
 from pxr import Gf, Usd, UsdGeom
 
 from portal_core import LivePublisher, RunWriter, profiling
+from portal_core.runs.view_recording import ViewRecorder
 from portal_core.runs.writer import new_pass_id
 from portal_core.config import Config, display_path
 from portal_core.live.control import (COMMANDS, ControlServer, IDLE, MISSION, MISSION_COMPLETE,
@@ -292,14 +293,18 @@ class LiveSession:
     def _presentation_camera(self) -> dict:
         return self.presentation.camera()
 
+    def _view_streams(self) -> dict:
+        """The streams the viewer is shown that are no instrument's: the presentation camera."""
+        return dict(presentation=dict(
+            kind='presentation', instrument=False, resolution=list(self.pc['resolution']),
+            frames_per_sim_s=self.plan.updates_hz / self.frame_every, jpeg_quality=self.pc['jpeg_quality'],
+            presets=list(self.pc['presets']), camera=self._presentation_camera(),
+            preset_cameras=self.presentation.preset_cameras()))
+
     def _publish_meta(self) -> None:
         p = self.pass_
         streams = preview_streams(self.devices)          # thermal: preview_hz actually delivered (review M3 r1)
-        streams['presentation'] = dict(kind='presentation', instrument=False, resolution=list(self.pc['resolution']),
-                                       frames_per_sim_s=self.plan.updates_hz / self.frame_every,
-                                       jpeg_quality=self.pc['jpeg_quality'], presets=list(self.pc['presets']),
-                                       camera=self._presentation_camera(),
-                                       preset_cameras=self.presentation.preset_cameras())
+        streams.update(self._view_streams())
         self.publisher.set_meta(dict(pass_id=self.pass_id, time_base=self._time_base(p['origin_ns']) if p else None,
                                      calibration=self.calibration, devices=self.devices, streams=streams,
                                      software=dict(generator=GENERATOR)), epoch=self.epoch, generation=self.generation)
@@ -401,6 +406,7 @@ class LiveSession:
                           n_updates=epoch_updates(self.plan, now_s, origin),
                           started_wall=time.time(), frames0=self.frames_rendered, encode_dropped0=self.encoder.dropped,
                           live_dropped0=dict(self.publisher.dropped_by_kind))
+        self._record_view(writer)
         cap.origin_ns, cap.published = origin, {}
         self._unseal_recording()           # a new pass records again, whatever the last one sealed
         cap.reset_step_time()
@@ -427,6 +433,17 @@ class LiveSession:
         self.timeline_has_played = True
         profiling.get().mark('pass_start', cat='sim', pass_id=self.pass_id, epoch=self.epoch, mode='live')
         print(f'[live] epoch {self.epoch}: {self.pass_id} started, origin {origin * 1e-9:.3f} s simulation clock', flush=True)
+
+    def _record_view(self, writer: RunWriter | None) -> None:
+        """Record what the viewer is shown from here on into the saved pass, or stop doing so (None).
+
+        It goes on after the pass is written: the robot leaves then, and its walk belongs to the same inspection.
+        """
+        previous, self.publisher.recorder = self.publisher.recorder, None
+        if previous is not None:
+            previous.close()
+        if writer is not None:
+            self.publisher.recorder = ViewRecorder(writer.dir, self.pass_id, self._view_streams())
 
     def cart_window_open(self) -> bool:
         """Is a pass running with the cart still inside its planned window.
@@ -785,5 +802,6 @@ class LiveSession:
             _try('closing the scan worker', cap.scan_worker.close)
         # 5. Channels last: the browser keeps its connection until there is nothing more to send.
         _try('closing the frame encoder', self.encoder.close)
+        _try('closing the view recording', lambda: self._record_view(None))
         _try('closing the control channel', self.control.close)
         _try('closing the live publisher', self.publisher.close)

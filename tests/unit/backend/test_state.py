@@ -39,6 +39,20 @@ class GatewayStateTests(unittest.TestCase):
         np.testing.assert_allclose(xyz[0], [1.5, -1.0, 0.25])        # sensor (1,0,0) through the recorded calibration
         self.assertEqual(self.st.on_scan(scan_msg('lidar_unknown', 0.0, 1000.0)), [])
 
+    def test_phases_follow_the_robot_live_and_come_with_the_meta_in_a_replay(self):
+        def status(t, phase):
+            return dict(state='mission', sim_t=t, mission=dict(active=phase is not None, phase=phase, waypoint='wp_1'))
+        self.st.on_meta(META, A1)
+        self.st.on_status(status(8.0, 'approach'))
+        _, payload = self.st.on_status(status(9.0, 'capture'))[0]
+        self.assertEqual([(p['t'], p['phase']) for p in payload['phases']], [(8.0, 'approach'), (9.0, 'capture')])
+        self.st.on_meta(META, A2)
+        self.assertEqual(self.st.snapshot()['phases'], [])                  # a new pass starts without any
+        known = [dict(t=3.0, phase='approach', waypoint='wp_1')]
+        self.st.on_meta(dict(META, phases=known), A1)
+        self.st.on_status(status(1.0, 'capture'))
+        self.assertEqual(self.st.snapshot()['phases'], known)
+
     def test_downsampling_respects_budget(self):
         from backend.state import scan_preview
         p = scan_preview(points(20_001), None, 8000)
