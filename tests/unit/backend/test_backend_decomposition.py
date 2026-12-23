@@ -147,9 +147,9 @@ class ProfileRouteTable(unittest.TestCase):
         """A KeyError out of /api/snapshot is a gateway bug and must stay a 500, and /api/events has already
         sent its headers."""
         self.assertEqual(sorted(ViewerHandler.QUERY_ROUTES),
-                         ['/api/inspections', '/api/inspections/detail', '/api/inspections/photo',
-                          '/api/profiles', '/api/profiles/compare', '/api/profiles/detail',
-                          '/api/profiles/trace'])
+                         ['/api/inspections', '/api/inspections/detail', '/api/inspections/gantry',
+                          '/api/inspections/photo', '/api/profiles', '/api/profiles/compare',
+                          '/api/profiles/detail', '/api/profiles/trace'])
         for route in ('/api/snapshot', '/api/config', '/api/runs', '/api/sim', '/api/events'):
             self.assertNotIn(route, ViewerHandler.QUERY_ROUTES, route)
 

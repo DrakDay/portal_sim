@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 
 from backend.inspection_history import InspectionHistory
+from tests.fixtures.rgb_recording import rgb_run
 
 INSP = 'insp_20260101_000000'
 FINDING = dict(id='f1', type='bearing_overheat', component='bearing', location='axle_1_left', value=70.5, threshold=38.8,
@@ -83,6 +84,19 @@ class History(unittest.TestCase):
         for mission, waypoint, kind in ((1, 'wp_1', 'rgb'), (1, 'wp_1', 'thermal'), (1, 'wp_2', 'rgb'), (2, 'wp_1', 'rgb')):
             with self.assertRaises(FileNotFoundError):
                 self.history.photo(INSP, mission, waypoint, kind)
+
+    def test_a_gantry_picture_is_the_last_recorded_frame_up_to_that_time(self):
+        run, _, _ = rgb_run(self.runs)                                        # one rgb_top frame at 1.0 s
+        self.write(report(pass_id=run.pass_id))
+        self.assertEqual(self.history.gantry_picture(INSP, 'rgb_top', 2.0)[:2], b'\xff\xd8')
+        for stream, t in (('rgb_top', 0.5), ('lidar_left', 2.0), ('truth', 2.0)):
+            with self.assertRaises(FileNotFoundError):
+                self.history.gantry_picture(INSP, stream, t)
+
+    def test_an_unsaved_pass_has_no_gantry_pictures(self):
+        self.write(report())
+        with self.assertRaises(FileNotFoundError):
+            self.history.gantry_picture(INSP, 'rgb_top', 2.0)
 
     def test_ids_are_validated(self):
         for bad in ('../insp_1', 'pass_1', '', None):

@@ -2,16 +2,20 @@
 
 An inspection leaves report.json, decisions.jsonl and, when its pass was not saved, its photos in a directory of its own
 (backend/inspection_host.py). The photos of a saved pass stay in the pass's robot/ directory. A photo is served only when
-the report names it, and only from below one of the given run roots.
+the report names it, and only from below one of the given run roots. What a gantry camera saw comes from the recording of
+the inspection's pass, when that pass was saved.
 """
 from __future__ import annotations
 
 import json
 import logging
 import re
+import time
 from pathlib import Path
 
+from portal_core import Run
 from portal_core.runs.view_recording import INDEX_FILE, VIEW_DIR
+from portal_core.sensors.thermal import live_frame
 
 logger = logging.getLogger(__name__)
 
@@ -130,3 +134,21 @@ class InspectionHistory:
             if path is not None:
                 return path
         raise FileNotFoundError(f'{inspection_id}: no {kind} photo of {waypoint} in mission {mission}')
+
+    def gantry_picture(self, inspection_id: str, stream: str, t: float) -> bytes:
+        """JPEG of the last frame a gantry camera recorded up to pass time t, coloured as in the live view."""
+        pass_dir = self._pass_dir(self._report(inspection_id).get('pass_id'))
+        if pass_dir is None:
+            raise FileNotFoundError(f'{inspection_id}: its pass was not saved')
+        run = Run(pass_dir)
+        if stream not in run.rgb_streams + run.thermal_streams:
+            raise FileNotFoundError(f'{inspection_id}: no recorded pictures of {stream}')
+        entry = max((e for e in run.frames(stream) if e['sim_t'] <= t), key=lambda e: e['sim_t'], default=None)
+        if entry is None:
+            raise FileNotFoundError(f'{inspection_id}: {stream} recorded nothing before {t} s')
+        if stream in run.rgb_streams:
+            return run.frame_jpeg(stream, entry)
+        profile = run.manifest['devices'][stream]['profile']
+        preview = profile['preview']
+        return live_frame(dict(entry, stream=stream), run.load_thermal_c(stream, entry), run.manifest['calibration'][stream],
+                          preview, time.time(), profile['palettes'][preview['palette']])[1]
