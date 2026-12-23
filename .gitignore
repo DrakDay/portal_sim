@@ -35,3 +35,6 @@ ucode.elf
 
 # Personal study notes, not project documentation (user 2026-12-23)
 /docs/learning/
+
+# The docs folder (user 2026-12-23). Files already tracked stay tracked until removed from the index.
+/docs/
