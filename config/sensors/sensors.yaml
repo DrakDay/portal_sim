@@ -55,15 +55,12 @@ instances:
 # resolve_video_config() 显式传入，绝不由某一台设备的配置块被别的设备静默读走（此前门架热像与机器狗
 # 云台都在读 sensors.rgb.video，把 1224×1024 这个 Basler 专属的 2×2 合并分辨率套到了别的相机上）。
 #
-# [MEASURED 2026-12-18，RTX 5080] 每帧编码耗时 / 码率：
-#   libx264 CPU  2448x2048  32.9 ms  37.8 kB      ← 跟不上：3 路相机每仿真秒要 2.27 s
-#   h264_nvenc   2448x2048  11.8 ms  13.4 kB
-#   h264_nvenc   1224x1024   3.6 ms   5.3 kB      ← 用户选定
+# 编码器用操作系统自带的，不需要安装任何东西；每个平台用哪一个见 portal_core/sensors/video_stream.py
+# PLATFORM_ENCODERS（目前只有 Windows）。这里只写与平台无关的设置。
+#
+# [MEASURED 2026-12-22，RTX 5080，1224x1024，quality 70] 显卡 2.7 ms/帧，CPU 2.8 ms/帧；7 路同时录时
+# 显卡 4.0 ms、CPU 9.5 ms。与此前 ffmpeg h264_nvenc cq 26 画质相当（36.6 对 37.1 dB，20.3 对 18.7 kB/帧）。
 video_encoding:
-  codec: h264_nvenc         # [USER 2026-12-18] GPU 硬件编码；比 CPU 快 2.8 倍且码率更低
-  fallback_codec: libx264   # [CHOICE] 没有 NVIDIA 卡的机器照常录，只是慢一些
-  # NVENC 的码率控制参数（libx264 不用这些，走下面的 quality）。p1 最快、p7 最省码率；
-  # cq 越小越清晰。p1 + cq 26 实测 3.6 ms/帧、5.3 kB/帧。
-  nvenc_params: ['-preset', 'p1', '-cq', '26', '-rc', 'vbr']
-  quality: 7                # [CHOICE] 仅 libx264 兜底时生效（imageio 的 0–10 标度，越大越清晰）
+  hardware: true            # [USER 2026-12-18] 有显卡编码器就用显卡；没有的机器照常用 CPU 录
+  quality: 70               # [CHOICE] 恒定画质 0–100，越大越清晰、文件越大
   max_queue: 8              # [CHOICE] 每路相机排队待编码的帧数上限；满了就阻塞采集，绝不丢帧

@@ -383,25 +383,23 @@ class PayloadVideoValidation(unittest.TestCase):
                  self.assertRaisesRegex(ConfigError, f'sensors.ptz.{channel}.video.rate_hz'):
                 load_config(environ={}, overrides={'sensors': {'ptz': {channel: {'video': {'rate_hz': 61.0}}}}})
 
-    def test_recording_every_update_is_allowed(self):
         with self.subTest('live view'), self.assertRaisesRegex(ConfigError, 'sensors.ptz.preview.live_rate_hz'):
             load_config(environ={}, overrides={'sensors': {'ptz': {'preview': {'live_rate_hz': 61.0}}}})
+
+    def test_recording_every_update_is_allowed(self):
         cfg = load_config(environ={}, overrides={'sensors': {'ptz': {'rgb': {'video': {'rate_hz': 60.0}}}}})
         self.assertEqual(cfg.sensors.ptz.rgb.video.rate_hz, 60.0)
 
-    def test_every_camera_shares_the_machines_one_encoder_preset(self):
-        """The encoder is a property of this machine, so it is configured once, in sensors.video_encoding,
-        and a change to the codec cannot apply to some streams and not others."""
-        e = CFG.sensors.video_encoding
-        self.assertEqual(e.codec, 'h264_nvenc')
-        self.assertEqual(e.fallback_codec, 'libx264')
+    def test_every_camera_shares_the_one_encoder_preset(self):
+        """How to encode is configured once, in sensors.video_encoding, so a change cannot apply to some streams and
+        not others."""
         # No camera's own block overrides it, so every stream resolves to the same encoder.
         for key, stream in (('sensors.rgb', CFG.sensors.rgb.video), ('sensors.thermal', CFG.sensors.thermal.video),
                             ('sensors.ptz.rgb', CFG.sensors.ptz.rgb.video),
                             ('sensors.ptz.thermal', CFG.sensors.ptz.thermal.video)):
             with self.subTest(stream=key):
-                self.assertIsNone(stream.codec)
-                self.assertIsNone(stream.fallback_codec)
+                self.assertIsNone(stream.hardware)
+                self.assertIsNone(stream.quality)
 
     def test_each_camera_records_at_its_own_size_never_anothers(self):
         """The bug this split fixed: every camera read sensors.rgb.video, so the Basler trio's 2x2
@@ -419,7 +417,7 @@ class PayloadVideoValidation(unittest.TestCase):
             with self.subTest(stream=key):
                 r = resolve_video_config(stream, defaults, native_resolution=tuple(native), native_rate_hz=rate)
                 self.assertEqual(r.resolution, expected)
-                self.assertEqual(r.codec, defaults.codec)
+                self.assertEqual(r.quality, defaults.quality)
 
     def test_resolving_takes_no_default_native_size(self):
         """There is no fallback to fall back to: a caller that does not say which camera it is holding

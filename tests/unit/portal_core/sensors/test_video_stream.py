@@ -9,8 +9,11 @@ and no longer be a measurement.
 from __future__ import annotations
 
 import tempfile
+import threading
+import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
@@ -25,8 +28,7 @@ def frame(w=320, h=240, value=120):
 
 class AvailabilityTests(unittest.TestCase):
     def test_it_reports_whether_an_encoder_exists_without_raising(self):
-        """A pass must be able to say 'no video' plainly: Isaac's bundled OpenCV has no video backend
-        (measured 2026-12-18), so the encoder is a dependency to check, not to assume."""
+        """A pass must be able to say 'no video' plainly."""
         ok, detail = vs.encoder_available()
         self.assertIsInstance(ok, bool)
         self.assertTrue(detail)
@@ -41,7 +43,7 @@ class RecordingTests(unittest.TestCase):
 
     def test_it_records_the_frames_it_is_given(self):
         with tempfile.TemporaryDirectory() as tmp:
-            v = vs.VideoStream(Path(tmp) / 'rgb_left.mp4', 23.0, quality=7, max_queue=8)
+            v = vs.VideoStream(Path(tmp) / 'rgb_left.mp4', 23.0, quality=70, max_queue=8)
             for i in range(12):
                 v.submit(frame(value=10 * i))
             out = v.close()
@@ -55,7 +57,7 @@ class RecordingTests(unittest.TestCase):
         """The reason video is the storage stream at all: measured 2026-12-18 at 2448x2048 a PNG frame
         is 10.17 MB and an H.264 frame 47.6 kB."""
         with tempfile.TemporaryDirectory() as tmp:
-            v = vs.VideoStream(Path(tmp) / 'v.mp4', 23.0, quality=7, max_queue=8)
+            v = vs.VideoStream(Path(tmp) / 'v.mp4', 23.0, quality=70, max_queue=8)
             raw = 0
             for i in range(24):
                 f = frame(value=8 * i)
@@ -68,14 +70,14 @@ class RecordingTests(unittest.TestCase):
         """Radiometric thermal frames are measurements. An 8-bit encoder would turn them into a picture
         of a measurement, which is the one thing the user's rule forbids."""
         with tempfile.TemporaryDirectory() as tmp:
-            v = vs.VideoStream(Path(tmp) / 'v.mp4', 30.0, quality=7, max_queue=4)
+            v = vs.VideoStream(Path(tmp) / 'v.mp4', 30.0, quality=70, max_queue=4)
             with self.assertRaises(TypeError):
                 v.submit(np.zeros((16, 16, 3), np.uint16))
             v.close()
 
     def test_a_frame_that_is_not_rgb_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
-            v = vs.VideoStream(Path(tmp) / 'v.mp4', 30.0, quality=7, max_queue=4)
+            v = vs.VideoStream(Path(tmp) / 'v.mp4', 30.0, quality=70, max_queue=4)
             with self.assertRaises(ValueError):
                 v.submit(np.zeros((16, 16), np.uint8))
             v.close()
@@ -84,7 +86,7 @@ class RecordingTests(unittest.TestCase):
         """One video holds one resolution. A stream that changes mid-pass is a bug upstream; the pass
         must survive it and say so rather than die in a worker thread."""
         with tempfile.TemporaryDirectory() as tmp:
-            v = vs.VideoStream(Path(tmp) / 'v.mp4', 23.0, quality=7, max_queue=8)
+            v = vs.VideoStream(Path(tmp) / 'v.mp4', 23.0, quality=70, max_queue=8)
             v.submit(frame(320, 240))
             v.submit(frame(160, 120))
             out = v.close()
@@ -93,21 +95,21 @@ class RecordingTests(unittest.TestCase):
 
     def test_closing_twice_is_safe_and_reports_the_same_thing(self):
         with tempfile.TemporaryDirectory() as tmp:
-            v = vs.VideoStream(Path(tmp) / 'v.mp4', 23.0, quality=7, max_queue=4)
+            v = vs.VideoStream(Path(tmp) / 'v.mp4', 23.0, quality=70, max_queue=4)
             v.submit(frame())
             first = v.close()
             self.assertEqual(v.close()['frames'], first['frames'])
 
     def test_a_stream_nothing_was_written_to_reports_no_frames(self):
         with tempfile.TemporaryDirectory() as tmp:
-            out = vs.VideoStream(Path(tmp) / 'v.mp4', 23.0, quality=7, max_queue=4).close()
+            out = vs.VideoStream(Path(tmp) / 'v.mp4', 23.0, quality=70, max_queue=4).close()
             self.assertEqual(out['frames'], 0)
             self.assertIsNone(out.get('failure'))
 
     def test_back_pressure_blocks_rather_than_dropping(self):
         """A recording with holes nobody noticed is worse than a slow one, so a full queue waits."""
         with tempfile.TemporaryDirectory() as tmp:
-            v = vs.VideoStream(Path(tmp) / 'v.mp4', 23.0, quality=7, max_queue=2)
+            v = vs.VideoStream(Path(tmp) / 'v.mp4', 23.0, quality=70, max_queue=2)
             for _ in range(20):
                 v.submit(frame())
             out = v.close()
@@ -115,32 +117,47 @@ class RecordingTests(unittest.TestCase):
             self.assertNotIn('frames_dropped', out)
 
 
-class CodecTests(unittest.TestCase):
-    def test_the_configured_codec_is_used_when_the_machine_has_it(self):
-        codecs = vs.available_codecs()
-        if not codecs:
-            self.skipTest('no ffmpeg encoder list available')
-        have = sorted(codecs)[0]
-        self.assertEqual(vs.resolve_codec(have, 'libx264'), (have, 'configured'))
+class _Encoder:
+    """A platform encoder whose GPU can be made to refuse, and which records the thread of every call."""
 
-    def test_it_falls_back_when_the_configured_codec_is_missing(self):
-        """A machine without an NVIDIA card still records, on the CPU."""
-        codecs = vs.available_codecs()
-        if not codecs:
-            self.skipTest('no ffmpeg encoder list available')
-        codec, why = vs.resolve_codec('h264_no_such_encoder', 'libx264')
-        self.assertEqual(codec, 'libx264')
-        self.assertIn('unavailable', why)
+    def __init__(self, gpu=True):
+        self.gpu, self.threads, self.opened = gpu, set(), []
 
-    def test_the_gpu_encoder_is_what_this_machine_offers(self):
-        """Pinned deliberately: the configured default is h264_nvenc because it is both faster and
-        smaller here (measured 2026-12-18 at 2448x2048: libx264 32.9 ms / 37.8 kB a frame,
-        h264_nvenc 11.8 ms / 13.4 kB). If this machine loses NVENC, the fallback is exercised instead
-        and this test says so rather than the recording silently getting slower."""
-        codecs = vs.available_codecs()
-        if not codecs:
-            self.skipTest('no ffmpeg encoder list available')
-        self.assertIn('libx264', codecs)        # the fallback must always exist
+    def Mp4Writer(self, path, size, fps, *, quality, hardware):  # noqa: N802 - the class it stands in for
+        self.opened.append(hardware)
+        self.threads.add(threading.get_ident())
+        if hardware and not self.gpu:
+            raise OSError('no session left')
+        note = lambda *_: self.threads.add(threading.get_ident())  # noqa: E731
+        return types.SimpleNamespace(encoder='hardware' if hardware else 'software', append=note, close=note)
+
+
+class PlatformEncoderTests(unittest.TestCase):
+    def record(self, encoder, frames=3):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(vs, '_platform_encoder', lambda: encoder):
+            v = vs.VideoStream(Path(tmp) / 'v.mp4', 20.0, quality=70, max_queue=4)
+            for _ in range(frames):
+                v.submit(frame())
+            return v.close()
+
+    def test_a_platform_without_an_encoder_is_reported(self):
+        with mock.patch.object(vs.sys, 'platform', 'plan9'):
+            ok, detail = vs.encoder_available()
+        self.assertFalse(ok)
+        self.assertIn('plan9', detail)
+
+    def test_it_records_on_the_cpu_when_the_gpu_refuses(self):
+        encoder = _Encoder(gpu=False)
+        with self.assertLogs('portal_core.sensors.video_stream', 'WARNING'):
+            out = self.record(encoder)
+        self.assertEqual((encoder.opened, out['encoder'], out['frames']), ([True, False], 'software', 3))
+        self.assertNotIn('failure', out)
+
+    def test_the_encoder_is_used_from_one_thread_only(self):
+        encoder = _Encoder()
+        self.record(encoder)
+        self.assertEqual(len(encoder.threads), 1)
+        self.assertNotIn(threading.get_ident(), encoder.threads)
 
 
 class FrameIndexTests(unittest.TestCase):
@@ -159,7 +176,7 @@ class FrameIndexTests(unittest.TestCase):
 
     def test_each_submitted_frame_is_indexed_in_order(self):
         with tempfile.TemporaryDirectory() as tmp:
-            v = vs.VideoStream(Path(tmp) / 'v.mp4', 23.0, quality=7, max_queue=8)
+            v = vs.VideoStream(Path(tmp) / 'v.mp4', 23.0, quality=70, max_queue=8)
             for i in range(5):
                 v.submit(frame(), dict(seq=i, sim_t=i / 23.0, raw_sim_t=i / 23.0, rendered_wall=1000.0 + i))
             out = v.close()
@@ -171,14 +188,14 @@ class FrameIndexTests(unittest.TestCase):
     def test_only_the_agreed_fields_are_indexed(self):
         """The index is a contract with whatever consumes the video; stray keys would make it drift."""
         with tempfile.TemporaryDirectory() as tmp:
-            v = vs.VideoStream(Path(tmp) / 'v.mp4', 23.0, quality=7, max_queue=4)
+            v = vs.VideoStream(Path(tmp) / 'v.mp4', 23.0, quality=70, max_queue=4)
             v.submit(frame(), dict(seq=0, sim_t=0.0, secret='should not be indexed'))
             out = v.close()
             self.assertEqual(set(out['index'][0]), {'seq', 'sim_t'})
 
     def test_a_video_without_entries_carries_no_index(self):
         with tempfile.TemporaryDirectory() as tmp:
-            v = vs.VideoStream(Path(tmp) / 'v.mp4', 23.0, quality=7, max_queue=4)
+            v = vs.VideoStream(Path(tmp) / 'v.mp4', 23.0, quality=70, max_queue=4)
             v.submit(frame())
             out = v.close()
             self.assertNotIn('index', out)

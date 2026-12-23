@@ -49,7 +49,7 @@ rgb:
     enabled: true
     resolution: null
     # [USER 2026-12-18] 至少 30 fps，和门架热像（sensors.thermal.fps: 30）一致。
-    # [MEASURED 2026-12-18] 30 Hz 的代价：缩放 + NVENC 编码约 5.5 ms/帧（编码在工作线程上）。
+    # [MEASURED 2026-12-18] 30 Hz 的代价：缩放 + 显卡编码约 5.5 ms/帧（编码在工作线程上）。
     # 60（= capture.timeline.updates_hz）就是每次更新都取；再高没有意义，时间轴本身只有 60 Hz。
     rate_hz: 30
 

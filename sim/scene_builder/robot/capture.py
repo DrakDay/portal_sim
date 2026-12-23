@@ -276,15 +276,12 @@ class PayloadCapture:
                 continue
             if which == payload.THERMAL and not thermal_cfg:
                 continue
-            codec, why = video_stream.resolve_codec(cfg['codec'], cfg['fallback_codec'])
-            if why != 'configured':
-                logger.warning('robot payload video %s: %s; recording with %s', which, why, codec)
             # `which` is already 'ptz_rgb' / 'ptz_thermal' (payload.RGB / payload.THERMAL), so the
             # name is used as it stands -- prefixing it again gave ptz_ptz_rgb.mp4 (measured 2026-12-18).
             path = out_dir / f'{which}{video_stream.SUFFIX}'
             self.videos[which] = video_stream.VideoStream(
-                path, float(cfg['rate_hz']), quality=cfg['quality'], max_queue=cfg['max_queue'], codec=codec,
-                output_params=list(cfg['nvenc_params']) if codec.endswith('nvenc') else None)
+                path, float(cfg['rate_hz']), quality=cfg['quality'], max_queue=cfg['max_queue'],
+                hardware=cfg['hardware'])
             self.channel_video_resolutions[which] = tuple(int(v) for v in cfg['resolution'])
             started[which] = str(path)
         self.video_thermal_cfg = dict(thermal_cfg or {})

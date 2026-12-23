@@ -94,7 +94,6 @@ class RgbCapture:
         self.jpeg_quality = sensors['rgb']['jpeg_quality']
         self.video_cfg = sensors['rgb']['video']
         self.encoding_cfg = sensors['video_encoding']      # the machine's one encoder preset, shared on purpose
-        self.video_codec = None            # the encoder a pass actually used, for the manifest
         self.video_unavailable = None      # why a pass recorded no video, when it could not
         self.video_summaries: dict[str, dict] = {}
         self.plan, self.channels = plan, {}
@@ -312,9 +311,7 @@ class RgbCapture:
 
         None when the pass is not being saved (there is no directory to write into), when video is
         turned off, or when this machine has no encoder -- a pass says so in its manifest rather than
-        failing. The GPU encoder is preferred and the CPU one is the fallback; measured 2026-12-18 at
-        1224x1024 NVENC costs 3.6 ms a frame, which three cameras at 23 fps can afford and libx264's
-        32.9 ms at full resolution could not.
+        failing.
         """
         if writer is None:
             return None
@@ -335,15 +332,9 @@ class RgbCapture:
                 self._video_warned = True
             self.video_unavailable = detail
             return None
-        codec, why = video_stream.resolve_codec(cfg['codec'], cfg['fallback_codec'])
-        if why != 'configured' and not getattr(self, '_video_warned', False):
-            logger.warning('RGB video: %s; recording with %s', why, codec)
-            self._video_warned = True
-        self.video_codec = codec
         return video_stream.VideoStream(
             writer.dir / f'{stream}{video_stream.SUFFIX}', cfg['rate_hz'],
-            quality=cfg['quality'], max_queue=cfg['max_queue'], codec=codec,
-            output_params=list(cfg['nvenc_params']) if codec.endswith('nvenc') else None)
+            quality=cfg['quality'], max_queue=cfg['max_queue'], hardware=cfg['hardware'])
 
     def _video_frame(self, data, size):
         """The 8-bit RGB frame the video records: `size`, this camera's resolved video resolution, alpha dropped.

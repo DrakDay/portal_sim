@@ -13,8 +13,8 @@ nothing here writes 16-bit data.
 
 Why this costs what it costs, measured 2026-12-18 at the Basler's full 2448x2048: a PNG frame is
 10.17 MB and an H.264 frame 47.6 kB, 214x smaller -- three RGB cameras over a 127 s mission fall from
-87 GB to 0.41 GB. Encoding one frame takes about 30 ms, far more than the 43 ms budget of three cameras
-at 23 fps allows on the acquisition thread, so every stream encodes on a worker of its own.
+87 GB to 0.41 GB. Encoding takes milliseconds per frame, which the acquisition thread does not have, so
+every stream encodes on a worker of its own.
 
 One worker per stream, not a pool: a video is an ordered sequence and two threads appending to one
 encoder would interleave frames. The queue is bounded and `submit` blocks when it is full, so a slow
@@ -23,8 +23,10 @@ nobody noticed is worse than a slow one.
 """
 from __future__ import annotations
 
+import importlib
 import logging
 import queue
+import sys
 import threading
 import time
 from pathlib import Path
@@ -34,6 +36,7 @@ import numpy as np
 logger = logging.getLogger(__name__)
 
 SUFFIX = '.mp4'
+CODEC = 'h264'
 
 # Per-frame fields indexed beside the video. Chosen to be what a capture box would stamp and an
 # inference host would need: the acquisition clock, the raw device time it came from, and the
@@ -41,68 +44,39 @@ SUFFIX = '.mp4'
 INDEX_KEYS = ('seq', 'sim_t', 'raw_sim_t', 'rendered_wall', 'exposure_s')
 
 _STOP = object()
-_CODECS: set[str] | None = None        # ffmpeg's H.264 encoders, listed once
+
+# The H.264 encoder of each platform, by sys.platform. Each is one that ships with the platform, so a clone records
+# without anything being installed by hand, and nothing outside this table knows which one is in use. A module has
+#   available() -> (bool, str)
+#   Mp4Writer(path, (width, height), fps, *, quality, hardware)  with  append(rgb), close(), encoder
+# and Mp4Writer is created, used and closed on one thread.
+PLATFORM_ENCODERS = {'win32': 'portal_core.sensors.media_foundation'}
+
+
+def _platform_encoder():
+    name = PLATFORM_ENCODERS.get(sys.platform)
+    return None if name is None else importlib.import_module(name)
 
 
 def encoder_available() -> tuple[bool, str]:
-    """Whether an H.264 encoder can be used here, and what it is. Never raises.
-
-    Checked rather than assumed: Isaac Sim's bundled OpenCV is built without video support (measured
-    2026-12-18: cv2.VideoWriter would not open for mp4v or avc1), and imageio needs the ffmpeg binary
-    from imageio-ffmpeg. A pass must say plainly that it recorded no video rather than fail.
-    """
-    try:
-        import imageio_ffmpeg
-        return True, f'imageio-ffmpeg {imageio_ffmpeg.get_ffmpeg_version()}'
-    except Exception as exc:  # noqa: BLE001 - absence is a state to report, not an error to raise
-        return False, f'{type(exc).__name__}: {exc}'
-
-
-def available_codecs() -> set[str]:
-    """H.264 encoder names this machine's ffmpeg offers. Empty when ffmpeg is unavailable.
-
-    Used to fall back from the GPU encoder to the CPU one rather than failing a pass on a machine
-    without an NVIDIA card. Queried once and cached: it shells out to ffmpeg.
-    """
-    global _CODECS
-    if _CODECS is None:
-        _CODECS = set()
-        try:
-            import subprocess
-
-            import imageio_ffmpeg
-            out = subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), '-hide_banner', '-encoders'],
-                                 capture_output=True, text=True, timeout=30).stdout
-            _CODECS = {w for line in out.splitlines() for w in line.split()[1:2]
-                       if w.startswith(('h264', 'libx264'))}
-        except Exception:  # noqa: BLE001 - an unknown encoder list is not an error, just no GPU path
-            logger.debug('could not list ffmpeg encoders', exc_info=True)
-    return _CODECS
-
-
-def resolve_codec(preferred: str, fallback: str) -> tuple[str, str]:
-    """(codec, why). `preferred` when this machine has it, else `fallback`.
-
-    The GPU encoder is the default because it is both faster and smaller -- measured 2026-12-18 at
-    2448x2048: libx264 32.9 ms and 37.8 kB a frame, h264_nvenc 11.8 ms and 13.4 kB. A machine without
-    NVENC still records, on the CPU.
-    """
-    codecs = available_codecs()
-    if not codecs or preferred in codecs:
-        return preferred, 'configured'
-    return fallback, f'{preferred} unavailable on this machine'
+    """Whether H.264 can be encoded here, and with what or why not. Never raises: a pass without video says so in its
+    manifest instead of failing."""
+    encoder = _platform_encoder()
+    if encoder is None:
+        return False, f'no video encoder is implemented for {sys.platform} (PLATFORM_ENCODERS in {__name__})'
+    return encoder.available()
 
 
 class VideoStream:
     """One camera's video file, written on a worker thread in arrival order."""
 
-    def __init__(self, path: Path, fps: float, *, quality: int, max_queue: int, macro_block_size: int = 1,
-                 codec: str = 'libx264', output_params: list[str] | None = None):
+    def __init__(self, path: Path, fps: float, *, quality: int, max_queue: int, hardware: bool = True):
+        """quality: 0-100, constant quality. hardware: use the GPU's encoder where there is one."""
         self.path = Path(path)
         self.fps = float(fps)
         self.quality = int(quality)
-        self.codec = codec
-        self.output_params = list(output_params or ())
+        self.hardware = bool(hardware)
+        self.encoder: str | None = None         # what encoded it, 'hardware' or 'software'; known once open
         self.frames = 0
         self.dropped = 0            # only ever non-zero after a writer failure; back-pressure never drops
         self.wait_s = 0.0
@@ -112,22 +86,22 @@ class VideoStream:
         # time. Written beside the video, never inside it.
         self.index: list[dict] = []
         self._q: queue.Queue = queue.Queue(maxsize=max(1, int(max_queue)))
-        self._macro_block_size = int(macro_block_size)
         self._writer = None
         self._thread = threading.Thread(target=self._run, name=f'video-{self.path.stem}', daemon=True)
         self._thread.start()
 
     def _open(self, shape: tuple[int, int]) -> None:
-        import imageio.v2 as iio
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        kw: dict = dict(fps=self.fps, codec=self.codec, macro_block_size=self._macro_block_size)
-        if self.output_params:
-            # The hardware encoder is driven by explicit rate-control flags; imageio's `quality` maps to
-            # libx264's scale and means nothing to NVENC.
-            kw['output_params'] = self.output_params
-        else:
-            kw['quality'] = self.quality
-        self._writer = iio.get_writer(str(self.path), **kw)
+        encoder, size = _platform_encoder(), (shape[1], shape[0])
+        try:
+            self._writer = encoder.Mp4Writer(self.path, size, self.fps, quality=self.quality, hardware=self.hardware)
+        except OSError:
+            if not self.hardware:
+                raise
+            # A GPU takes a limited number of streams at once. Slower on the CPU is better than not recorded.
+            logger.warning('video %s: the GPU encoder could not be opened; using the CPU', self.path.name, exc_info=True)
+            self._writer = encoder.Mp4Writer(self.path, size, self.fps, quality=self.quality, hardware=False)
+        self.encoder = self._writer.encoder
         self.shape = shape
 
     def _run(self) -> None:
@@ -143,12 +117,19 @@ class VideoStream:
                     self._open(item.shape[:2])
                 elif item.shape[:2] != self.shape:
                     raise ValueError(f'frame {item.shape[:2]} does not match the open video {self.shape}')
-                self._writer.append_data(item)
+                self._writer.append(item)
                 self.frames += 1
             except Exception as exc:  # noqa: BLE001 - a broken video must not end the pass
                 self.failure = f'{type(exc).__name__}: {exc}'
                 logger.exception('video %s failed after %d frames; the pass continues without it',
                                  self.path.name, self.frames)
+        if self._writer is not None:              # here, on the thread that opened it
+            try:
+                self._writer.close()
+            except Exception as exc:  # noqa: BLE001
+                self.failure = self.failure or f'{type(exc).__name__}: {exc}'
+                logger.exception('closing video %s failed', self.path.name)
+            self._writer = None
 
     def submit(self, rgb: np.ndarray, entry: dict | None = None) -> None:
         """Queue one 8-bit RGB frame. Blocks while the queue is full (back-pressure, never drops).
@@ -178,19 +159,11 @@ class VideoStream:
         if self._thread.is_alive():
             self._q.put(_STOP)
             self._thread.join(timeout=120.0)
-        if self._writer is not None:
-            try:
-                self._writer.close()
-            except Exception as exc:  # noqa: BLE001
-                self.failure = self.failure or f'{type(exc).__name__}: {exc}'
-                logger.exception('closing video %s failed', self.path.name)
-            self._writer = None
         return self.summary()
 
     def summary(self) -> dict:
-        out = dict(file=self.path.name, frames=self.frames, fps=self.fps, codec=self.codec,
-                   encode_wait_s=round(self.wait_s, 3))
-        out['quality'] = self.output_params or self.quality
+        out = dict(file=self.path.name, frames=self.frames, fps=self.fps, codec=CODEC, encoder=self.encoder,
+                   quality=self.quality, encode_wait_s=round(self.wait_s, 3))
         if self.shape is not None:
             out['resolution'] = [int(self.shape[1]), int(self.shape[0])]
         if self.path.is_file():

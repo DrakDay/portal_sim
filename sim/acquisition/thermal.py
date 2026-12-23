@@ -299,11 +299,9 @@ class ThermalCapture:
         ok, _ = video_stream.encoder_available()
         if not ok:
             return None
-        codec, _ = video_stream.resolve_codec(cfg['codec'], cfg['fallback_codec'])
         return video_stream.VideoStream(
             writer.dir / f'{stream}{video_stream.SUFFIX}', cfg['rate_hz'],
-            quality=cfg['quality'], max_queue=cfg['max_queue'], codec=codec,
-            output_params=list(cfg['nvenc_params']) if codec.endswith('nvenc') else None)
+            quality=cfg['quality'], max_queue=cfg['max_queue'], hardware=cfg['hardware'])
 
     def _ungated_frame(self, stream: str, ch: dict, ref, data, labels: dict, raw_sim_t: float,
                        *, anomalies_before: int) -> None:

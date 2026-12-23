@@ -20,14 +20,12 @@ from .field_types import Bounds, Positive, PositiveInt, Resolution
 class VideoEncodingDefaults:
     """config/sensors/sensors.yaml `video_encoding`: the encoder preset shared by every camera.
 
-    A property of this machine's encoder, not of any camera: which codec, how it is driven and how deep
-    the queue in front of it is. Nothing here describes what a camera sees.
+    How to encode, not what a camera sees, and in terms every platform has: which encoder does it is
+    decided per platform in portal_core/sensors/video_stream.py.
     """
 
-    codec: str
-    fallback_codec: str           # used when the primary codec is unavailable (no NVIDIA card)
-    nvenc_params: tuple[str, ...]  # rate control for the NVENC codecs; libx264 uses `quality` instead
-    quality: Annotated[int, Bounds(0, 10)]
+    hardware: bool                # the GPU's encoder where there is one, else the CPU
+    quality: Annotated[int, Bounds(0, 100)]   # constant quality; higher is sharper and larger
     max_queue: PositiveInt        # frames queued per camera; full = acquisition blocks, never drops
 
 
@@ -44,10 +42,8 @@ class StreamVideoConfig:
     enabled: bool
     resolution: Resolution | None = None
     rate_hz: Positive | None = None
-    codec: str | None = None
-    fallback_codec: str | None = None
-    nvenc_params: tuple[str, ...] | None = None
-    quality: Annotated[int, Bounds(0, 10)] | None = None
+    hardware: bool | None = None
+    quality: Annotated[int, Bounds(0, 100)] | None = None
     max_queue: PositiveInt | None = None
 
 
@@ -58,8 +54,6 @@ class ResolvedVideoConfig:
     enabled: bool
     resolution: tuple[int, int]
     rate_hz: float
-    codec: str
-    fallback_codec: str
-    nvenc_params: tuple[str, ...]
+    hardware: bool
     quality: int
     max_queue: int

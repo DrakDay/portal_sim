@@ -51,7 +51,8 @@ Details: [docs/PROJECT_STRUCTURE.md](docs/PROJECT_STRUCTURE.md) (layout and depe
 - Windows with PowerShell. Paths and commands below are written for it.
 - NVIDIA Isaac Sim 6.2 with an RTX GPU, and the environment variable `ISAAC_SIM_DIR` pointing to its directory.
   Every command uses the Python bundled with Isaac Sim (`python.bat`, Python 3.12), which already has the
-  packages the project needs (numpy, scipy, Pillow, OpenCV, PyYAML). There is nothing to install with pip.
+  packages the project needs (numpy, scipy, Pillow, OpenCV, PyYAML). There is nothing to install with pip;
+  videos are recorded with the H.264 encoder that is part of Windows.
 - Node.js (optional): the tests of the frontend logic run under Node and are skipped without it.
 - NVIDIA Warp (optional): GPU kernels of the fusion pipeline; the default is NumPy on the CPU.
 - **Git LFS**, for the large assets the repository cannot regenerate. Run `git lfs install` once, then

@@ -95,6 +95,7 @@ portal_sim/
 │  ├─ runs/                          reader.py (allowlisted), writer.py (the only truth writer), truth.py,
 │  │                                 replay.py (merging and pacing a pass's streams; Run.iter_scans is this)
 │  ├─ sensors/                       lidar.py, rgb.py, thermal.py, image_stream.py, instruments.py
+│  │                                 video_stream.py (recording), media_foundation.py (its encoder on Windows)
 │  ├─ calibration/                   pinhole.py, presentation.py, scene_baseline.py
 │  ├─ live/                          channel.py, control.py, metrics.py
 │  ├─ profiling/                     recorder.py, analysis.py, live_stats.py
