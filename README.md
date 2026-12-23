@@ -13,10 +13,8 @@ The simulator is the only part that needs Isaac Sim. Recording format, fusion, e
 run without it, on recorded passes, and are written so that a recorder for the real sensors can replace the
 simulator.
 
-**Status** (what is verified, with which evidence, and what is open): [docs/FUSION_STATE.md](docs/FUSION_STATE.md).
-The robot's photographs are kept but not yet analysed, so a re-inspection does not change a finding. Temperatures
-and sound levels are placeholders, and both thermal images and sound are synthetic. The system-level design the
-code evolves toward is [docs/AMIP_System_Design_v1.md](docs/AMIP_System_Design_v1.md).
+**Status.** The robot's photographs are kept but not yet analysed, so a re-inspection does not change a finding.
+Temperatures and sound levels are placeholders, and both thermal images and sound are synthetic.
 
 ## How it fits together
 
@@ -51,10 +49,10 @@ flowchart LR
 | `frontend/` | Static web frontend (no build step) |
 | `tools/` | Operator and diagnostic scripts |
 | `tests/` | Unit, integration, regression and architecture tests; none needs Isaac Sim |
-| `assets/`, `experiments/`, `docs/` | Scene and cart assets, experiment plans, documents |
+| `assets/`, `experiments/` | Scene and cart assets, experiment plans |
 
-Details: [docs/PROJECT_STRUCTURE.md](docs/PROJECT_STRUCTURE.md) (layout and dependency rules) and
-[docs/DEVELOPER_GUIDE.md](docs/DEVELOPER_GUIDE.md) (how it works, where to start reading, how to extend it).
+Every Python module opens with a docstring and every frontend script with a comment that says what it does and
+what it may depend on; `tests/architecture/` enforces the dependency rules between the layers.
 
 ## Requirements
 
@@ -164,15 +162,5 @@ tests enforce this.
 
 ## Documents
 
-| Document | Question it answers |
-|---|---|
-| [docs/AMIP_System_Design_v1.md](docs/AMIP_System_Design_v1.md) | What is the system, which modules does it have, how does an inspection run? (frozen design, Chinese) |
-| [docs/DEVELOPER_GUIDE.md](docs/DEVELOPER_GUIDE.md) | How does the system work, where do I start reading, how do I debug and extend it? |
-| [docs/PROJECT_STRUCTURE.md](docs/PROJECT_STRUCTURE.md) | Where does each piece of code live, and what may depend on what? |
-| [docs/PROJECT_SPEC.md](docs/PROJECT_SPEC.md) | What is being built, with which measured data and constraints? (Chinese) |
-| [docs/SENSOR_FUSION.md](docs/SENSOR_FUSION.md) | Design, interfaces, algorithms in detail, acceptance criteria |
-| [docs/ENGINEERING_STANDARDS.md](docs/ENGINEERING_STANDARDS.md) | Rules for code, configuration and tests; the automated checks |
-| [docs/FUSION_STATE.md](docs/FUSION_STATE.md) | What is verified today, what is blocked, what comes next (Chinese) |
-| [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) | What is built next, in which order, and what proves each item done? (Chinese) |
-| [docs/FUSION_LOG.md](docs/FUSION_LOG.md) | Dated session log (append only) |
-| [AGENTS.md](AGENTS.md) | Workflow for coding agents |
+The design documents, status and session logs are kept outside the repository. [AGENTS.md](AGENTS.md) is the
+workflow for coding agents working on the code.
