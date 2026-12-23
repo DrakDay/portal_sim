@@ -16,7 +16,7 @@ the cart passing, the alert, the walk, the photographs and the return are one pa
 ([USER 2026-12-18]). Only the LiDAR's return processing is rebuilt. The cart keeps moving to the end of its window.
 
 After a pass, that pass has written its manifest and cannot be reopened. The mission records into a writer of its own
-under the pass's directory, beside mission.json and the PTZ frames.
+under the pass's directory, beside mission.json and the PTZ frames, on the pass's clock.
 
 While the robot is out the loop calls `cap.timed_update`, not a bare `app.update()`. The RGB and thermal writer callbacks
 and the LiDAR scans hang off that call, so a bare update leaves all nine instruments idle.
@@ -135,7 +135,9 @@ class MissionCoordinator:
                   f'(one pass, one manifest; saving={s.saving})', flush=True)
             return
         s.continuous_mission = False
-        origin = epoch_origin_ns(sim_runtime.sim_now(), s.period_ns)
+        # The epoch and the pass id stay those of the pass, so its zero does too: the viewer and fusion read the scans and
+        # pictures of both on one clock. A zero of its own made their times start again from 0 (2026-12-22).
+        origin = s.pass_['origin_ns'] if s.pass_ is not None else epoch_origin_ns(sim_runtime.sim_now(), s.period_ns)
         writer = None
         if save:
             root = s.config.resources.writable(s.config.resources.output / s.pass_id / 'robot')
@@ -353,6 +355,7 @@ class MissionCoordinator:
                 path = writer.finish(dict(streams=streams, devices=s.devices,
                                           capture_diagnostics=diagnostics,
                                           of_pass=s.pass_id, kind='mission',
+                                          time_base=s._time_base(cap.origin_ns),
                                           calibration=s.calibration))
                 out['written'] = str(path)
                 print(f'[live] mission acquisition written: {display_path(path, s.root)}', flush=True)
