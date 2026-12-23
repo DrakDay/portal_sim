@@ -768,6 +768,53 @@ Before this change (same recording) a scan was mapped once with the frames alrea
 
 **Limits.** The recorded content never changes, so an exposure really taken at another moment is not modelled. One pass and one strong fault: a weaker fault will fail earlier.
 
+## Pluggable geometry sensors (design, not implemented, 2026-12-23)
+
+Parked by the user on 2026-12-23 in favour of the agent workflow. Nothing below exists in the code. Evidence: FUSION_LOG
+2026-12-23 (续二), probe data `wip/data/depth_probe/20261223_114841` with `runs/pass_20261223_114854`, scripts
+`wip/explore/depth_probe.py` and `depth_probe_eval.py`.
+
+**Goal.** Any mix of LiDARs and depth cameras, and of RGB, thermal and sound, by configuration alone. Fusion needs at
+least one geometry sensor; a modality that is not installed is reported as not installed, never read as healthy.
+
+**Why it is feasible.** Only fusion's entry is LiDAR-specific: the ring/min-range filter (`select_mask`), the scan
+period (`rotation_hz` in `fusion/lidar/motion.py`) and the scan format (`Run.lidar_streams`, `iter_replay`, the live
+`scan` message, `sim/acquisition/lidar/`). From portal-frame points and per-point times on, segmentation, motion,
+accumulation, RGB, thermal, sound and the decision do not care what measured the points. Probe (simulation, one
+pass): a depth camera at the old RealSense mount pitched down 38° gives speed RMSE 4.6 mm/s and displacement RMSE
+2.3–2.7 mm (D455 / D435 noise models) against 2.4 mm/s and 2.0 mm for the two LiDARs, and sees all four bearings.
+Mounted level it misses the near bearings.
+
+**Design.**
+
+- *Geometry frame* (what `fusion.process` takes): today's scan dict with `kind: lidar | depth`; `points` (LiDAR,
+  structured x y z ring t, sensor frame) or `depth` (uint16 H×W, `depth_unit_m`, one exposure time).
+- *Geometry source* (`fusion/geometry/sources.py`, pure): per stream `kind`, `period_s`, `sensor_to_portal` and
+  `points(frame) -> (xyz_sensor, t)`; registry `{'lidar': LidarSource, 'depth': DepthSource}`. Depth back-projection
+  lives in `portal_core/sensors/depth.py` so the gateway can draw the same points.
+- *Depth recording*: native frames, `runs/<pass>/<stream>/frames.json` + uint16 PNG (RealSense z16 convention), device
+  intrinsics, `min_z_m`, `max_z_m` in the manifest. Conversion stays tunable on replay.
+- *Depth instrument*: `config/sensors/depth.yaml` (model, 848×480, FOV, 30 fps, Min-Z / max range from the RealSense
+  D400 datasheet table 4-12, stereo noise model, mount pitch); captured through a Replicator writer so frames carry
+  render-state time like RGB and thermal.
+- *Views that do not overlap*: today every stream registers against one shared cart model, so a view that never
+  overlaps it is never added (probe, D405 with 0.5 m range: right side 0 of 233 frames). Seeding rule: a stream that
+  has never registered, while another stream registered the track within `seed_max_track_age_s` and the cart moves,
+  is accumulated once at the displacement the shared track predicts, then registers normally; after `seed_attempts`
+  it stops and says so. LiDARs register from their first scan, so their results must stay bit-identical.
+- *Names*: `fusion/lidar` → `fusion/geometry`, `OnlineLidarFusion` → `OnlineFusion`, `rotation_hz` → `period_s`,
+  config `lidar_online` → `geometry`, in one mechanical commit.
+
+**Order, each step checked:** (1) seeding, LiDAR replay bit-identical and the probe's right side added; (2) geometry
+boundary and names, LiDAR-only, bit-identical; (3) depth contract, probe frames replayed through real fusion match the
+probe evaluation; (4) simulated depth instrument, time offset 0 against truth; (5) gateway, viewer, rules ("not
+installed" apart from "failed"), validators (≥ 1 geometry device), PROJECT_SPEC nine-instrument invariant and a dated
+AMIP revision note; (6) one live inspection with depth + RGB + thermal + sound and no LiDAR, one with today's nine.
+
+**Risks only hardware shows:** stereo holes on dark, shiny bearing caps (no points for thermal to land on); projector
+interference between two D4xx facing each other across the track. The empty-track background accelerator stays
+LiDAR-only.
+
 ## Inspection orchestration · implemented 2026-12-21
 
 AMIP system design step 2 ([AMIP_System_Design_v1.md](AMIP_System_Design_v1.md) §7-§10, §14, §17). Every live
