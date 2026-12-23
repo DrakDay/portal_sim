@@ -1,13 +1,10 @@
-"""A live pass the operator chose not to save must still synthesise, count and preview (2026-12-18 rule).
+"""A live pass the operator chose not to save must still synthesise, count and preview ([USER 2026-12-18]).
 
-Both capture classes take a `writer=None` in that case. The rule is easy to break by conflating "no
-writer" with "no pass": thermal did exactly that until 2026-12-19, counting every frame of an unsaved
-pass as `outside_pass` and returning before the synthesis and the preview its own docstring promises.
-RGB separates the two with an `accepting` flag and a comment saying why; thermal now does the same.
+Both capture classes take a `writer=None` in that case. "No writer" must not be read as "no pass", which would count every
+frame as `outside_pass` and return before the synthesis and the preview. An `accepting` flag separates the two.
 
-These modules import omni/isaacsim at module level, so they cannot be imported here. The property under
-test is structural -- which condition gates the callback, and whether the optional PNG sink is
-dereferenced -- so it is read from the syntax tree, as test_payload_video.py does for the same reason.
+These modules import omni/isaacsim at module level, so they cannot be imported here. The tests read the syntax tree: which
+condition gates the callback, and whether the optional PNG sink is dereferenced.
 """
 from __future__ import annotations
 
@@ -61,17 +58,13 @@ class ThermalAcceptsFramesWithoutAWriter(unittest.TestCase):
                                                              'writer_ref_or_live')))
 
     def test_finish_writes_nothing_to_a_writer_that_is_not_there(self):
-        """finish() reached write_thermal_events() unguarded, so an unsaved pass raised at the very end.
-
-        The frames had been synthesised and previewed correctly by then; only sealing the pass failed.
-        The other two writes in the same method were already guarded, three lines above.
-        """
+        """finish() must not call write_thermal_events() without a writer, or sealing an unsaved pass raises."""
         finish = _method(THERMAL, 'ThermalCapture', 'finish')
         writes = [n for n in ast.walk(finish)
                   if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
                   and n.func.attr.startswith('write_')]
         self.assertTrue(writes, 'finish() still writes through the writer')
-        # Every write must sit under a test of the writer, not just the first two.
+        # Every write must be under a test of the writer.
         guards = [ast.unparse(n.test) for n in ast.walk(finish) if isinstance(n, ast.If)]
         self.assertTrue(any('writer is not None' in g for g in guards))
         for call in writes:

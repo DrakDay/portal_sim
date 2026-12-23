@@ -1,9 +1,8 @@
-"""sim/liveview/physics_lifecycle.py: a dispatch changes colliders and the robot's hold, and re-parses -- nothing else.
+"""sim/liveview/physics_lifecycle.py: a dispatch changes colliders and the robot's hold, re-parses, and does nothing else.
 
-The session's one PhysicsScene is authored before the first play() and never touched again: a scene added or
-re-timed mid-play broke the physics clock (wip/explore/FINDINGS_refclock_16x.md). What a dispatch does is
-observable from outside -- the stage edits made through room_unified and the docked-robot hold, and the calls
-SimulationManager receives -- so both are stubbed here and recorded in order. No Isaac needed.
+The session's one PhysicsScene is authored before the first play() and never touched again
+(wip/explore/FINDINGS_refclock_16x.md). The stage edits made through room_unified and the docked-robot hold, and the calls
+SimulationManager receives, are stubbed here and recorded in order. No Isaac needed.
 """
 from __future__ import annotations
 

@@ -59,7 +59,7 @@ class CompensationTests(unittest.TestCase):
                             f'{err} deg of error left {residual:.1f} deg residual, still off the axis')
 
     def test_an_error_beyond_the_limit_leaves_a_residual(self):
-        """Honest about the bound: 26.8 deg was measured once, and 20 of it can be taken out, not all."""
+        """26.8 deg was measured once, and only 20 of it can be taken out."""
         pan, why = compensated_pan(configured_pan_deg=0.0, commanded_yaw_deg=-90.0,
                                    achieved_yaw_deg=-90.0 - 26.8, limit_deg=20.0)
         residual = abs(-90.0 - 26.8 + pan - (-90.0))

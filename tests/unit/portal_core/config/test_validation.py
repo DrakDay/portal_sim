@@ -25,11 +25,9 @@ class CaptureConfigValidation(unittest.TestCase):
             load_config(environ={}, overrides=overrides)
 
     def test_pausing_the_gantry_cameras_requires_sealing(self):
-        """capture.seal: `pause_camera_rendering` pauses the cameras AFTER a seal, so it needs one.
+        """capture.seal: `pause_camera_rendering` pauses the cameras after a seal, so it needs one.
 
-        With `enabled: false` nothing ever seals, so the pause would never fire: a switch that reads as
-        a performance setting and silently does nothing. That is how an A/B or fast_smoke run ends up
-        measuring the unpaused cost and reporting it as the paused one, so it is refused at load.
+        With `enabled: false` nothing ever seals and the pause would never fire, so the combination is refused at load.
         """
         self.expect({'capture': {'seal': {'enabled': False, 'pause_camera_rendering': True}}},
                     r'capture\.seal\.pause_camera_rendering: needs capture\.seal\.enabled: true')

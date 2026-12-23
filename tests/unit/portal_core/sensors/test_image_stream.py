@@ -233,7 +233,7 @@ class OffLoopEncoding(unittest.TestCase):
         # Used as the captures use it: accept() first, then ask about the delivery it was given.
         gate.accept((1, 30), good, to_t)
         self.assertIsNone(gate.unusable((1, 30), good), 'the frame accept() just took is not a repeat of itself')
-        gate.accept((1, 30), good, to_t)                       # the same payload again: a genuine repeat
+        gate.accept((1, 30), good, to_t)                       # the same payload again: a repeat
         self.assertEqual(gate.unusable((1, 30), good), 'repeated_reference_time')
         gate.accept((2, 30), good, to_t)
         self.assertIsNone(gate.unusable((2, 30), good))
@@ -336,8 +336,8 @@ class MultiTickSlots(unittest.TestCase):
         self.assertEqual(s.expected, 201)                                          # 6.7 s window at 30 Hz
 
     def test_rgb_20hz_keeps_every_slot(self):
-        """[USER 2026-12-19] RGB at 20 Hz under render_mode: rtx_multitick -- a frame every 3rd update,
-        on every phase, must still fill each slot exactly once (was 23 fps, every update, 154 slots)."""
+        """[USER 2026-12-19] RGB at 20 Hz under render_mode: rtx_multitick: a frame every 3rd update,
+        on every phase, must fill each slot once."""
         for profile in ('dataset', 'live'):
             fps = float(self.sensors['rgb']['profiles'][profile]['fps'])
             every = round(self.plan.updates_hz / fps)

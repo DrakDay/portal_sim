@@ -1,10 +1,8 @@
 """sim/scene_builder/presentation_camera.py: where a presentation preset puts the audience camera.
 
-The point of these is the follow logic. A preset follows the cart (which only moves along +X, so one
-scalar places it), follows the inspection robot (which moves in X and Y, so its whole position places
-it), or is stationary. The robot-following preset is what the demonstration switches to while the robot
-is out: every other configured view frames the track, and the dock is 3.9 m off to +Y and outside all of
-them, which is why the robot could not be seen (2026-12-18).
+A preset follows the cart (which only moves along X, so one scalar places it), follows the inspection robot (which moves in
+X and Y, so its whole position places it), or is stationary. The live view switches to the robot-following preset while the
+robot is out, because every other view frames the track and the dock is 3.9 m off to +Y.
 
 pxr is needed for the module's own imports but no stage is authored here.
 """

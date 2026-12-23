@@ -1,15 +1,12 @@
 """Every thermal frame reaches fusion; only the previews reach the browser.
 
-Why this is pinned. Fusion's thermal mapping samples the frame nearest each LiDAR scan, so the number of
-frames it receives is the number of observations it can make. Until 2026-12-18 the live path fed it the
-browser's 15 Hz preview subsample -- half the camera's frames -- which put detection on a knife edge:
-the same injected 70.9 C bearing was found on some runs and missed on others. Measured on one recording,
-live saw 194 frames and reported a 41.2 C maximum with no hotspot, while an offline replay of that same
-recording saw 402 frames and reported 70.6 C and found it.
+Fusion's thermal mapping samples the frame nearest each LiDAR scan, so the number of frames it receives is the number of
+observations it can make. Fed only the browser's 15 Hz previews, the live path saw 194 frames of a recording, reported a
+41.2 C maximum and missed the injected 70.9 C bearing; a replay of the same recording saw 402 frames, reported 70.6 C and
+found it (measured 2026-12-18).
 
-The two now travel as separate kinds of frame on one channel: every frame carries the radiometric grid
-(the measurement, cheap -- 0.97 ms and 50 kB a frame), and only a preview-due frame also carries the
-palette JPEG (the picture, 17.68 ms). Nothing here needs Isaac Sim.
+Two kinds of frame therefore travel on one channel. Every frame carries the radiometric grid (the measurement, 0.97 ms and
+50 kB a frame), and only a preview-due frame also carries the palette JPEG (the picture, 17.68 ms). No Isaac Sim needed.
 """
 from __future__ import annotations
 

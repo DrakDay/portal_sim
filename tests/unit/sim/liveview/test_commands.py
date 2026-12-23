@@ -1,9 +1,7 @@
-"""sim/liveview/commands.py: the operator command table, driven for real.
+"""sim/liveview/commands.py: the operator command table, driven against a stand-in session.
 
-`CommandDispatcher` holds no Isaac and no state of its own, so these cases drive it against a stand-in
-session and assert what it DID -- not how it is written. The one rule worth more than a transcription
-is `needs_still`: rendering a still pauses the timeline, which stops PhysX dead, and a mission that
-loses its gait does not recover.
+`CommandDispatcher` holds no Isaac and no state of its own. The most important rule is `needs_still`: rendering a still
+pauses the timeline, which stops PhysX, and a mission that loses its gait does not recover.
 """
 from __future__ import annotations
 
@@ -153,7 +151,7 @@ class StillRenderRule(unittest.TestCase):
 
 class Applying(unittest.TestCase):
     def test_the_transition_is_checked_before_anything_changes(self):
-        """A command the state forbids must leave the session exactly as it was."""
+        """A command the state forbids must leave the session as it was."""
         session, d = _dispatcher(IDLE)
         with self.assertRaises(CommandRejected):
             d.apply(_cmd('pause'))                 # IDLE has no pause
@@ -209,7 +207,7 @@ class Applying(unittest.TestCase):
         self.assertIn('publish_meta', session.calls)
 
     def test_a_write_error_is_reported_without_blocking_the_transition(self):
-        """The state changed; the pass simply failed to write. Both facts must reach the operator."""
+        """The state changed and the pass failed to write. Both facts must reach the operator."""
         session, d = _dispatcher(RUNNING)
         session.pass_ = dict(x=1)
         session.finish_result = (None, 'disk full')
@@ -279,11 +277,9 @@ class Acknowledging(unittest.TestCase):
 class QueuingAMidWindowDispatch(unittest.TestCase):
     """[USER 2026-12-20, plan A] A `mission` asked for while the cart is still inside its window waits.
 
-    What it fixes. On pass_20261220_132624 the alert came at t=2.17 s of a 1.0->7.4 s window. Dispatching
-    there and then sealed the gantry early AND built a PhysicsScene (8 substeps an update) mid-pass: RGB
-    held a clean 0.050 s cadence to t=2.267 and then collapsed to 0.25-0.30 s for the rest of the pass,
-    88 of 134 frames lost, LiDAR stopped at t=2.067. The cart now finishes undisturbed and the robot goes
-    out the moment the window closes -- same pass_id, same timeline, same manifest.
+    Dispatching inside the window disturbed the pass: on pass_20261220_132624 the RGB interval went from 0.050 s to
+    0.25-0.30 s, 88 of 134 frames were lost and the LiDAR stopped. The robot now goes out when the window closes, inside the
+    same pass_id, timeline and manifest.
     """
 
     def running(self, *, updates=10, n_updates=100):

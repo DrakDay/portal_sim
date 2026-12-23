@@ -128,7 +128,7 @@ class LiveFrames(unittest.TestCase):
             self.assertGreater(rc_sum['coloured'], 0)
             self.assertGreater(rc_sum['coverage'], 0.0)
             self.assertTrue((out_root / 'pass_live_rgb' / 'fusion_online_live' / 'cart_cloud_rgb.npz').is_file())
-        # --live --rgb-lossless must fail loudly instead of silently using JPEG.
+        # --live --rgb-lossless must fail instead of using JPEG.
         with (patch.object(sys, 'argv', ['run_fusion.py', '--live', '--rgb-lossless']),
               contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit)):
             run_fusion.main()

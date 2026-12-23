@@ -1,19 +1,11 @@
 """No production module reads a name it never binds.
 
-Isaac Sim's bundled Python ships no linter, and `pytest`/`pyflakes` are not installed, so a name that
-exists only on a path needing PhysX and a real articulation is never evaluated by the suite. On
-2026-12-20 that cost a full L2 acceptance run: Commit c6e006d moved `collider_faces` out of
-MissionPhase._start() onto PhysicsLifecycle, updated the log line beside it and missed the return
-statement twelve lines below, so every robot dispatch died with
+Isaac Sim's bundled Python has no linter, so a name on a path that needs PhysX and a real articulation is never evaluated
+by the suite. One such name (`collider_faces` in MissionPhase._start(), 2026-12-20) made every robot dispatch die with a
+NameError.
 
-    NameError: name 'collider_faces' is not defined
-
-and the robot never left the dock. Nothing in L0 could see it; the architecture tests only check that a
-module *imports*, not that its statements resolve. This closes that gap for every package at once.
-
-The analyser is tests/fixtures/undefined_names.py. test_the_check_catches_the_regression_it_was_added_for
-plants the exact 2026-12-20 defect, so a change that quietly weakens the analyser fails here rather than
-in front of the GPU.
+The analyser is tests/fixtures/undefined_names.py. test_the_check_catches_the_regression_it_was_added_for plants that
+defect, so a change that weakens the analyser fails here.
 """
 from __future__ import annotations
 

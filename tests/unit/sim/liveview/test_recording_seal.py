@@ -1,20 +1,14 @@
 """The gantry's recording stops at the seal, and the live LiDAR stream does not.
 
-[USER 2026-12-20] Until this was added, the five gantry cameras and the two gantry LiDAR went on recording
-for the whole of a robot dispatch. In pass_20261219_182725 that put tens of seconds of parked-cart stills
-on the end of every gantry video and wrote 1274 standing scans a side -- enough that offline fusion replay
-concluded no cart had passed at all (v_est_final -0.002 m/s, defects []).
+[USER 2026-12-20] Without the seal the gantry records a parked cart for the whole of a robot dispatch. On
+pass_20261219_182725 that was 1274 standing scans a side, enough that an offline fusion replay concluded no cart had passed
+(v_est_final -0.002 m/s, defects []). The LiDAR stops writing but is still processed and published, so the browser's 3-D
+point cloud shows the robot walking through the portal.
 
-The requirement has two halves, and the second is the one easy to break while fixing the first: the LiDAR
-stops WRITING but goes on being processed and published, so the browser's 3-D point cloud still shows the
-robot walking through the portal.
-
-sim/liveview/session.py and sim/acquisition/session.py both need Isaac Sim (omni.replicator at import),
-so this works three ways. The seal RULES are `sim/liveview/recording.py`, which needs nothing, so
-SealControllerTests drives the real controller. The scan decision is pure dictionary logic, so those two
-functions are lifted out of the syntax tree and executed against a stand-in holder -- that tests the
-behaviour, not a transcription of it. Only the wiring that cannot be executed (which call sites seal,
-which gate the video) is checked as structure.
+sim/liveview/session.py and sim/acquisition/session.py both need Isaac Sim, so this works three ways. The seal rules are in
+`sim/liveview/recording.py`, which needs nothing, and SealControllerTests drives the real controller. The scan decision is
+dictionary logic, so those two functions are taken out of the syntax tree and executed against a stand-in holder. The
+wiring that cannot be executed (which call sites seal, which gate the video) is checked as structure.
 """
 from __future__ import annotations
 
@@ -71,9 +65,8 @@ class _Holder:
 def _bind():
     """The real `keeps_scan` and `processes_scan` of _LiveCapture, executable against _Holder.
 
-    Taken from the file so the test cannot drift from the code. `super().keeps_scan(sc)` is the only thing
-    a plain object cannot answer, so that one call is rewritten to the holder's stand-in; everything else --
-    the order of the checks, the stamping, which branch wins -- runs exactly as written.
+    Taken from the file so the test follows the code. `super().keeps_scan(sc)` is the only thing a plain object cannot answer,
+    so that one call is rewritten to the holder's stand-in; everything else runs as written.
     """
     src = []
     for name in ('keeps_scan', 'processes_scan'):
@@ -83,8 +76,7 @@ def _bind():
     namespace: dict = {}
     exec('\n'.join(s.replace('\n    ', '\n') for s in src), namespace)   # noqa: S102 - our own source
     keeps, processes = namespace['keeps_scan'], namespace['processes_scan']
-    # processes_scan calls self.keeps_scan: give the holder the real one, so the two are composed here
-    # exactly as they are on the class.
+    # processes_scan calls self.keeps_scan: give the holder the real one, so the two are composed as on the class.
     _Holder.keeps_scan = keeps
     return keeps, processes
 
@@ -153,8 +145,8 @@ class BaseContract(unittest.TestCase):
                       'an offline pass has no viewer to feed: processing a scan it will not write is waste')
 
     def test_on_scan_computes_returns_for_a_processed_scan_not_only_a_kept_one(self):
-        """The one-line regression that would silently empty the live view: `if in_window:` guarding the
-        returns means a sealed scan never gets a `final`, and publish_scan is skipped for want of one."""
+        """With `if in_window:` guarding the returns, a sealed scan never gets a `final`, publish_scan skips it, and the live
+        view is empty."""
         src = _source(ACQ, 'CaptureSession', 'on_scan')
         self.assertIn('process = in_window or self.processes_scan(sc)', src)
         self.assertIn('if process:', src)
@@ -187,24 +179,21 @@ class VideoSeal(unittest.TestCase):
         self.assertIn('self.sealed', _source(THERMAL, 'ThermalCapture', '_submit_video'))
 
     def test_thermal_skips_the_video_encode_when_sealed(self):
-        """A sealed thermal frame is still synthesised -- the viewer is shown it (LivePreviewSurvivesSeal
-        below) -- but nothing of it reaches the video."""
+        """A sealed thermal frame is still synthesised, because the viewer is shown it (LivePreviewSurvivesSeal
+        below), but nothing of it reaches the video."""
         self.assertIn('not self.sealed', _source(THERMAL, 'ThermalCapture', 'on_frame'))
 
 
 class LivePreviewSurvivesSeal(unittest.TestCase):
     """[USER 2026-12-20] The five gantry cameras keep streaming to the browser after the seal.
 
-    The recording stops; the PICTURES do not. An operator watching a dispatch needs to see the portal,
-    and until this was added the live JPEG sat after `if kept is None: return` in both captures -- so
-    the moment the cart left its window (which is also when the recording seals) all five panels went
-    dark in the viewer for the whole mission.
+    An operator watching a dispatch needs to see the portal, so the live JPEG must be published before a capture returns on
+    `kept is None`.
     """
 
     def test_rgb_publishes_a_preview_for_an_ungated_frame(self):
-        """The preview call must sit on the `kept is None` branch -- the path that records nothing --
-        and before its `return`, or the viewer never sees it. Checked on the syntax tree rather than on
-        the text, because the branch carries a comment that mentions returning."""
+        """The preview call must be on the `kept is None` branch, the path that records nothing, and before its `return`.
+        Checked on the syntax tree, because the branch carries a comment that mentions returning."""
         fn = _method(RGB, 'RgbCapture', '_accept')
         branch = next(n for n in ast.walk(fn)
                       if isinstance(n, ast.If) and ast.unparse(n.test) == 'kept is None')
@@ -228,8 +217,7 @@ class LivePreviewSurvivesSeal(unittest.TestCase):
 
     def test_the_thermal_preview_carries_no_radiometric_grid(self):
         """fusion/thermal/frames.py reads entry['radiometric'] as a temperature source. An ungated frame
-        is not a recorded sample -- no manifest accounts for it -- so the grid is removed rather than
-        left for every consumer to remember to check."""
+        is not a recorded sample and no manifest accounts for it, so the grid is removed."""
         src = _source(THERMAL, 'ThermalCapture', '_publish_live')
         self.assertIn("live_entry.pop('radiometric', None)", src)
 
@@ -240,9 +228,8 @@ class LivePreviewSurvivesSeal(unittest.TestCase):
 class PreviewFrameFiltering(unittest.TestCase):
     """What the window-outside preview path refuses to do.
 
-    A preview is produced from a delivery NOTHING has vetted -- the gate rejected it. Three things have
-    to hold: a frame with no picture in it is dropped rather than encoded and logged, the thermal
-    synthesis (the most expensive step in that class) honours the browser's preview rate when there is
+    A preview comes from a delivery the gate rejected. Three things have to hold: a frame with no picture in it is dropped and
+    not encoded, the thermal synthesis (the most expensive step in that class) honours the browser's preview rate when there is
     no video to record, and every worker task the path submits is drained by `stop()`.
     """
 
@@ -386,8 +373,7 @@ class SealWiring(unittest.TestCase):
     def test_the_manifest_reports_what_the_seal_withheld(self):
         """A reader of the manifest must be able to tell a sealed recording from a broken one.
 
-        Built in sim/liveview/manifest.py since the 2.3b extraction, which is pure Python -- so this
-        drives the real function instead of reading it.
+        sim/liveview/manifest.py is pure Python, so this drives the real function.
         """
         from sim.liveview import manifest as live_manifest
 

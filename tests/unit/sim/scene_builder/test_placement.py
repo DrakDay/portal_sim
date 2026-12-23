@@ -50,7 +50,7 @@ class PlacementTests(unittest.TestCase):
 
 
     def test_every_supported_combination_places(self):
-        """Config validation accepts exactly what the placement code can build."""
+        """Config validation accepts what the placement code can build, and nothing else."""
         for mount_name, types in SUPPORTED_MOUNTS.items():
             for sensor_type in sorted(types):
                 for side in (('left', 'right') if mount_name == 'post_inner_face' else (None,)):

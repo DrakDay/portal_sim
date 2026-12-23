@@ -1,13 +1,10 @@
-"""config/env/fast_smoke.yaml: short enough to be useful, and provably geometry-free.
+"""config/env/fast_smoke.yaml: a short pass that changes no geometry.
 
-The overlay exists so a probe finishes in 1-2 minutes instead of ~20. That is only worth having if its
-numbers transfer to a real run, which requires that it change DURATIONS and TRAVEL and nothing else. The
-red line (the plan's, and docs/ENGINEERING_STANDARDS.md) is that it must never touch measured geometry or
-sensor calibration.
+A probe's numbers transfer to a real run only if the overlay changes durations and travel and nothing else. It must never
+touch measured geometry or sensor calibration (docs/ENGINEERING_STANDARDS.md).
 
-Rather than list the fields it is allowed to change, these cases compare the whole resolved configuration
-against the default and require every difference to be in the allowed set. A new measurement added
-anywhere in the project is therefore covered without touching this file.
+These cases compare the whole resolved configuration against the default and require every difference to be in the allowed
+set, so a new measurement anywhere in the project is covered without touching this file.
 """
 from __future__ import annotations
 
@@ -105,10 +102,9 @@ class FastSmokeOverlay(unittest.TestCase):
         self.assertLessEqual(len(self.fast['robot']['waypoints']), 1)
 
     def test_the_overlay_names_no_section_outside_capture_and_robot(self):
-        """Checked on the text, not by parsing it: tests/architecture/test_config_access.py forbids
-        reading YAML anywhere but the loader, and that guard is right -- a second parser is how two
-        readings of one file drift apart. A top-level key is a line starting in column 0, which is
-        enough to see which sections the overlay touches at all."""
+        """Checked on the text, because tests/architecture/test_config_access.py forbids parsing YAML anywhere but the
+        loader. A top-level key is a line starting in column 0, which is enough to see which sections the overlay
+        touches."""
         top = {line.split(':')[0] for line in OVERLAY.read_text(encoding='utf-8-sig').splitlines()
                if line[:1].isalpha() and ':' in line}
         self.assertEqual(top, {'capture', 'robot'})

@@ -10,13 +10,11 @@ CFG = load_config(environ={})             # config/*.yaml as shipped: no overlay
 
 
 def without_segmentation(online_cfg: dict) -> dict:
-    """fusion.lidar_online with object segmentation turned off (fusion/lidar/clustering.py, 2026-12-18).
+    """fusion.lidar_online with object segmentation turned off (fusion/lidar/clustering.py).
 
-    For cases that drive the pipeline with a handful of individually placed returns, or with a synthetic
-    point body standing in for the cart. Segmentation needs whole scans: it groups returns into objects
-    and measures how fast each one travels, so a sparse synthetic body is either too small to cluster or
-    is one undifferentiated blob. Those cases exist to test motion, accumulation and the stages after
-    them, and they still do. Segmentation itself is tested against recorded scans in
+    For cases that drive the pipeline with a handful of individually placed returns, or with a synthetic point body standing in
+    for the cart. Segmentation needs whole scans: a sparse synthetic body is either too small to cluster or is one blob. Those
+    cases test motion, accumulation and the stages after them. Segmentation is tested against recorded scans in
     tests/unit/fusion/lidar/test_segmentation.py.
     """
     return {**online_cfg, 'segmentation': {**online_cfg['segmentation'], 'enabled': False}}

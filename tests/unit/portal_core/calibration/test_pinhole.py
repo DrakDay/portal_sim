@@ -92,18 +92,13 @@ class VectorisedProjection(unittest.TestCase):
 class CompactProjection(unittest.TestCase):
     """project_compact: the occluder fast path may not become its own camera model.
 
-    fusion/projection.py carried a transcribed copy of the projection arithmetic until 2026-12-20
-    (`_project_occluders`), kept in step with this module by hand. These tests are what replaces that
-    discipline, for each of its three savings: dropping the invalid rows, shifting X through the eye, and
-    reusing a precomputed depth.
+    Tested for each of its three savings: dropping the invalid rows, shifting X through the eye, and reusing a precomputed
+    depth.
 
-    What is asserted, and why it is not bit equality with `project_points`: the compact path rotates
-    first and subtracts the eye afterwards (`pts @ basis - eye @ basis`), the full path subtracts first
-    (`(pts - eye) @ axis`). Both are the same projection in exact arithmetic, and the compact order is
-    the one that lets it skip a matmul -- but in float64 they round differently, up to ~2e-8 px under
-    strong distortion (measured 2026-12-20). The recorded z-buffers were built with the compact order,
-    so that is the order kept; `tests/regression/test_projection_equivalence.py` keeps it honest by
-    driving its naive reference through `project_points` on both sides of the comparison.
+    It is not bit-equal to `project_points`. The compact path rotates first and subtracts the eye afterwards
+    (`pts @ basis - eye @ basis`), the full path subtracts first (`(pts - eye) @ axis`). They round differently in float64, up
+    to ~2e-8 px under strong distortion (measured 2026-12-20). The recorded z-buffers were built with the compact order, so
+    that order is kept; `tests/regression/test_projection_equivalence.py` compares it with the original.
     """
 
     def _cameras(self):
@@ -144,7 +139,7 @@ class CompactProjection(unittest.TestCase):
             fwd = np.asarray(pose['forward'], np.float64)
             eye = np.asarray(pose['eye'], np.float64)
             for shift in (0.0, 0.42):
-                # Exactly what visible_in_camera has already computed for its own depth pruning.
+                # What visible_in_camera has already computed for its own depth pruning.
                 depths = pts @ fwd + (shift * float(fwd[0]) - float(eye @ fwd))
                 bu, bv, bd = project_compact(pts, cam, min_depth_m=0.05, shift_x=shift)
                 pu, pv, pd = project_compact(pts, cam, min_depth_m=0.05, shift_x=shift, depths=depths)

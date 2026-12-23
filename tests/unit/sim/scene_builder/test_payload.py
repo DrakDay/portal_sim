@@ -1,8 +1,6 @@
 """sim/scene_builder/robot/payload.py: where the PTZ cameras sit and where they look (needs pxr, not Kit).
 
-Aiming is where a sign error hides, and a wrongly aimed image is worse than a missing one -- the mission
-already refuses to capture from a pose that does not face the cart for exactly that reason. These cases
-check the geometry against hand-computed answers rather than against the code's own output.
+A sign error in aiming gives an image of the wrong place, so the geometry is checked against hand-computed answers.
 """
 from __future__ import annotations
 
@@ -54,8 +52,7 @@ class PlacementTests(unittest.TestCase):
         self.assertEqual(set(info), {payload.RGB, payload.THERMAL})
         self.assertEqual(info[payload.RGB]['resolution'], list(ctx.sensors['ptz']['rgb']['resolution']))
         self.assertEqual(info[payload.THERMAL]['resolution'], list(ctx.sensors['ptz']['thermal']['resolution']))
-        # Pinned, not just self-consistent: the two heads are different cameras, and the payload used to
-        # be handed the portal's values (2026-12-19).
+        # Fixed values, because the two heads are different cameras and must not take the portal's values.
         self.assertEqual(info[payload.RGB]['resolution'], [1920, 1080])
         self.assertEqual(info[payload.THERMAL]['resolution'], [640, 512])
 
@@ -153,10 +150,8 @@ class AimTests(unittest.TestCase):
     def test_the_payload_ignores_the_robot_root_transform(self):
         """The payload is a sibling of the robot, and must stay put when the robot root moves.
 
-        PhysX writes the articulation's pose to Fabric and never back to the USD xform (measured
-        2026-12-17, R5), so `/World/Robot` keeps its spawn transform -- the dock -- for the whole run.
-        A payload parented under it was dragged back to the dock every frame however far the robot
-        walked, and the captures came back showing the far wall and a door (measured 2026-12-18).
+        PhysX writes the articulation's pose to Fabric and never back to the USD xform (measured 2026-12-17), so `/World/Robot`
+        keeps its spawn transform, the dock, for the whole run. A payload parented under it would stay at the dock.
         """
         pxr = load_pxr()
         if pxr is None:

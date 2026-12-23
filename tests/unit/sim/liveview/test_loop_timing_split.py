@@ -1,16 +1,9 @@
 """sim/liveview/manifest.py `unmeasured_split`: the manifest's `other_ms_per_update`.
 
-Why this exists. The L2 acceptance of 2026-12-20 (pass_20261220_132624) read a manifest that claimed
-`other_ms_per_update: -742.37` -- a negative share of wall time, which cannot happen. The cause was not
-arithmetic: the capture session accumulates `step_time` on every `cap.timed_update`, and the robot
-mission does one per step outside the pass loop (sim/liveview/mission_coordinator.py), while the loop
-wall handed to `loop_timing` only covered the cart's own window. 1348 updates had measured 1018 s inside
-a 17.54 s window.
-
-Two things changed: sim/liveview/session.py now times the MISSION branch the same way it times a RUNNING
-step, so the two cover the same updates; and this function refuses to publish a negative duration when
-they still do not. These tests pin the second, which is the guard that survives a future caller getting
-the first wrong again.
+The value is the loop's wall time minus the measured `step_time`. When the two do not cover the same updates the result can
+be negative (-742.37 on pass_20261220_132624: 1348 updates measured 1018 s inside a 17.54 s window). The function must then
+refuse to publish it. sim/liveview/session.py times the MISSION branch like a RUNNING step so that they do cover the same
+updates.
 """
 from __future__ import annotations
 

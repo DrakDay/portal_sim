@@ -9,12 +9,9 @@ from portal_core.calibration.pinhole import DISTORTION_KEYS
 
 def project_occluders_inline(points: np.ndarray, calib: dict, *, min_depth_m: float, shift_x: float = 0.0,
                              precomp_depth: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Frozen copy of fusion/projection.py `_project_occluders` as it stood at c6e006d, before Commit 3.1
-    replaced it with portal_core.calibration.pinhole.project_compact.
+    """Frozen copy of the original `_project_occluders`, which portal_core.calibration.pinhole.project_compact replaced.
 
-    It is kept because the recorded z-buffers of every pass to date were built with exactly this
-    arithmetic. The replacement is a deduplication, not a change of model, and the only way to say so
-    with evidence is to keep the thing it replaced and compare against it.
+    Kept because recorded z-buffers were built with this arithmetic, and the replacement is compared against it.
     """
     if not len(points):
         empty = np.zeros(0, np.float64)

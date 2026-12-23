@@ -1,10 +1,8 @@
-"""fusion.projection: shared by every modality, inherited by none from another (2026-12-19).
+"""fusion.projection: shared by every modality, inherited by none from another.
 
-The eight projection keys describe the GEOMETRY of putting a camera's pixels onto the fused cloud --
-which voxel a pixel belongs to, and when a voxel is hidden. That is the same operation for the RGB trio
-and the thermal heads, so one shared block is right. What was wrong was HOW they shared it: the keys
-lived in `fusion.rgb_colour`, and ThermalMapper was handed that whole block as a key-by-key fallback.
-Changing the RGB colouring changed the thermal projection, and nothing in the configuration said so.
+The eight projection keys describe the geometry of putting a camera's pixels onto the fused cloud: which voxel a pixel
+belongs to, and when a voxel is hidden. That is the same for the RGB trio and the thermal heads, so they share one block.
+Neither may read the other's block as a fallback.
 """
 from __future__ import annotations
 
@@ -34,7 +32,7 @@ class ResolveProjection(unittest.TestCase):
                 self.assertEqual(out[key], SHARED[key])
 
     def test_an_incomplete_shared_block_is_refused(self):
-        """Falling back to a partial block is how a key silently came from somewhere else."""
+        """A partial block must be refused, because a fallback would take the key from somewhere else."""
         for key in PROJECTION_KEYS:
             with self.subTest(missing=key), self.assertRaises(KeyError):
                 resolve_projection({k: v for k, v in SHARED.items() if k != key}, None)
@@ -54,8 +52,7 @@ class ConfiguredProjection(unittest.TestCase):
                 self.assertIsNotNone(getattr(proj, key))
 
     def test_both_modalities_resolve_to_the_shipped_values(self):
-        """The split preserves behaviour: neither modality overrides anything today, so both get the
-        shared values -- which are value-for-value the ones the thermal projection used to inherit."""
+        """Neither modality overrides anything today, so both get the shared values."""
         d = CFG.as_dict()['fusion']
         shared = d['projection']
         for modality in ('rgb_colour', 'thermal'):

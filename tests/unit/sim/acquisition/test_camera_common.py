@@ -1,15 +1,12 @@
 """What every instrument camera has in common: sim/acquisition/camera_common.py.
 
-The part that needs pinning is `channel_texture`. The two capture classes build their render products
-differently -- `every_update` keeps Replicator's wrapper under `channel['product']`, `rtx_multitick` has
-a `CameraSensor` whose public `render_product` is a USD prim with no switch on it -- and the first
-version of this module read `product` alone. Both `sensors.rgb` and `sensors.thermal` are
-`rtx_multitick`, so that version found nothing for ANY of the five gantry cameras and reported a
-complete, entirely successful pause. The tests below are the ones that would have caught it.
+The part to check is `channel_texture`. The two capture classes build their render products differently: `every_update`
+keeps Replicator's wrapper under `channel['product']`, and `rtx_multitick` has a `CameraSensor` whose public
+`render_product` is a USD prim with no switch on it. Reading `product` alone finds nothing for any of the five gantry
+cameras and still reports a successful pause.
 
-No Kit here: the shapes are stubbed, because what is being checked is which attribute is read in which
-order, not what Kit does with it (that is measured by `tools/sim_probe.py --mode render-load
---verify-pause`, see wip/explore/FINDINGS_render_product_pause.md).
+No Kit here: the shapes are stubbed, because what is checked is which attribute is read in which order. What Kit does with
+it is measured by `tools/sim_probe.py --mode render-load --verify-pause` (wip/explore/FINDINGS_render_product_pause.md).
 """
 from __future__ import annotations
 
@@ -86,7 +83,7 @@ class ChannelTextureTests(unittest.TestCase):
         self.assertTrue(hasattr(channel_texture(channel), 'set_updates_enabled'))
 
     def test_a_multitick_channel_that_also_stores_product_is_still_reached(self):
-        """The robot payload sets `product` to `sensor.render_product` -- the USD prim, which has no
+        """The robot payload sets `product` to `sensor.render_product`, the USD prim, which has no
         switch. Reading `product` first would find that prim and answer None for a pausable channel."""
         texture = FakeTexture()
         sensor = FakeSensor(texture)
@@ -122,7 +119,7 @@ class SetChannelsRenderingTests(unittest.TestCase):
         self.assertIn('Kit reports otherwise', str(caught.exception))
 
     def test_a_channel_whose_switch_cannot_be_found_raises(self):
-        """The exact failure of the first version: skipping it silently returned {} and 'success'."""
+        """A camera that cannot be paused must be reported, not skipped with {} and 'success'."""
         channels = self._channels()
         channels['acoustic_left'] = dict(writer=object())
         with self.assertRaises(RuntimeError) as caught:

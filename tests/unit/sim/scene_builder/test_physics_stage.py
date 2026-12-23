@@ -1,9 +1,7 @@
 """The robot's physics scene and what its asset carries: physics_stage.py and robot_assets.py.
 
-The point of these tests is the collider lookup. Spot's 13 colliders compose by *path* but are invisible to child
-enumeration (the prototypes they come from are `over` specs, so the geometry has no defining opinion). Counting
-them by traversal returns zero and tells you nothing about whether the robot can stand up -- which is exactly the
-wrong conclusion this module exists to prevent, so it is pinned here in both directions.
+Spot's 13 colliders compose by path but are invisible to child enumeration (the prototypes they come from are `over` specs,
+so the geometry has no defining opinion). Counting them by traversal returns zero. Both directions are checked here.
 """
 from __future__ import annotations
 
@@ -23,10 +21,7 @@ def _config():
     return load_config(environ={}, overrides={'robot': {'enabled': True}})
 
 
-# Read from configuration, never spelled out here. It was `assets/robot/spot/spot.usd` until 2026-12-20,
-# a path this repository has never had (the asset is `assets/platforms/spot/spot.usd`), so every check
-# that needed it -- including the 13-collider lookup this module exists to pin -- had been quietly
-# skipping for as long as it existed. A test that names a path is a test that can be wrong about it.
+# Read from configuration, because with a wrong path here every check that needs the asset would be skipped.
 ASSET = ROOT / _config().as_dict()['robot']['asset']
 
 
@@ -53,10 +48,9 @@ class ColliderPathTests(unittest.TestCase):
     def test_reads_every_visual_mesh_the_asset_declares(self):
         """What the LiDAR re-cast needs, and what enumeration cannot give it.
 
-        `raycast.collect` walks with Usd.PrimRange, which returns nothing under /World/Robot (measured
-        2026-12-18: 0 triangles), so the robot was invisible to the LiDAR while the five cameras saw it
-        perfectly well. The visuals are built exactly like the colliders -- a scope referencing a
-        `/Flattened_Prototype_N` `over` -- so they are read from the layer the same way.
+        `raycast.collect` walks with Usd.PrimRange, which returns nothing under /World/Robot (measured 2026-12-18: 0 triangles).
+        The visuals are built like the colliders, a scope referencing a `/Flattened_Prototype_N` `over`, so they are read from the
+        layer the same way.
         """
         from sim.scene_builder.robot.robot_assets import robot_visual_paths
         paths = robot_visual_paths(ASSET)
@@ -64,7 +58,7 @@ class ColliderPathTests(unittest.TestCase):
         self.assertTrue(all(p.startswith('/') and '/visuals/' in p for p in paths), paths)
         # The visible shell is split differently from the collision proxies (measured 2026-12-18): the
         # body plus hip, upper and lower leg on each of four legs. The feet carry colliders but no visual
-        # of their own -- they are modelled as part of the lower leg.
+        # of their own, because they are modelled as part of the lower leg.
         self.assertTrue(any('/body/visuals/' in p for p in paths), paths)
         for leg in ('fl', 'fr', 'hl', 'hr'):
             for segment in ('hip', 'uleg', 'lleg'):
@@ -82,8 +76,8 @@ class ColliderPathTests(unittest.TestCase):
         self.assertTrue(all(p.rsplit('/', 1)[-1].startswith('mesh') for p in paths), paths)
 
     def test_collider_and_visual_paths_are_distinct_sets(self):
-        """Both are read by the same walker with a different scope name; a bug that confused the two
-        would silently give the LiDAR the collision proxies instead of the visible shell."""
+        """Both are read by the same walker with a different scope name. Confusing the two would give the LiDAR the
+        collision proxies instead of the visible shell."""
         from sim.scene_builder.robot.robot_assets import robot_collider_paths, robot_visual_paths
         self.assertFalse(set(robot_collider_paths(ASSET)) & set(robot_visual_paths(ASSET)))
 
@@ -123,8 +117,8 @@ class ComposedRobotTests(unittest.TestCase):
         self.assertEqual(sorted({p.GetTypeName() for p in found}), ['Capsule', 'Cube', 'Sphere'])
 
     def test_enumeration_does_not_find_them(self):
-        """Pinned deliberately: if a future USD makes enumeration work, this fails and the docstring that warns
-        against counting by traversal should be revisited -- rather than the warning quietly becoming wrong."""
+        """If a future USD makes enumeration work, this fails, and the docstring that warns against counting by
+        traversal should be revised."""
         from pxr import Usd, UsdPhysics
         root = self.stage.GetPrimAtPath(self.paths.robot)
         enumerated = [p for p in Usd.PrimRange(root, Usd.PrimAllPrimsPredicate)
@@ -134,9 +128,8 @@ class ComposedRobotTests(unittest.TestCase):
     def test_the_robot_spawns_above_the_floor_not_on_it(self):
         """The legs hang and the body settles down, as the policy's own env config does.
 
-        Measured 2026-12-17: spawned with the body at floor level, the legs end up under the floor and the robot
-        never stands up -- it sat at the dock for 20 s commanded at 1 m/s, and walked 5.2 m in 8 s as soon as it
-        was spawned `spawn_height_m` higher.
+        Spawned with the body at floor level, the legs end up under the floor and the robot never stands up: it sat at the dock for
+        20 s commanded at 1 m/s, and walked 5.2 m in 8 s once spawned `spawn_height_m` higher (measured 2026-12-17).
         """
         cfg = _config()
         dock = cfg.robot.dock

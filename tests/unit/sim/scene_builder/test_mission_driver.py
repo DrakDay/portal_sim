@@ -51,7 +51,7 @@ def _plan():
 
 
 class QuaternionTests(unittest.TestCase):
-    """An error here silently rotates every recorded capture pose, so it is checked directly."""
+    """An error here rotates every recorded capture pose."""
 
     def test_identity_is_zero_yaw(self):
         self.assertAlmostEqual(yaw_deg_from_quat(1.0, 0.0, 0.0, 0.0), 0.0, places=9)
@@ -73,8 +73,8 @@ class QuaternionTests(unittest.TestCase):
 class PhysicsCallbackTests(unittest.TestCase):
     """The policy advances from the physics callback, once per physics tick.
 
-    Measured 2026-12-17: driving it from the timeline loop instead desynchronises its controller clock from
-    PhysX and the robot does not walk -- 1.6 m then frozen, even on the vendor's flat grid at the trained rate.
+    Driven from the timeline loop, its controller clock desynchronises from PhysX and the robot stops walking after 1.6 m, even
+    on the vendor's flat grid at the trained rate (measured 2026-12-17).
     """
 
     def setUp(self):

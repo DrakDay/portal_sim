@@ -21,11 +21,9 @@ class ThermalConfig(unittest.TestCase):
         self.assertEqual((t.preview.rate_hz, t.preview.palette, t.synthesis.bolometer_tau_s), (15.0, 'iron', 0.0))
         self.assertEqual(cfg.temperatures.ambient_c, 20.0)
         self.assertEqual(cfg.temperatures.batch.passes, 10)
-        # The shipped pass injects one hot bearing, so the demonstration has something real to flag:
-        # the thermal cameras see it, fusion judges it and the alert dispatches the robot (user's
-        # decision, 2026-12-18). Pinned here because the thermal defaults are read against it -- a
-        # defect whose delta_c leaves the configured fault range would make this suite's temperatures
-        # mean something else. Clear capture.pass.defects to record a no-defect baseline.
+        # The shipped pass injects one hot bearing ([USER 2026-12-18]), so the demonstration has something to flag. The
+        # thermal defaults are read against it: a defect whose delta_c leaves the configured fault range would make this
+        # suite's temperatures mean something else. Clear capture.pass.defects to record a no-defect baseline.
         defects = cfg.capture.pass_.defects
         self.assertEqual(len(defects), 1)
         self.assertEqual((defects[0].type, defects[0].axle, defects[0].side), ('hot_bearing', 1, 'left'))
@@ -148,11 +146,8 @@ class LiveFrame(unittest.TestCase):
     def test_a_fusion_only_frame_carries_temperatures_and_no_picture(self):
         """Fusion reads every thermal frame; the browser reads a preview every n-th one.
 
-        Binding the two to one channel fed fusion the preview subsample, which halved its thermal
-        observations and made the injected hot bearing a coin flip (measured 2026-12-18: live reported a
-        41.2 C maximum and no hotspot where an offline replay of the SAME recording reported 70.6 C and
-        found it). So a frame published between previews keeps the radiometric grid -- the measurement --
-        and drops the palette JPEG, which is the expensive part and only the display needs.
+        A frame published between previews keeps the radiometric grid, which is the measurement, and drops the palette JPEG, which
+        is the expensive part and only for display. tests/unit/backend/test_thermal_fusion_feed.py gives the numbers.
         """
         entry = dict(generation='g', epoch=1, pass_id='p', stream='thermal_left', instrument=True,
                      kind='thermal', seq=3, sim_t=1.0, raw_sim_t=1.0, reference_time={}, width=64,

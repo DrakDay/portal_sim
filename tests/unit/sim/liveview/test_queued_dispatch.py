@@ -1,18 +1,11 @@
 """sim/liveview/session.py: queuing a dispatch until the cart has finished its window.
 
-[USER 2026-12-20, plan A]. On pass_20261220_132624 fusion alerted at t=2.17 s of a 1.0->7.4 s window and
-the robot went out there and then. Two things followed: the gantry's recording was sealed at the alert,
-and a PhysicsScene (8 substeps an update) was built in the middle of the pass. The second is what cost
-the frames -- rgb_top held a clean 0.050 s cadence up to t=2.267 and then ran at 0.25-0.30 s for the rest
-of the pass, keeping 46 of 134 expected frames; thermal kept 59 of 201; the LiDAR wrote 12 scans and
-stopped at t=2.067.
+[USER 2026-12-20, plan A] The cart runs its window undisturbed, and the robot is dispatched at the update that window
+closes, inside the same pass_id, timeline and manifest. tests/unit/sim/liveview/test_commands.py says what a dispatch
+inside the window cost.
 
-The cart now runs its window undisturbed and the robot is dispatched the update that window closes,
-inside the same pass_id, the same continuous timeline and the same manifest.
-
-`sim/liveview/session.py` imports Isaac at module level, so these take the three methods out of the
-source with ast and run them against a stand-in. That is the real source, not a copy: changing the
-methods changes what these execute.
+`sim/liveview/session.py` imports Isaac at module level, so these take the three methods out of the source with ast and run
+them against a stand-in. Changing the methods changes what these execute.
 """
 from __future__ import annotations
 

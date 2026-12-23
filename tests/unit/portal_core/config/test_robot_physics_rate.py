@@ -54,8 +54,8 @@ class ConfiguredRateTests(unittest.TestCase):
         self.assertLessEqual(abs(rate - POLICY_TRAINED_HZ) / POLICY_TRAINED_HZ, 0.10)
 
     def test_the_rate_is_an_exact_multiple_of_the_timeline(self):
-        """Substeps are an integer by construction; this pins the consequence: the physics step divides the
-        timeline step exactly, so physics never lands between two timeline updates."""
+        """Substeps are an integer, so the physics step divides the timeline step and physics never lands between two
+        timeline updates."""
         cfg = load_config(environ={})
         dt_timeline = 1.0 / cfg.capture.timeline.updates_hz
         dt_physics = dt_timeline / cfg.robot.physics.substeps_per_update

@@ -343,13 +343,8 @@ console.log(JSON.stringify({ colSt, uncSt, customUnc }));
         self.assertEqual(r['customUnc']['sizePx'], 1.5)
 
     def test_js_page_subscriptions(self):
-        """What each page asks the gateway for, one entry per tab the viewer actually has.
-
-        This replaces `computeStreamSubscriptions`, which nothing in the application called: it spoke of
-        a page named 'overview' that the 2026-12-15 redesign had already renamed to 'fusion', and had no
-        robot key at all. The live decision in shell/state.js, which the browser really used, sent the
-        robot page down the sensors branch -- so it subscribed to all nine instruments' pictures and
-        every scan while drawing nothing but the two payload tiles (fixed 2026-12-20).
+        """What each page asks the gateway for, one entry per tab the viewer has. The robot page asks for the payload tiles only,
+        not for the nine instruments' pictures and scans.
         """
         script = r"""
 const L = require(process.argv[1]);

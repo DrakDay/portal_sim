@@ -1,9 +1,7 @@
 """fusion/voxel_grid.py: packed keys, the shared union-find and the shared neighbourhood.
 
-The union-find and the offsets became shared on 2026-12-20 (Commit 3.1): until then the hotspot
-clustering and the scan segmentation each carried their own copy, with different union rules. These
-tests pin the primitives, and then check that both clusterings built on them still agree with a brute
--force reference about what is connected to what -- which is the only property either caller relies on.
+Also checks that the hotspot clustering and the scan segmentation, both built on them, agree with a brute-force reference
+about what is connected to what.
 """
 from __future__ import annotations
 
@@ -119,7 +117,7 @@ class NeighbourOffsets(unittest.TestCase):
         self.assertNotIn((0, 0, 0), offs)
 
     def test_each_offset_and_its_negation_appear_exactly_once_between_them(self):
-        """Half the neighbourhood: for every displacement, exactly one of (d, -d) is listed."""
+        """Half the neighbourhood: for every displacement, one of (d, -d) is listed."""
         for gap in (1, 2, 3):
             offs = set(neighbour_offsets(gap))
             full = {(dx, dy, dz)
@@ -189,12 +187,9 @@ class ClusteringsAgreeWithBruteForce(unittest.TestCase):
     def test_hotspot_clustering_wants_keys_from_voxel_keys_not_hand_packed_ones(self):
         """The input contract: packed keys carry KEY_OFFSET, and a key without it may split a cluster.
 
-        Written after a draft of the test above packed its own keys and read a false failure as a bug in
-        the clustering (2026-12-20). The three voxels here are mutually adjacent. Fed through
-        `voxel_keys` they come back as one group; packed by hand, the one with a negative Z index sits
-        in a different packed field altogether and comes back alone. `cluster_voxel_keys` cannot detect
-        the difference -- 0 and -1 are both valid 16-bit field contents -- so it is recorded here
-        instead, where anyone reaching for the function will meet it.
+        The three voxels here are mutually adjacent. Fed through `voxel_keys` they come back as one group. Packed by hand, the one
+        with a negative Z index is in a different packed field and comes back alone. `cluster_voxel_keys` cannot detect the
+        difference, because 0 and -1 are both valid 16-bit field contents.
         """
         rows = np.array([[8, 1, -1], [9, 1, -1], [9, 1, 0]], np.int64)
         self.assertEqual(int(np.abs(rows[1] - rows[2]).max()), 1, 'the fixture voxels must be adjacent')

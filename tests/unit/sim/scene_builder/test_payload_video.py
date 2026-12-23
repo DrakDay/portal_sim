@@ -1,16 +1,11 @@
 """sim/scene_builder/robot/capture.py: the payload video's frame accounting.
 
-On 2026-12-19 a mission's `ptz_rgb.mp4` held 607 frames -- 20.23 s -- for a mission that simulated about
-119.7 s: roughly 83 % of its frames never reached the encoder. The video spliced what survived into one
-continuous strip, which is what the hard cuts the user saw actually were. Two defects made that possible:
+On 2026-12-19 a mission's `ptz_rgb.mp4` held 607 frames (20.23 s) for about 119.7 s simulated, and nothing reported the
+loss. An empty annotator buffer must therefore be counted and logged, and `video_frames` must not advance for it.
 
-1. an empty annotator buffer was skipped with a bare `continue`, counted nowhere and logged nowhere, and
-2. `video_frames` was incremented regardless, so even the frame NUMBER did not reveal the loss.
-
-The module needs Kit, so `PayloadCapture` cannot be constructed here. The accounting is pure Python
-though, so these cases drive the real methods on an instance whose `__init__` is bypassed, with fake
-annotators and videos -- the arithmetic that was wrong is the arithmetic under test. The wiring that
-needs Isaac (the tick rate reaching RtxCamera) is checked by reading the syntax tree instead.
+The module needs Kit, so `PayloadCapture` cannot be constructed here. These cases drive the real methods on an instance
+whose `__init__` is bypassed, with fake annotators and videos. The wiring that needs Isaac (the tick rate reaching
+RtxCamera) is checked by reading the syntax tree.
 """
 from __future__ import annotations
 
@@ -34,12 +29,11 @@ THERMAL = 'ptz_thermal'
 def _capture_module():
     """sim.scene_builder.robot.capture with `payload` stubbed.
 
-    capture.py imports `payload` inside its functions, and payload.py imports pxr at module level. Only
-    the two stream names are needed here, so the stub keeps these cases free of USD entirely -- the
-    arithmetic under test is plain Python.
+    capture.py imports `payload` inside its functions, and payload.py imports pxr at module level. Only the two stream names
+    are needed here, so the stub keeps these cases free of USD.
 
-    A real payload module (on a machine that has pxr) is left alone, and a stub is never left behind for
-    another test in the same process to import by accident: the caller removes it in addCleanup.
+    A real payload module (on a machine that has pxr) is left alone. The caller removes the stub in addCleanup, so that no
+    other test in the process imports it.
     """
     name = 'sim.scene_builder.robot.payload'
     if name in sys.modules:
@@ -211,16 +205,13 @@ class FrameAccounting(unittest.TestCase):
 
 
 class SegmentationPayload(unittest.TestCase):
-    """The thermal annotator answers a dict, and it has to be unwrapped like read() unwraps it.
+    """The thermal annotator answers a dict, and it has to be unwrapped as read() does.
 
-    [USER 2026-12-20] Measured in pass_20261219_203305: ptz_thermal recorded 0 of 607 frames, every one
-    counted `rejected`, with "instance image must be (H, W), got ()". `np.asarray` on the
-    {'data': ids, 'info': {...}} payload makes a 0-d object array -- whose `.size` is 1, so it slipped
-    past the emptiness guard and failed inside the synthesiser instead. The stills were never affected:
-    read() unwraps it correctly, and only the video path did not.
+    `np.asarray` on the {'data': ids, 'info': {...}} payload makes a 0-d object array whose `.size` is 1, so it passes the
+    emptiness check and fails inside the synthesiser (pass_20261219_203305: 0 of 607 frames recorded, "instance image must be
+    (H, W), got ()").
 
-    The mapping matters as much as the shape. `video_id_to_path` was initialised empty and never filled,
-    so even with the right ids the synthesiser could not tell which instance was the hot bearing.
+    `video_id_to_path` must be filled too. Without it the synthesiser cannot tell which instance is the hot bearing.
     """
 
     def setUp(self):

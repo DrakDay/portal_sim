@@ -30,7 +30,7 @@ class CartTrajectory(unittest.TestCase):
         self.assertEqual(cart_trajectory_path(self.run), self.run / TRUTH_DIR / CART_TRAJECTORY_FILE)
 
     def test_it_reads_the_recorded_column_order(self):
-        """t,cart_x -- the header portal_core/runs/writer.py writes."""
+        """t,cart_x: the header portal_core/runs/writer.py writes."""
         self.write('t,cart_x\n0.016667,0.800000\n0.033333,0.790000\n0.050000,0.780000\n')
         t, x = load_cart_trajectory(self.run)
         np.testing.assert_allclose(t, [0.016667, 0.033333, 0.05])

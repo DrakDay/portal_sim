@@ -1,15 +1,11 @@
 """Every module of the repository still imports, and its names still mean what they say.
 
-The modules that only run inside Isaac Sim have no other automated check: they cannot be imported here, and
-tools/ has almost no tests. A rename therefore used to break them silently -- on 2026-12-17 the restructure left
-tools/audit_scene.py raising AttributeError on its first line of work, with the whole suite green. The checks
-below close the two gaps that caused it:
+The modules that only run inside Isaac Sim have no other automated check, and tools/ has almost no tests. Two checks:
 
   * IsaacOnlyModules imports each of them in a subprocess with isaacsim, omni, carb, pxr and warp replaced by
-    stubs, so a moved or misspelled *project* import fails here instead of in front of the GPU. It says nothing
-    about whether the Isaac API itself is used correctly: only a real run shows that.
-  * ShadowedImports finds a local variable that hides a module of the same name, which is what actually broke
-    audit_scene after sim/gs_edit.py became sim/scene_builder/environment/gaussians.py.
+    stubs, so a moved or misspelled project import fails here. It says nothing about whether the Isaac API itself is
+    used correctly: only a real run shows that.
+  * ShadowedImports finds a local variable that hides a module of the same name.
 """
 from __future__ import annotations
 
@@ -122,10 +118,9 @@ class IsaacOnlyModules(unittest.TestCase):
     def test_entry_points_print_usage_without_isaac(self):
         """--help must be answered by argparse, before any module starts Isaac Sim or opens the stage.
 
-        Run from a directory that is NOT the repository root, because that is how a user starts these:
-        `python E:\work\portal_sim\sim\capture.py --help` from wherever they happen to be. With cwd=ROOT
-        the root is on sys.path already, so a script that imports the project above its own path guard still
-        passed -- which is exactly how sim/capture.py and sim/live.py were broken on 2026-12-20 and not caught.
+        Run from a directory that is not the repository root, because users start these from anywhere:
+        `python E:\work\portal_sim\sim\capture.py --help`. With cwd=ROOT the root is on sys.path already, and a script that
+        imports the project above its own path guard would still pass.
         """
         offenders = []
         with tempfile.TemporaryDirectory() as elsewhere:

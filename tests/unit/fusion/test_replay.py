@@ -64,7 +64,7 @@ class ReplayPass(unittest.TestCase):
             self.assertEqual(len(results['scans']), 16)
 
     def test_the_output_directory_keeps_the_name_the_subprocess_produced(self):
-        """evaluation/thermal_accuracy.py globs for this exact name; renaming it would silently re-replay."""
+        """evaluation/thermal_accuracy.py globs for this exact name; after a rename it would replay every pass again."""
         with tempfile.TemporaryDirectory() as tmp:
             _run, out = self.replay(tmp)
             self.assertEqual(out.name, 'fusion_online_replay_x0')

@@ -39,7 +39,7 @@ class Overrides(unittest.TestCase):
         self.assertNotIn('output_root', base['runtime'], 'the caller\'s own dict must not be mutated')
 
     def test_an_empty_string_is_a_value_the_user_typed(self):
-        """`if a.output_root` treated --output-root '' as absent and silently used the configured root."""
+        """--output-root '' must be refused, not treated as absent."""
         self.assertEqual(output_root_overrides(''), {'runtime': {'output_root': ''}})
 
 

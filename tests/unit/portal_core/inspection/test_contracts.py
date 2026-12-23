@@ -1,4 +1,4 @@
-"""portal_core/inspection/contracts.py: a decision from the seat is accepted only in exactly its documented shape."""
+"""portal_core/inspection/contracts.py: a decision from the seat is accepted only in its documented shape."""
 from __future__ import annotations
 
 import unittest

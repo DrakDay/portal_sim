@@ -523,10 +523,9 @@ class ColourRelay(unittest.TestCase):
 class UnrecordedPreviewFrames(unittest.TestCase):
     """A viewer-only preview (`recorded: False`) must never reach fusion.
 
-    The gantry cameras keep streaming to the browser while the recording is sealed or the cart is
-    outside its window ([USER 2026-12-20]). Those frames have no PNG beside them, no manifest entry and
-    no sequence number, so fusion must not decode them or colour cart voxels from them -- during a
-    dispatch they show a bay the cart has already left.
+    The gantry cameras keep streaming to the browser while the recording is sealed or the cart is outside its window
+    ([USER 2026-12-20]). Those frames have no PNG beside them, no manifest entry and no sequence number, and during a dispatch
+    they show a bay the cart has left.
     """
 
     def _worker(self, seen: list) -> tuple:

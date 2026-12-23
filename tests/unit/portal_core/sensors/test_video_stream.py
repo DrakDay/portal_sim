@@ -1,10 +1,8 @@
 """portal_core/sensors/video_stream.py: the continuous H.264 stream of a camera.
 
-The user's rule (2026-12-18): video is the main storage stream, and anything that is evidence -- a
-trigger capture, a radiometric thermal frame, a training sample -- stays lossless. What is pinned here
-is that this module records continuously and that it refuses data it would silently degrade: 16-bit
-radiometric frames must never reach an 8-bit encoder, because the result would look like a recording
-and no longer be a measurement.
+[USER 2026-12-18] Video is the main storage stream, and anything that is evidence stays lossless: a trigger capture, a
+radiometric thermal frame, a training sample. These tests check that the module records continuously and refuses 16-bit
+radiometric frames, which an 8-bit encoder would turn into a recording that is no longer a measurement.
 """
 from __future__ import annotations
 

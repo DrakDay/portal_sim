@@ -1,13 +1,8 @@
 """Where the LiDAR is told the walking robot was, at each ray's own time.
 
-The posed-body intersection (tests/unit/sim/acquisition/test_posed_body.py) is only correct if it is
-handed the right pose. The mission samples the robot's articulation once per update; a scan's rays are
-spread across a scan period and the robot keeps walking through it, so the poses have to be interpolated
-onto the ray times. These checks pin the convention and the interpolation against hand-computed answers.
-
-`sim/liveview/pose_track.py` is pure NumPy, so the real `PoseTrack` is exercised here rather than a stub
-of `MissionPhase` -- which is what these tests used before 2026-12-20, and which left `append` and
-`set_collection_pose` untested.
+The posed-body intersection (tests/unit/sim/acquisition/test_posed_body.py) needs the right pose. The mission samples the
+robot's articulation once per update, and a scan's rays are spread across a scan period while the robot walks, so the
+poses are interpolated onto the ray times. The convention and the interpolation are checked against hand-computed answers.
 """
 from __future__ import annotations
 
@@ -42,7 +37,7 @@ class WorldFromBodyTests(unittest.TestCase):
         np.testing.assert_allclose(world_from_body(0, 0, 0, 0)[0], np.eye(4), atol=1e-12)
 
     def test_a_ray_taken_into_the_body_frame_comes_back_consistent(self):
-        """The whole point: rays_into_body must undo exactly what world_from_body applied."""
+        """rays_into_body must undo what world_from_body applied."""
         pose = world_from_body([2.0], [-1.0], [0.35], [math.radians(40)])
         origin = np.array([[0.0, 0.0, 1.0]])
         direction = np.array([[1.0, 0.0, 0.0]])

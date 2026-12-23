@@ -34,11 +34,9 @@ def _ctx():
 class AssetLightTests(unittest.TestCase):
     """The lights the Blender export left inside the asset must not light this project's scene.
 
-    Measured 2026-12-18: the asset ships a SphereLight (intensity 318, high in one corner, hard shadows)
-    and a DomeLight textured with a near-black #0C0C0C environment. Left on, they darkened the side of the
-    scene away from the sun and cast a shadow nobody configured -- scene.yaml's dome 600 / sun 300 were
-    calibrated without them. scene.shadow_excluded_paths does not cover this: it excludes the room *from*
-    the project's lights, while these are lights of their own inside that subtree.
+    The asset ships a SphereLight (intensity 318, high in one corner, hard shadows) and a DomeLight textured with a near-black
+    #0C0C0C environment (measured 2026-12-18). scene.yaml's dome 600 / sun 300 were calibrated without them.
+    scene.shadow_excluded_paths excludes the room from the project's lights and does not cover lights inside the room.
     """
 
     def test_lights_inside_the_asset_are_switched_off(self):
@@ -142,7 +140,7 @@ class GroupTests(unittest.TestCase):
             self.assertTrue(stage.GetPrimAtPath(path).IsA(UsdGeom.Mesh), path)
 
     def test_a_missing_member_is_refused(self):
-        """A silently empty group would drop the rails out of the clearance table without failing."""
+        """An empty group must raise, or the rails would drop out of the clearance table."""
         pxr = load_pxr()
         if pxr is None:
             self.skipTest('pxr (omni.usd.libs) not available')
@@ -212,21 +210,19 @@ class ColliderTests(unittest.TestCase):
 class TheRoomColliderHoldsNoRailCart(unittest.TestCase):
     """[USER 2026-12-20] The room collision asset must not carry a copy of the rail cart.
 
-    simple.usdc shipped with nine meshes the room has no business owning: the bogie body
-    (Cube_018), its two side panels (Cube_019, Cube_022), four wheels and two shafts
-    (Cylinder, _001, _002, _004, _006, _007). The cart is a SEPARATE asset that moves through the
-    portal, so a frozen copy of it inside the room collider is an invisible static obstacle sitting
-    on the track -- portal frame x[-1.04,-0.28] y[-0.45,0.46] z[0.00,0.26], straddling y=0 at floor
-    level, right across the cart's own 0.8 -> -0.8 window and the robot's route to wp_2.
+    simple.usdc once shipped with nine cart meshes: the bogie body (Cube_018), its two side panels (Cube_019, Cube_022), four
+    wheels and two shafts (Cylinder, _001, _002, _004, _006, _007). The cart is a separate asset that moves through the portal,
+    so a copy inside the room collider is an invisible static obstacle on the track, at portal frame x[-1.04,-0.28]
+    y[-0.45,0.46] z[0.00,0.26], across the cart's own 0.8 -> -0.8 window and the robot's route to wp_2.
 
-    That they were stale rather than intended is what detailed.usdc says: built from the same scan,
-    21 meshes, not one of them cart-like. The cleaned asset has 20 meshes / 130 faces.
+    The cleaned asset has 20 meshes / 130 faces. detailed.usdc, built from the same scan, has 21 meshes, none of them
+    cart-like.
     """
 
     STALE = {'Cube_018', 'Cube_019', 'Cube_022', 'Cylinder', 'Cylinder_001',
              'Cylinder_002', 'Cylinder_004', 'Cylinder_006', 'Cylinder_007'}
-    # Named by config/scene/lab_room.yaml room_unified.groups: removing one would silently drop a
-    # rail or a portal member from the hit classes and the thermal part rules.
+    # Named by config/scene/lab_room.yaml room_unified.groups: removing one would drop a rail or a portal member
+    # from the hit classes and the thermal part rules.
     REQUIRED = {'Cube_016', 'Cube_017', 'Cube_021', 'Cube_023', 'Cube_024', 'Cube_025', 'Cube_026'}
     ASSETS = ROOT / 'assets' / 'environments' / 'projectroom'
 

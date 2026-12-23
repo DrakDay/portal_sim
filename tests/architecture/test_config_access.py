@@ -12,10 +12,9 @@ from tests.fixtures.repository import ROOT
 
 
 SCANNED = ('portal_core', 'sim', 'synth', 'fusion', 'decision', 'orchestration', 'evaluation', 'backend', 'tools', 'tests')
-# Tests that are ABOUT specific configuration files, and so must name them. The loader's own tests write
-# YAML into a temporary copy of config/ to exercise it; the fast_smoke test reads that one overlay's text
-# to check which sections it touches. They may name the files -- they still may not PARSE them, which the
-# yaml import and safe_load checks below continue to enforce everywhere.
+# Tests that are about specific configuration files, and so must name them. The loader's own tests write YAML into a
+# temporary copy of config/; the fast_smoke test reads that overlay's text to check which sections it touches. They may
+# name the files but not parse them, which the yaml import and safe_load checks below enforce everywhere.
 LOADER_TESTS = 'tests/unit/portal_core/config/test_loader.py'
 CONFIG_FILE_TESTS = (LOADER_TESTS, 'tests/unit/portal_core/config/test_fast_smoke_env.py')
 
@@ -58,13 +57,11 @@ class SourceContractTests(unittest.TestCase):
     def test_robot_payload_code_never_reads_the_portal_rgb_block(self):
         """The robot's cameras are not the portal's. Each device reads its own configuration section.
 
-        Until 2026-12-19 every camera read `sensors.rgb.video` for its recording settings, so the three
-        Basler cameras' 2x2 binned 1224x1024 was applied to the 640x480 portal thermal heads and to the
-        robot's 1920x1080 PTZ head, and turning the portal RGB video off turned all of them off. Nothing
-        in the code said so; it only showed up in the recorded MP4s.
+        When every camera read `sensors.rgb.video`, the Basler 1224x1024 was applied to the 640x480 thermal heads and to the
+        robot's 1920x1080 PTZ head, and turning the portal RGB video off turned all of them off.
 
-        The one legal reader is portal_core's video resolver, which is handed a single stream's block and
-        that stream's own native resolution, so it cannot reach another device's values.
+        The one legal reader is portal_core's video resolver, which is handed a single stream's block and that stream's own
+        native resolution, so it cannot reach another device's values.
         """
         watched = ('sim/scene_builder/robot/', 'sim/liveview/mission_phase.py', 'sim/acquisition/thermal.py')
         allowed = ('portal_core/config/video.py',)
@@ -93,21 +90,15 @@ class SourceContractTests(unittest.TestCase):
     def test_thermal_projection_does_not_inherit_the_rgb_colouriser(self):
         """fusion.projection is resolved per modality; neither block is passed as the other's fallback.
 
-        ThermalMapper was constructed with `projection_cfg=rc`, the RGB colouriser's whole block, and read
-        the eight projection keys out of it as a fallback. Changing the RGB colouring silently changed the
-        thermal projection, with nothing in the configuration to show the two were linked (2026-12-19).
-
-        Since Commit 3.2 (2026-12-20) the stages are built by fusion/stages.py build_stages, so that is
-        where the shared block is read and handed to each one; fusion/online.py no longer names either
-        modality's configuration at all.
+        Otherwise changing the RGB colouring also changes the thermal projection, and nothing in the configuration shows it.
+        fusion/stages.py build_stages reads the shared block and hands it to each stage.
         """
         source = (ROOT / 'fusion' / 'stages.py').read_text(encoding='utf-8-sig')
         self.assertIn("fusion_cfg['projection']", source, 'the shared block must be read explicitly')
         online = (ROOT / 'fusion' / 'online.py').read_text(encoding='utf-8-sig')
         for text in (source, online):
             self.assertNotIn('projection_cfg=rc', text, "the RGB colouriser's block is not a projection source")
-        # Every stage is built from one loop that passes the shared block, so no stage can be handed a
-        # different one: there is exactly one `factory(...)` call in build_stages.
+        # Every stage is built from one loop that passes the shared block, so there is one `factory(...)` call in build_stages.
         tree = ast.parse(source)
         builder = next(n for n in ast.walk(tree)
                        if isinstance(n, ast.FunctionDef) and n.name == 'build_stages')
@@ -145,10 +136,9 @@ class SourceContractTests(unittest.TestCase):
             'presentation.presets.*': {'label'},
         }
         # Measured source data is retained as a group. The loader also checks the gauge used by the wheel.
-        # portal.portal and portal.rail.profile joined them on 2026-12-18: the posts, beam, arch plates and
-        # rail cross-section used to be extruded by track.py and portal/frame.py, which the unified room
-        # mesh replaced. The numbers are the measured rig and stay recorded in every manifest -- the
-        # clearance checks, the browser's 3D view and the waypoint rules still read parts of them.
+        # portal.portal and portal.rail.profile are the measured rig: the posts, beam, arch plates and rail
+        # cross-section. The unified room mesh draws them, but the clearance checks, the browser's 3D view and the
+        # waypoint rules still read parts of the numbers.
         metadata_groups = {'lab_room.measured', 'portal.portal', 'portal.rail.profile'}
         consumed = set()
         for path, tree in sources():

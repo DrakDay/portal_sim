@@ -144,8 +144,8 @@ class ProfileRouteTable(unittest.TestCase):
         self.assertNotIn('/api/profiles/nonsense', ViewerHandler.GET_ROUTES)
 
     def test_the_mapping_applies_to_the_profiles_routes_and_nothing_else(self):
-        """Exactly the four the old `get_profiles` wrapped. A KeyError out of /api/snapshot is a gateway
-        bug and must stay a 500, and /api/events has already sent its headers."""
+        """A KeyError out of /api/snapshot is a gateway bug and must stay a 500, and /api/events has already
+        sent its headers."""
         self.assertEqual(sorted(ViewerHandler.QUERY_ROUTES),
                          ['/api/profiles', '/api/profiles/compare', '/api/profiles/detail',
                           '/api/profiles/trace'])

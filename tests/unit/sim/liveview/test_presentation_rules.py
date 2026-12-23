@@ -1,9 +1,8 @@
 """sim/liveview/presentation.py: the two rules in it that were measured, not chosen.
 
-The module imports `pxr` (it drives the camera prim and reads an annotator), so it cannot be imported
-without Isaac. `frame_time` is pure arithmetic, so it is lifted out of the syntax tree and executed
-against a stand-in -- that tests the behaviour rather than a transcription of it. The still-render
-refusal cannot be executed here, so it is checked as structure.
+The module imports `pxr`, so it cannot be imported without Isaac. `frame_time` is pure arithmetic, so it is taken out of
+the syntax tree and executed against a stand-in. The still-render refusal cannot be executed here and is checked as
+structure.
 """
 from __future__ import annotations
 

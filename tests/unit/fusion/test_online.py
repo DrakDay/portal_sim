@@ -197,7 +197,7 @@ class WindowDisplacement(unittest.TestCase):
         # Completed final window matches true s(t_end = 6.6) = 0.25 * 5.6 = 1.400 m to <1mm
         self.assertAlmostEqual(pub_fwd[-1], v_fwd * (6.6 - 1.0), delta=0.001)
 
-        # Genuine direction reversal (-0.25 m/s) is NOT hidden by any monotonic clamp!
+        # A direction reversal (-0.25 m/s) is not hidden by a monotonic clamp.
         s_turn = pub_fwd[-1]
         t_turn = 6.6
         rev_disps = []

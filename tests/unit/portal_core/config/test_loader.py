@@ -62,20 +62,17 @@ class LoaderTests(unittest.TestCase):
     def test_hashes_cover_every_part_of_a_split_section(self):
         """A section split across files is hashed in full, or a manifest's config_sha16 would not move.
 
-        config/sensors/ is one section in five files plus the registry. Hashing only sensors.yaml meant
-        editing lidar.yaml left the pass manifest's config_sha16 and the scene sidecar's config_sha256
-        unchanged -- the hash recording which configuration produced a run would miss the edit entirely
-        (2026-12-19).
+        config/sensors/ is one section in five files plus the registry. If only sensors.yaml were hashed, an edit to lidar.yaml
+        would leave the pass manifest's config_sha16 and the scene sidecar's config_sha256 unchanged.
         """
         cfg = load_config(self.root, environ={})
         hashes = cfg.hashes('sensors')
         expected = {'sensors', 'sensors.rgb', 'sensors.thermal', 'sensors.lidar', 'sensors.acoustic', 'sensors.ptz'}
         self.assertEqual(set(hashes), expected)
         self.assertEqual(len(set(hashes.values())), len(expected), 'each file hashes to its own value')
-        # Asking for an unsplit section still returns exactly that one.
+        # Asking for an unsplit section returns that one.
         self.assertEqual(set(cfg.hashes('runtime')), {'runtime'})
-        # A misspelled name used to return nothing, so a manifest quietly recorded one fewer hash than
-        # the caller asked for -- the same silent gap this expansion exists to close.
+        # A misspelled name must raise, or a manifest would record one fewer hash than the caller asked for.
         with self.assertRaises(KeyError):
             cfg.hashes('sensosr')
         # And editing one part changes the section's hashes.

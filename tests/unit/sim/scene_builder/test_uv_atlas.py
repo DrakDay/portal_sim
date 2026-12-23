@@ -46,7 +46,7 @@ class AtlasShape(unittest.TestCase):
             self.assertLessEqual(side, BAKE['max_texture_size'])
 
     def test_a_cube_splits_into_one_chart_per_face_direction(self):
-        """Six quads, six outward normals, so six charts -- no two faces share a chart."""
+        """Six quads, six outward normals, so six charts: no two faces share a chart."""
         self.assertEqual(self.info['charts'], 6)
 
     def test_filled_texels_carry_a_surface_point_and_a_unit_normal(self):
@@ -59,7 +59,7 @@ class AtlasShape(unittest.TestCase):
         self.assertTrue(on_surface.all(), 'a texel sampled a point off the cube surface')
 
     def test_normals_point_away_from_the_part_centre(self):
-        """Outward orientation is what lets the splat sampler reject splats behind a surface."""
+        """The splat sampler needs outward orientation to reject splats behind a surface."""
         pos, nrm = self.pos[self.filled], self.normal[self.filled]
         centre = self.points.mean(axis=0)
         self.assertTrue((np.einsum('ij,ij->i', nrm, pos - centre) > 0).all())

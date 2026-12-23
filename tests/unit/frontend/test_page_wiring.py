@@ -158,11 +158,8 @@ class ViewerPageWiring(unittest.TestCase):
 
 
 class Commit51Fixes(unittest.TestCase):
-    """The real defects Commit 5.1 fixed (2026-12-20), each pinned where it can be checked statically.
-
-    These are contracts between the frontend and names defined in Python: a mount literal, the fields of
-    a frame payload, the config keys /api/config carries. A rename on the Python side must break a test
-    here rather than silently stop matching in the browser, which is exactly how each one got in.
+    """Contracts between the frontend and names defined in Python: a mount literal, the fields of a frame payload, the config
+    keys /api/config carries. A rename on the Python side must break a test here, because the browser reports nothing.
     """
 
     def source(self, *parts):
@@ -174,8 +171,8 @@ class Commit51Fixes(unittest.TestCase):
         return re.sub(r'(?m)^\s*//.*$|(?<![:\w])//.*$', '', self.source(*parts))
 
     def test_the_beam_mount_is_the_name_the_schema_defines(self):
-        """`inst.mount === 'beam_center'` was never true -- no such mount exists -- so rgb_top, the only
-        beam-mounted instrument, was drawn at the side cameras' image-plane depth."""
+        """The mount is 'beam_underside'. With any other name rgb_top, the only beam-mounted instrument, is drawn at the side
+        cameras' image-plane depth."""
         from portal_core.config.schema.sensors import SUPPORTED_MOUNTS
         overlays = self.code('render', 'stage_overlays.js')
         self.assertIn("inst.mount === 'beam_underside'", overlays)
@@ -245,13 +242,10 @@ class Commit51Fixes(unittest.TestCase):
 
 
 class ModuleBoundaries(unittest.TestCase):
-    """Which frontend file may use a name another one defines (Commit 5.2, 2026-12-20).
+    """Which frontend file may use a name another one defines.
 
-    These are classic scripts in one global scope: nothing enforces a boundary, so a page can call a
-    function another page happens to define and it works -- until the two are loaded in the other order,
-    or one of them is not loaded at all. Two such calls existed: pages/fusion_page.js reached into
-    pages/sensors_page.js for the point-budget control, and render/stage_overlays.js (the fusion page's
-    3D stage) reached in for `scanColours`.
+    These are classic scripts in one global scope, so a page can call a function another page defines, and it works until the
+    two are loaded in the other order or one of them is not loaded. Shared names belong in logic/, render/ or shell/.
     """
 
     LAYER = ('logic/', 'render/', 'shell/', 'pages/')
@@ -271,10 +265,9 @@ class ModuleBoundaries(unittest.TestCase):
     def uses(self, path, defined):
         """Names `path` uses that another file defines.
 
-        Comments and strings are removed, and so is anything `path` binds itself at any depth -- a local
-        `const`, a function parameter or a destructured field that happens to share a name with a
-        shell-level helper is not a dependency on it (logic/thermal.js has a local `partLabel`,
-        logic/fusion_logic.js has parameters named health and simState).
+        Comments and strings are removed, and so is anything `path` binds itself at any depth: a local `const`, a function
+        parameter or a destructured field that shares a name with a shell-level helper is not a dependency on it
+        (logic/thermal.js has a local `partLabel`, logic/fusion_logic.js has parameters named health and simState).
         """
         src = (FRONTEND / path).read_text(encoding='utf-8')
         src = re.sub(r'(?m)^\s*//.*$|(?<![:\w])//.*$', '', src)       # comments
@@ -334,13 +327,10 @@ class ModuleBoundaries(unittest.TestCase):
                     offences.append(f'{path} uses {name} from {defined[name]}')
         self.assertEqual(offences, [], 'a pure logic module depends on a layer above it')
 
-    # Not a style rule, and not a target to split towards: a file is too long when two unrelated changes
-    # have to be made in the same place, which is why stage3d.js (660 lines holding the WebGL cloud,
-    # every overlay, the camera controls and the pointer handling) and perf_page.js (450, holding its
-    # labels, tables, chart and page frame) were split. logic/fusion_logic.js and logic/projection.js
-    # are each one subject -- the layer state machine, and the camera model that must match
-    # portal_core/calibration/pinhole.py function for function -- and are left whole on purpose
-    # ([USER 2026-12-19], on sim/liveview/session.py: do not force a split to hit a line count).
+    # Not a target to split towards. A file is too long when two unrelated changes have to be made in the same place.
+    # logic/fusion_logic.js (the layer state machine) and logic/projection.js (the camera model that must match
+    # portal_core/calibration/pinhole.py function for function) are each one subject and stay whole ([USER 2026-12-19],
+    # on sim/liveview/session.py: do not force a split to hit a line count).
     LINE_CAP = 500
 
     def test_no_file_grows_back_into_a_catch_all(self):

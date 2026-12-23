@@ -1,13 +1,8 @@
 """Triangles out of USD geometry: sim/scene_builder/authoring/mesh_extract.py.
 
-Shared by the LiDAR re-cast and the robot's occupancy map, which until 2026-12-20 each triangulated USD
-meshes their own way. Neither had a test of the triangulation itself -- the re-cast's was exercised only
-by Isaac runs, and `occupancy.room_triangles` by nothing at all -- so the two implementations could have
-disagreed without anything noticing.
-
-The cases that matter are the ones the lab room is actually made of: quads (the floor is one box of six
-of them) and n-gons from the scan. A triangulation that silently drops quads leaves an empty occupancy
-map and a LiDAR that sees through the floor.
+Shared by the LiDAR re-cast and the robot's occupancy map. The cases are what the lab room is made of: quads (the floor is
+one box of six of them) and n-gons from the scan. A triangulation that drops quads leaves an empty occupancy map and a
+LiDAR that sees through the floor.
 """
 from __future__ import annotations
 

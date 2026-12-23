@@ -1,20 +1,11 @@
 """Names a module reads but never binds: a pure-AST stand-in for pyflakes, which is not installed.
 
-Isaac Sim's bundled Python has no linter, so a name that only exists on a path requiring PhysX and a real
-articulation is never evaluated by the test suite. On 2026-12-20 that cost a full L2 acceptance run: Commit
-c6e006d moved `collider_faces` from a local of MissionPhase._start() onto PhysicsLifecycle and updated the
-log line beside it but not the return statement twelve lines further down, so every robot dispatch died with
+The analyser reads each file's scopes. For every function it treats as visible: its parameters, every name stored in it
+(but not in a nested function), the names of enclosing functions, module-level names and the builtins. Anything else read
+there is reported. It also reports a name read before a function-local assignment when the same name is a module-level
+import.
 
-    NameError: name 'collider_faces' is not defined
-
-The analyser below reads each file's scopes directly. For every function it treats as visible: its
-parameters, every name stored in it (but not in a nested function), the names of enclosing functions,
-module-level names and the builtins -- anything else read there is reported. It also reports a name read
-before a function-local assignment when the same name is a module-level import, the shadowing mistake that
-broke tools/audit_scene.py during the 2026-12-17 restructure.
-
-Promoted from wip/explore/refactor/undefined_names.py, where it was written for that restructure and then
-left outside the suite -- which is why it was not running when the regression above landed.
+Used by tests/architecture/test_undefined_names.py, which says why the check exists.
 """
 
 import ast

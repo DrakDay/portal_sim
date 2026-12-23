@@ -1,14 +1,11 @@
-"""What the mission phase reads off the live session, the live session actually provides.
+"""Every name the mission phase reads off the live session exists there.
 
-sim/liveview/mission_phase.py reaches into LiveSession for the stage, the plan, the publisher and more.
-Every one of those lines executes only when a robot is dispatched, so a wrong name costs an Isaac run to
-find: on 2026-12-18 a single dispatch failed three times in a row, on `config.root` (twice) and then on
-`s.paths`, each discovered only after a two-minute restart.
+sim/liveview/mission_phase.py reads the stage, the plan, the publisher and more from LiveSession. Those lines execute only
+when a robot is dispatched, so a wrong name would take an Isaac run to find.
 
-Both modules need Isaac Sim and cannot be imported here, so the names are read out of the syntax tree:
-what LiveSession assigns, defines or declares as a property, against what mission_phase asks it for.
-This cannot check that a value is of the right type -- only a real mission shows that -- but it does
-catch a name that is not there at all, which is the failure that actually happened.
+Both modules need Isaac Sim and cannot be imported here, so the names are read out of the syntax tree: what LiveSession
+assigns, defines or declares as a property, against what mission_phase asks it for. This does not check that a value is of
+the right type; only a real mission shows that.
 """
 from __future__ import annotations
 

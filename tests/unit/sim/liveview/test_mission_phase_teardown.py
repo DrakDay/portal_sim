@@ -1,20 +1,10 @@
 """sim/liveview/mission_phase.py: what a dispatch reports, and what its rollback takes back off.
 
-Both halves of the 2026-12-20 L2 failure live here.
+`_start()` ends in a dict literal built from names that only resolve on a path needing PhysX and a real articulation, so no
+L0 test runs it. The names are checked here, and tests/architecture/test_undefined_names.py covers the general case.
 
-`_start()` ends in a dict literal built from names that only resolve on a path needing PhysX and a real
-articulation, so nothing in L0 ever evaluated it. Commit c6e006d moved `collider_faces` onto
-PhysicsLifecycle, updated the log line beside it and missed the return twelve lines down:
-
-    NameError: name 'collider_faces' is not defined
-
-Every dispatch of the acceptance run died there and the robot never left the dock. The field is asserted
-here, and tests/architecture/test_undefined_names.py now catches the general case for every package.
-
-`close()` then did not remove the payload cameras, so the failed dispatch left
-/World/RobotPayload/ptz_rgb carrying payload.aim()'s translate/rotateZ/rotateY. The next add_camera reused
-the first of them for a matrix and every retry failed on a type mismatch instead -- an error naming a prim
-rather than the fault that started it.
+`close()` must remove the payload cameras. One left behind carries payload.aim()'s translate/rotateZ/rotateY, and the next
+add_camera then fails on a type mismatch, so every later dispatch is refused.
 """
 from __future__ import annotations
 
@@ -117,10 +107,9 @@ class PayloadRollback(unittest.TestCase):
 
 
 class StartReturnsWhatTheAckNeeds(unittest.TestCase):
-    """_start()'s return is a dict literal no L0 test can execute; check it as source instead.
+    """_start()'s return is a dict literal no L0 test can execute, so it is checked as source.
 
-    Reading it statically is the point: the names in it are only bound on an Isaac path, which is exactly
-    why a stale one survived for a whole phase.
+    Its names are only bound on an Isaac path.
     """
 
     def start_return(self) -> ast.Return:

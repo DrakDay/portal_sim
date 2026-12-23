@@ -1,9 +1,6 @@
 """evaluation/surface_match.py: matching fused voxels to the reference surface. Synthetic inputs only.
 
-The functions here were inside evaluation/colour_accuracy.py until 2026-12-20, where
-evaluation/thermal_accuracy.py reached for them through a function-local import of a sibling script. These
-tests pin the behaviour that both callers depend on: the match is exact, and it does not depend on the batch
-size the caller happens to pass.
+The match is exact, and it does not depend on the batch size the caller passes.
 """
 from __future__ import annotations
 

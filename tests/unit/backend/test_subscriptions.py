@@ -1,12 +1,7 @@
-"""backend/subscriptions.py: what one browser asked to be sent, and the robot PTZ defect it fixes.
+"""backend/subscriptions.py: what one browser asked to be sent.
 
-Added with Commit 4.1 (2026-12-20). The classification used to be written twice -- once in
-`BrowserClient.wants()` and once inline in `push()` -- and the two had drifted: the second copy had no
-robot branch, so a robot PTZ frame passed the first check and was dropped by the second whenever the
-browser had the presentation stream off. That is exactly how the robot page is configured, so it
-received no payload frames at all.
-
-These tests pin the classifier, and then drive the real hub to show the frame now arrives.
+These tests check the classifier, and then drive the real hub to show that a robot PTZ frame arrives when the browser has
+the presentation stream off, which is how the robot page is configured.
 """
 from __future__ import annotations
 

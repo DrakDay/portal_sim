@@ -25,8 +25,8 @@ class ThermalSynthesisParts(unittest.TestCase):
                         [dict(type='hot_wheel', axle=2, side='right', delta_c=20.0)])
         self.assertEqual((wheel.part, wheel.temperature_c), ('wheel', 48.0))
         self.assertEqual(resolve(f'{cart}/side_frame_left_top_bar', self.t, self.paths).part, 'body')
-        # The rails are named meshes of the unified room asset since 2026-12-18, so the rule must pick
-        # them out of the same subtree the walls are in -- and the walls must not read as rails.
+        # The rails are named meshes of the unified room asset, so the rule must pick them out of the subtree the walls
+        # are in, and the walls must not read as rails.
         room = self.paths['room_unified']
         self.assertEqual(resolve(f'{room}/room/Cube_016/Mesh', self.t, self.paths).part, 'rails')
         self.assertEqual(resolve(f'{room}/room/Cube_021/Mesh', self.t, self.paths).part, 'portal')

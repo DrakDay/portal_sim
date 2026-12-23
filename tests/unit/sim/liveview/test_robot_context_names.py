@@ -1,13 +1,8 @@
 """Attributes read off the typed Config exist, and the names the robot context exposes resolve.
 
-Both checks close the same gap. A line like `config.root` parses, passes review and fails only when
-executed -- and the lines that build the robot's scene-build context execute only when a robot is
-actually dispatched. Two of them (`sim/liveview/session.py` and `sim/liveview/mission_phase.py`) carried
-`config.root`, which Config does not have, from 2026-12-17 until the first real mission on 2026-12-18,
-with the whole suite green. Isaac rejected the dispatch; nothing else could have.
-
-The modules themselves need Isaac Sim and cannot be imported here, so the attribute access is read out
-of the syntax tree instead and checked against a real Config.
+A line like `config.root` parses and fails only when executed, and the lines that build the robot's scene-build context
+execute only when a robot is dispatched. The modules need Isaac Sim and cannot be imported here, so the attribute access is
+read out of the syntax tree and checked against a real Config.
 """
 from __future__ import annotations
 
@@ -53,13 +48,13 @@ class ConfigAttributeNames(unittest.TestCase):
         self.assertEqual(offenders, [])
 
     def test_the_search_finds_something(self):
-        """A check that silently matches nothing would pass for ever."""
+        """A check that matches nothing would always pass."""
         self.assertGreater(len(config_attributes()), 10)
 
 
 class RobotContextNames(unittest.TestCase):
     def test_the_repository_root_comes_off_the_typed_configuration(self):
-        """`config.resources.repo`, not `config.root` -- Config has no `root`."""
+        """`config.resources.repo`, not `config.root`: Config has no `root`."""
         self.assertFalse(hasattr(CFG, 'root'),
                          'Config grew a `root`: the robot context may now be reading the wrong one')
         self.assertEqual(Path(CFG.resources.repo).resolve(), Path(ROOT).resolve())

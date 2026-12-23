@@ -1,10 +1,8 @@
 """sim/scene_builder/portal/instruments.py: authoring a camera prim.
 
-Why this exists: `add_camera` is called a second time on prims that are already on the stage. The
-robot's PTZ payload is authored per dispatch and survives the dispatch that made it, so a retried or
-second dispatch re-defines the same two cameras. `UsdGeom.Xformable.AddXformOp` raises on the second
-call -- "The xformOp 'xformOp:transform' already exists in xformOpOrder" -- which failed every robot
-dispatch after the first (measured 2026-12-18 in Isaac, nine retries in one session).
+`add_camera` can be called again on prims that are already on the stage, because the robot's PTZ payload is authored per
+dispatch. `UsdGeom.Xformable.AddXformOp` raises on the second call ("The xformOp 'xformOp:transform' already exists in
+xformOpOrder"), so the function has to reuse the op.
 """
 from __future__ import annotations
 
@@ -33,7 +31,7 @@ class AddCameraTests(unittest.TestCase):
         # The second call is the retried dispatch. Before the fix this raised.
         second = add_camera(stage, '/World/Robot/Payload/rgb', 3840, 2160, 60.0, d)
         self.assertTrue(second.GetPrim().IsValid())
-        # Still exactly one transform op, not two stacked on each other.
+        # Still one transform op.
         ops = UsdGeom.Xformable(second.GetPrim()).GetOrderedXformOps()
         self.assertEqual(len(ops), 1)
         self.assertEqual(ops[0].GetOpName(), 'xformOp:transform')
@@ -68,16 +66,11 @@ if __name__ == '__main__':
 class ReAuthoringOverAimedOps(unittest.TestCase):
     """A camera that payload.aim() has moved must still be re-authorable.
 
-    The 2026-12-18 fix reused `ops[0]` whatever it was. payload.aim() writes translate + rotateZ + rotateY
-    onto the payload, and a dispatch that threw after add_payload left those ops on the camera prim, so the
-    next add_camera stored a GfMatrix4d in an xformOp:translate:
+    payload.aim() writes translate + rotateZ + rotateY onto the payload, and a dispatch that failed after add_payload leaves
+    those ops on the camera prim. Reusing the first of them stores a GfMatrix4d in an xformOp:translate:
 
         Type mismatch for </World/RobotPayload/ptz_rgb.xformOp:translate>: expected 'GfVec3d',
         got 'GfMatrix4d'
-
-    Measured 2026-12-20 in the L2 acceptance run (pass_20261220_131008): the first dispatch failed with an
-    unrelated NameError, and every retry after it failed here instead, naming a prim rather than the fault
-    that started it. The robot never left the dock.
     """
 
     @classmethod
@@ -89,7 +82,7 @@ class ReAuthoringOverAimedOps(unittest.TestCase):
         return CFG.as_dict()['sensors']['camera_defaults']
 
     def aimed_camera(self, stage, path):
-        """A camera carrying exactly the ops payload.aim() leaves behind."""
+        """A camera carrying the ops payload.aim() leaves behind."""
         from pxr import Gf, UsdGeom
         from sim.scene_builder.portal.instruments import add_camera
         add_camera(stage, path, 1920, 1080, 69.0, self.defaults())

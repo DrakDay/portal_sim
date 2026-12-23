@@ -28,13 +28,12 @@ def load_pxr():
 def load_physx_schema():
     """Import pxr.PhysxSchema without starting Kit. Returns the module, or None when unavailable.
 
-    PhysxSchema is not part of omni.usd.libs: it ships in its own extension (omni.usd.schema.physx), so
-    load_pxr() alone does not provide it. Needed by anything that authors PhysX scene settings.
+    PhysxSchema is not part of omni.usd.libs: it ships in its own extension (omni.usd.schema.physx), so load_pxr() alone does
+    not provide it. Needed by anything that authors PhysX scene settings.
 
-    **Call this before anything in the process touches UsdPhysics.** The USD schema registry is populated once,
-    by whichever schema library first asks it for a type; if UsdPhysics gets there first -- composing a robot
-    asset is enough -- registering the PhysX schema afterwards leaves PhysxSceneAPI unregistered and applying it
-    raises. Calling it at module import time, before the tests run, is the reliable order.
+    Call this before anything in the process touches UsdPhysics, at module import time. The USD schema registry is populated
+    once, by whichever schema library first asks it for a type. If UsdPhysics gets there first (composing a robot asset is
+    enough), PhysxSceneAPI stays unregistered and applying it raises.
     """
     if load_pxr() is None:
         return None

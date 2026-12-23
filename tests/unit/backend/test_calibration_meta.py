@@ -1,9 +1,4 @@
-"""backend/calibration_meta.py: reading a recorded device's placement and optics from a pass manifest.
-
-Commit 4.1 (2026-12-20) merged two copies of this arithmetic -- `GatewayState._device_meta` and
-`client_config._replay_instrument`. These tests pin what both copies did, so the merge cannot quietly
-change one of the two answers.
-"""
+"""backend/calibration_meta.py: reading a recorded device's placement and optics from a pass manifest."""
 from __future__ import annotations
 
 import math

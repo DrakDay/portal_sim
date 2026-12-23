@@ -1,12 +1,9 @@
 """sim/acquisition/lidar/scan_writing.py: how one LiDAR scan reaches disk.
 
-Why this module is separate from the capture session, and why these tests exist. A pass that carries a
-robot dispatch runs for minutes and keeps over a thousand scans a side; written in a block at the end
-that cost over five minutes with the session unresponsive (measured 2026-12-18 in Isaac,
-pass_20261218_192540: 1270 scans a side). Writing each scan as it arrives fixes that, but introduces the
-risk that a streamed recording differs from a held one. Both paths call the functions here, so the files
-and the manifest numbers cannot drift apart -- and because this module needs no Isaac Sim, that is
-checked by ordinary tests rather than by a two-minute simulator restart.
+A live pass writes each scan as it arrives, because a pass with a robot dispatch keeps over a thousand scans a side and
+writing them in one block at the end took over five minutes (measured 2026-12-18, pass_20261218_192540). A standalone
+capture holds its scans until the end. Both paths call the functions here, so the files and the manifest numbers must be
+the same.
 """
 from __future__ import annotations
 
@@ -87,7 +84,7 @@ class WriteScanTests(unittest.TestCase):
             self.assertEqual(len(w.index['lidar_left']), 1)
 
     def test_points_must_already_carry_the_recording_dtype(self):
-        """A scan reaches disk exactly as fusion and replay will read it; converting here would hide a
+        """A scan reaches disk as fusion and replay will read it; converting here would hide a
         producer that built the wrong thing."""
         with tempfile.TemporaryDirectory() as tmp:
             w, acc, table = self.writer(tmp), sw.new_accumulator(), sw.new_hit_table()

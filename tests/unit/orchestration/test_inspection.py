@@ -1,6 +1,6 @@
-"""orchestration/inspection.py: one inspection from the window to the report, every path to exactly one end.
+"""orchestration/inspection.py: one inspection from the window to the report, and every path ends once.
 
-The three acceptance paths of AMIP §17 (and §8's second-dispatch check) are plain unit tests here, because the
+The three acceptance paths of AMIP §17 (and §8's second-dispatch check) are plain unit tests, because the
 state machine has no I/O: findings and no dispatch, findings and a dispatch, and a dispatch refused.
 """
 from __future__ import annotations

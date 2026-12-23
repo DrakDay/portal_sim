@@ -143,7 +143,7 @@ class PosedBodyInTheGsStep(unittest.TestCase):
             self.assertGreater(float(times.max() - times.min()), 0.0)
 
     def test_without_a_pose_nothing_posed_is_cast(self):
-        """No robot walking: the context carries no provider and the re-cast is exactly as it was."""
+        """No robot walking: the context carries no provider and the re-cast is unchanged."""
         rc, proc = self.processor(None)
         proc(make_scan(7, ts_ns=1_000_000_000), self.sides[0], STABLE_IDS)
         self.assertEqual(rc.body_calls, 0)

@@ -64,11 +64,7 @@ class StageAdapter(unittest.TestCase):
         self.assertIn('run_scan', str(ctx.exception))
 
     def test_the_scan_method_is_resolved_per_scan_not_bound_once(self):
-        """A test or a profiler that replaces the method must actually be called.
-
-        Binding at construction made the stage immune to patching, which silently turned a
-        failure-isolation test into a test of nothing (caught 2026-12-20 by exactly such a test).
-        """
+        """A test or a profiler that replaces the method must be called, so the stage may not bind it at construction."""
         impl = FakeModality()
         stage = _stage(impl)
         calls = []
@@ -208,7 +204,7 @@ class Registry(unittest.TestCase):
         self.assertNotIn('thermal', names)
 
     def test_every_stage_resolves_its_own_projection_overrides(self):
-        """Never another modality's block: that is how the thermal projection silently followed RGB's (2026-12-19)."""
+        """Never another modality's block."""
         cfg = dict(self.cfg)
         cfg['rgb_colour'] = dict(cfg['rgb_colour'], enabled=True,
                                  projection=dict(selection='centre'))

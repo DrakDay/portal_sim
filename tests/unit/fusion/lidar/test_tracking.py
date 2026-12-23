@@ -43,7 +43,7 @@ class CartEnvelope(unittest.TestCase):
 
     def test_undersize_is_never_a_reason(self):
         """A scan sees one face, and at the ends of a pass only part of it: a minimum would drop the
-        cart exactly as it enters and leaves."""
+        cart as it enters and leaves."""
         self.assertEqual(self.ident.reasons(box([0.0, 0.0, 0.05], [0.05, 0.05, 0.05])), [])
 
     def test_standing_beside_the_track_is_a_reason(self):

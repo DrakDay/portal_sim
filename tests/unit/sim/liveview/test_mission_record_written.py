@@ -1,16 +1,10 @@
 """A saved dispatch writes runs/<pass_id>/robot/mission.json.
 
-[USER 2026-12-20] `portal_core.robot.trigger.write_mission` existed, was tested and was promised by the
-comments in mission_phase.py and session.py, but no production code ever called it: pass_20261219_182725
-finished with waypoint stills, a PTZ video and no record at all of the mission that took them, and
-manifest.json carried no `robot` key either. Nothing failed, because nothing asked.
+tests/unit/portal_core/robot/test_trigger.py checks that the record is well formed. This module checks that the live
+mission calls the writer, with arguments the validator accepts.
 
-That is the gap this covers: not whether the record is well formed (tests/unit/portal_core/robot/
-test_trigger.py already does that against the validator), but whether the live mission actually calls the
-writer, with arguments the validator accepts.
-
-sim/liveview/mission_phase.py needs Isaac Sim, so the call is checked as structure and the arguments are
-then exercised for real against the pure writer, with a MissionState the mission module itself builds.
+sim/liveview/mission_phase.py needs Isaac Sim, so the call is checked as structure, and the arguments are then run against
+the pure writer with a MissionState the mission module itself builds.
 """
 from __future__ import annotations
 
@@ -97,8 +91,7 @@ class TheManifestNamesTheDispatch(unittest.TestCase):
     def test_it_points_at_the_record(self):
         """The block names robot/mission.json when it exists, and says None when it does not.
 
-        Built in sim/liveview/manifest.py since the 2.3b extraction, which is pure Python -- so these
-        three cases drive the real function instead of reading the source for its spelling.
+        sim/liveview/manifest.py is pure Python, so these cases drive the real function.
         """
         from sim.liveview import manifest as live_manifest
 
@@ -127,7 +120,7 @@ class TheManifestNamesTheDispatch(unittest.TestCase):
 
 
 class TheArgumentsAreAccepted(unittest.TestCase):
-    """What the mission phase passes, the validator takes -- exercised for real, no Isaac needed."""
+    """What the mission phase passes, the validator takes. No Isaac needed."""
 
     def _state(self):
         plan = MissionPlan(

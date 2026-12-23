@@ -1,8 +1,6 @@
 """fusion/frame_store.py and fusion/voxel_store.py: the buffering and accumulation both modalities share.
 
-These became shared on 2026-12-20 (Commit 3.1). Each base holds rules the two modalities had each
-written out for themselves, so a failure here is a failure in RGB and thermal at once -- which is the
-point, and the reason they are tested against both concrete subclasses rather than a stub.
+A failure here is a failure in RGB and thermal at once, so the rules are tested against both concrete subclasses.
 """
 from __future__ import annotations
 

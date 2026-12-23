@@ -1,8 +1,6 @@
 """portal_core/runs/replay.py: merging and pacing the recorded streams of a pass.
 
-Two near-identical iterators existed until 2026-12-20 -- Run.iter_scans and tools/run_fusion.py's
-iter_scans_and_frames -- and a replay only means something if it delivers what the gateway delivers. These
-tests pin the ordering both callers now share, and that Run.iter_scans still yields exactly what it did.
+A replay must deliver what the gateway delivers, in the same order. Run.iter_scans and tools/run_fusion.py share this code.
 """
 from __future__ import annotations
 
@@ -79,7 +77,7 @@ class Pacing(unittest.TestCase):
             self.assertGreater(published, 0.0)
 
     def test_published_wall_follows_simulation_time_divided_by_the_rate(self):
-        """At rate r, an item stamped dt after the first is published dt/r later -- the replay's whole point."""
+        """At rate r, an item stamped dt after the first is published dt/r later."""
         items = [(10.0, 1, 'a', {}), (10.2, 1, 'b', {}), (10.6, 1, 'c', {})]
         out = list(pace(iter(items), 1000.0))        # fast enough that the sleeps are negligible
         base = out[0][1]

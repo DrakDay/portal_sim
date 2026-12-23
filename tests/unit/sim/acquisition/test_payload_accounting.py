@@ -1,9 +1,7 @@
 """The payload video's tally: sim/acquisition/payload_accounting.py.
 
-tests/unit/sim/scene_builder/test_payload_video.py drives this through `PayloadCapture.record_video_frame`,
-which is where the 2026-12-19 loss happened. These cases check the tally on its own, so the rule that came
-out of that loss -- a frame the renderer never produced is a gap, and `frames` counts only what carried
-pixels -- holds whoever is counting.
+The rule: a frame the renderer never produced is a gap, and `frames` counts only what carried pixels.
+tests/unit/sim/scene_builder/test_payload_video.py drives the tally through `PayloadCapture.record_video_frame`.
 """
 from __future__ import annotations
 
@@ -20,7 +18,7 @@ class CountingTests(unittest.TestCase):
         self.assertEqual(VideoAccounting([RGB]).counters[RGB], new_counters())
 
     def test_an_unknown_outcome_is_refused(self):
-        """A typo must not silently create a new counter nobody reads."""
+        """A misspelt name must not create a new counter nobody reads."""
         acc = VideoAccounting([RGB])
         with self.assertRaises(ValueError):
             acc.count(RGB, 'dropped')
@@ -35,7 +33,7 @@ class FramesTests(unittest.TestCase):
     """`frames` is frames RECORDED, never sampling updates attempted. That distinction is the fix."""
 
     def test_an_empty_buffer_does_not_advance_the_frame_count(self):
-        """The 2026-12-19 defect exactly: 83 % of a mission's frames vanished because this advanced."""
+        """If this advanced on a gap, lost frames would not show (83 % of a mission's frames, 2026-12-19)."""
         acc = VideoAccounting([RGB])
         for _ in range(10):
             acc.count(RGB, 'empty_buffer')

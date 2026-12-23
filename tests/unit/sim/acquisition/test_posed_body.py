@@ -1,15 +1,13 @@
 """The transform that lets the LiDAR intersect a body whose pose changes per ray.
 
-The inspection robot walks while the instruments record (the user's requirement, 2026-12-18), so it
-cannot be treated as static geometry: intersecting it where it was parked would put its returns
-somewhere it is not. The cart gets away with one number because it only slides along the rails; a
-walking robot turns as well, so the whole rigid transform has to be undone and the normal brought back.
+The inspection robot walks while the instruments record ([USER 2026-12-18]), so it cannot be treated as static geometry.
+The cart needs one number, because it only slides along the rails. A walking robot turns as well, so the whole rigid
+transform has to be undone and the normal brought back.
 
-Checked against hand-computed answers rather than against the code's own output: a wrong transform gives
-plausible ranges in the wrong place, which no smoke test would catch.
+Checked against hand-computed answers: a wrong transform gives plausible ranges in the wrong place.
 
-`rays_into_body` and `normals_into_world` live in `sim/acquisition/lidar/transforms.py`, which imports no
-warp (warp only loads inside Kit); the intersection itself is warp's and is exercised by the Isaac runs.
+`rays_into_body` and `normals_into_world` are in `sim/acquisition/lidar/transforms.py`, which imports no warp (warp only
+loads inside Kit). The intersection itself is warp's and is covered by the Isaac runs.
 """
 from __future__ import annotations
 
@@ -22,11 +20,10 @@ from sim.acquisition.lidar.transforms import normals_into_world, rays_into_body
 
 
 def _pose(x=0.0, y=0.0, yaw_deg=0.0, n=1):
-    """(n, 4, 4) world-from-body, exactly as USD writes it.
+    """(n, 4, 4) world-from-body, as USD writes it.
 
-    Row-vector convention: a body point maps to the world as `p @ M`, and the translation is row 3. Taken
-    from USD itself rather than assumed -- `translate(1,2,0) + rotateZ(90)` gives rows
-    [0,1,0], [-1,0,0], [0,0,1], [1,2,0], which sends body +X to world +Y.
+    Row-vector convention: a body point maps to the world as `p @ M`, and the translation is row 3. In USD,
+    `translate(1,2,0) + rotateZ(90)` gives rows [0,1,0], [-1,0,0], [0,0,1], [1,2,0], which sends body +X to world +Y.
     """
     a = math.radians(yaw_deg)
     m = np.tile(np.eye(4), (n, 1, 1))

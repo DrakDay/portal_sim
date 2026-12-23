@@ -21,11 +21,9 @@ from tests.fixtures.thermal_mapping import calibrated_thermal_cameras
 class CompactOccluderProjectionTests(unittest.TestCase):
     """portal_core.calibration.pinhole.project_compact against the `_project_occluders` it replaced.
 
-    Commit 3.1 deleted fusion/projection.py's own transcription of the camera model and routed the
-    occluder path through the one in portal_core. Every z-buffer this project has recorded was built
-    with the deleted version, so bit equality with it -- not merely "the same projection" -- is the
-    claim being made here. All three of its modes are covered: the plain projection, the eye shift that
-    stands in for translating the occluders, and the precomputed-depth path that skips a matmul.
+    Every recorded z-buffer was built with the old version, so the claim is bit equality. All three modes are covered: the
+    plain projection, the eye shift that stands in for translating the occluders, and the precomputed-depth path that skips a
+    matmul.
     """
 
     def test_compact_reproduces_the_deleted_inline_projection_bit_for_bit(self):
@@ -45,7 +43,7 @@ class CompactOccluderProjectionTests(unittest.TestCase):
                 eye = np.asarray(pose['eye'], np.float64)
                 for shift in (0.0, 0.37, -1.25):
                     for precomputed in (False, True):
-                        # Exactly the depths visible_in_camera has already computed for its own pruning.
+                        # The depths visible_in_camera has already computed for its own pruning.
                         depths = (pts @ fwd + (shift * float(fwd[0]) - float(eye @ fwd))) if precomputed else None
                         ref = project_occluders_inline(pts, cam, min_depth_m=0.05, shift_x=shift,
                                                        precomp_depth=depths)

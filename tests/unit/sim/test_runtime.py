@@ -7,14 +7,12 @@ from sim import runtime
 
 
 class MultitickArgs(unittest.TestCase):
-    """The two renderer gates for per-sensor tick rates.
+    """The two renderer settings for per-sensor tick rates.
 
-    `isaacsim.exp.base.python.kit` -- the app SimulationApp runs on -- sets neither, and does not
-    inherit from `isaacsim.exp.base.kit`, which does. Without them the renderer ignores
-    `omni:sensor:tickRate` entirely: measured 2026-12-19, the two thermal cameras configured for
-    30 Hz (`sensors.thermal.render_mode: rtx_multitick`) delivered a frame on every one of 120
-    updates, and 60 of 120 once the gates were set. These assertions exist so that regression
-    cannot return silently -- it costs no sample, only ~6 ms/step, so nothing else would notice.
+    `isaacsim.exp.base.python.kit`, the app SimulationApp runs on, sets neither. Without them the renderer ignores
+    `omni:sensor:tickRate`: the two thermal cameras configured for 30 Hz delivered a frame on every one of 120 updates, and 60
+    of 120 with the settings (measured 2026-12-19). Nothing else would notice, because no sample is lost and the cost is about
+    6 ms/step.
     """
 
     def test_both_gates_are_requested(self):
@@ -22,7 +20,7 @@ class MultitickArgs(unittest.TestCase):
         self.assertIn('--/rtx/rendering/perSensorTickTlas=true', runtime.MULTITICK_ARGS)
 
     def test_args_are_kit_setting_syntax(self):
-        """`extra_args` goes on the Kit command line verbatim; a malformed entry is silently ignored."""
+        """`extra_args` goes on the Kit command line verbatim, and Kit ignores a malformed entry without a message."""
         for arg in runtime.MULTITICK_ARGS:
             self.assertRegex(arg, r'^--/[\w/]+=(true|false)$', f'not a Kit setting argument: {arg!r}')
 
@@ -50,34 +48,31 @@ class LaunchConfig(unittest.TestCase):
         return seen['cfg']
 
     def test_default_viewport_updates_are_disabled(self):
-        """Kit's default 1280x720 Viewport otherwise renders the stage once per app update, on top of
-        the configured sensors: measured 2026-12-19, renders per update 2.000 -> 0.975 (exactly the
-        configured 3 x 20/60) for -8.3 ms/step. Nothing in this project reads that viewport.
+        """Kit's default 1280x720 Viewport otherwise renders the stage once per app update, on top of the configured sensors:
+        renders per update 2.000 -> 0.975 for -8.3 ms/step (measured 2026-12-19). Nothing in this project reads that viewport.
 
-        Kept by [USER 2026-12-20] even though a full capture pass gains no RTF from it and loses p95
-        (that pass is bound by LiDAR return processing, not rendering) -- so this assertion is what
-        stops the switch being dropped again on the strength of the pass numbers alone."""
+        [USER 2026-12-20] Kept although a full capture pass gains no RTF from it, because that pass is bound by LiDAR return
+        processing."""
         self.assertIs(self.launch_config(headless=True)['disable_viewport_updates'], True)
 
     def test_the_gates_are_passed_as_extra_args(self):
-        """Raw setting paths are rejected in launch_config itself -- it takes only the known keys of
-        DEFAULT_LAUNCHER_CONFIG -- so the gates have to travel on the command line."""
+        """launch_config takes only the known keys of DEFAULT_LAUNCHER_CONFIG and rejects raw setting paths, so the
+        settings have to travel on the command line."""
         cfg = self.launch_config(headless=True)
         self.assertEqual(cfg['extra_args'], list(runtime.MULTITICK_ARGS))
 
     def test_headless_is_passed_through(self):
         """SimulationApp applies disable_viewport_updates only when headless (simulation_app.py:350),
-        so the GUI keeps its viewport; start_app must still report the mode honestly."""
+        so the GUI keeps its viewport; start_app must still report the mode."""
         self.assertIs(self.launch_config(headless=False)['headless'], False)
         self.assertIs(self.launch_config(headless=True)['headless'], True)
 
 
 class SimulationClock(unittest.TestCase):
-    """sim_now() is PhysX's clock, the one RTX stamps samples on -- never the timeline's.
+    """sim_now() is PhysX's clock, the one RTX stamps samples on, never the timeline's.
 
-    Physics time leads timeline time by 2 physics steps after play() (measured 2026-12-21 at every
-    physics rate). An event timed on the timeline is therefore early against every stamp it is
-    compared with: that offset is what was taken for a render latency of "2 updates" at 60 Hz.
+    Physics time leads timeline time by 2 physics steps after play() (measured 2026-12-21 at every physics rate), so an event
+    timed on the timeline is early against every stamp it is compared with.
     """
 
     def test_reads_the_physics_simulation_time(self):

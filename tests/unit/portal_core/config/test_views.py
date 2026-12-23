@@ -18,15 +18,11 @@ from tests.fixtures.repository import CFG, ROOT
 from tests.fixtures.source_tree import source_files
 
 
-# The files that hand fusion its portal geometry. Derived, not hardcoded: the list was a literal until
-# 2026-12-20, when the icp_benchmark split moved its call into evaluation/icp/__init__.py and the guard went
-# on passing against a path that no longer held the call. Anything that builds an OnlineLidarFusion must get
-# the mapping from the view, so that is what this looks for.
-# Derived, not hardcoded. The list was four literal paths until 2026-12-20, when the icp_benchmark split
-# moved its call into evaluation/icp/__init__.py and the guard went on passing against a path that no longer
-# held the call -- a guard that silently stops guarding. What must go through the view is BUILDING this
-# mapping, so what is detected is a dict literal carrying both of its keys. Receiving a ready-made portal_cfg
-# argument is fine (backend/fusion_worker.py and evaluation/icp/runners.py both do), and so is reading
+# The files that hand fusion its portal geometry: anything that builds an OnlineLidarFusion must get the
+# mapping from the view.
+# Derived, not hardcoded, because a list of paths goes stale when a call moves. What must go through the view is
+# building this mapping, so what is detected is a dict literal carrying both of its keys. Receiving a ready-made
+# portal_cfg argument is fine (backend/fusion_worker.py and evaluation/icp/runners.py both do), and so is reading
 # portal['envelope'] for something else (tools/export_layout.py).
 BUILDS_CART = ('cart=dict(', "'cart': dict(", "'cart': {")
 BUILDS_ENVELOPE = ('envelope=dict(', 'envelope=cfg', "'envelope': dict(", "'envelope': cfg", "'envelope': {")
@@ -72,7 +68,7 @@ class FusionPortalConfig(unittest.TestCase):
                 fusion_portal_config(short)
 
     def test_what_segmentation_requires_is_what_this_view_provides(self):
-        """Read from fusion/lidar/tracking.py, so the two cannot drift apart silently."""
+        """Read from fusion/lidar/tracking.py, so the two cannot differ."""
         source = (ROOT / 'fusion' / 'lidar' / 'tracking.py').read_text(encoding='utf-8-sig')
         tree = ast.parse(source)
         required = None

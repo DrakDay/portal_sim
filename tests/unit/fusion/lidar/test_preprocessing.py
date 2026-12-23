@@ -1,9 +1,8 @@
 """fusion/lidar/preprocessing.py: hardware profile, corridor and background removal of one scan.
 
-These cases cover the corridor path, which 2026-12-18 kept alongside segmentation for comparison runs.
-They feed handfuls of individually placed returns, which cannot be clustered into objects -- the
-segmentation path is exercised against whole recorded scans in test_segmentation.py instead -- so each
-one turns segmentation off explicitly rather than inheriting whatever config/fusion/fusion.yaml currently says.
+These cases cover the corridor path, which is kept beside segmentation for comparison runs. They feed handfuls of
+individually placed returns, which cannot be clustered into objects, so each one turns segmentation off explicitly. The
+segmentation path is tested against whole recorded scans in test_segmentation.py.
 """
 from __future__ import annotations
 

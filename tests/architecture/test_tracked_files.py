@@ -15,13 +15,11 @@ class PortableTrackedAssets(unittest.TestCase):
     DRIVE = __import__('re').compile(rb'(?<![A-Za-z0-9])[A-Za-z]:[\\/]|(?:^|(?<=["\'\s=]))(?:\\\\){1,2}[A-Za-z0-9]'
                                      rb'|(?<![\w.])/(?:home|Users|mnt|tmp|var)/')
 
-    # Third-party assets taken as published: their own records are not ours to rewrite. The vendored Spot
-    # policies carry Isaac Lab *training* settings (terrain cache_dir, dataset_export_dir_path under /tmp), which
-    # play no part in loading the ONNX policy at inference. The rule is about paths this project writes.
-    # The scan manifest is the capture tool's own record and names the machine it was exported from
-    # (/home/miki/...); it was hidden while assets/source/ was ignored and surfaced when the scan was
-    # tracked in LFS (2026-12-18). Nothing reads it at build time -- it is provenance, like the Spot
-    # training settings below.
+    # Third-party assets taken as published: their own records are not ours to rewrite. The rule is about paths this
+    # project writes. The vendored Spot policies carry Isaac Lab training settings (terrain cache_dir,
+    # dataset_export_dir_path under /tmp), which play no part in loading the ONNX policy at inference. The scan
+    # manifest is the capture tool's own record and names the machine it was exported from (/home/miki/...);
+    # nothing reads it at build time.
     VENDORED = ('assets/platforms/spot/policies/', 'assets/environments/projectroom/scan/manifest.json')
 
     def tracked(self, *, include_vendored: bool = False):

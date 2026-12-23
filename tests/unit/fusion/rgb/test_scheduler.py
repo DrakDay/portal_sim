@@ -1,9 +1,7 @@
 """fusion/rgb/scheduler.py: which frames a scan colours with, and the queue of scans still waiting.
 
-Split out of the colouriser on 2026-12-20 (Commit 3.1). Tested here against stand-in frame stores
-rather than real ones, because the question is the policy -- never block the LiDAR path, bound the
-backlog, account every scan -- and a real store would drag a JPEG decoder in to answer it.
-`tests/unit/fusion/rgb/test_colouring_deferral.py` covers the same policy end to end with real decodes.
+Uses stand-in frame stores, because only the policy is tested: never block the LiDAR path, bound the backlog, account for
+every scan. `tests/unit/fusion/rgb/test_colouring_deferral.py` covers the same policy with real decodes.
 """
 from __future__ import annotations
 
